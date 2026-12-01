@@ -369,7 +369,7 @@ impl fmt::Display for Millis {
 /// A zoom in thousandths as a whole percent, rounded half up.
 #[must_use]
 pub const fn zoom_percent(zoom: u32) -> u32 {
-    todo!()
+    zoom.saturating_add(5) / 10
 }
 
 /// `" repeat"` for a repeat, else nothing.

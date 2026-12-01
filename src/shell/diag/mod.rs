@@ -171,6 +171,17 @@ fn uptime(duration: Duration) -> String {
     }
 }
 
+/// The `INFO` line of mark `number` dropped in `context`.
+fn mark_line(number: u32, context: &Context) -> String {
+    format!(
+        "mark {number}: zoom {}% shapes {} tool {:?} page {}",
+        event::zoom_percent(context.zoom_milli),
+        context.shapes,
+        context.tool,
+        u16::from(context.page) + 1
+    )
+}
+
 /// The flight recorder, the session log and the detectors of one session.
 #[derive(Debug)]
 pub struct Diag {
@@ -232,14 +243,31 @@ impl Diag {
 
     /// Records a frame drawn at `at` and adds it to the segments.
     pub fn frame(&mut self, at: Instant, sample: FrameSample) {
-        todo!("{at:?} {sample:?}")
+        let event = Event::Frame {
+            kind: sample.kind,
+            micros: sample.cpu_micros,
+            present: sample.present_micros,
+            shapes: sample.context.shapes,
+            zoom: sample.context.zoom_milli,
+        };
+        self.record(at, event);
+        let micros = self.micros(at);
+        self.segments.frame(micros, &sample);
     }
 
     /// Drops the next numbered mark at `at` in `context`: records it,
     /// writes its `INFO` line and ends the open segment. Returns its
     /// number, from 1.
     pub fn mark(&mut self, at: Instant, context: Context) -> u32 {
-        todo!("{at:?} {context:?}")
+        self.marks = self.marks.saturating_add(1);
+        let number = self.marks;
+        self.record(at, Event::Mark(number));
+        let micros = self.micros(at);
+        self.segments.mark(micros, number);
+        if self.enabled(Level::Info) {
+            self.log(Level::Info, &mark_line(number, &context));
+        }
+        number
     }
 
     /// The session's segments.
@@ -251,7 +279,17 @@ impl Diag {
     /// Writes the collapsed tablet tool line, if any, then the exit line
     /// for `reason` at `now`.
     pub fn finish(&mut self, reason: &str, now: Instant) {
-        todo!("{reason} {now:?}")
+        let [added, removed] = self.tablet_tools;
+        if added > 1 || removed > 1 {
+            self.log(
+                Level::Info,
+                &format!(
+                    "tablet tool added {added} times, removed {removed} times; repeated lines collapsed"
+                ),
+            );
+        }
+        let line = self.exit_line(reason, now);
+        self.log(Level::Info, &line);
     }
 
     /// When the recorder started.
@@ -300,10 +338,17 @@ impl Diag {
             | Event::DeviceCreated(_)
             | Event::DeviceReleased(_)
             | Event::RepeatInfo { .. }
-            | Event::KeymapIgnored { .. }
-            | Event::ToolAdded
-            | Event::ToolRemoved => {
+            | Event::KeymapIgnored { .. } => {
                 if self.enabled(Level::Info) {
+                    self.log(Level::Info, &event.to_string());
+                }
+            }
+            Event::ToolAdded | Event::ToolRemoved => {
+                // The first of each is written; the rest are counted for
+                // the line `finish` writes (ADR-T200-1).
+                let count = &mut self.tablet_tools[usize::from(event == Event::ToolRemoved)];
+                *count = count.saturating_add(1);
+                if *count == 1 && self.enabled(Level::Info) {
                     self.log(Level::Info, &event.to_string());
                 }
             }
@@ -434,6 +479,7 @@ impl Diag {
             text.push_str(" none");
         }
         text.push('\n');
+        self.segments.write(&mut text);
         text
     }
 

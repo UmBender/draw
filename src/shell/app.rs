@@ -42,6 +42,7 @@ use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::backend::{self, Backend};
 use crate::shell::command_palette;
 use crate::shell::diag::event::{Event, FrameKind};
+use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
 use crate::shell::export::{self, ExportError};
 use crate::shell::file::{self, Opened};
@@ -60,7 +61,7 @@ use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::toolbar::{self, Route};
-use crate::shell::ui_shapes;
+use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 
 /// Width of the text caret in pixels.
@@ -347,18 +348,25 @@ struct MarkBadge {
 impl MarkBadge {
     /// Shows mark `number` from `now`.
     fn show(&mut self, number: u32, now: Instant) {
-        todo!("{number} {now:?}")
+        self.shown = Some((format!("mark {number}"), now));
     }
 
     /// The text to draw, if the badge is shown.
     fn label(&self) -> Option<&str> {
-        todo!()
+        self.shown.as_ref().map(|(label, _)| label.as_str())
     }
 
     /// Hides the badge once [`MARK_BADGE_TIME`] has passed at `now`;
     /// whether it just went, so the overlay is drawn again.
     fn expire(&mut self, now: Instant) -> bool {
-        todo!("{now:?}")
+        let over = self
+            .shown
+            .as_ref()
+            .is_some_and(|(_, since)| now.saturating_duration_since(*since) >= MARK_BADGE_TIME);
+        if over {
+            self.shown = None;
+        }
+        over
     }
 }
 
@@ -636,6 +644,7 @@ fn gather_input<P: Platform>(
         platform.set_clipboard_text(&text);
     }
     let mut dump_asked = false;
+    let mut mark_asked = false;
     let mut had_input = false;
     for event in collector.drain() {
         if state
@@ -656,6 +665,8 @@ fn gather_input<P: Platform>(
             dirty |= paste_clipboard(platform, editor, paste_grid_event, &mut state.effects);
         } else if is_dump_chord(&event) {
             dump_asked = true;
+        } else if is_mark_chord(&event) {
+            mark_asked = true;
         } else if is_snapshot_chord(&event) {
             report_snapshot(editor);
         } else {
@@ -668,7 +679,7 @@ fn gather_input<P: Platform>(
         dpi,
         dirty,
         dump_asked,
-        mark_asked: false,
+        mark_asked,
         had_input,
         effects: std::mem::take(&mut state.effects),
     }
@@ -725,7 +736,7 @@ pub async fn run<P: Platform, G: Gpu>(
             dpi,
             mut dirty,
             dump_asked,
-            mark_asked: _,
+            mark_asked,
             had_input,
             effects,
         } = gather_input(
@@ -735,6 +746,12 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input,
             &mut laser,
         );
+        if mark_asked && let Some(number) = recorder.mark(&mut collector, &editor) {
+            frame.badge.show(number, Instant::now());
+            dirty = true;
+        }
+        // The badge goes at the first frame after its time; it wakes none.
+        dirty |= frame.badge.expire(Instant::now());
         export_pending = arm_export(export_pending, &effects, &editor, &mut frame);
         dirty |= laser.tick();
         if laser.fading() {
@@ -815,13 +832,16 @@ async fn present_turn<P: Platform, G: Gpu, T>(
         }
         presented
     };
-    recorder.end(collector, editor, presented, dump_asked);
+    recorder.end(collector, editor, dump_asked);
     // On input only, so idle stays at 0 % (ADR-T94-1).
     if had_input {
         autosaver.on_input(editor, Instant::now());
     }
     let idle = paused || (skip_idle && presented.is_none() && !frame.wake && !laser.fading());
+    let swap = Instant::now();
     finish_frame(platform, frame, presented, editor, hooks, idle).await;
+    // After the swap, so the record has its present time (ADR-T200-1).
+    recorder.frame(editor, presented, swap, swap.elapsed());
     presented
 }
 
@@ -1153,15 +1173,18 @@ impl FrameRecorder {
         }
     }
 
-    /// Adds the input, tool, revision and frame records, records them,
-    /// and writes the dump the user asked for.
-    fn end(
-        &mut self,
-        collector: &mut Collector,
-        editor: &Editor,
-        presented: Option<(Redraw, Duration)>,
-        dump_asked: bool,
-    ) {
+    /// Records the input so far, then drops the next diagnostics mark in
+    /// the editor's situation; its number, or `None` without a recorder.
+    fn mark(&mut self, collector: &mut Collector, editor: &Editor) -> Option<u32> {
+        collector.take_records(&mut self.records);
+        diag::record_all(&mut self.records);
+        diag::mark(Instant::now(), frame_context(editor))
+    }
+
+    /// Adds the input, tool and revision records, records them, and
+    /// writes the dump the user asked for. The frame's own record comes
+    /// after the swap, from [`FrameRecorder::frame`].
+    fn end(&mut self, collector: &mut Collector, editor: &Editor, dump_asked: bool) {
         collector.take_records(&mut self.records);
         let now = Instant::now();
         if editor.tool() != self.tool {
@@ -1173,16 +1196,6 @@ impl FrameRecorder {
             let revision = u32::try_from(self.revision).unwrap_or(u32::MAX);
             self.records.push((now, Event::Revision(revision)));
         }
-        if let Some((kind, time)) = presented.and_then(|(r, t)| frame_kind(r).zip(Some(t))) {
-            let event = Event::Frame {
-                kind,
-                micros: u32::try_from(time.as_micros()).unwrap_or(u32::MAX),
-                present: 0,
-                shapes: u32::try_from(editor.document().len()).unwrap_or(u32::MAX),
-                zoom: 1000,
-            };
-            self.records.push((now, event));
-        }
         diag::record_all(&mut self.records);
         if dump_asked {
             match diag::dump("manual") {
@@ -1191,6 +1204,41 @@ impl FrameRecorder {
             }
         }
     }
+
+    /// Records the frame that `presented` something, as drawn at `swap`
+    /// (the end of its CPU work) with `present` spent in the platform's
+    /// present and wait, and adds it to the segments (ADR-T200-1).
+    fn frame(
+        &mut self,
+        editor: &Editor,
+        presented: Option<(Redraw, Duration)>,
+        swap: Instant,
+        present: Duration,
+    ) {
+        let Some((kind, cpu)) = presented.and_then(|(r, t)| frame_kind(r).zip(Some(t))) else {
+            return;
+        };
+        let micros = |time: Duration| u32::try_from(time.as_micros()).unwrap_or(u32::MAX);
+        diag::frame(
+            swap,
+            FrameSample {
+                kind,
+                cpu_micros: micros(cpu),
+                present_micros: micros(present),
+                context: frame_context(editor),
+            },
+        );
+    }
+}
+
+/// The situation `editor` draws in, for the diagnostics (ADR-T200-1).
+fn frame_context(editor: &Editor) -> Context {
+    Context::new(
+        editor.camera().zoom(),
+        u32::try_from(editor.document().len()).unwrap_or(u32::MAX),
+        editor.tool(),
+        editor.page(),
+    )
 }
 
 /// Collects automaton `effects` into redraw flag, diagnostics, and shell queue.
@@ -1312,6 +1360,8 @@ struct CachedFrame<G: Gpu> {
     overview_key: Option<OverviewKey>,
     /// The retained scene, when `--renderer retained` is on (T172).
     retained: Option<RetainedScene<G::Buffer>>,
+    /// The badge of the last diagnostics mark (ADR-T200-1).
+    badge: MarkBadge,
 }
 
 impl<G: Gpu> CachedFrame<G> {
@@ -1335,6 +1385,7 @@ impl<G: Gpu> CachedFrame<G> {
             overview: None,
             overview_key: None,
             retained: None,
+            badge: MarkBadge::default(),
         }
     }
 
@@ -1434,6 +1485,7 @@ impl<G: Gpu> CachedFrame<G> {
         blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
         draw_laser(ctx, trail);
+        draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
         if rerender_after_overflow(render::text_overflowed(), cleared) {
             // Glyphs were dropped from the layer; draw it again next frame
@@ -1532,6 +1584,7 @@ impl<G: Gpu> CachedFrame<G> {
         draw_scene(ctx, &camera, viewport);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
         draw_laser(ctx, trail);
+        draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
         if rerender_after_overflow(render::text_overflowed(), cleared) {
             self.rerender = true;
@@ -1867,6 +1920,51 @@ fn draw_laser<G: Gpu>(ctx: &mut RenderCtx<G>, trail: &[Segment]) {
         batch.disc(to, radius, color);
     }
     batch.finish();
+}
+
+/// Text size of the mark badge, in logical pixels.
+const BADGE_TEXT_PX: u16 = 15;
+
+/// Padding around the badge's text, in logical pixels.
+const BADGE_PAD_PX: f32 = 8.0;
+
+/// Gap between the badge and the top of the window, in logical pixels.
+const BADGE_TOP_PX: f32 = 12.0;
+
+/// Draws the mark badge `label`, if any, centred at the top of a window
+/// of `viewport` logical pixels (ADR-T200-1).
+fn draw_mark_badge<G: Gpu>(ctx: &mut RenderCtx<G>, label: Option<&str>, viewport: Vec2) {
+    let Some(label) = label else {
+        return;
+    };
+    let size = ui_text::measure(label, BADGE_TEXT_PX);
+    let width = size.width + 2.0 * BADGE_PAD_PX;
+    let height = size.height + 2.0 * BADGE_PAD_PX;
+    let left = ((viewport.x - width) / 2.0).max(0.0);
+    let rect = Aabb::from_corners(
+        Vec2::new(left, BADGE_TOP_PX),
+        Vec2::new(left + width, BADGE_TOP_PX + height),
+    );
+    ui_shapes::fill(
+        ctx,
+        rect,
+        BADGE_PAD_PX,
+        hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA),
+    );
+    ui_shapes::ring(
+        ctx,
+        rect,
+        BADGE_PAD_PX,
+        1.0,
+        hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA),
+    );
+    ctx.draw_menu_label(
+        label,
+        left + BADGE_PAD_PX,
+        BADGE_TOP_PX + BADGE_PAD_PX + size.offset_y,
+        BADGE_TEXT_PX,
+        hex_color(theme::TOOLBAR_TEXT),
+    );
 }
 
 /// An opacity in `[0, 1]` as a byte; out-of-range or NaN values clamp.

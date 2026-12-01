@@ -8,9 +8,10 @@
 //! fixed-size values.
 
 use std::fmt;
+use std::fmt::Write as _;
 
 use crate::core::command::Tool;
-use crate::shell::diag::event::FrameKind;
+use crate::shell::diag::event::{FrameKind, Millis, zoom_percent};
 
 /// How long a new zoom band, tool, page or size band must hold before it
 /// starts a segment, in microseconds.
@@ -52,13 +53,21 @@ impl ZoomBand {
     /// The band of `zoom`; a non-finite zoom is [`ZoomBand::Mid`].
     #[must_use]
     pub fn of(zoom: f32) -> Self {
-        todo!("{zoom}")
+        Self::ALL
+            .into_iter()
+            .find(|band| band.contains(zoom))
+            .unwrap_or(Self::Mid)
     }
 
     /// Whether the finite `zoom` lies in this band.
     #[must_use]
     pub fn contains(self, zoom: f32) -> bool {
-        todo!("{zoom}")
+        zoom.is_finite()
+            && match self {
+                Self::Far => zoom < FAR_BELOW,
+                Self::Mid => (FAR_BELOW..=NEAR_ABOVE).contains(&zoom),
+                Self::Near => zoom > NEAR_ABOVE,
+            }
     }
 
     /// The band's name in logs and dumps.
@@ -91,14 +100,24 @@ impl SizeBand {
 
     /// The band of a document of `shapes` shapes.
     #[must_use]
-    pub fn of(shapes: u32) -> Self {
-        todo!("{shapes}")
+    pub const fn of(shapes: u32) -> Self {
+        match shapes {
+            0..100 => Self::Small,
+            100..1000 => Self::Medium,
+            1000..10_000 => Self::Large,
+            _ => Self::Huge,
+        }
     }
 
     /// Whether `shapes` lies in this band.
     #[must_use]
     pub const fn contains(self, shapes: u32) -> bool {
-        todo!()
+        match self {
+            Self::Small => shapes < 100,
+            Self::Medium => 100 <= shapes && shapes < 1000,
+            Self::Large => 1000 <= shapes && shapes < 10_000,
+            Self::Huge => shapes >= 10_000,
+        }
     }
 
     /// The band's name in logs and dumps.
@@ -116,8 +135,17 @@ impl SizeBand {
 /// `zoom` in thousandths, rounded and saturated; a non-finite zoom is
 /// `1000`.
 #[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a float to int cast saturates; negative zoom becomes 0"
+)]
 pub fn zoom_milli(zoom: f32) -> u32 {
-    todo!("{zoom}")
+    if zoom.is_finite() {
+        (f64::from(zoom) * 1000.0).round() as u32
+    } else {
+        1000
+    }
 }
 
 /// The situation a frame was drawn in.
@@ -140,13 +168,40 @@ impl Context {
     /// `shapes` shapes, `tool` and page `page` (`0` for page 1).
     #[must_use]
     pub fn new(zoom: f32, shapes: u32, tool: Tool, page: usize) -> Self {
-        todo!("{zoom} {shapes} {tool:?} {page}")
+        Self {
+            zoom_milli: zoom_milli(zoom),
+            zoom_band: ZoomBand::of(zoom),
+            shapes,
+            tool,
+            page: u8::try_from(page).unwrap_or(u8::MAX),
+        }
     }
 
     /// What a segment is split by.
     #[must_use]
-    pub fn key(&self) -> Key {
-        todo!()
+    pub const fn key(&self) -> Key {
+        Key {
+            zoom: self.zoom_band,
+            size: SizeBand::of(self.shapes),
+            tool: self.tool,
+            page: self.page,
+        }
+    }
+}
+
+impl Key {
+    /// Why a segment in `self` gives way to one in `next`: the first field
+    /// that differs, in the order zoom, tool, page, size.
+    fn change_to(&self, next: &Self) -> Reason {
+        if self.zoom != next.zoom {
+            Reason::Zoom
+        } else if self.tool != next.tool {
+            Reason::Tool
+        } else if self.page != next.page {
+            Reason::Page
+        } else {
+            Reason::Size
+        }
     }
 }
 
@@ -213,13 +268,33 @@ impl fmt::Display for Reason {
 /// four buckets per octave; the last one is open-ended.
 #[must_use]
 pub fn bucket_of(micros: u32) -> usize {
-    todo!("{micros}")
+    if micros < FIRST_EDGE {
+        return 0;
+    }
+    let octave = micros.ilog2();
+    // The two bits after the leading one pick the quarter of the octave.
+    let quarter = (micros >> (octave - 2)) & 3;
+    let bucket = (octave - FIRST_EDGE.ilog2()) * 4 + quarter + 1;
+    usize::try_from(bucket).map_or(BUCKETS - 1, |bucket| bucket.min(BUCKETS - 1))
 }
 
 /// The microseconds bucket `bucket` holds, as `low..high`.
 #[must_use]
 pub fn bucket_bounds(bucket: usize) -> (u64, u64) {
-    todo!("{bucket}")
+    if bucket == 0 {
+        return (0, u64::from(FIRST_EDGE));
+    }
+    let last = bucket >= BUCKETS - 1;
+    let step = u64::try_from(bucket.min(BUCKETS - 1) - 1).unwrap_or(0);
+    let octave = step / 4 + u64::from(FIRST_EDGE.ilog2());
+    let unit = 1_u64 << (octave - 2);
+    let low = (4 + step % 4) * unit;
+    let high = if last {
+        u64::from(u32::MAX) + 1
+    } else {
+        low + unit
+    };
+    (low, high)
 }
 
 /// Frame times in fixed buckets, with the count and the maximum.
@@ -240,12 +315,20 @@ impl Histogram {
 
     /// Adds a frame time of `micros`.
     pub fn record(&mut self, micros: u32) {
-        todo!("{micros}")
+        if let Some(slot) = self.buckets.get_mut(bucket_of(micros)) {
+            *slot = slot.saturating_add(1);
+        }
+        self.count = self.count.saturating_add(1);
+        self.max = self.max.max(micros);
     }
 
     /// Adds every frame time of `other`.
     pub fn absorb(&mut self, other: &Self) {
-        todo!("{other:?}")
+        for (slot, more) in self.buckets.iter_mut().zip(other.buckets) {
+            *slot = slot.saturating_add(more);
+        }
+        self.count = self.count.saturating_add(other.count);
+        self.max = self.max.max(other.max);
     }
 
     /// Frames recorded, saturated.
@@ -264,7 +347,25 @@ impl Histogram {
     /// that holds it; `0` for no frames.
     #[must_use]
     pub fn percentile(&self, pct: u32) -> u32 {
-        todo!("{pct}")
+        let count = u64::from(self.count);
+        if count == 0 {
+            return 0;
+        }
+        let rank = (u64::from(pct.min(100)) * count)
+            .div_ceil(100)
+            .clamp(1, count);
+        let mut seen = 0_u64;
+        for (bucket, &frames) in self.buckets.iter().enumerate() {
+            seen += u64::from(frames);
+            if seen >= rank {
+                // The bucket's middle, but never past the longest frame,
+                // which lies in this bucket or a later one.
+                let (low, high) = bucket_bounds(bucket);
+                let value = (low + (high - low) / 2).min(u64::from(self.max)).max(low);
+                return u32::try_from(value).unwrap_or(u32::MAX);
+            }
+        }
+        self.max
     }
 }
 
@@ -289,6 +390,24 @@ impl KindStats {
         present: Histogram::EMPTY,
         over_budget: 0,
     };
+
+    /// Adds a frame of `cpu` and `present` microseconds.
+    fn add(&mut self, cpu: u32, present: u32) {
+        self.frames = self.frames.saturating_add(1);
+        self.cpu.record(cpu);
+        self.present.record(present);
+        if cpu > OVER_BUDGET_MICROS {
+            self.over_budget = self.over_budget.saturating_add(1);
+        }
+    }
+
+    /// Adds every frame of `other`.
+    fn absorb(&mut self, other: &Self) {
+        self.frames = self.frames.saturating_add(other.frames);
+        self.cpu.absorb(&other.cpu);
+        self.present.absorb(&other.present);
+        self.over_budget = self.over_budget.saturating_add(other.over_budget);
+    }
 }
 
 /// A stretch of the session in one situation.
@@ -316,7 +435,38 @@ impl Segment {
     /// An empty segment starting at `at` for `reason` in `context`.
     #[must_use]
     pub fn new(at: u64, reason: Reason, context: &Context) -> Self {
-        todo!("{at} {reason} {context:?}")
+        Self {
+            start: at,
+            end: at,
+            reason,
+            key: context.key(),
+            zoom_milli: (context.zoom_milli, context.zoom_milli),
+            shapes: (context.shapes, context.shapes),
+            kinds: [KindStats::EMPTY; FrameKind::COUNT],
+            merged: 1,
+        }
+    }
+
+    /// Adds a frame drawn at `at`.
+    fn add(&mut self, at: u64, sample: &FrameSample) {
+        let context = &sample.context;
+        self.end = self.end.max(at);
+        self.zoom_milli = widen(self.zoom_milli, context.zoom_milli, context.zoom_milli);
+        self.shapes = widen(self.shapes, context.shapes, context.shapes);
+        if let Some(kind) = self.kinds.get_mut(sample.kind.index()) {
+            kind.add(sample.cpu_micros, sample.present_micros);
+        }
+    }
+
+    /// Adds the frames, time span and ranges of `other`; `merged` stays.
+    fn absorb(&mut self, other: &Self) {
+        self.start = self.start.min(other.start);
+        self.end = self.end.max(other.end);
+        self.zoom_milli = widen(self.zoom_milli, other.zoom_milli.0, other.zoom_milli.1);
+        self.shapes = widen(self.shapes, other.shapes.0, other.shapes.1);
+        for (kind, more) in self.kinds.iter_mut().zip(&other.kinds) {
+            kind.absorb(more);
+        }
     }
 
     /// The sums of redraw kind `kind`.
@@ -328,7 +478,9 @@ impl Segment {
     /// Frames of every kind, saturated.
     #[must_use]
     pub fn frames(&self) -> u32 {
-        todo!()
+        self.kinds
+            .iter()
+            .fold(0, |sum, kind| sum.saturating_add(kind.frames))
     }
 
     /// End minus start, in microseconds.
@@ -366,17 +518,111 @@ impl Segments {
     /// No segments yet; the closed list is allocated here, once.
     #[must_use]
     pub fn new() -> Self {
-        todo!()
+        Self {
+            closed: Vec::with_capacity(MAX_SEGMENTS),
+            earlier: None,
+            open: None,
+            pending: None,
+            last: None,
+            next_reason: Reason::Start,
+        }
     }
 
     /// Adds a frame drawn at `at` (microseconds since start).
     pub fn frame(&mut self, at: u64, sample: &FrameSample) {
-        todo!("{at} {sample:?}")
+        let context = sample.context;
+        let key = context.key();
+        self.last = Some(context);
+        let Some(open) = self.open.as_mut() else {
+            let mut segment = Segment::new(at, self.next_reason, &context);
+            segment.add(at, sample);
+            self.open = Some(segment);
+            return;
+        };
+        if key == open.key {
+            // A short pass ends: its frames stay in the open segment.
+            if let Some(pending) = self.pending.take() {
+                open.absorb(&pending);
+            }
+            open.add(at, sample);
+            return;
+        }
+        let held = match self.pending.as_mut() {
+            Some(pending) if pending.key == key => {
+                pending.add(at, sample);
+                at.saturating_sub(pending.start) >= HOLD_MICROS
+            }
+            _ => {
+                let reason = open.key.change_to(&key);
+                if let Some(pending) = self.pending.take() {
+                    open.absorb(&pending);
+                }
+                let mut pending = Segment::new(at, reason, &context);
+                pending.add(at, sample);
+                self.pending = Some(pending);
+                false
+            }
+        };
+        if held {
+            self.split();
+        }
     }
 
-    /// Ends the open segment at `at` for mark `number`.
+    /// Ends the open segment at `at` for mark `number`. A pending situation
+    /// that has held by then starts its own segment first; a shorter one
+    /// joins the open segment.
     pub fn mark(&mut self, at: u64, number: u32) {
-        todo!("{at} {number}")
+        if let Some(pending) = self.pending {
+            if at.saturating_sub(pending.start) >= HOLD_MICROS {
+                self.split();
+            } else if let Some(open) = self.open.as_mut() {
+                open.absorb(&pending);
+                self.pending = None;
+            }
+        }
+        let reason = Reason::Mark(number);
+        match (self.open.take(), self.last) {
+            (Some(mut old), Some(context)) => {
+                old.end = old.end.max(at);
+                self.close(old);
+                self.open = Some(Segment::new(at, reason, &context));
+            }
+            _ => self.next_reason = reason,
+        }
+    }
+
+    /// The pending segment becomes the open one; the old open segment
+    /// ends where the pending one began.
+    fn split(&mut self) {
+        let Some(next) = self.pending.take() else {
+            return;
+        };
+        if let Some(mut old) = self.open.take() {
+            old.end = next.start;
+            self.close(old);
+        }
+        self.open = Some(next);
+    }
+
+    /// Adds `segment` to the closed list, merging the oldest into the
+    /// `earlier` row when the list is full. Never grows the list.
+    fn close(&mut self, segment: Segment) {
+        if self.closed.len() >= MAX_SEGMENTS && !self.closed.is_empty() {
+            let oldest = self.closed.remove(0);
+            match self.earlier.as_mut() {
+                Some(earlier) => {
+                    earlier.absorb(&oldest);
+                    earlier.merged = earlier.merged.saturating_add(oldest.merged);
+                }
+                None => {
+                    self.earlier = Some(Segment {
+                        reason: Reason::Earlier,
+                        ..oldest
+                    });
+                }
+            }
+        }
+        self.closed.push(segment);
     }
 
     /// Closed segments, oldest first.
@@ -411,7 +657,84 @@ impl Segments {
 
     /// Writes the `segments:` section of a dump into `out`.
     pub fn write(&self, out: &mut String) {
-        todo!("{}", out.len())
+        let merged = self.earlier.map_or(0, |earlier| earlier.merged);
+        let kept = self.closed.len() + usize::from(self.open.is_some()) + usize::from(self.pending.is_some());
+        // Writing to a String cannot fail.
+        let _ = write!(out, "segments: {kept} kept (oldest first), ");
+        if merged > 0 {
+            let _ = writeln!(out, "{merged} older merged into the earlier row");
+        } else {
+            out.push_str("none merged\n");
+        }
+        if let Some(earlier) = &self.earlier {
+            write_segment(out, "earlier", earlier, "");
+        }
+        let mut number = merged;
+        for segment in self.closed.iter().chain(&self.open) {
+            number = number.saturating_add(1);
+            write_segment(out, number, segment, "");
+        }
+        if let Some(pending) = &self.pending {
+            write_segment(out, number.saturating_add(1), pending, " (pending)");
+        }
+    }
+}
+
+/// `range` widened to hold `low` and `high`.
+fn widen(range: (u32, u32), low: u32, high: u32) -> (u32, u32) {
+    (range.0.min(low), range.1.max(high))
+}
+
+/// Microseconds shown as seconds with three decimals: `12.345`.
+struct Seconds(u64);
+
+impl fmt::Display for Seconds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:03}", self.0 / 1_000_000, self.0 / 1000 % 1000)
+    }
+}
+
+/// One `seg` line for `segment` called `label`, then one line per redraw
+/// kind it saw.
+fn write_segment(out: &mut String, label: impl fmt::Display, segment: &Segment, note: &str) {
+    let key = &segment.key;
+    let _ = write!(
+        out,
+        "seg {label} start {} s length {} s reason {} zoom {} {}-{}% shapes {}-{} size {} tool {:?} page {}",
+        Seconds(segment.start),
+        Seconds(segment.length()),
+        segment.reason,
+        key.zoom.name(),
+        zoom_percent(segment.zoom_milli.0),
+        zoom_percent(segment.zoom_milli.1),
+        segment.shapes.0,
+        segment.shapes.1,
+        key.size.name(),
+        key.tool,
+        u16::from(key.page) + 1,
+    );
+    if segment.reason == Reason::Earlier {
+        let _ = write!(out, " merged {}", segment.merged);
+    }
+    let _ = writeln!(out, "{note}");
+    for kind in FrameKind::ALL {
+        let stats = segment.kind(kind);
+        if stats.frames == 0 {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "  kind {} frames {} cpu p50 {} p95 {} max {} ms over16 {} present p50 {} p95 {} max {} ms",
+            kind.name(),
+            stats.frames,
+            Millis(stats.cpu.percentile(50)),
+            Millis(stats.cpu.percentile(95)),
+            Millis(stats.cpu.max()),
+            stats.over_budget,
+            Millis(stats.present.percentile(50)),
+            Millis(stats.present.percentile(95)),
+            Millis(stats.present.max()),
+        );
     }
 }
 
