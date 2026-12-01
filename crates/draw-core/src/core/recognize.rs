@@ -124,14 +124,15 @@ pub fn fit(points: &[Vec2]) -> Option<Fit> {
 }
 
 /// The line, rectangle or ellipse replacing `shape`, with its colour and
-/// width; `None` for anything but a [`Shape::Stroke`] that fits.
+/// width; `None` for anything but a [`Shape::Stroke`] that fits, or if
+/// the result would not be a finite shape (ADR-T199-1).
 #[must_use]
 pub fn recognize(shape: &Shape) -> Option<Shape> {
     let Shape::Stroke { points, style, .. } = shape else {
         return None;
     };
     let style = *style;
-    Some(match fit(points)? {
+    let fitted = match fit(points)? {
         Fit::Line { a, b } => Shape::Line { a, b, style },
         Fit::Rect { a, b } => Shape::Rect {
             a,
@@ -149,7 +150,8 @@ pub fn recognize(shape: &Shape) -> Option<Shape> {
             label: None,
             text: None,
         },
-    })
+    };
+    fitted.is_finite().then_some(fitted)
 }
 
 /// A point in `f64`, so squares of huge `f32` coordinates stay finite.
