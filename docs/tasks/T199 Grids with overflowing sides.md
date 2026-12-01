@@ -1,7 +1,7 @@
 ---
 id: T199
 title: Grids with overflowing sides
-status: in-progress
+status: review
 wave: 83
 branch: fix/grid-side-overflow
 depends_on: []
@@ -116,11 +116,11 @@ computes `inf - inf`, which is `NaN` too.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T199): specify grids with overflowing sides`
-- [ ] regression — `test(T199): add regression test for overflowing grid sides`
-- [ ] behaviour — `fix(T199): refuse grids with overflowing sides`
-- [ ] quality — `chore(T199): pass clippy and rustfmt`
-- [ ] docs — `docs(T199): update the notes`
+- [x] spec — `docs(T199): specify grids with overflowing sides`
+- [x] regression — `test(T199): add regression test for overflowing grid sides`
+- [x] behaviour — `fix(T199): refuse grids with overflowing sides`
+- [x] quality — `chore(T199): pass clippy and rustfmt`
+- [x] docs — `docs(T199): update the notes`
 
 No models step: no new type.
 
@@ -133,3 +133,5 @@ No models step: no new type.
   missed (`recognize` could fit a shape with overflowing sides), so
   `recognize.rs` joined the owned files. Two tests of `select.rs` put such
   shapes in a document; only their inputs changed. No models step.
+- 2026-12-01 — `scripts/check.sh` green on the behaviour commit; no
+  separate quality commit, nothing changed. No feature note or tutorial.
