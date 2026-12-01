@@ -362,6 +362,8 @@ flowchart TD
   T191 --> T192
   T192 --> T193[T193 Windows installer + signing]
   T199[T199 Grids with overflowing sides]
+  T200[T200 Segments + marks] --> T201[T201 Compact report]
+  T201 --> T202[T202 Trace export]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -452,6 +454,9 @@ flowchart TD
 | 81 | [[T192 Windows platform in main and the e2e suite]] |
 | 82 | [[T193 Windows installer, signing and packages]] |
 | 83 | [[T199 Grids with overflowing sides]] |
+| 84 | [[T200 Segments, marks and frame context]] |
+| 85 | [[T201 Compact diagnostics report]] |
+| 86 | [[T202 Diagnostics trace export]] |
 
 ## Status
 
@@ -654,3 +659,6 @@ flowchart TD
 | [[T197 Idle frame wait ends early on X11]] | done | — | `fix/x11-idle-frame-wait` |
 | [[T198 Raw motion in the X11 tests on the Ubuntu runners]] | done | — | `fix/x11-raw-motion-xdotool` |
 | [[T199 Grids with overflowing sides]] | done | — | `fix/grid-side-overflow` |
+| [[T200 Segments, marks and frame context]] | todo | — | `task/T200-segments-marks-frame-context` |
+| [[T201 Compact diagnostics report]] | todo | T200 | `task/T201-compact-diagnostics-report` |
+| [[T202 Diagnostics trace export]] | todo | T201 | `task/T202-diagnostics-trace-export` |
