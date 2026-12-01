@@ -5,10 +5,18 @@
 
 #![deny(unsafe_code)]
 
+#[cfg(target_os = "linux")]
 pub mod egl;
+#[cfg(target_os = "linux")]
 pub mod glx;
+#[cfg(target_os = "linux")]
 pub mod loader;
 pub mod platform;
+#[cfg(target_os = "linux")]
 pub mod signal;
+#[cfg(target_os = "linux")]
 pub mod wayland;
+#[cfg(windows)]
+pub mod win32;
+#[cfg(target_os = "linux")]
 pub mod x11;

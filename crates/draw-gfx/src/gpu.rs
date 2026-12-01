@@ -9,6 +9,7 @@
 
 use std::fmt;
 
+#[cfg(target_os = "linux")]
 pub mod gl;
 
 /// A colour with channels in `0..=1`.

@@ -1,11 +1,62 @@
 //! Where draw keeps its state and its files, answered once per OS
-//! (ADR-T187-5).
+//! (ADR-T187-5). No other source reads `HOME` or `XDG_STATE_HOME`.
+//!
+//! | Folder | Linux | Windows |
+//! |--------|-------|---------|
+//! | [`state_dir`]: autosave, snapshots, diagnostics, crash log | `$XDG_STATE_HOME/draw`, else `$HOME/.local/state/draw` | `%LOCALAPPDATA%\draw` |
+//! | [`files_dir`]: saves, PNG and SVG exports | `$HOME` | `Documents\draw` |
+
+#[cfg(target_os = "linux")]
+use std::ffi::OsStr;
+use std::path::PathBuf;
+
+/// Why [`files_dir`] has no answer, for the save's log line.
+#[cfg(target_os = "linux")]
+pub const NO_FILES_DIR: &str = "HOME is not set";
+
+/// Why [`files_dir`] has no answer, for the save's log line.
+#[cfg(not(target_os = "linux"))]
+pub const NO_FILES_DIR: &str = "the Documents folder is not known";
+
+/// draw's state directory: the autosave, the snapshots, the diagnostics
+/// log and dumps, and the crash log. `None` when the system gives no
+/// place. Nothing is created.
+#[must_use]
+pub fn state_dir() -> Option<PathBuf> {
+    todo!()
+}
+
+/// The directory of new saves and of PNG and SVG exports. On Windows it
+/// is created when missing. `None` when the system gives no place.
+#[must_use]
+pub fn files_dir() -> Option<PathBuf> {
+    todo!()
+}
+
+/// The Linux state directory (ADR-T47-1): `xdg_state_home/draw` when that
+/// is an absolute path, else `home/.local/state/draw`; `None` without an
+/// absolute home either.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn linux_state_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    let _ = (xdg_state_home, home);
+    todo!()
+}
+
+/// The Linux files directory: `home` when it is set and not empty.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn linux_files_dir(home: Option<&OsStr>) -> Option<PathBuf> {
+    let _ = home;
+    todo!()
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use std::ffi::OsStr;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     #[test]
     #[cfg(target_os = "linux")]
