@@ -11,6 +11,7 @@ pub mod detect;
 pub mod e2e;
 pub mod event;
 pub mod file;
+pub mod report;
 pub mod ring;
 pub mod segment;
 
@@ -812,6 +813,50 @@ mod tests {
         assert_eq!(diag.anomaly_count(Anomaly::BackendOverflow), 1);
         let text = log_text(&dir);
         assert!(text.contains(Anomaly::BackendOverflow.describe()), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn dump_writes_a_report_beside_it() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("report")?;
+        let mut diag = diag(&dir, Level::Info);
+        diag.log_start(&StartInfo {
+            version: "9.9.9",
+            build_id: Some("beef"),
+            pid: 1,
+            backend: "x11",
+            session: None,
+            desktop: None,
+            tablet: "pen",
+            level: Level::Info,
+        });
+        let first = at(&diag, 1);
+        diag.frame(
+            first,
+            FrameSample {
+                kind: FrameKind::Full,
+                cpu_micros: 4321,
+                present_micros: 10,
+                context: Context::new(1.0, 5, Tool::Pen, 0),
+            },
+        );
+
+        // Act
+        let dump = diag.dump("manual").unwrap_or_default();
+
+        // Assert
+        let name = dump.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let report = dump.with_file_name(name.replacen("dump-", "report-", 1).replace(".log", ".txt"));
+        let text = std::fs::read_to_string(&report)?;
+        let parsed = report::Report::parse(&text).expect("a parseable report");
+        assert_eq!(parsed.header.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(parsed.header.build, "beef");
+        assert_eq!(parsed.header.backend, "x11");
+        assert_eq!(parsed.header.tablet, "pen");
+        assert_eq!(parsed.segments.len(), 1);
+        assert_eq!(parsed.worst.len(), 1);
+        assert_eq!(parsed.worst[0].cpu, 4321);
         Ok(())
     }
 

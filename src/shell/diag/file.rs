@@ -382,6 +382,49 @@ mod tests {
     }
 
     #[test]
+    fn report_name_follows_the_dump_name() {
+        assert_eq!(
+            report_name("dump-19700101T000000Z-panic.log").as_deref(),
+            Some("report-19700101T000000Z-panic.txt")
+        );
+        assert_eq!(report_name("draw.log"), None);
+    }
+
+    #[test]
+    fn prune_dumps_removes_the_report_of_a_pruned_dump() -> std::io::Result<()> {
+        // Arrange
+        let dir = temp_dir("prune-reports")?;
+        for second in 0..7 {
+            let dump = dump_name(second, "x");
+            std::fs::write(dir.join(&dump), "")?;
+            if let Some(report) = report_name(&dump) {
+                std::fs::write(dir.join(report), "")?;
+            }
+        }
+        // A report whose dump is long gone.
+        std::fs::write(dir.join("report-19000101T000000Z-old.txt"), "")?;
+
+        // Act
+        prune_dumps(&dir, MAX_DUMPS)?;
+
+        // Assert
+        let mut left = Vec::new();
+        for entry in std::fs::read_dir(&dir)? {
+            left.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        left.sort();
+        let mut expected = Vec::new();
+        for second in 2..7 {
+            let dump = dump_name(second, "x");
+            expected.extend(report_name(&dump));
+            expected.push(dump);
+        }
+        expected.sort();
+        assert_eq!(left, expected);
+        Ok(())
+    }
+
+    #[test]
     fn prune_dumps_keeps_newest_five() -> std::io::Result<()> {
         // Arrange
         let dir = temp_dir("prune")?;
