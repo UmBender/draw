@@ -552,7 +552,11 @@ const GATES: [&str; 6] = ["fmt", "clippy", "clippy", "test", "doc", "test"];
 /// directory when `windows` (T187).
 #[cfg(target_os = "linux")]
 fn fake_sysroot(windows: bool) -> PathBuf {
-    let name = if windows { "with-windows" } else { "without-windows" };
+    let name = if windows {
+        "with-windows"
+    } else {
+        "without-windows"
+    };
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("gate-sysroot")
         .join(name);
@@ -1192,7 +1196,10 @@ fn ci_has_a_windows_job_with_the_gates() {
     assert_eq!(values(&windows, "shell"), ["pwsh"]);
     for (name, command) in [
         ("format", "cargo fmt --all -- --check"),
-        ("clippy", "cargo clippy --workspace --all-targets -- -D warnings"),
+        (
+            "clippy",
+            "cargo clippy --workspace --all-targets -- -D warnings",
+        ),
         ("tests", "cargo test --workspace --all-targets"),
     ] {
         assert!(
@@ -1253,7 +1260,9 @@ fn gitattributes_keeps_lf_and_binary_goldens() {
 
     // Assert
     assert!(
-        rules.iter().any(|rule| rule == &["*", "text=auto", "eol=lf"]),
+        rules
+            .iter()
+            .any(|rule| rule == &["*", "text=auto", "eol=lf"]),
         "{rules:?}"
     );
     for extension in ["png", "ppm", "ttf", "otf"] {
@@ -1300,5 +1309,8 @@ fn windows_without_a_window_backend_exits_with_a_message() {
     // Assert
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("Windows window is not ready yet"), "{stderr}");
+    assert!(
+        stderr.contains("Windows window is not ready yet"),
+        "{stderr}"
+    );
 }

@@ -57,7 +57,10 @@ mod tests {
     #[test]
     fn known_folders_are_absolute_directories() {
         // Arrange, Act
-        let folders = [("LocalAppData", local_app_data()), ("Documents", documents())];
+        let folders = [
+            ("LocalAppData", local_app_data()),
+            ("Documents", documents()),
+        ];
 
         // Assert
         for (name, folder) in folders {

@@ -227,7 +227,13 @@ unsafe_code = "forbid"
             ("inner", "dependencies", None, true, None),
             ("png", "dependencies", None, false, None),
             ("proptest", "dev-dependencies", None, false, Some("1")),
-            ("libc", "dependencies", Some("cfg(unix)"), false, Some("0.2")),
+            (
+                "libc",
+                "dependencies",
+                Some("cfg(unix)"),
+                false,
+                Some("0.2")
+            ),
             (
                 "windows",
                 "dependencies",

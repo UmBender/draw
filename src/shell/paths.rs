@@ -194,7 +194,10 @@ mod tests {
         // Arrange
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let this = root.join("src").join("shell").join("paths.rs");
-        let names = [concat!("\"", "HOME", "\""), concat!("\"", "XDG_STATE_HOME", "\"")];
+        let names = [
+            concat!("\"", "HOME", "\""),
+            concat!("\"", "XDG_STATE_HOME", "\""),
+        ];
 
         // Act
         let mut readers = Vec::new();
@@ -203,7 +206,12 @@ mod tests {
             let text = std::fs::read_to_string(file).unwrap_or_default();
             for (number, line) in text.lines().enumerate() {
                 if names.iter().any(|name| line.contains(name)) {
-                    readers.push(format!("{}:{}: {}", file.display(), number + 1, line.trim()));
+                    readers.push(format!(
+                        "{}:{}: {}",
+                        file.display(),
+                        number + 1,
+                        line.trim()
+                    ));
                 }
             }
         }

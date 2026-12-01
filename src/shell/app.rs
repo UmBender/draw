@@ -954,7 +954,8 @@ fn save_file(editor: &Editor, target: &mut Option<PathBuf>) {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let Some(home) = crate::shell::paths::files_dir() else {
-            let (level, line) = file::save_log_line(&Err(crate::shell::paths::NO_FILES_DIR.to_owned()));
+            let (level, line) =
+                file::save_log_line(&Err(crate::shell::paths::NO_FILES_DIR.to_owned()));
             eprintln!("draw: {line}");
             diag::log(level, &line);
             return;
