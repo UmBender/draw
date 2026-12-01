@@ -1,7 +1,7 @@
 ---
 id: T186
 title: CRLF line endings in draw files
-status: ready
+status: review
 wave: 77
 branch: fix/draw-file-crlf
 depends_on: []
@@ -65,14 +65,16 @@ the same file with LF endings. draw keeps writing LF.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T186): specify CRLF acceptance criteria`
-- [ ] regression — `test(T186): add regression test for CRLF draw files`
-- [ ] behaviour — `fix(T186): accept CRLF line endings in draw files`
-- [ ] quality — `chore(T186): pass clippy and rustfmt`
-- [ ] docs — `docs(T186): update the notes`
+- [x] spec — `docs(T186): specify CRLF acceptance criteria`
+- [x] regression — `test(T186): add regression test for CRLF draw files`
+- [x] behaviour — `fix(T186): accept CRLF line endings in draw files`
+- [x] quality — `chore(T186): pass clippy and rustfmt`
+- [x] docs — `docs(T186): update the notes`
 
 No models step: no new type.
 
 ## Log
 
 - 2026-11-24 — written from the Windows port proposal (owner's request).
+- 2026-12-01 — implemented; the test names of the spec stood. `check.sh`
+  green on the behaviour commit, so there is no separate quality commit.

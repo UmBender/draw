@@ -124,3 +124,25 @@ fn applying_a_file_keeps_the_editor_settings() {
     assert_eq!(ed.tool(), Tool::Line);
     assert!(!ed.can_undo(), "a loaded file has no history");
 }
+
+#[test]
+#[allow(non_snake_case)] // `regression_<ID>_<slug>` (Workflow)
+fn regression_T186_crlf_draw_file_opens() {
+    // Arrange: the committed fixture as a Windows checkout would hold it.
+    let crlf = V1.replace('\n', "\r\n");
+
+    // Act
+    let loaded = load(&crlf);
+
+    // Assert
+    assert_eq!(loaded, load(V1));
+}
+
+#[test]
+fn draw_file_text_has_no_carriage_return() {
+    // Arrange / Act
+    let text = drawn().file().to_text();
+
+    // Assert
+    assert!(!text.contains('\r'), "{text:?}");
+}
