@@ -575,6 +575,10 @@ fn input_collector(backend: Backend, tablet: &tablet::Choice) -> Collector {
 
 /// What one frame's input phase found.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one frame, each read once by the loop"
+)]
 struct Gathered {
     /// What the platform reported for the window.
     metrics: WindowMetrics,
@@ -841,7 +845,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     let swap = Instant::now();
     finish_frame(platform, frame, presented, editor, hooks, idle).await;
     // After the swap, so the record has its present time (ADR-T200-1).
-    recorder.frame(editor, presented, swap, swap.elapsed());
+    record_frame(editor, presented, swap, swap.elapsed());
     presented
 }
 
@@ -1183,7 +1187,7 @@ impl FrameRecorder {
 
     /// Adds the input, tool and revision records, records them, and
     /// writes the dump the user asked for. The frame's own record comes
-    /// after the swap, from [`FrameRecorder::frame`].
+    /// after the swap, from [`record_frame`].
     fn end(&mut self, collector: &mut Collector, editor: &Editor, dump_asked: bool) {
         collector.take_records(&mut self.records);
         let now = Instant::now();
@@ -1204,31 +1208,30 @@ impl FrameRecorder {
             }
         }
     }
+}
 
-    /// Records the frame that `presented` something, as drawn at `swap`
-    /// (the end of its CPU work) with `present` spent in the platform's
-    /// present and wait, and adds it to the segments (ADR-T200-1).
-    fn frame(
-        &mut self,
-        editor: &Editor,
-        presented: Option<(Redraw, Duration)>,
-        swap: Instant,
-        present: Duration,
-    ) {
-        let Some((kind, cpu)) = presented.and_then(|(r, t)| frame_kind(r).zip(Some(t))) else {
-            return;
-        };
-        let micros = |time: Duration| u32::try_from(time.as_micros()).unwrap_or(u32::MAX);
-        diag::frame(
-            swap,
-            FrameSample {
-                kind,
-                cpu_micros: micros(cpu),
-                present_micros: micros(present),
-                context: frame_context(editor),
-            },
-        );
-    }
+/// Records the frame that `presented` something, as drawn at `swap` (the
+/// end of its CPU work) with `present` spent in the platform's present and
+/// wait, and adds it to the segments (ADR-T200-1).
+fn record_frame(
+    editor: &Editor,
+    presented: Option<(Redraw, Duration)>,
+    swap: Instant,
+    present: Duration,
+) {
+    let Some((kind, cpu)) = presented.and_then(|(r, t)| frame_kind(r).zip(Some(t))) else {
+        return;
+    };
+    let micros = |time: Duration| u32::try_from(time.as_micros()).unwrap_or(u32::MAX);
+    diag::frame(
+        swap,
+        FrameSample {
+            kind,
+            cpu_micros: micros(cpu),
+            present_micros: micros(present),
+            context: frame_context(editor),
+        },
+    );
 }
 
 /// The situation `editor` draws in, for the diagnostics (ADR-T200-1).

@@ -192,7 +192,7 @@ impl Context {
 impl Key {
     /// Why a segment in `self` gives way to one in `next`: the first field
     /// that differs, in the order zoom, tool, page, size.
-    fn change_to(&self, next: &Self) -> Reason {
+    fn change_to(self, next: Self) -> Reason {
         if self.zoom != next.zoom {
             Reason::Zoom
         } else if self.tool != next.tool {
@@ -553,7 +553,7 @@ impl Segments {
                 at.saturating_sub(pending.start) >= HOLD_MICROS
             }
             _ => {
-                let reason = open.key.change_to(&key);
+                let reason = open.key.change_to(key);
                 if let Some(pending) = self.pending.take() {
                     open.absorb(&pending);
                 }
@@ -584,7 +584,7 @@ impl Segments {
         match (self.open.take(), self.last) {
             (Some(mut old), Some(context)) => {
                 old.end = old.end.max(at);
-                self.close(old);
+                self.close(&old);
                 self.open = Some(Segment::new(at, reason, &context));
             }
             _ => self.next_reason = reason,
@@ -599,14 +599,14 @@ impl Segments {
         };
         if let Some(mut old) = self.open.take() {
             old.end = next.start;
-            self.close(old);
+            self.close(&old);
         }
         self.open = Some(next);
     }
 
     /// Adds `segment` to the closed list, merging the oldest into the
     /// `earlier` row when the list is full. Never grows the list.
-    fn close(&mut self, segment: Segment) {
+    fn close(&mut self, segment: &Segment) {
         if self.closed.len() >= MAX_SEGMENTS && !self.closed.is_empty() {
             let oldest = self.closed.remove(0);
             match self.earlier.as_mut() {
@@ -622,7 +622,7 @@ impl Segments {
                 }
             }
         }
-        self.closed.push(segment);
+        self.closed.push(*segment);
     }
 
     /// Closed segments, oldest first.
@@ -658,7 +658,9 @@ impl Segments {
     /// Writes the `segments:` section of a dump into `out`.
     pub fn write(&self, out: &mut String) {
         let merged = self.earlier.map_or(0, |earlier| earlier.merged);
-        let kept = self.closed.len() + usize::from(self.open.is_some()) + usize::from(self.pending.is_some());
+        let kept = self.closed.len()
+            + usize::from(self.open.is_some())
+            + usize::from(self.pending.is_some());
         // Writing to a String cannot fail.
         let _ = write!(out, "segments: {kept} kept (oldest first), ");
         if merged > 0 {
@@ -960,7 +962,10 @@ mod tests {
         assert_eq!(closed.len(), 1);
         assert_eq!(closed[0].end, at);
         let open = segments.open().copied();
-        assert_eq!(open.map(|s| (s.start, s.reason)), Some((at, Reason::Mark(1))));
+        assert_eq!(
+            open.map(|s| (s.start, s.reason)),
+            Some((at, Reason::Mark(1)))
+        );
     }
 
     #[test]
@@ -1069,9 +1074,8 @@ mod tests {
         assert_eq!(earlier.map(|s| s.start), Some(0));
         assert_eq!(segments.closed()[0].reason, Reason::Mark(5));
         let kept: u32 = segments.closed().iter().map(Segment::frames).sum();
-        let total = kept
-            + earlier.map_or(0, |s| s.frames())
-            + segments.open().map_or(0, Segment::frames);
+        let total =
+            kept + earlier.map_or(0, |s| s.frames()) + segments.open().map_or(0, Segment::frames);
         assert_eq!(total, frames_between(0, end));
     }
 
@@ -1084,14 +1088,18 @@ mod tests {
 
         // Act: zoom changes held for 3 s and a mark every 100 frames.
         for n in 0..10_000_u32 {
-            let zoom = if (at / (3 * SEC)) % 2 == 0 { 1.0 } else { 0.25 };
-            let kind = if n % 3 == 0 {
+            let zoom = if (at / (3 * SEC)).is_multiple_of(2) {
+                1.0
+            } else {
+                0.25
+            };
+            let kind = if n.is_multiple_of(3) {
                 FrameKind::Full
             } else {
                 FrameKind::Overlay
             };
             segments.frame(at, &sample(kind, n * 7, ctx(zoom, n)));
-            if n % 100 == 0 {
+            if n.is_multiple_of(100) {
                 segments.mark(at, n / 100 + 1);
             }
             at += STEP;

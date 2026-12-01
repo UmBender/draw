@@ -1169,7 +1169,10 @@ mod tests {
 
         // Assert
         let full = diag.segments().open().map(|s| *s.kind(FrameKind::Full));
-        assert_eq!(full.map(|k| (k.cpu.max(), k.present.max())), Some((2000, 7000)));
+        assert_eq!(
+            full.map(|k| (k.cpu.max(), k.present.max())),
+            Some((2000, 7000))
+        );
         let text = std::fs::read_to_string(diag.dump("manual").unwrap_or_default())?;
         assert!(
             text.contains("frame full 2.000+7.000 ms 10 shapes zoom 100%"),
@@ -1199,7 +1202,10 @@ mod tests {
         let anomalies = text.find("\nanomalies:").unwrap_or(0);
         assert!(anomalies < section, "segments come last: {text}");
         let tail = text.get(section..).unwrap_or_default();
-        assert!(tail.contains("2 older merged into the earlier row"), "{tail}");
+        assert!(
+            tail.contains("2 older merged into the earlier row"),
+            "{tail}"
+        );
         let earlier = tail.lines().find(|l| l.starts_with("seg earlier"));
         assert!(earlier.is_some_and(|l| l.contains("merged 2")), "{tail}");
         assert!(tail.contains("kind overlay frames"), "{tail}");
