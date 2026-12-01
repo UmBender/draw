@@ -1,0 +1,32 @@
+draw-snapshot 3
+[editor]
+tool grid
+style 0 3.0
+helpers 0 0 0 1 4 4 0
+smoothing low
+toolbar 1
+viewport 0.0 0.0
+cursor 2006.5883 -2.3391115e38
+space 1
+pressure -
+tap 0.0 idle
+gesture tool left grid 0
+reedit -
+camera 0.0 0.0 1.0
+selection
+[document]
+next-id 0
+[history]
+limits 500 67108864
+[clipboard]
+[tools]
+pen -
+shape -
+grid 0.0 1.552746e38 2006.5883 -2.3391115e38 0 0 3.0 0
+text-size -
+text -
+eraser - remove 0
+select -
+[pages]
+current 0
+stored 0

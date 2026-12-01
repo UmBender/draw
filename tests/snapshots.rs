@@ -311,3 +311,39 @@ fn regression_T184_select_click_shows_handles() {
     assert!(ed.selection_handles().is_some());
     assert!(redraw, "the release must redraw so the selection shows");
 }
+
+#[test]
+#[allow(non_snake_case)] // `regression_<ID>_<slug>` (Workflow)
+fn regression_T199_text_on_an_overflowing_grid_stays_finite() {
+    use draw::core::command::Tool;
+    use draw::core::geom::Vec2;
+    use draw::core::input::{InputEvent, Key, Modifiers, PointerButton};
+
+    // Arrange: a grid drag, Space held, whose two corners are about
+    // 3.9e38 apart on y: more than an f32 holds.
+    let mut ed = load_fixture("regressions/T199-text-on-overflowing-grid");
+    let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+    let far = Vec2::new(2006.5883, -2.339_111_5e38);
+    ed.handle(InputEvent::PointerUp {
+        pos: far,
+        button,
+        mods,
+    });
+    ed.handle(InputEvent::KeyUp {
+        key: Key::Space,
+        mods,
+    });
+
+    // Act: the text tool clicks inside that box.
+    ed.apply(Command::SetTool(Tool::Text));
+    ed.handle(InputEvent::PointerDown {
+        pos: Vec2::ZERO,
+        button,
+        mods,
+    });
+
+    // Assert: no NaN anywhere, and no such grid in the document.
+    assert_eq!(ed, ed.clone());
+    assert!(ed.text_edit().is_some_and(|edit| edit.origin.is_finite()));
+    assert_eq!(ed.document().shapes().count(), 0);
+}

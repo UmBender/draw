@@ -1135,4 +1135,38 @@ mod tests {
             let _ = TextTable::parse(&text);
         }
     }
+
+    // ---- T199: sides further apart than an f32 holds ----
+
+    #[test]
+    fn grid_drag_with_overflowing_sides_commits_nothing() {
+        // Arrange: the camera pans far away during the drag.
+        let mut f = Fixture::new();
+        f.camera = Camera::new(Vec2::new(0.0, 2.0e38), 1.0);
+        f.send(Phase::Down, 0.0, 0.0);
+        f.camera = Camera::new(Vec2::new(0.0, -2.0e38), 1.0);
+
+        // Act
+        f.send(Phase::Move, 100.0, 100.0);
+        f.send(Phase::Up, 100.0, 100.0);
+
+        // Assert
+        assert_eq!(f.doc.shapes().count(), 0);
+    }
+
+    #[test]
+    fn grid_text_with_overflowing_sides_is_none() {
+        // Arrange: a corner at the edge of f32, so the row indices, one
+        // cell to the left of it, are past -f32::MAX.
+        let Ok(Some(table)) = TextTable::parse("1 2") else {
+            panic!("a two column table");
+        };
+        let corner = Vec2::new(-3.4e38, 0.0);
+
+        // Act
+        let shape = table.shape(corner, 1.0e36, TABLE_STYLE, true);
+
+        // Assert
+        assert!(shape.is_none(), "{shape:?}");
+    }
 }

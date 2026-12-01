@@ -1927,6 +1927,27 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_rejects_a_shape_with_overflowing_sides() {
+        // Arrange: a document of one grid, its far corner moved.
+        let mut ed = Editor::new();
+        ed.apply(Command::SetTool(Tool::Grid));
+        down(&mut ed, v(10.0, 10.0));
+        move_to(&mut ed, v(90.0, 90.0));
+        up(&mut ed, v(90.0, 90.0));
+        let text = ed.snapshot().to_text();
+        let line = line_of(&text, "shape 0 grid ");
+        let bad = "shape 0 grid 0 3.0 0.0 2e38 10.0 -2e38 4 4 0 0 0";
+
+        // Act
+        let err = Snapshot::parse(&edited(&ed, line, bad));
+
+        // Assert
+        let err = err.err().unwrap_or_else(|| panic!("grid accepted"));
+        assert_eq!(err.line, line + 1, "{err}");
+        assert!(err.to_string().contains("not finite"), "{err}");
+    }
+
+    #[test]
     fn snapshot_stroke_without_points_is_rejected() {
         // Arrange
         let ed = busy_editor();

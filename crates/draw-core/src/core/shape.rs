@@ -1277,6 +1277,47 @@ mod tests {
         }
     }
 
+    // ---- T199: sides further apart than an f32 holds ----
+
+    #[test]
+    fn two_corner_shapes_with_overflowing_sides_are_not_finite() {
+        // Arrange: finite corners whose y side is below -f32::MAX.
+        let (a, b) = (v(0.0, 2.0e38), v(10.0, -2.0e38));
+        let line = Shape::Line {
+            a,
+            b,
+            style: style(1.0),
+        };
+        let arrow = Shape::Arrow {
+            a,
+            b,
+            style: style(1.0),
+        };
+        let shapes = [
+            line,
+            arrow,
+            rect(a, b, 1.0, None),
+            ellipse(a, b, 1.0, None),
+            grid(a, b, 4, 4, 1.0),
+        ];
+
+        // Act, Assert
+        for shape in shapes {
+            assert!(!shape.is_finite(), "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn grid_with_overflowing_index_band_is_not_finite() {
+        // Arrange: finite sides, but the row indices one cell to the left
+        // of `a.x` are past -f32::MAX.
+        let (a, b) = (v(-3.0e38, 0.0), v(0.0, 10.0));
+
+        // Act, Assert
+        assert!(grid(a, b, 4, 4, 1.0).is_finite());
+        assert!(!grid_with_axes(a, b, 1, 4).is_finite());
+    }
+
     // ---- T35: per-point widths ----
 
     #[test]
