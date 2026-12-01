@@ -7,14 +7,18 @@ tags: [process]
 All gates run with one command:
 
 ```sh
-scripts/check.sh          # fmt check, clippy -D warnings, tests, compile-fail tests of draw-types, docs
+scripts/check.sh          # fmt check, clippy -D warnings (Linux and Windows target), tests, compile-fail tests of draw-types, docs
 scripts/check.sh --fuzz   # same + long fuzz run (PROPTEST_CASES=20000)
 ```
+
+On Windows, `scripts/check.ps1 [-Fuzz]` runs the same gates minus the
+Linux-only ones (see [[#Windows]]).
 
 | Gate | Command | Must |
 |------|---------|------|
 | Format | `cargo fmt --all -- --check` | no diff |
 | Lint | `cargo clippy --all-targets -- -D warnings` | zero warnings (lint levels in `Cargo.toml` `[lints]`, see [[ADR-0010 Clippy lint policy]]) |
+| Lint for Windows | `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` (gate `clippy-windows`; skipped with the `rustup target add x86_64-pc-windows-msvc` line when the target is missing) | zero warnings: the Windows code type-checks from Linux ([[ADR-T187-7 Windows gates from Linux and on a Windows CI job]]) |
 | Tests | `cargo test --all-targets` | all pass, including property tests; `tests/no_dyn.rs` fails on `dyn` outside the allow-list of [[ADR-T131-1 No dyn outside an allow-list]] |
 | Docs | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` | no broken intra-doc links |
 | Fuzz | `PROPTEST_CASES=20000 cargo test --release --test fuzz` | no failure (see [[ADR-0009 Fuzzing with proptest]]) |
@@ -51,7 +55,7 @@ GitHub Actions runs the same gates on every push and pull request
 
 | Workflow | When | Jobs |
 |----------|------|------|
-| `.github/workflows/ci.yml` | push (any branch), pull request to `main` | `gates`: `scripts/check.sh` on stable; `coverage`: `bash scripts/coverage.sh`; `msrv`: `cargo check --all-targets --locked` on `rust-version` |
+| `.github/workflows/ci.yml` | push (any branch), pull request to `main` | `gates`: `scripts/check.sh` on stable, with the Windows target installed; `windows`: `scripts/check.ps1` on `windows-latest`; `coverage`: `bash scripts/coverage.sh`; `msrv`: `cargo check --all-targets --locked` on `rust-version` |
 | `.github/workflows/nightly.yml` | daily 04:17 UTC, or *Run workflow* by hand | `fuzz`: `scripts/check.sh --fuzz`, uploads `tests/fuzz.proptest-regressions` on failure; `soak`: ignored soak tests; `e2e`: `scripts/e2e.sh`, uploads `target/e2e/` on failure; `perf`: ignored perf tests, report only |
 
 - CI calls `scripts/check.sh`, so a new gate is added there, once.
@@ -64,6 +68,26 @@ GitHub Actions runs the same gates on every push and pull request
 - Actions are pinned to commit SHAs (tag in a comment) and the token is
   read-only. To update an action, replace the SHA with the new tag's
   commit (`git ls-remote --tags https://github.com/<owner>/<repo>`).
+
+## Windows
+
+Windows tests run only on the `windows` CI job: a Windows task pushes its
+branch for its red and green states (T187,
+[[ADR-T187-7 Windows gates from Linux and on a Windows CI job]]).
+
+- `scripts/check.ps1` runs `format`, `clippy`, `tests`, `docs` (and
+  `fuzz` with `-Fuzz`) with the commands of `check.sh`; `tests/ci.rs`
+  fails when the lists differ. Left out: `clippy-windows` (clippy on
+  Windows already lints Windows), `compile-fail` (a bash script over
+  Linux-only code) and the `systemd-run` caps ([[ADR-T187-6 Linux-only scope of the Linux decisions]]).
+- Linux-only code and tests carry `cfg(target_os = "linux")`; a test file
+  that is Linux-only starts with `#![cfg(target_os = "linux")]`. The
+  source guards (`unsafe_levels`, `unsafe_refs`, `no_dyn`) run on Linux
+  only: the sources are the same.
+- `.gitattributes` keeps LF on every text file and marks `png`, `ppm`,
+  `ttf` and `otf` binary, so the goldens read the same on Windows.
+- A path Windows cannot write (the `*` in the T152 note's name) is left
+  out of the `windows` job's sparse checkout.
 
 ## Definition of Done (per task)
 

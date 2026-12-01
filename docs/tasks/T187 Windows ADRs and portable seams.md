@@ -1,7 +1,7 @@
 ---
 id: T187
 title: Windows ADRs and portable seams
-status: in-progress
+status: review
 wave: 77
 branch: task/T187-windows-adrs-and-portable-seams
 depends_on: []
@@ -136,12 +136,15 @@ job only; tests marked *(Linux)* are `#[cfg(target_os = "linux")]`.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T187): specify the Windows seams and write the ADRs`
-- [ ] tests — `test(T187): add failing tests for the Windows seams`
-- [ ] models — `feat(T187): add shell::paths and the Windows module`
-- [ ] behaviour — `feat(T187): build and test the workspace on Windows`
-- [ ] quality — `chore(T187): pass clippy and rustfmt`
-- [ ] docs — `docs(T187): update the notes and the quality gates`
+- [x] spec — `docs(T187): specify the Windows seams and write the ADRs`
+- [x] tests — `test(T187): add failing tests for the Windows seams`
+- [x] models — `feat(T187): add shell::paths and the Windows module`
+- [x] behaviour — `feat(T187): build and test the workspace on Windows`
+  (plus two fixes the Windows job found: `fix(T187): check the repository
+  out on the Windows runner`, `fix(T187): run the source guards on Linux
+  only`)
+- [x] quality — `chore(T187): pass clippy and rustfmt`
+- [x] docs — `docs(T187): update the notes and the quality gates`
 
 ## Log
 
@@ -156,3 +159,40 @@ job only; tests marked *(Linux)* are `#[cfg(target_os = "linux")]`.
   target; the `gates` job installs it (ADR-T187-7). UNATTENDED CHOICE:
   ADR-T187-7 records the gates of §4, beyond the six ADRs listed.
   UNATTENDED CHOICE: `windows` pinned at `=0.101.0`, the latest release.
+- 2026-12-01 — tests red on Linux (paths.rs did not compile; 11 `ci.rs`
+  tests and `windows_crate_only_on_the_windows_target` failed). CI run
+  46739077404 on the tests commit: red as expected; the Windows job did
+  not exist yet (it comes with the behaviour step).
+- 2026-12-01 — behaviour. CI run 46741370294: the Windows job could not
+  check out the repository: `docs/tasks/T152 Command line and DRAW_*
+  variables audit.md` has a `*`, which Windows refuses. The note is
+  outside *Files owned*, so `ci.yml`'s `windows` job sets
+  `core.protectNTFS false` and leaves that one note out of a sparse
+  checkout (UNATTENDED CHOICE; **leftover for the owner**: rename the note
+  and its links, then drop the two lines). CI run 46742876434: the Windows
+  job built everything and passed the root library's 542 tests, then
+  `tests/unsafe_levels.rs` failed: the guards compare paths written with
+  `/`, Windows prints `\`. `unsafe_levels`, `unsafe_refs` and `no_dyn`
+  became Linux-only (`cfg` lines; the sources are the same on every OS).
+  CI run 46743923859 on `9c3ab68`: **all green** — `gates`, `msrv`,
+  `coverage` and `windows`; the Windows log shows
+  `windows_dirs_come_from_known_folders`,
+  `known_folders_are_absolute_directories`,
+  `windows_without_a_window_backend_exits_with_a_message`,
+  `check_ps1_and_check_sh_run_the_same_gates`,
+  `gitattributes_keeps_lf_and_binary_goldens` passing.
+- 2026-12-01 — quality: `check.sh` green with the new `clippy-windows`
+  gate. One `check.sh` run had `wayland_keyboard_typed_text_arrives` fail
+  under the capped scope; it passed alone and on the next full run (a
+  timing flake of the sway test, not touched here). Run 46742876434's
+  `coverage` job asked to raise `shell` from 90.7 to 91.4 in
+  `coverage-baseline.toml` (not owned; the unpushed T200–T202 chain adds
+  shell tests too); run 46743923859 passed the ratchet. The integrator may
+  want `scripts/coverage.sh --update` after the merge.
+- 2026-12-01 — leftovers for later tasks: a PNG or SVG export without a
+  Documents folder logs `HOME is not set` on Windows (`export.rs` is not
+  owned; T192); retrying a write on a sharing violation (ADR-T187-5) is
+  T192's. The Linux-only scope uses `cfg(target_os = "linux")`
+  throughout; Linux behaviour is unchanged (every Linux test passes).
+- No feature or tutorial note: the task has neither (`feature: ""`,
+  `tutorial: ""`); the gates are in [[Quality Gates#Windows]].
