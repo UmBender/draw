@@ -14,6 +14,7 @@ pub mod gpu_native;
 pub mod input_map;
 pub mod minimap;
 pub mod options;
+pub mod paths;
 pub mod preflight;
 pub mod recording;
 pub mod render;
