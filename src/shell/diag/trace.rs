@@ -120,13 +120,19 @@ fn frame(rest: &str, at: u64, line: usize) -> Result<[String; 3], ParseError> {
     let slice = format!(
         r#"{{"name":{name},"cat":"frame","ph":"X","ts":{start},"dur":{cpu},{IDS},"args":{{"present_us":{present},"shapes":{shapes},"zoom_pct":{zoom}}}}}"#
     );
-    Ok([slice, counter("zoom %", at, zoom), counter("shapes", at, shapes)])
+    Ok([
+        slice,
+        counter("zoom %", at, zoom),
+        counter("shapes", at, shapes),
+    ])
 }
 
 /// The instant of the `seg` line `rest` (after `seg `).
 fn segment(rest: &str, line: usize) -> Result<String, ParseError> {
     let mut words = rest.split_whitespace();
-    let label = words.next().ok_or_else(|| bad(line, "a segment has no number"))?;
+    let label = words
+        .next()
+        .ok_or_else(|| bad(line, "a segment has no number"))?;
     let start = rest
         .split_once(" start ")
         .and_then(|(_, after)| after.split_whitespace().next())
@@ -137,7 +143,11 @@ fn segment(rest: &str, line: usize) -> Result<String, ParseError> {
         .and_then(|(_, after)| after.split_once(" zoom "))
         .map(|(reason, _)| reason)
         .ok_or_else(|| bad(line, "a segment has no reason"))?;
-    Ok(instant(&format!("segment {label}: {reason}"), "segment", start * 1000))
+    Ok(instant(
+        &format!("segment {label}: {reason}"),
+        "segment",
+        start * 1000,
+    ))
 }
 
 /// The Chrome JSON trace of the dump in `dump`.
@@ -152,12 +162,8 @@ pub fn export(dump: &str) -> Result<String, ParseError> {
     }
     let mut reason = "";
     let mut events = vec![
-        format!(
-            r#"{{"name":"process_name","ph":"M",{IDS},"args":{{"name":"draw"}}}}"#
-        ),
-        format!(
-            r#"{{"name":"thread_name","ph":"M",{IDS},"args":{{"name":"frames"}}}}"#
-        ),
+        format!(r#"{{"name":"process_name","ph":"M",{IDS},"args":{{"name":"draw"}}}}"#),
+        format!(r#"{{"name":"thread_name","ph":"M",{IDS},"args":{{"name":"frames"}}}}"#),
     ];
     for (index, text) in lines.enumerate() {
         let line = index + 2;
@@ -254,13 +260,9 @@ seg 2 start 2.000 s length 3.000 s reason mark 3 zoom near 250-250% shapes 12-12
             match ch {
                 '"' => in_string = true,
                 '{' | '[' => stack.push(ch),
-                '}' => {
-                    if stack.pop() != Some('{') {
-                        return false;
-                    }
-                }
-                ']' => {
-                    if stack.pop() != Some('[') {
+                '}' | ']' => {
+                    let open = if ch == '}' { '{' } else { '[' };
+                    if stack.pop() != Some(open) {
                         return false;
                     }
                 }
@@ -290,7 +292,8 @@ seg 2 start 2.000 s length 3.000 s reason mark 3 zoom near 250-250% shapes 12-12
     #[test]
     fn frame_near_the_start_is_clamped_at_zero() {
         // Arrange
-        let dump = "draw diagnostics dump\n       0.000100 frame full 5.000+0.000 ms 1 shapes zoom 100%\n";
+        let dump =
+            "draw diagnostics dump\n       0.000100 frame full 5.000+0.000 ms 1 shapes zoom 100%\n";
 
         // Act
         let json = export_ok(dump);

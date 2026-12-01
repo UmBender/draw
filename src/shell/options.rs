@@ -211,7 +211,9 @@ fn read(args: &[OsString]) -> Result<Options, String> {
         return Err("`--report` takes one or two report files and nothing else".to_owned());
     }
     if options.trace_export.is_some() && !rest.is_empty() {
-        return Err("`--trace-export` takes a dump file and an output file and nothing else".to_owned());
+        return Err(
+            "`--trace-export` takes a dump file and an output file and nothing else".to_owned(),
+        );
     }
     options.launch = Launch::from_args(rest.iter().cloned());
     options.file = crate::shell::file::path_from_args(rest);
