@@ -1,7 +1,7 @@
 ---
 id: T200
 title: Segments, marks and frame context
-status: in-progress
+status: review
 wave: 84
 branch: task/T200-segments-marks-frame-context
 depends_on: []
@@ -110,12 +110,12 @@ ADR-T47-1). Owner's answers: numbered marks only; zoom bands `far` under
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T200): specify segments, marks and frame context`
-- [ ] tests — `test(T200): add failing tests for segments and marks`
-- [ ] models — `feat(T200): add segment and mark types`
-- [ ] behaviour — `feat(T200): record context, marks and segments`
-- [ ] quality — `chore(T200): pass clippy and rustfmt`
-- [ ] docs — `docs(T200): document marks and segments`
+- [x] spec — `docs(T200): specify segments, marks and frame context`
+- [x] tests — `test(T200): add failing tests for segments and marks`
+- [x] models — `feat(T200): add segment and mark types`
+- [x] behaviour — `feat(T200): record context, marks and segments`
+- [x] quality — `chore(T200): pass clippy and rustfmt`
+- [x] docs — `docs(T200): document marks and segments`
 
 ## Log
 
@@ -130,3 +130,18 @@ ADR-T47-1). Owner's answers: numbered marks only; zoom bands `far` under
   `Platform::next_frame` (swap plus wait), since splitting swap from wait
   needs `draw-sys`, outside the files owned; the badge wakes no frame;
   `HOLD` 2 s; size bands by decade. All in ADR-T200-1.
+- 2026-12-01 — implemented in `diag/segment.rs` (new), `diag/event.rs`,
+  `diag/mod.rs`, `diag/detect.rs` (the new `Mark` event in its match) and
+  `app.rs`; `recording.rs` needed no change. `Record` stays within 32
+  bytes (`record_is_at_most_32_bytes`). The frame record moved after
+  `next_frame` (a second, uncontended lock per frame); the dump and mark
+  stay before the swap, so the e2e sync order holds. `tests/no_dyn.rs`
+  caught a `&dyn Display`; replaced by a generic. `scripts/check.sh`
+  green.
+- 2026-12-01 — for the integrator: `docs/architecture/Architecture.md`
+  (not in the files owned) could name `shell::diag::segment` and the mark
+  chord in the `shell::diag` row.
+- 2026-12-01 — manual check left to the owner: press `Ctrl+Shift+M` in
+  the running app (also while editing a text block) and see `mark 1` at
+  the top, gone after 1.5 s at the next input; then `Ctrl+Shift+L` and
+  read the `segments:` section at the end of the dump.
