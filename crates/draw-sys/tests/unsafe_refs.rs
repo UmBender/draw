@@ -3,6 +3,10 @@
 //! same line or in the 8 lines above (ADR-T142-1). The named function must
 //! exist somewhere in the repository.
 
+// A source guard: the sources are the same on every OS, and its paths are
+// written with `/` (T187).
+#![cfg(target_os = "linux")]
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};

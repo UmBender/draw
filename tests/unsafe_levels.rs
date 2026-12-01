@@ -2,6 +2,10 @@
 //! declares its `unsafe` level, and `#![allow(unsafe_code)]` appears only in
 //! the files that ADR lists.
 
+// A source guard: the sources are the same on every OS, and its paths are
+// written with `/` (T187).
+#![cfg(target_os = "linux")]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
