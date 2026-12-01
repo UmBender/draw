@@ -361,6 +361,7 @@ flowchart TD
   T189 --> T192[T192 Windows in main + e2e]
   T191 --> T192
   T192 --> T193[T193 Windows installer + signing]
+  T199[T199 Grids with overflowing sides]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -450,6 +451,7 @@ flowchart TD
 | 80 | [[T191 Windows pen and clipboard]] |
 | 81 | [[T192 Windows platform in main and the e2e suite]] |
 | 82 | [[T193 Windows installer, signing and packages]] |
+| 83 | [[T199 Grids with overflowing sides]] |
 
 ## Status
 
@@ -651,3 +653,4 @@ flowchart TD
 | [[T196 Pen pressure on X11 through Xwayland]] | done | — | `fix/x11-pen-pressure-xwayland` |
 | [[T197 Idle frame wait ends early on X11]] | done | — | `fix/x11-idle-frame-wait` |
 | [[T198 Raw motion in the X11 tests on the Ubuntu runners]] | done | — | `fix/x11-raw-motion-xdotool` |
+| [[T199 Grids with overflowing sides]] | ready | — | `fix/grid-side-overflow` |
