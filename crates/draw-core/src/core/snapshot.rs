@@ -1948,6 +1948,41 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_with_crlf_endings_loads() {
+        // Arrange: with and without the final line ending.
+        let ed = busy_editor();
+        let crlf = ed.snapshot().to_text().replace('\n', "\r\n");
+
+        for text in [crlf.as_str(), crlf.trim_end_matches('\n')] {
+            // Act
+            let loaded = Snapshot::parse(text).unwrap_or_else(|err| panic!("{err}"));
+
+            // Assert
+            assert_eq!(loaded, ed.snapshot());
+        }
+    }
+
+    #[test]
+    fn lone_carriage_return_inside_a_line_is_an_error() {
+        // Arrange: a `\r` in the middle of a line, and two before a `\n`.
+        let ed = busy_editor();
+        let text = ed.snapshot().to_text();
+        let line = line_of(&text, "camera ");
+        let camera = text.lines().nth(line).unwrap_or_else(|| panic!("camera"));
+        let inside = camera.replacen(' ', "\r ", 1);
+        let doubled = format!("{camera}\r\r");
+
+        for bad in [inside, doubled] {
+            // Act
+            let err = Snapshot::parse(&edited(&ed, line, &bad));
+
+            // Assert
+            let err = err.err().unwrap_or_else(|| panic!("{bad:?} accepted"));
+            assert_eq!(err.line, line + 1, "{err}");
+        }
+    }
+
+    #[test]
     fn snapshot_stroke_without_points_is_rejected() {
         // Arrange
         let ed = busy_editor();
