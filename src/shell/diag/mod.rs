@@ -497,7 +497,10 @@ impl Diag {
             .collect();
         let header = report::Header {
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            build: self.build_id.clone().unwrap_or_else(|| "unknown".to_owned()),
+            build: self
+                .build_id
+                .clone()
+                .unwrap_or_else(|| "unknown".to_owned()),
             backend: self.session.0.clone(),
             tablet: self.session.1.clone(),
             uptime_secs: self.start.elapsed().as_secs(),
@@ -875,10 +878,15 @@ mod tests {
         let dump = diag.dump("manual").unwrap_or_default();
 
         // Assert
-        let name = dump.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let report = dump.with_file_name(name.replacen("dump-", "report-", 1).replace(".log", ".txt"));
+        let name = dump
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let report =
+            dump.with_file_name(name.replacen("dump-", "report-", 1).replace(".log", ".txt"));
         let text = std::fs::read_to_string(&report)?;
-        let parsed = report::Report::parse(&text).expect("a parseable report");
+        let Ok(parsed) = report::Report::parse(&text) else {
+            panic!("the report does not parse:\n{text}");
+        };
         assert_eq!(parsed.header.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(parsed.header.build, "beef");
         assert_eq!(parsed.header.backend, "x11");

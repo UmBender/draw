@@ -103,6 +103,10 @@ impl Default for Options {
 
 /// What [`parse`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "built once at start-up and moved once; boxing would change every caller"
+)]
 pub enum Parsed {
     /// Start the app with these options.
     Run(Options),

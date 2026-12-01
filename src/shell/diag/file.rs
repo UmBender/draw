@@ -142,7 +142,10 @@ pub fn prune_dumps(dir: &Path, keep: usize) -> io::Result<()> {
         std::fs::remove_file(dir.join(name))?;
     }
     // A report goes with its dump, and one whose dump is gone goes too.
-    let kept: Vec<&str> = dumps[extra..].iter().filter_map(|name| name.to_str()).collect();
+    let kept: Vec<&str> = dumps[extra..]
+        .iter()
+        .filter_map(|name| name.to_str())
+        .collect();
     for name in &reports {
         let owner = name.to_str().and_then(dump_of_report);
         if owner.is_none_or(|owner| !kept.contains(&owner.as_str())) {

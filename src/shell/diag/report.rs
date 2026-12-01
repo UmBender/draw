@@ -150,22 +150,25 @@ impl Report {
         records: impl Iterator<Item = &'a Record>,
     ) -> Self {
         let mut worst: Vec<WorstFrame> = records
-            .filter_map(|record| match record.event {
-                Event::Frame {
+            .filter_map(|record| {
+                let Event::Frame {
                     kind,
                     micros,
                     present,
                     shapes,
                     zoom,
-                } => Some(WorstFrame {
+                } = record.event
+                else {
+                    return None;
+                };
+                Some(WorstFrame {
                     at_ms: record.micros / 1000,
                     kind,
                     cpu: micros,
                     present,
                     shapes,
                     zoom_pct: zoom_percent(zoom),
-                }),
-                _ => None,
+                })
             })
             .collect();
         // Stable: of two equal times the earlier stays first.
@@ -279,19 +282,20 @@ impl Report {
     /// A [`ParseError`] naming the first line that is not valid, a newer
     /// version included.
     pub fn parse(text: &str) -> Result<Self, ParseError> {
-        let mut lines = text.lines().enumerate().map(|(index, line)| (index + 1, line));
+        let mut lines = text
+            .lines()
+            .enumerate()
+            .map(|(index, line)| (index + 1, line));
         let (_, first) = lines.next().unwrap_or((1, ""));
         check_first_line(first).map_err(|message| ParseError { line: 1, message })?;
         let mut parsed = Parsing::default();
         let mut last = 1;
         for (number, line) in lines {
             last = number;
-            parsed
-                .line(line)
-                .map_err(|message| ParseError {
-                    line: number,
-                    message,
-                })?;
+            parsed.line(line).map_err(|message| ParseError {
+                line: number,
+                message,
+            })?;
         }
         parsed.finish().map_err(|message| ParseError {
             line: last,
@@ -817,7 +821,8 @@ pub fn compare(a: &Report, b: &Report) -> String {
 
 /// Reads and parses the report in `path`.
 fn read(path: &Path) -> Result<Report, String> {
-    let text = std::fs::read_to_string(path).map_err(|problem| format!("{}: {problem}", path.display()))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|problem| format!("{}: {problem}", path.display()))?;
     Report::parse(&text).map_err(|problem| format!("{}: {problem}", path.display()))
 }
 
@@ -928,7 +933,10 @@ mod tests {
         assert_eq!(first.kinds.len(), 1);
         assert_eq!(first.kinds[0].kind, FrameKind::Overlay);
         assert_eq!(report.segments[1].zoom, ZoomBand::Far);
-        assert_eq!(report.segments[1].kinds[0].over_budget, report.segments[1].kinds[0].frames);
+        assert_eq!(
+            report.segments[1].kinds[0].over_budget,
+            report.segments[1].kinds[0].frames
+        );
         assert_eq!(report.worst.len(), 1);
         assert_eq!(report.worst[0].cpu, 9000);
         assert_eq!(report.worst[0].shapes, 42);
@@ -975,11 +983,20 @@ mod tests {
             let tool = Tool::ALL[usize::try_from(n).unwrap_or(0) % Tool::ALL.len()];
             let context = Context::new(1.0, n * 400, tool, usize::try_from(n % 6).unwrap_or(0));
             for kind in FrameKind::ALL {
-                at = run(&mut segments, at, 2 * HOLD_MICROS, kind, 12_345 + n, context);
+                at = run(
+                    &mut segments,
+                    at,
+                    2 * HOLD_MICROS,
+                    kind,
+                    12_345 + n,
+                    context,
+                );
             }
         }
         let mut head = header();
-        head.anomalies = (0..5).map(|i| (format!("anomaly number {i}"), 1000)).collect();
+        head.anomalies = (0..5)
+            .map(|i| (format!("anomaly number {i}"), 1000))
+            .collect();
 
         // Act
         let report = Report::build(head, &segments, [].iter());
@@ -1023,11 +1040,17 @@ mod tests {
         let line = broken.iter().position(|l| l == "seg 2 start soon");
 
         // Act
-        let error = Report::parse(&broken.join("\n")).expect_err("bad line");
+        let Err(error) = Report::parse(&broken.join("\n")) else {
+            panic!("a bad line was accepted");
+        };
 
         // Assert
         assert_eq!(Some(error.line), line.map(|index| index + 1));
-        assert!(error.to_string().starts_with(&format!("line {}:", error.line)));
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("line {}:", error.line))
+        );
     }
 
     #[test]
@@ -1038,13 +1061,14 @@ mod tests {
             .replacen("draw report v1", "draw report v2", 1);
 
         // Act
-        let error = Report::parse(&text).expect_err("newer");
+        let newer = Report::parse(&text).err();
 
         // Assert
-        assert_eq!(error.line, 1);
-        assert!(error.message.contains("v2"), "{}", error.message);
-        assert_eq!(Report::parse("").expect_err("empty").line, 1);
-        assert_eq!(Report::parse("hello\n").expect_err("foreign").line, 1);
+        let line_of = |text: &str| Report::parse(text).err().map(|error| error.line);
+        assert_eq!(newer.as_ref().map(|error| error.line), Some(1));
+        assert!(newer.is_some_and(|error| error.message.contains("v2")));
+        assert_eq!(line_of(""), Some(1));
+        assert_eq!(line_of("hello\n"), Some(1));
     }
 
     proptest! {
@@ -1168,7 +1192,9 @@ mod tests {
 
         // Assert
         assert_eq!(one, Ok(report.render()));
-        assert!(two.is_ok_and(|text| text.starts_with("draw report v1") && text.contains("compared")));
+        assert!(
+            two.is_ok_and(|text| text.starts_with("draw report v1") && text.contains("compared"))
+        );
         assert!(missing.is_err());
         assert!(bad.is_err_and(|problem| problem.contains("line 1")));
         std::fs::remove_dir_all(&dir)
