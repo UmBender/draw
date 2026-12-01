@@ -1,7 +1,7 @@
 ---
 id: T201
 title: Compact diagnostics report
-status: in-progress
+status: review
 wave: 85
 branch: task/T201-compact-diagnostics-report
 depends_on: [T200]
@@ -41,7 +41,8 @@ is `src/shell/diag/report.rs` (module `report`).
   `report_of_full_segment_list_fits_the_cap`,
   `report_leaves_out_kinds_without_frames`.
 - **AC-3** — Pruning a dump removes its report. Test:
-  `prune_dumps_removes_the_report_of_a_pruned_dump`.
+  `prune_dumps_removes_the_report_of_a_pruned_dump`,
+  `report_name_follows_the_dump_name`.
 - **AC-4** — The report is versioned text that parses back to the same
   value; a bad or newer file is an error naming the line, never a panic.
   Tests: `report_parse_returns_what_was_rendered`,
@@ -53,8 +54,8 @@ is `src/shell/diag/report.rs` (module `report`).
   ones. It opens no window. Tests: `compare_pairs_segments_in_order`,
   `compare_prints_signed_changes`, `compare_lists_unmatched_segments`,
   `report_flag_takes_one_or_two_files`, `report_flag_refuses_no_file`,
-  `report_flag_refuses_three_files`, `report_command_prints_a_file`
-  (in `tests/options.rs`).
+  `report_flag_refuses_three_files` (in `tests/options.rs`),
+  `show_prints_one_file_and_compares_two`.
 - **AC-6** — The feature note says what to attach to a bug report: the
   report first, the dump only for input bugs. Checked by review.
 
@@ -71,13 +72,23 @@ is `src/shell/diag/report.rs` (module `report`).
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T201): specify the compact report`
-- [ ] tests — `test(T201): add failing tests for the report`
-- [ ] models — `feat(T201): add the report types`
-- [ ] behaviour — `feat(T201): write, print and compare reports`
-- [ ] quality — `chore(T201): pass clippy and rustfmt`
-- [ ] docs — `docs(T201): document the report`
+- [x] spec — `docs(T201): specify the compact report`
+- [x] tests — `test(T201): add failing tests for the report`
+- [x] models — `feat(T201): add the report types`
+- [x] behaviour — `feat(T201): write, print and compare reports`
+- [x] quality — `chore(T201): pass clippy and rustfmt`
+- [x] docs — `docs(T201): document the report`
 
 ## Log
 
 - 2026-12-01 — written from the Diagnostics 2 proposal.
+- 2026-12-01 — implemented in the batch run; branched from
+  `task/T200-segments-marks-frame-context`. ADR-T201-1 fixes the layout.
+  `scripts/check.sh` green.
+  - The report is `report-<stamp>-<reason>.txt`, not a `dump-*` name, so
+    nothing that lists dumps sees it.
+  - `Parsed` got `#[allow(clippy::large_enum_variant)]`: `Options` grew
+    past the lint's limit with the report paths.
+  - No tutorial: the task has none (`tutorial: ""`).
+  - Checked by review only: the worst frames come from the ring, so they
+    cover its last seconds (said in the feature note).

@@ -1,7 +1,7 @@
 ---
 title: Diagnostics log
 task: "[[T47 Always-on diagnostics log]]"
-adrs: ["[[ADR-T47-1 Flight recorder and capped session log]]", "[[ADR-T27-3 Crash report from a panic hook and split debug symbols]]", "[[ADR-T200-1 Frame context, marks and segments]]"]
+adrs: ["[[ADR-T47-1 Flight recorder and capped session log]]", "[[ADR-T27-3 Crash report from a panic hook and split debug symbols]]", "[[ADR-T200-1 Frame context, marks and segments]]", "[[ADR-T201-1 Compact report beside each dump]]"]
 tutorial: "[[47 A flight recorder for rare bugs]]"
 shortcuts: ["Ctrl+Shift+L", "Ctrl+Shift+M"]
 tags: [feature]
@@ -40,11 +40,41 @@ forgotten it ([[T200 Segments, marks and frame context]]).
 |------|---------------|------|
 | `draw.log` (and `draw.log.1`) | One line per session event: start-up (version, build id, backend, desktop, tablet), seat and device changes, key repeat settings, input after a long idle, slow frames, anomalies, marks, dumps, exit. Tablet tool added/removed: the first of each, then one count before the exit line | at most 512 KiB each |
 | `dump-<UTC time>-<reason>.log` | The flight recorder: one line per recent event, oldest first, then the anomaly counts, then the `segments:` section of the whole session | about 450 KiB at most; the 5 newest are kept |
+| `report-<UTC time>-<reason>.txt` | The compact report of the same moment (below) | 16 KiB at most; goes with its dump |
 | `crash.log` | The panic report of [[ADR-T27-3 Crash report from a panic hook and split debug symbols]] | one report per panic |
 
-**What to attach to a bug report:** `draw.log`, the newest `dump-*.log`
-(press `Ctrl+Shift+L` right after you notice the bug if no dump was
-written by itself) and `crash.log` if draw crashed.
+**What to attach to a bug report:** the newest `report-*.txt` first; it is
+small and enough for a slow-drawing bug. Add `draw.log`, and the newest
+`dump-*.log` only for an input bug (a doubled or missing key, the pen):
+press `Ctrl+Shift+L` right after you notice the bug if no dump was
+written by itself. Add `crash.log` if draw crashed.
+
+**The report.** Beside each dump, draw writes
+`report-<UTC time>-<reason>.txt` ([[ADR-T201-1 Compact report beside each dump]]):
+a few dozen lines that sum the whole session. It is removed with its
+dump. It is plain text and reads like this:
+
+```text
+draw report v1
+version 2.0.2
+build 1a2b3c
+backend wayland
+tablet pen
+uptime 125 s
+segments 2 omitted 0
+seg 1 start 0.000 length 41.020 reason start zoom mid 100-100% size 100-999 tool Pen page 1 shapes 0-120 merged 1
+  kind append frames 1830 over16 0 cpu 1.152 2.048 9.400 present 8.192 16.384 17.001
+worst 1
+frame at 30.100 s full cpu 41.000 present 0.700 shapes 120 zoom 25%
+```
+
+Times are milliseconds (`cpu` and `present` are `p50 p95 max`); the five
+`frame` lines are the slowest in the recorder, with the shapes and zoom
+they were drawn at. `draw --report A.txt` prints a report and
+`draw --report A.txt B.txt` also prints, for each pair of segments with
+the same zoom band, size band and tool (the n-th with the n-th), the
+change of CPU p50, p95 and maximum from A to B, and lists the segments
+with no partner. Neither opens a window.
 
 Levels: `info` is enough for most reports. `debug` adds keyboard focus
 changes and frames over the 16 ms budget. `trace` copies every record
@@ -90,6 +120,9 @@ octave, at most 25 %). After 64 segments the oldest are merged into one
 - `segment.rs` ([[ADR-T200-1 Frame context, marks and segments]]): the
   zoom and size bands, the frame context, fixed-bucket histograms and
   the bounded segment list. Recording a frame allocates nothing.
+- `report.rs` ([[ADR-T201-1 Compact report beside each dump]]): builds,
+  renders, parses and compares reports. `file.rs` names the report of a
+  dump and prunes it with the dump.
 - `mod.rs`: `Diag` and the global recorder. The app loop pushes one
   frame's input, tool and revision records under one lock
   (`shell::app::FrameRecorder`) before the swap, and the frame record
@@ -114,4 +147,7 @@ octave, at most 25 %). After 64 segments the oldest are merged into one
   frame: both backends do the two in one call. On X11 it also holds the
   wait for the next event when nothing asked for another frame.
 - Marks are numbered only; say what each meant when you report.
-- The compact report and comparison are [[T201 Compact diagnostics report]].
+- A report keeps p50, p95 and maximum per segment and kind, not the
+  histograms, and its worst frames come from the in-memory record, so
+  they cover only its last seconds. Past 16 KiB the quietest segments are
+  left out and the report says how many.
