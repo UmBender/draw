@@ -11,6 +11,8 @@ All notable changes to draw are listed here. The format follows
 - A grid dragged while panning extremely far no longer puts invalid
   numbers into the editor; a shape too large to represent is not created,
   and a file holding one is refused with the line number.
+- `.draw` files and snapshots with Windows (CRLF) line endings open like
+  any other; draw still writes LF.
 
 ## [2.0.2] - 2026-11-27
 

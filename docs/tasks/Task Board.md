@@ -640,7 +640,7 @@ flowchart TD
 | [[T180 Text and formulas on the retained path]] | done | T146, T173, T179 | `task/T180-text-and-formulas-on-the-retained-path` |
 | [[T184 Select click shows the selection]] | done | — | `fix/select-click-redraw` |
 | [[T185 Wayland title bar and window size]] | done | — | `fix/wayland-decorations-and-size` |
-| [[T186 CRLF line endings in draw files]] | ready | — | `fix/draw-file-crlf` |
+| [[T186 CRLF line endings in draw files]] | done | — | `fix/draw-file-crlf` |
 | [[T187 Windows ADRs and portable seams]] | ready | — | `task/T187-windows-adrs-and-portable-seams` |
 | [[T188 Win32 window thread and message loop]] | todo | T187 | `task/T188-win32-window-thread-and-message-loop` |
 | [[T189 Direct3D 11 Gpu]] | todo | T188 | `task/T189-direct3d-11-gpu` |

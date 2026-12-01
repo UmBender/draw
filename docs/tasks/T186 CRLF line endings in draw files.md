@@ -1,7 +1,7 @@
 ---
 id: T186
 title: CRLF line endings in draw files
-status: review
+status: done
 wave: 77
 branch: fix/draw-file-crlf
 depends_on: []
