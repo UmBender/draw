@@ -328,10 +328,15 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// A reader over `text`; a final newline ends the last line.
+    /// A reader over `text`; a final newline ends the last line. A line
+    /// may end in CRLF: the one `\r` before the newline, or at the end of
+    /// the text, is dropped. Any other `\r` stays in its line.
     #[must_use]
     pub fn new(text: &'a str) -> Self {
-        let mut lines: Vec<&str> = text.split('\n').collect();
+        let mut lines: Vec<&str> = text
+            .split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line))
+            .collect();
         if text.ends_with('\n') {
             lines.pop();
         }
