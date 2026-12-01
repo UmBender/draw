@@ -49,9 +49,17 @@ jobs:
     name: windows (stable)
     runs-on: windows-latest
     steps:
+      # One task note has a `*` in its name, which Windows cannot write:
+      # let Git read it into the index and leave it out of the checkout
+      # (T187 log; renaming the note is the lasting fix).
+      - run: git config --global core.protectNTFS false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/tasks/T152 Command line and DRAW_* variables audit.md
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
