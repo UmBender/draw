@@ -1,0 +1,9 @@
+# LF on every OS: a Windows checkout reads the same bytes as Linux, so the
+# snapshot goldens and fixtures match (ADR-T187-7, tests/ci.rs).
+* text=auto eol=lf
+
+# Binary files: never converted.
+*.png binary
+*.ppm binary
+*.ttf binary
+*.otf binary

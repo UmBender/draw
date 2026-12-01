@@ -1,6 +1,7 @@
 //! The tessellated geometry against `draw_shape`, both on headless EGL
 //! through the same `Gpu` (T179 AC-4, metric of ADR-T179-2).
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::cast_possible_truncation)]
 
 use draw::core::camera::Camera;

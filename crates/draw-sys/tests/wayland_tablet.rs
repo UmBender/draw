@@ -2,6 +2,7 @@
 //! sequences (a headless sway has no virtual tablet), and the tablet manager
 //! against a private sway.
 
+#![cfg(target_os = "linux")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

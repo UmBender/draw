@@ -12,9 +12,11 @@
 
 use draw_gfx::gpu::{Color, Filter, Gpu, TargetDesc, View};
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
+#[cfg(target_os = "linux")]
 use draw_sys::signal::{FatalSignal, QuitSignal};
 
 use std::collections::HashSet;
+#[cfg(target_os = "linux")]
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -417,11 +419,7 @@ pub fn startup_snapshot(
 /// Writes `editor` to a new snapshot file in the state directory; the
 /// path, or why it was not written.
 fn save_snapshot(editor: &Editor) -> Result<PathBuf, String> {
-    let dir = crate::shell::crash::state_dir(
-        std::env::var_os("XDG_STATE_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    )
-    .ok_or_else(|| "no state directory".to_owned())?;
+    let dir = crate::shell::paths::state_dir().ok_or_else(|| "no state directory".to_owned())?;
     let unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -451,18 +449,21 @@ pub const WM_CLASS: &str = "draw";
 
 /// The exit line's reason: the quit signal's name, or `window closed`
 /// (ADR-T48-1).
+#[cfg(target_os = "linux")]
 #[must_use]
 pub fn exit_reason(received: Option<QuitSignal>) -> &'static str {
     received.map_or("window closed", QuitSignal::name)
 }
 
 /// The session-log line for a quit signal that closed the window.
+#[cfg(target_os = "linux")]
 #[must_use]
 pub fn signal_line(signal: QuitSignal) -> String {
     format!("signal: {}, window closed in order", signal.name())
 }
 
 /// The dump name's reason for a fatal signal: its lowercase name.
+#[cfg(target_os = "linux")]
 #[must_use]
 pub fn fatal_dump_reason(signal: FatalSignal) -> &'static str {
     match signal {
@@ -475,6 +476,7 @@ pub fn fatal_dump_reason(signal: FatalSignal) -> &'static str {
 }
 
 /// The session-log line for a fatal signal.
+#[cfg(target_os = "linux")]
 #[must_use]
 pub fn fatal_line(signal: FatalSignal) -> String {
     format!("fatal signal: {}", signal.name())
@@ -483,6 +485,7 @@ pub fn fatal_line(signal: FatalSignal) -> String {
 /// The fatal-signal hook (ADR-T48-1): an `ERROR` line and a dump, unless
 /// a panic is in progress (the panic hook has already dumped) or the
 /// recorder is locked.
+#[cfg(target_os = "linux")]
 pub fn on_fatal_signal(signal: FatalSignal) {
     if std::thread::panicking() {
         return;
@@ -713,10 +716,7 @@ pub async fn run<P: Platform, G: Gpu>(
     load_fonts(&mut ctx);
     let mut collector = input_collector(backend, &tablet);
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
-    let state_dir = crate::shell::crash::state_dir(
-        std::env::var_os("XDG_STATE_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    );
+    let state_dir = crate::shell::paths::state_dir();
     editor = restored_editor(editor, &launch, snapshot.as_deref(), state_dir.as_deref());
     let mut save_path = file_arg.and_then(|path| open_file_argument(&mut editor, &path));
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
@@ -953,11 +953,8 @@ fn save_file(editor: &Editor, target: &mut Option<PathBuf>) {
         let unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let home = std::env::var_os("HOME")
-            .filter(|home| !home.is_empty())
-            .map(PathBuf::from);
-        let Some(home) = home else {
-            let (level, line) = file::save_log_line(&Err("HOME is not set".to_owned()));
+        let Some(home) = crate::shell::paths::files_dir() else {
+            let (level, line) = file::save_log_line(&Err(crate::shell::paths::NO_FILES_DIR.to_owned()));
             eprintln!("draw: {line}");
             diag::log(level, &line);
             return;
@@ -1017,10 +1014,11 @@ fn export_view<G: Gpu>(ctx: &mut RenderCtx<G>, frame: &CachedFrame<G>) {
     let unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let home = std::env::var_os("HOME");
+    let home = crate::shell::paths::files_dir();
+    let home = home.as_deref().map(std::path::Path::as_os_str);
     let result = frame
         .read_view(ctx)
-        .and_then(|(rgba, size)| export::save(&rgba, size, home.as_deref(), unix));
+        .and_then(|(rgba, size)| export::save(&rgba, size, home, unix));
     let (level, line) = export::log_line(&result);
     eprintln!("draw: {line}");
     diag::log(level, &line);
@@ -1034,7 +1032,7 @@ fn export_svg(editor: &Editor) -> mpsc::Receiver<Result<PathBuf, ExportError>> {
     let unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let home = std::env::var_os("HOME");
+    let home = crate::shell::paths::files_dir().map(PathBuf::into_os_string);
     let svg = FontOutlines::new(TEXT_FONT, MATH_FONT).map(|outlines| {
         to_svg(
             editor.document().shapes().map(|(_, shape)| shape),
@@ -1981,6 +1979,7 @@ mod tests {
     use super::*;
     use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
     use crate::core::geom::approx_eq;
+    #[cfg(target_os = "linux")]
     use draw_sys::signal;
     use proptest::prelude::*;
 
@@ -3188,6 +3187,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn quit_signal_numbers_and_names_match_linux() {
         // Arrange
         let cases = [
@@ -3204,6 +3204,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn fatal_signal_numbers_and_names_match_linux() {
         // Arrange
         let cases = [
@@ -3223,6 +3224,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn signal_from_unknown_number_is_none() {
         // Arrange / Act / Assert
         for number in [0, 1, 3, 9, 14, 64, -1] {
@@ -3234,6 +3236,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn install_quit_records_a_sent_sigterm() -> std::io::Result<()> {
         // Arrange
         assert!(signal::install_quit());
@@ -3256,12 +3259,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn exit_reason_without_signal_is_window_closed() {
         // Arrange / Act / Assert
         assert_eq!(exit_reason(None), "window closed");
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn exit_reason_with_signal_is_its_name() {
         // Arrange / Act / Assert
         assert_eq!(exit_reason(Some(QuitSignal::Interrupt)), "SIGINT");
@@ -3269,6 +3274,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn signal_line_names_the_signal() {
         // Arrange / Act
         let line = signal_line(QuitSignal::Interrupt);
@@ -3278,6 +3284,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn fatal_dump_reason_is_lowercase_name() {
         // Arrange / Act / Assert
         assert_eq!(fatal_dump_reason(FatalSignal::Segv), "sigsegv");
@@ -3286,6 +3293,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn fatal_line_names_the_signal() {
         // Arrange / Act
         let line = fatal_line(FatalSignal::Segv);

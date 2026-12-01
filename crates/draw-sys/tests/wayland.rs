@@ -1,6 +1,7 @@
 //! The Wayland window against a private headless sway (T168 AC-2, AC-3,
 //! AC-5). A missing sway fails the tests, it never skips them.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "common/sway.rs"]

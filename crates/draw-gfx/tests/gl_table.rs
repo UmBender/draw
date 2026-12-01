@@ -1,5 +1,6 @@
 //! The GL function table (T145 AC-2): pure loading, no context needed.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 use std::ffi::c_void;

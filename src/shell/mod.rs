@@ -10,11 +10,13 @@ pub mod diag;
 pub mod export;
 pub mod file;
 pub mod glyphs;
+#[cfg(target_os = "linux")]
 pub mod gpu_native;
 pub mod input_map;
 pub mod minimap;
 pub mod options;
 pub mod paths;
+#[cfg(target_os = "linux")]
 pub mod preflight;
 pub mod recording;
 pub mod render;

@@ -13,6 +13,8 @@
 //! `DRAW_UPDATE_SNAPSHOTS=1` rewrites the goldens. A failed case keeps its
 //! snapshot, screenshot, diff image and `draw.log` in `target/e2e/<case>/`.
 
+#![cfg(target_os = "linux")]
+
 mod common;
 
 use std::collections::VecDeque;

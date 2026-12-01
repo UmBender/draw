@@ -10,7 +10,6 @@
 
 use std::any::Any;
 use std::backtrace::{Backtrace, BacktraceStatus};
-use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -43,24 +42,12 @@ const PT_NOTE: u32 = 4;
 /// `PT_NOTE` segment sits near the start of the file (ADR-T47-1).
 pub const BUILD_ID_PREFIX: u64 = 64 * 1024;
 
-/// draw's state directory, shared by `crash.log` and the diagnostics log
-/// (ADR-T47-1): `$XDG_STATE_HOME/draw` when that is an absolute path, else
-/// `$HOME/.local/state/draw`; `None` without an absolute home either.
+/// Where the crash log goes: `crash.log` in draw's state directory
+/// ([`crate::shell::paths::state_dir`], shared with the diagnostics log,
+/// ADR-T47-1, ADR-T187-5).
 #[must_use]
-pub fn state_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
-    fn absolute(dir: Option<&OsStr>) -> Option<&Path> {
-        dir.map(Path::new).filter(|dir| dir.is_absolute())
-    }
-    absolute(xdg_state_home)
-        .map(Path::to_path_buf)
-        .or_else(|| absolute(home).map(|home| home.join(".local/state")))
-        .map(|state| state.join("draw"))
-}
-
-/// Where the crash log goes: `crash.log` in [`state_dir`].
-#[must_use]
-pub fn crash_log_path(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
-    state_dir(xdg_state_home, home).map(|dir| dir.join("crash.log"))
+pub fn crash_log_path(state_dir: Option<&Path>) -> Option<PathBuf> {
+    state_dir.map(|dir| dir.join("crash.log"))
 }
 
 /// The build id of the running binary, read from the first
@@ -208,10 +195,7 @@ pub fn install_hook() {
         // The hook must not panic: every write failure is ignored.
         let mut stderr = std::io::stderr().lock();
         let _ = stderr.write_all(text.as_bytes());
-        let path = crash_log_path(
-            std::env::var_os("XDG_STATE_HOME").as_deref(),
-            std::env::var_os("HOME").as_deref(),
-        );
+        let path = crash_log_path(crate::shell::paths::state_dir().as_deref());
         if let Some(path) = path
             && append(&path, &text).is_ok()
         {
@@ -241,7 +225,6 @@ fn append(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsStr;
     use std::path::PathBuf;
 
     /// A minimal 64-bit little-endian ELF header with one `PT_NOTE`
@@ -291,47 +274,16 @@ mod tests {
         out
     }
 
-    #[test]
-    fn state_dir_prefers_absolute_xdg_state_home() {
-        // Arrange / Act
-        let dir = state_dir(Some(OsStr::new("/state")), Some(OsStr::new("/home/u")));
-
-        // Assert
-        assert_eq!(dir, Some(PathBuf::from("/state/draw")));
-    }
-
-    #[test]
-    fn state_dir_ignores_relative_or_empty_xdg_state_home() {
-        // Arrange
-        let expected = Some(PathBuf::from("/home/u/.local/state/draw"));
-
-        for xdg in [Some(OsStr::new("state")), Some(OsStr::new("")), None] {
-            // Act
-            let dir = state_dir(xdg, Some(OsStr::new("/home/u")));
-
-            // Assert
-            assert_eq!(dir, expected, "{xdg:?}");
-        }
-    }
-
-    #[test]
-    fn state_dir_without_home_is_none() {
-        // Arrange / Act / Assert
-        assert_eq!(state_dir(None, None), None);
-        assert_eq!(state_dir(None, Some(OsStr::new(""))), None);
-        assert_eq!(
-            state_dir(Some(OsStr::new("rel")), Some(OsStr::new("rel"))),
-            None
-        );
-    }
+    // The state directory's rules moved to `shell::paths` (T187).
 
     #[test]
     fn crash_log_path_is_in_state_dir() {
         // Arrange / Act
-        let path = crash_log_path(Some(OsStr::new("/state")), None);
+        let path = crash_log_path(Some(Path::new("/state/draw")));
 
         // Assert
         assert_eq!(path, Some(PathBuf::from("/state/draw/crash.log")));
+        assert_eq!(crash_log_path(None), None);
     }
 
     #[test]

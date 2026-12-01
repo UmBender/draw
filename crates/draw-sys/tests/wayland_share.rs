@@ -2,6 +2,7 @@
 //! a private headless sway. A missing sway fails the tests, it never skips
 //! them.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 #[path = "common/sway.rs"]

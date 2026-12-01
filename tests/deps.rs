@@ -208,7 +208,7 @@ unsafe_code = "forbid"
 
     let deps = read_deps(manifest);
 
-    let names: Vec<(&str, &str, Option<&str>, bool, Option<&str>)> = deps
+    let names: Vec<_> = deps
         .iter()
         .map(|d| {
             (

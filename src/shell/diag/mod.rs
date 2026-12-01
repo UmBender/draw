@@ -602,10 +602,7 @@ pub fn try_with<R>(f: impl FnOnce(&mut Diag) -> R) -> Option<R> {
 /// `backend` and whether a pen is `pen`. Call once in `main`, after the
 /// panic hook.
 pub fn init(level: Level, backend: backend::Backend, pen: bool) {
-    let dir = crash::state_dir(
-        std::env::var_os("XDG_STATE_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    );
+    let dir = crate::shell::paths::state_dir();
     let start_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();

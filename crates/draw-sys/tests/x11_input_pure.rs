@@ -2,6 +2,7 @@
 //! AC-4). The fuzz uses a seeded xorshift generator: `proptest` is not a
 //! dev-dependency of this crate.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 use draw_sys::platform::{RawButton, RawEvent, RawKey, RawMods};

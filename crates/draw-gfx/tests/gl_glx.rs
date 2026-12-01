@@ -1,5 +1,6 @@
 //! The GL `Gpu` over a GLX context under a private Xvfb (T145 AC-1, AC-3).
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 #[path = "../../draw-sys/tests/common/xvfb.rs"]

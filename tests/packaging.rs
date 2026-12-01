@@ -2,6 +2,8 @@
 //! matches the binary and the package metadata, and the desktop files
 //! match the window.
 
+#![cfg(target_os = "linux")]
+
 use std::collections::BTreeSet;
 use std::path::Path;
 

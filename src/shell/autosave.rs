@@ -8,6 +8,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write as _};
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::thread::{Builder, JoinHandle, ThreadId};
@@ -21,6 +22,8 @@ use crate::shell::diag::{self, Level};
 pub const INTERVAL: Duration = Duration::from_secs(30);
 
 /// Mode of the autosave files: a drawing is private to its user (AC-2).
+/// Linux-only: `%LOCALAPPDATA%` is private already (ADR-T187-5).
+#[cfg(target_os = "linux")]
 const PRIVATE_MODE: u32 = 0o600;
 
 /// The newest autosave, in the state directory.
@@ -143,6 +146,7 @@ fn temporary_path(dir: &Path) -> PathBuf {
 
 /// Writes `text` to the new or stale temporary file at `path`, on disk
 /// and readable only by the user when this returns.
+#[cfg(target_os = "linux")]
 fn write_temporary(path: &Path, text: &str) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -152,6 +156,19 @@ fn write_temporary(path: &Path, text: &str) -> io::Result<()> {
         .open(path)?;
     // `mode` only applies to a file this call creates.
     file.set_permissions(fs::Permissions::from_mode(PRIVATE_MODE))?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+/// Writes `text` to the new or stale temporary file at `path`, on disk
+/// when this returns; the folder is private to the user (ADR-T187-5).
+#[cfg(not(target_os = "linux"))]
+fn write_temporary(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()
 }
@@ -295,6 +312,7 @@ mod tests {
         Ok(dir)
     }
 
+    #[cfg(target_os = "linux")]
     fn mode(path: &Path) -> io::Result<u32> {
         Ok(fs::metadata(path)?.permissions().mode() & 0o777)
     }
@@ -609,6 +627,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn write_atomic_sets_mode_0600() -> io::Result<()> {
         // Arrange
         let dir = temp_dir("mode")?;
@@ -622,6 +641,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn write_atomic_tightens_a_stale_temporary_file() -> io::Result<()> {
         // Arrange
         let dir = temp_dir("stale")?;

@@ -23,14 +23,41 @@ pub const NO_FILES_DIR: &str = "the Documents folder is not known";
 /// place. Nothing is created.
 #[must_use]
 pub fn state_dir() -> Option<PathBuf> {
-    todo!()
+    #[cfg(target_os = "linux")]
+    {
+        linux_state_dir(
+            std::env::var_os("XDG_STATE_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )
+    }
+    #[cfg(windows)]
+    {
+        draw_sys::win32::folders::local_app_data().map(|dir| dir.join("draw"))
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
+    }
 }
 
 /// The directory of new saves and of PNG and SVG exports. On Windows it
 /// is created when missing. `None` when the system gives no place.
 #[must_use]
 pub fn files_dir() -> Option<PathBuf> {
-    todo!()
+    #[cfg(target_os = "linux")]
+    {
+        linux_files_dir(std::env::var_os("HOME").as_deref())
+    }
+    #[cfg(windows)]
+    {
+        let dir = draw_sys::win32::folders::documents()?.join("draw");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        None
+    }
 }
 
 /// The Linux state directory (ADR-T47-1): `xdg_state_home/draw` when that
@@ -39,16 +66,21 @@ pub fn files_dir() -> Option<PathBuf> {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn linux_state_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
-    let _ = (xdg_state_home, home);
-    todo!()
+    fn absolute(dir: Option<&OsStr>) -> Option<&std::path::Path> {
+        dir.map(std::path::Path::new)
+            .filter(|dir| dir.is_absolute())
+    }
+    absolute(xdg_state_home)
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| absolute(home).map(|home| home.join(".local/state")))
+        .map(|state| state.join("draw"))
 }
 
 /// The Linux files directory: `home` when it is set and not empty.
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn linux_files_dir(home: Option<&OsStr>) -> Option<PathBuf> {
-    let _ = home;
-    todo!()
+    home.filter(|home| !home.is_empty()).map(PathBuf::from)
 }
 
 #[cfg(test)]
