@@ -1,7 +1,7 @@
 ---
 id: T202
 title: Diagnostics trace export
-status: in-progress
+status: review
 wave: 86
 branch: task/T202-diagnostics-trace-export
 depends_on: [T201]
@@ -69,12 +69,12 @@ Manual check: open an export in the Perfetto interface; the tracks show.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T202): specify the trace export`
-- [ ] tests — `test(T202): add failing tests for the trace export`
-- [ ] models — `feat(T202): add the trace types`
-- [ ] behaviour — `feat(T202): export a dump as a Chrome JSON trace`
-- [ ] quality — `chore(T202): pass clippy and rustfmt`
-- [ ] docs — `docs(T202): document the export`
+- [x] spec — `docs(T202): specify the trace export`
+- [x] tests — `test(T202): add failing tests for the trace export`
+- [x] models — `feat(T202): add the trace types`
+- [x] behaviour — `feat(T202): export a dump as a Chrome JSON trace`
+- [x] quality — `chore(T202): pass clippy and rustfmt`
+- [x] docs — `docs(T202): document the export`
 
 ## Log
 
@@ -82,3 +82,6 @@ Manual check: open an export in the Perfetto interface; the tracks show.
 - 2026-12-01 — UNATTENDED CHOICE: parse the dump text instead of writing
   JSON beside it; command `--trace-export DUMP OUT.json`; frame slice
   starts at record time minus CPU time. Spec committed.
+- 2026-12-01 — implemented in `src/shell/diag/trace.rs`; `scripts/check.sh`
+  green. Owner must check by hand: open an export in the Perfetto web
+  interface (the tracks show). No tutorial (task has none).

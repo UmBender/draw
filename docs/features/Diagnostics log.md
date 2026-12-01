@@ -76,6 +76,15 @@ the same zoom band, size band and tool (the n-th with the n-th), the
 change of CPU p50, p95 and maximum from A to B, and lists the segments
 with no partner. Neither opens a window.
 
+**The timeline.** `draw --trace-export dump-….log out.json` turns a dump
+into a Chrome JSON trace; open it at <https://ui.perfetto.dev>. Each frame
+is a slice as long as its CPU time (it ends when the frame was recorded;
+the present time is in its arguments), zoom and shape count are counter
+tracks, and marks, anomalies and segment starts are instants. The export
+is read back from the dump text, so it holds nothing the dump does not
+(no typed text), and the command opens no window and sends nothing
+anywhere.
+
 Levels: `info` is enough for most reports. `debug` adds keyboard focus
 changes and frames over the 16 ms budget. `trace` copies every record
 into `draw.log` too, which fills the 512 KiB quickly. `off` writes no log
@@ -123,6 +132,8 @@ octave, at most 25 %). After 64 segments the oldest are merged into one
 - `report.rs` ([[ADR-T201-1 Compact report beside each dump]]): builds,
   renders, parses and compares reports. `file.rs` names the report of a
   dump and prunes it with the dump.
+- `trace.rs` (T202): parses a dump's text and writes the Chrome JSON
+  trace by hand (`--trace-export`).
 - `mod.rs`: `Diag` and the global recorder. The app loop pushes one
   frame's input, tool and revision records under one lock
   (`shell::app::FrameRecorder`) before the swap, and the frame record
