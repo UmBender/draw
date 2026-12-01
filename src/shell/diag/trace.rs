@@ -1,3 +1,57 @@
+//! A dump as a Chrome JSON trace for the Perfetto interface (T202).
+//!
+//! The dump's text is parsed back: frames become complete events (`X`),
+//! zoom and shape count become counter tracks (`C`), marks, anomalies and
+//! segment starts become global instants (`i`). The JSON is written by
+//! hand. Typed text is not in a dump, so it is not in the export.
+
+use std::fmt;
+use std::path::Path;
+
+/// Why a dump could not be exported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    /// The line, from 1.
+    pub line: usize,
+    /// What is wrong with it.
+    pub message: String,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+/// `text` as a quoted JSON string.
+#[must_use]
+pub fn json_string(text: &str) -> String {
+    let _ = text;
+    todo!("escape the text")
+}
+
+/// The Chrome JSON trace of the dump in `dump`.
+///
+/// # Errors
+///
+/// When `dump` is not a diagnostics dump, or a frame line is malformed.
+pub fn export(dump: &str) -> Result<String, ParseError> {
+    let _ = dump;
+    todo!("parse the dump")
+}
+
+/// Reads the dump in `input` and writes its trace to `output`; the
+/// message says where.
+///
+/// # Errors
+///
+/// A message naming the file that cannot be read or written, or the line
+/// of a dump that cannot be exported.
+pub fn run(input: &Path, output: &Path) -> Result<String, String> {
+    let _ = (input, output);
+    todo!("read, export and write")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

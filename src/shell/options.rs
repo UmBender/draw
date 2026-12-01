@@ -77,6 +77,9 @@ pub struct Options {
     /// A diagnostics report to print, and one to compare it with, without
     /// opening a window (`--report A [B]`).
     pub report: Option<(PathBuf, Option<PathBuf>)>,
+    /// A dump to turn into a Chrome JSON trace, and where to write it,
+    /// without opening a window (`--trace-export DUMP OUT.json`).
+    pub trace_export: Option<(PathBuf, PathBuf)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
 }
@@ -96,6 +99,7 @@ impl Default for Options {
             launch: Launch::Normal,
             from_md: None,
             report: None,
+            trace_export: None,
             file: None,
         }
     }
