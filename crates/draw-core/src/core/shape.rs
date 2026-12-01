@@ -563,17 +563,7 @@ impl Shape {
                 *size = scaled_text_size(*size, factor);
             }
         }
-        // Finite corners can still be further apart than an `f32` holds, and
-        // a grid's index band reaches beyond them.
-        let bounded = match &out {
-            Self::Grid { a, b, .. } => sides_are_finite(*a, *b) && aabb_is_finite(&out.bounds()),
-            Self::Line { a, b, .. }
-            | Self::Arrow { a, b, .. }
-            | Self::Rect { a, b, .. }
-            | Self::Ellipse { a, b, .. } => sides_are_finite(*a, *b),
-            Self::Stroke { .. } | Self::Text { .. } => true,
-        };
-        (bounded && out.is_finite()).then_some(out)
+        out.is_finite().then_some(out)
     }
 
     /// Returns the shape with its fill set to `fill`; open shapes are
@@ -938,7 +928,9 @@ impl Shape {
         }
     }
 
-    /// `true` iff every coordinate and the width are finite.
+    /// `true` iff every coordinate and the width are finite, and so are the
+    /// sides of a two-corner shape and the bounds of a grid, whose index
+    /// band reaches past its corners (ADR-T199-1).
     #[must_use]
     pub fn is_finite(&self) -> bool {
         self.style().width.is_finite()
@@ -953,8 +945,15 @@ impl Shape {
                 Self::Line { a, b, .. }
                 | Self::Arrow { a, b, .. }
                 | Self::Rect { a, b, .. }
-                | Self::Ellipse { a, b, .. }
-                | Self::Grid { a, b, .. } => a.is_finite() && b.is_finite(),
+                | Self::Ellipse { a, b, .. } => {
+                    a.is_finite() && b.is_finite() && sides_are_finite(*a, *b)
+                }
+                Self::Grid { a, b, .. } => {
+                    a.is_finite()
+                        && b.is_finite()
+                        && sides_are_finite(*a, *b)
+                        && aabb_is_finite(&self.bounds())
+                }
                 Self::Text { origin, size, .. } => origin.is_finite() && size.is_finite(),
             }
     }

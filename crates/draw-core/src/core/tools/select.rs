@@ -1709,7 +1709,7 @@ mod tests {
         // Arrange: a box so wide that 10 % more leaves the finite range.
         let mut huge = rect(0.0, 0.0, 1.0, 1.0);
         if let Shape::Rect { a, b, .. } = &mut huge {
-            *a = Vec2::new(-3.3e38, -3.3e38);
+            *a = Vec2::new(0.0, 0.0);
             *b = Vec2::new(3.3e38, 3.3e38);
         }
         let (mut fx, ids) = Fixture::new(vec![huge.clone()]);
@@ -1957,7 +1957,13 @@ mod tests {
 
         #[test]
         fn align_and_distribute_stay_finite(
-            corners in prop::collection::vec((any_coord(), any_coord(), any_coord(), any_coord()), 1..6),
+            corners in prop::collection::vec(
+                (any_coord(), any_coord(), any_coord(), any_coord()).prop_filter(
+                    "sides an f32 holds",
+                    |&(ax, ay, bx, by)| (bx - ax).is_finite() && (by - ay).is_finite(),
+                ),
+                1..6,
+            ),
         ) {
             // Arrange
             let shapes: Vec<Shape> = corners

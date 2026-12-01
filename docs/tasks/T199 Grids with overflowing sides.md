@@ -102,6 +102,8 @@ computes `inf - inf`, which is `NaN` too.
 
 - `crates/draw-core/src/core/shape.rs`
 - `crates/draw-core/src/core/tools/grid.rs`
+- `crates/draw-core/src/core/recognize.rs`
+- `crates/draw-core/src/core/tools/select.rs` (inputs of two tests only)
 - `crates/draw-core/src/core/document.rs`
 - `crates/draw-core/src/core/snapshot.rs` (the shape check and its tests;
   [[T186 CRLF line endings in draw files]] edits `Reader::new` in this
@@ -127,3 +129,7 @@ No models step: no new type.
 - 2026-12-01 — written from the failed Nightly of 2026-11-27 (owner's
   request); cause confirmed with a temporary probe test in a copy of the
   repository, not committed.
+- 2026-12-01 — implementation: shape recognition was a producer the plan
+  missed (`recognize` could fit a shape with overflowing sides), so
+  `recognize.rs` joined the owned files. Two tests of `select.rs` put such
+  shapes in a document; only their inputs changed. No models step.
