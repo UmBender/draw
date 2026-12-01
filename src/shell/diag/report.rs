@@ -5,11 +5,12 @@
 //! side by side. Only numbers and enums enter a report; no typed text can.
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::core::command::Tool;
-use crate::shell::diag::event::{FrameKind, Record};
-use crate::shell::diag::segment::{Reason, Segments, SizeBand, ZoomBand};
+use crate::shell::diag::event::{Event, FrameKind, Millis, Record, zoom_percent};
+use crate::shell::diag::segment::{Histogram, Reason, Segment, Segments, SizeBand, ZoomBand};
 
 /// The first line of a report, and its version.
 pub const REPORT_VERSION: u32 = 1;
@@ -148,14 +149,127 @@ impl Report {
         segments: &Segments,
         records: impl Iterator<Item = &'a Record>,
     ) -> Self {
-        let _ = (header, segments, records);
-        todo!("T201 behaviour")
+        let mut worst: Vec<WorstFrame> = records
+            .filter_map(|record| match record.event {
+                Event::Frame {
+                    kind,
+                    micros,
+                    present,
+                    shapes,
+                    zoom,
+                } => Some(WorstFrame {
+                    at_ms: record.micros / 1000,
+                    kind,
+                    cpu: micros,
+                    present,
+                    shapes,
+                    zoom_pct: zoom_percent(zoom),
+                }),
+                _ => None,
+            })
+            .collect();
+        // Stable: of two equal times the earlier stays first.
+        worst.sort_by_key(|frame| std::cmp::Reverse(frame.cpu));
+        worst.truncate(WORST_FRAMES);
+        let rows = segments
+            .earlier()
+            .into_iter()
+            .chain(segments.closed())
+            .chain(segments.open())
+            .chain(segments.pending())
+            .map(row_of)
+            .collect();
+        let mut report = Self {
+            header,
+            omitted: 0,
+            segments: rows,
+            worst,
+        };
+        while report.render().len() > REPORT_CAP {
+            // Leave out the segment with the fewest frames, the oldest of
+            // them: the busy ones are what a report is for.
+            let Some(index) = report
+                .segments
+                .iter()
+                .enumerate()
+                .min_by_key(|(index, row)| (row.frames(), *index))
+                .map(|(index, _)| index)
+            else {
+                break;
+            };
+            report.segments.remove(index);
+            report.omitted = report.omitted.saturating_add(1);
+        }
+        report
     }
 
     /// The report as text.
     #[must_use]
     pub fn render(&self) -> String {
-        todo!("T201 behaviour")
+        let one_line = |text: &str| text.replace(['\n', '\r'], " ");
+        let header = &self.header;
+        let mut out = String::with_capacity(4096);
+        // Writing to a String cannot fail.
+        let _ = writeln!(out, "draw report v{REPORT_VERSION}");
+        let _ = writeln!(out, "version {}", one_line(&header.version));
+        let _ = writeln!(out, "build {}", one_line(&header.build));
+        let _ = writeln!(out, "backend {}", one_line(&header.backend));
+        let _ = writeln!(out, "tablet {}", one_line(&header.tablet));
+        let _ = writeln!(out, "uptime {} s", header.uptime_secs);
+        for (name, count) in &header.anomalies {
+            let _ = writeln!(out, "anomaly {} = {count}", one_line(name));
+        }
+        let _ = writeln!(
+            out,
+            "segments {} omitted {}",
+            self.segments.len(),
+            self.omitted
+        );
+        out.push_str("# times in ms; p50 p95 max; over16 counts CPU frames over 16 ms\n");
+        for (index, row) in self.segments.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "seg {} start {} length {} reason {} zoom {} {}-{}% size {} tool {:?} page {} shapes {}-{} merged {}",
+                index + 1,
+                Secs(row.start_ms),
+                Secs(row.length_ms),
+                row.reason,
+                row.zoom.name(),
+                row.zoom_pct.0,
+                row.zoom_pct.1,
+                row.size.name(),
+                row.tool,
+                u16::from(row.page) + 1,
+                row.shapes.0,
+                row.shapes.1,
+                row.merged,
+            );
+            for kind in &row.kinds {
+                let _ = writeln!(
+                    out,
+                    "  kind {} frames {} over16 {} cpu {} present {}",
+                    kind.kind.name(),
+                    kind.frames,
+                    kind.over_budget,
+                    kind.cpu,
+                    kind.present,
+                );
+            }
+        }
+        let _ = writeln!(out, "worst {}", self.worst.len());
+        for frame in &self.worst {
+            let _ = writeln!(
+                out,
+                "frame at {} s {} cpu {} present {} shapes {} zoom {}%",
+                Secs(frame.at_ms),
+                frame.kind.name(),
+                Millis(frame.cpu),
+                Millis(frame.present),
+                frame.shapes,
+                frame.zoom_pct,
+            );
+        }
+        out
     }
 
     /// Reads a report written by [`Report::render`].
@@ -165,17 +279,546 @@ impl Report {
     /// A [`ParseError`] naming the first line that is not valid, a newer
     /// version included.
     pub fn parse(text: &str) -> Result<Self, ParseError> {
-        let _ = text;
-        todo!("T201 behaviour")
+        let mut lines = text.lines().enumerate().map(|(index, line)| (index + 1, line));
+        let (_, first) = lines.next().unwrap_or((1, ""));
+        check_first_line(first).map_err(|message| ParseError { line: 1, message })?;
+        let mut parsed = Parsing::default();
+        let mut last = 1;
+        for (number, line) in lines {
+            last = number;
+            parsed
+                .line(line)
+                .map_err(|message| ParseError {
+                    line: number,
+                    message,
+                })?;
+        }
+        parsed.finish().map_err(|message| ParseError {
+            line: last,
+            message,
+        })
     }
+}
+
+/// Accepts `draw report v1`; a newer or foreign first line is an error.
+fn check_first_line(line: &str) -> Result<(), String> {
+    let Some(version) = line.trim().strip_prefix("draw report v") else {
+        return Err("not a draw report (expected `draw report v1`)".to_owned());
+    };
+    match version.parse::<u32>() {
+        Ok(REPORT_VERSION) => Ok(()),
+        Ok(newer) if newer > REPORT_VERSION => Err(format!(
+            "report version v{newer} is newer than v{REPORT_VERSION}, which this draw reads"
+        )),
+        _ => Err(format!("unknown report version `v{version}`")),
+    }
+}
+
+/// A report being read.
+#[derive(Default)]
+struct Parsing {
+    version: Option<String>,
+    build: Option<String>,
+    backend: Option<String>,
+    tablet: Option<String>,
+    uptime: Option<u64>,
+    anomalies: Vec<(String, u32)>,
+    counts: Option<(usize, u32)>,
+    segments: Vec<SegmentRow>,
+    worst_count: Option<usize>,
+    worst: Vec<WorstFrame>,
+}
+
+impl Parsing {
+    /// Takes one line after the first.
+    fn line(&mut self, line: &str) -> Result<(), String> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return Ok(());
+        }
+        let (word, rest) = trimmed.split_once(' ').unwrap_or((trimmed, ""));
+        let rest = rest.trim();
+        match word {
+            "version" => self.version = Some(rest.to_owned()),
+            "build" => self.build = Some(rest.to_owned()),
+            "backend" => self.backend = Some(rest.to_owned()),
+            "tablet" => self.tablet = Some(rest.to_owned()),
+            "uptime" => {
+                let secs = rest.strip_suffix(" s").unwrap_or(rest);
+                self.uptime = Some(number(secs, "uptime")?);
+            }
+            "anomaly" => {
+                let (name, count) = rest
+                    .rsplit_once(" = ")
+                    .ok_or("an anomaly line reads `anomaly <name> = <count>`")?;
+                self.anomalies
+                    .push((name.to_owned(), number(count, "anomaly count")?));
+            }
+            "segments" => {
+                let mut words = Words::new(rest);
+                let kept = words.number("segment count")?;
+                words.expect("omitted")?;
+                let omitted = words.number("omitted count")?;
+                words.end()?;
+                self.counts = Some((kept, omitted));
+            }
+            "seg" => self.segments.push(parse_segment(rest)?),
+            "kind" => {
+                let kind = parse_kind(rest)?;
+                self.segments
+                    .last_mut()
+                    .ok_or("a `kind` line before any `seg` line")?
+                    .kinds
+                    .push(kind);
+            }
+            "worst" => self.worst_count = Some(number(rest, "worst count")?),
+            "frame" => self.worst.push(parse_frame(rest)?),
+            other => return Err(format!("unknown word `{other}`")),
+        }
+        Ok(())
+    }
+
+    /// The report, once every line is in.
+    fn finish(self) -> Result<Report, String> {
+        let missing = |what: &str| format!("the report has no `{what}` line");
+        let (kept, omitted) = self.counts.ok_or_else(|| missing("segments"))?;
+        if kept != self.segments.len() {
+            return Err(format!(
+                "`segments` says {kept}, but {} follow",
+                self.segments.len()
+            ));
+        }
+        let worst = self.worst_count.ok_or_else(|| missing("worst"))?;
+        if worst != self.worst.len() {
+            return Err(format!(
+                "`worst` says {worst}, but {} follow",
+                self.worst.len()
+            ));
+        }
+        Ok(Report {
+            header: Header {
+                version: self.version.ok_or_else(|| missing("version"))?,
+                build: self.build.ok_or_else(|| missing("build"))?,
+                backend: self.backend.ok_or_else(|| missing("backend"))?,
+                tablet: self.tablet.ok_or_else(|| missing("tablet"))?,
+                uptime_secs: self.uptime.ok_or_else(|| missing("uptime"))?,
+                anomalies: self.anomalies,
+            },
+            omitted,
+            segments: self.segments,
+            worst: self.worst,
+        })
+    }
+}
+
+/// `text` as a number, or an error naming `what`.
+fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
+    text.trim()
+        .parse()
+        .map_err(|_| format!("`{text}` is not a valid {what}"))
+}
+
+/// The words of a line, read in order.
+struct Words<'a>(std::str::SplitWhitespace<'a>);
+
+impl<'a> Words<'a> {
+    fn new(text: &'a str) -> Self {
+        Self(text.split_whitespace())
+    }
+
+    fn next(&mut self, what: &str) -> Result<&'a str, String> {
+        self.0.next().ok_or_else(|| format!("missing {what}"))
+    }
+
+    fn expect(&mut self, word: &str) -> Result<(), String> {
+        let found = self.next(&format!("`{word}`"))?;
+        if found == word {
+            Ok(())
+        } else {
+            Err(format!("expected `{word}`, found `{found}`"))
+        }
+    }
+
+    fn number<T: std::str::FromStr>(&mut self, what: &str) -> Result<T, String> {
+        let text = self.next(what)?;
+        number(text, what)
+    }
+
+    /// `word` then a number.
+    fn field<T: std::str::FromStr>(&mut self, word: &str) -> Result<T, String> {
+        self.expect(word)?;
+        self.number(word)
+    }
+
+    /// `word` then a time written with three decimals, in thousandths.
+    fn time(&mut self, word: &str) -> Result<u64, String> {
+        self.expect(word)?;
+        self.thousandths(word)
+    }
+
+    /// A time written with three decimals, in thousandths.
+    fn thousandths(&mut self, what: &str) -> Result<u64, String> {
+        let text = self.next(what)?;
+        thousandths(text).ok_or_else(|| format!("`{text}` is not a valid {what}"))
+    }
+
+    /// A time in milliseconds with three decimals, as microseconds.
+    fn millis(&mut self, what: &str) -> Result<u32, String> {
+        let value = self.thousandths(what)?;
+        u32::try_from(value).map_err(|_| format!("{what} is too large"))
+    }
+
+    fn percentiles(&mut self, word: &str) -> Result<Percentiles, String> {
+        self.expect(word)?;
+        Ok(Percentiles {
+            p50: self.millis("p50")?,
+            p95: self.millis("p95")?,
+            max: self.millis("max")?,
+        })
+    }
+
+    /// A `low-high` pair, with `suffix` after the second number.
+    fn range(&mut self, word: &str, suffix: &str) -> Result<(u32, u32), String> {
+        let text = self.next(word)?;
+        let (low, high) = text
+            .strip_suffix(suffix)
+            .and_then(|text| text.split_once('-'))
+            .ok_or_else(|| format!("`{text}` is not a valid {word} range"))?;
+        Ok((number(low, word)?, number(high, word)?))
+    }
+
+    fn end(&mut self) -> Result<(), String> {
+        match self.0.next() {
+            None => Ok(()),
+            Some(extra) => Err(format!("unexpected `{extra}`")),
+        }
+    }
+}
+
+/// `12.345` as `12345`: a number with exactly three decimals, in
+/// thousandths.
+fn thousandths(text: &str) -> Option<u64> {
+    let (whole, frac) = text.split_once('.')?;
+    if frac.len() != 3 || !frac.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    whole
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(frac.parse::<u64>().ok()?)
+}
+
+/// A `seg` line after its keyword.
+fn parse_segment(rest: &str) -> Result<SegmentRow, String> {
+    let mut words = Words::new(rest);
+    let _index: u32 = words.number("segment number")?;
+    let start_ms = words.time("start")?;
+    let length_ms = words.time("length")?;
+    words.expect("reason")?;
+    let reason = match words.next("a reason")? {
+        "start" => Reason::Start,
+        "zoom" => Reason::Zoom,
+        "tool" => Reason::Tool,
+        "page" => Reason::Page,
+        "size" => Reason::Size,
+        "earlier" => Reason::Earlier,
+        "mark" => Reason::Mark(words.number("mark number")?),
+        other => return Err(format!("unknown reason `{other}`")),
+    };
+    words.expect("zoom")?;
+    let zoom_name = words.next("a zoom band")?;
+    let zoom = ZoomBand::ALL
+        .into_iter()
+        .find(|band| band.name() == zoom_name)
+        .ok_or_else(|| format!("unknown zoom band `{zoom_name}`"))?;
+    let zoom_pct = words.range("zoom", "%")?;
+    words.expect("size")?;
+    let size_name = words.next("a size band")?;
+    let size = SizeBand::ALL
+        .into_iter()
+        .find(|band| band.name() == size_name)
+        .ok_or_else(|| format!("unknown size band `{size_name}`"))?;
+    words.expect("tool")?;
+    let tool_name = words.next("a tool")?;
+    let tool = Tool::ALL
+        .into_iter()
+        .find(|tool| format!("{tool:?}") == tool_name)
+        .ok_or_else(|| format!("unknown tool `{tool_name}`"))?;
+    let page: u16 = words.field("page")?;
+    let page = page
+        .checked_sub(1)
+        .and_then(|page| u8::try_from(page).ok())
+        .ok_or("the page is not between 1 and 256")?;
+    words.expect("shapes")?;
+    let shapes = words.range("shapes", "")?;
+    let merged = words.field("merged")?;
+    words.end()?;
+    Ok(SegmentRow {
+        start_ms,
+        length_ms,
+        reason,
+        zoom,
+        size,
+        tool,
+        page,
+        zoom_pct,
+        shapes,
+        merged,
+        kinds: Vec::new(),
+    })
+}
+
+/// The redraw kind called `name`.
+fn kind_named(name: &str) -> Result<FrameKind, String> {
+    FrameKind::ALL
+        .into_iter()
+        .find(|kind| kind.name() == name)
+        .ok_or_else(|| format!("unknown redraw kind `{name}`"))
+}
+
+/// A `kind` line after its keyword.
+fn parse_kind(rest: &str) -> Result<KindRow, String> {
+    let mut words = Words::new(rest);
+    let kind = kind_named(words.next("a redraw kind")?)?;
+    let frames = words.field("frames")?;
+    let over_budget = words.field("over16")?;
+    let cpu = words.percentiles("cpu")?;
+    let present = words.percentiles("present")?;
+    words.end()?;
+    Ok(KindRow {
+        kind,
+        frames,
+        over_budget,
+        cpu,
+        present,
+    })
+}
+
+/// A `frame` line after its keyword.
+fn parse_frame(rest: &str) -> Result<WorstFrame, String> {
+    let mut words = Words::new(rest);
+    words.expect("at")?;
+    let at_ms = words.thousandths("time")?;
+    words.expect("s")?;
+    let kind = kind_named(words.next("a redraw kind")?)?;
+    words.expect("cpu")?;
+    let cpu = words.millis("cpu time")?;
+    words.expect("present")?;
+    let present = words.millis("present time")?;
+    let shapes = words.field("shapes")?;
+    words.expect("zoom")?;
+    let zoom = words.next("a zoom")?;
+    let zoom_pct = zoom
+        .strip_suffix('%')
+        .ok_or_else(|| format!("`{zoom}` is not a zoom in percent"))?;
+    let zoom_pct = number(zoom_pct, "zoom")?;
+    words.end()?;
+    Ok(WorstFrame {
+        at_ms,
+        kind,
+        cpu,
+        present,
+        shapes,
+        zoom_pct,
+    })
+}
+
+/// The row of `segment`.
+fn row_of(segment: &Segment) -> SegmentRow {
+    let kinds = FrameKind::ALL
+        .into_iter()
+        .map(|kind| (kind, segment.kind(kind)))
+        .filter(|(_, stats)| stats.frames > 0)
+        .map(|(kind, stats)| KindRow {
+            kind,
+            frames: stats.frames,
+            over_budget: stats.over_budget,
+            cpu: Percentiles::of(&stats.cpu),
+            present: Percentiles::of(&stats.present),
+        })
+        .collect();
+    SegmentRow {
+        start_ms: segment.start / 1000,
+        length_ms: segment.length() / 1000,
+        reason: segment.reason,
+        zoom: segment.key.zoom,
+        size: segment.key.size,
+        tool: segment.key.tool,
+        page: segment.key.page,
+        zoom_pct: (
+            zoom_percent(segment.zoom_milli.0),
+            zoom_percent(segment.zoom_milli.1),
+        ),
+        shapes: segment.shapes,
+        merged: segment.merged,
+        kinds,
+    }
+}
+
+impl Percentiles {
+    /// The median, 95th percentile and maximum of `histogram`.
+    fn of(histogram: &Histogram) -> Self {
+        Self {
+            p50: histogram.percentile(50),
+            p95: histogram.percentile(95),
+            max: histogram.max(),
+        }
+    }
+}
+
+impl fmt::Display for Percentiles {
+    /// `p50 p95 max` in milliseconds.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} {}",
+            Millis(self.p50),
+            Millis(self.p95),
+            Millis(self.max)
+        )
+    }
+}
+
+impl SegmentRow {
+    /// Frames of every kind.
+    fn frames(&self) -> u64 {
+        self.kinds.iter().map(|kind| u64::from(kind.frames)).sum()
+    }
+
+    /// What two segments must share to be compared.
+    fn situation(&self) -> (ZoomBand, SizeBand, Tool) {
+        (self.zoom, self.size, self.tool)
+    }
+}
+
+/// Thousandths as `12.345`.
+struct Secs(u64);
+
+impl fmt::Display for Secs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:03}", self.0 / 1000, self.0 % 1000)
+    }
+}
+
+/// `a - b` in thousandths with a sign: `+1.500`, `-0.250`, `+0.000`.
+fn change(from: u32, to: u32) -> String {
+    let diff = i64::from(to) - i64::from(from);
+    let sign = if diff < 0 { '-' } else { '+' };
+    let size = diff.unsigned_abs();
+    format!("{sign}{}.{:03}", size / 1000, size % 1000)
+}
+
+/// The labels of the segments of `report` that share each situation: the
+/// n-th of a situation is paired with the n-th of the other report.
+fn ordinals(report: &Report) -> Vec<usize> {
+    let mut seen: Vec<((ZoomBand, SizeBand, Tool), usize)> = Vec::new();
+    report
+        .segments
+        .iter()
+        .map(|row| {
+            let key = row.situation();
+            if let Some((_, count)) = seen.iter_mut().find(|(known, _)| *known == key) {
+                *count += 1;
+                *count
+            } else {
+                seen.push((key, 0));
+                0
+            }
+        })
+        .collect()
 }
 
 /// `a` and `b` side by side: the change of CPU p50, p95 and maximum per
 /// matching segment and kind, then the segments with no partner.
 #[must_use]
 pub fn compare(a: &Report, b: &Report) -> String {
-    let _ = (a, b);
-    todo!("T201 behaviour")
+    let (in_a, in_b) = (ordinals(a), ordinals(b));
+    let partner = |situation, ordinal| {
+        b.segments
+            .iter()
+            .zip(&in_b)
+            .position(|(row, &n)| row.situation() == situation && n == ordinal)
+    };
+    let mut out = String::from("compared A with B; changes are B minus A, CPU time in ms\n");
+    let mut paired = vec![false; b.segments.len()];
+    let mut only_a = Vec::new();
+    for (index, (row, &ordinal)) in a.segments.iter().zip(&in_a).enumerate() {
+        let Some(other) = partner(row.situation(), ordinal) else {
+            only_a.push(index);
+            continue;
+        };
+        paired[other] = true;
+        let theirs = &b.segments[other];
+        let _ = write!(
+            out,
+            "seg {} / seg {} {} {} {:?}:",
+            index + 1,
+            other + 1,
+            row.zoom.name(),
+            row.size.name(),
+            row.tool,
+        );
+        let mut any = false;
+        for kind in &row.kinds {
+            let Some(that) = theirs.kinds.iter().find(|that| that.kind == kind.kind) else {
+                let _ = write!(out, "\n  {} only in A", kind.kind.name());
+                continue;
+            };
+            any = true;
+            let _ = write!(
+                out,
+                "\n  {} frames {} / {} cpu p50 {} p95 {} max {}",
+                kind.kind.name(),
+                kind.frames,
+                that.frames,
+                change(kind.cpu.p50, that.cpu.p50),
+                change(kind.cpu.p95, that.cpu.p95),
+                change(kind.cpu.max, that.cpu.max),
+            );
+        }
+        for that in &theirs.kinds {
+            if !row.kinds.iter().any(|kind| kind.kind == that.kind) {
+                let _ = write!(out, "\n  {} only in B", that.kind.name());
+            }
+        }
+        if !any && row.kinds.is_empty() && theirs.kinds.is_empty() {
+            out.push_str(" no frames");
+        }
+        out.push('\n');
+    }
+    let only_b: Vec<usize> = paired
+        .iter()
+        .enumerate()
+        .filter(|(_, paired)| !**paired)
+        .map(|(index, _)| index)
+        .collect();
+    for (side, report, list) in [("A", a, &only_a), ("B", b, &only_b)] {
+        if list.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = list
+            .iter()
+            .map(|&index| {
+                let row = &report.segments[index];
+                format!(
+                    "seg {} ({} {} {:?})",
+                    index + 1,
+                    row.zoom.name(),
+                    row.size.name(),
+                    row.tool
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "only in {side}: {}", names.join(", "));
+    }
+    out
+}
+
+/// Reads and parses the report in `path`.
+fn read(path: &Path) -> Result<Report, String> {
+    let text = std::fs::read_to_string(path).map_err(|problem| format!("{}: {problem}", path.display()))?;
+    Report::parse(&text).map_err(|problem| format!("{}: {problem}", path.display()))
 }
 
 /// What `draw --report A [B]` prints: the report in file `a`, and the
@@ -185,8 +828,14 @@ pub fn compare(a: &Report, b: &Report) -> String {
 ///
 /// A message naming the file, and the line for a file that is not a report.
 pub fn show(a: &Path, b: Option<&Path>) -> Result<String, String> {
-    let _ = (a, b);
-    todo!("T201 behaviour")
+    let first = read(a)?;
+    let mut text = first.render();
+    if let Some(b) = b {
+        let second = read(b)?;
+        text.push('\n');
+        text.push_str(&compare(&first, &second));
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

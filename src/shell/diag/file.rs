@@ -101,8 +101,17 @@ pub fn dump_name(unix_secs: u64, reason: &str) -> String {
 /// (`dump-<stamp>-<reason>.log`); `None` when `dump` is not a dump's name.
 #[must_use]
 pub fn report_name(dump: &str) -> Option<String> {
-    let _ = dump;
-    todo!("T201 behaviour")
+    if !is_dump(dump) {
+        return None;
+    }
+    let stem = dump.strip_prefix("dump-")?.strip_suffix(".log")?;
+    Some(format!("report-{stem}.txt"))
+}
+
+/// The dump a report belongs to, by name.
+fn dump_of_report(report: &str) -> Option<String> {
+    let stem = report.strip_prefix("report-")?.strip_suffix(".txt")?;
+    Some(format!("dump-{stem}.log"))
 }
 
 /// Whether `name` is a dump file's name.
@@ -118,16 +127,27 @@ fn is_dump(name: &str) -> bool {
 /// When `dir` cannot be read or a file cannot be removed.
 pub fn prune_dumps(dir: &Path, keep: usize) -> io::Result<()> {
     let mut dumps = Vec::new();
+    let mut reports = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name();
-        if name.to_str().is_some_and(is_dump) {
-            dumps.push(name);
+        match name.to_str() {
+            Some(text) if is_dump(text) => dumps.push(name),
+            Some(text) if dump_of_report(text).is_some() => reports.push(name),
+            _ => {}
         }
     }
     dumps.sort();
     let extra = dumps.len().saturating_sub(keep);
     for name in &dumps[..extra] {
         std::fs::remove_file(dir.join(name))?;
+    }
+    // A report goes with its dump, and one whose dump is gone goes too.
+    let kept: Vec<&str> = dumps[extra..].iter().filter_map(|name| name.to_str()).collect();
+    for name in &reports {
+        let owner = name.to_str().and_then(dump_of_report);
+        if owner.is_none_or(|owner| !kept.contains(&owner.as_str())) {
+            std::fs::remove_file(dir.join(name))?;
+        }
     }
     Ok(())
 }
