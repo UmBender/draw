@@ -659,6 +659,6 @@ flowchart TD
 | [[T197 Idle frame wait ends early on X11]] | done | — | `fix/x11-idle-frame-wait` |
 | [[T198 Raw motion in the X11 tests on the Ubuntu runners]] | done | — | `fix/x11-raw-motion-xdotool` |
 | [[T199 Grids with overflowing sides]] | done | — | `fix/grid-side-overflow` |
-| [[T200 Segments, marks and frame context]] | todo | — | `task/T200-segments-marks-frame-context` |
+| [[T200 Segments, marks and frame context]] | ready | — | `task/T200-segments-marks-frame-context` |
 | [[T201 Compact diagnostics report]] | todo | T200 | `task/T201-compact-diagnostics-report` |
 | [[T202 Diagnostics trace export]] | todo | T201 | `task/T202-diagnostics-trace-export` |

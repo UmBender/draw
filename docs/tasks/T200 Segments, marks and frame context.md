@@ -1,7 +1,7 @@
 ---
 id: T200
 title: Segments, marks and frame context
-status: todo
+status: ready
 wave: 84
 branch: task/T200-segments-marks-frame-context
 depends_on: []
@@ -37,7 +37,7 @@ user drops and by changes of zoom band, tool, page and document size
 
 Draft; the spec step names the final tests, picks the mark chord (checked
 against the keymap) and writes the ADR (amending ADR-T47-1). The owner's
-answers to decisions 1 and 2 of the proposal come first.
+answers to the proposal's decisions are recorded in it.
 
 - **AC-1** — Every frame record carries the zoom, and a record is still at
   most 32 bytes.
@@ -65,7 +65,7 @@ answers to decisions 1 and 2 of the proposal come first.
 ## Out of scope
 
 - The report file and comparison (T201), the export (T202), replay.
-- Named marks (unless decision 1 says otherwise).
+- Named marks (the owner chose numbered marks only).
 
 ## Files owned
 
@@ -86,4 +86,5 @@ answers to decisions 1 and 2 of the proposal come first.
 ## Log
 
 - 2026-12-01 — written from the Diagnostics 2 proposal (owner's request);
-  `todo` until the owner gives the verdicts.
+  `todo` until the owner gave the verdicts.
+- 2026-12-01 — verdicts given: `ready`.

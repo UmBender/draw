@@ -2,7 +2,7 @@
 title: Diagnostics 2 proposal
 task: "[[T200 Segments, marks and frame context]]"
 date: 2026-12-01
-status: awaiting-verdicts
+status: decided
 tags: [proposal]
 ---
 
@@ -71,10 +71,10 @@ The owner fills *Verdict* with `accepted`, `later` or `rejected`.
 
 | # | Idea | Value | Size | Risk | Cost | Score | Verdict |
 |---|------|-------|------|------|------|-------|---------|
-| 1 | D1 Segments, marks and frame context | 5 | M | low | 2 | 2.50 | pending |
-| 2 | D2 Compact report and comparison | 5 | M | low | 2 | 2.50 | pending |
-| 3 | D3 Trace export for Perfetto | 3 | S | low | 1 | 3.00 | pending |
-| 4 | D4 Opt-in input record and replay | 4 | L | high | 6 | 0.67 | pending |
+| 1 | D1 Segments, marks and frame context | 5 | M | low | 2 | 2.50 | accepted |
+| 2 | D2 Compact report and comparison | 5 | M | low | 2 | 2.50 | accepted |
+| 3 | D3 Trace export for Perfetto | 3 | S | low | 1 | 3.00 | accepted |
+| 4 | D4 Opt-in input record and replay | 4 | L | high | 6 | 0.67 | later |
 
 ## Recommended short list
 
@@ -96,6 +96,13 @@ later.
 4. **Replay and privacy (D4).** Replay needs typed characters. Proposed:
    postpone; if built, only in a session started with an explicit flag,
    with a visible indicator.
+
+## Owner's answers (2026-12-01)
+
+The owner found the proposal adequate: D1 to D3 accepted, D4 later, and
+decisions 1 to 4 as proposed (numbered marks only; bands `far` under
+50 %, `mid` to 200 %, `near` above; full dumps kept with a report beside
+them; any later replay only behind an explicit flag with an indicator).
 
 ## Ideas
 
