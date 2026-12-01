@@ -323,6 +323,45 @@ pub fn is_dump_chord(event: &InputEvent) -> bool {
     matches!(event, InputEvent::KeyDown { key, mods } if *key == DUMP_CHORD.key && *mods == DUMP_CHORD.mods)
 }
 
+/// The chord that drops a numbered diagnostics mark, caught before the
+/// editor like [`DUMP_CHORD`] so it works in every mode (ADR-T200-1).
+pub const MARK_CHORD: KeyChord = KeyChord::ctrl_shift(Key::M);
+
+/// Whether `event` is a press of [`MARK_CHORD`].
+#[must_use]
+pub fn is_mark_chord(event: &InputEvent) -> bool {
+    matches!(event, InputEvent::KeyDown { key, mods } if *key == MARK_CHORD.key && *mods == MARK_CHORD.mods)
+}
+
+/// How long a mark's badge stays at least; it goes at the first frame
+/// after, so it wakes no frame of its own (ADR-T200-1).
+pub const MARK_BADGE_TIME: Duration = Duration::from_millis(1500);
+
+/// The `mark N` badge at the top of the window.
+#[derive(Debug, Default)]
+struct MarkBadge {
+    /// The text and when it was shown.
+    shown: Option<(String, Instant)>,
+}
+
+impl MarkBadge {
+    /// Shows mark `number` from `now`.
+    fn show(&mut self, number: u32, now: Instant) {
+        todo!("{number} {now:?}")
+    }
+
+    /// The text to draw, if the badge is shown.
+    fn label(&self) -> Option<&str> {
+        todo!()
+    }
+
+    /// Hides the badge once [`MARK_BADGE_TIME`] has passed at `now`;
+    /// whether it just went, so the overlay is drawn again.
+    fn expire(&mut self, now: Instant) -> bool {
+        todo!("{now:?}")
+    }
+}
+
 /// The chord that saves an editor snapshot, caught before the editor like
 /// [`DUMP_CHORD`] (ADR-T74-1).
 pub const SNAPSHOT_CHORD: KeyChord = KeyChord::ctrl_shift(Key::S);
@@ -539,6 +578,8 @@ struct Gathered {
     dirty: bool,
     /// The dump chord was pressed.
     dump_asked: bool,
+    /// The mark chord was pressed.
+    mark_asked: bool,
     /// Input reached the editor (the idle frames have none).
     had_input: bool,
     /// Effects queued by the control automaton during this frame's input.
@@ -627,6 +668,7 @@ fn gather_input<P: Platform>(
         dpi,
         dirty,
         dump_asked,
+        mark_asked: false,
         had_input,
         effects: std::mem::take(&mut state.effects),
     }
@@ -683,6 +725,7 @@ pub async fn run<P: Platform, G: Gpu>(
             dpi,
             mut dirty,
             dump_asked,
+            mark_asked: _,
             had_input,
             effects,
         } = gather_input(
@@ -1134,7 +1177,9 @@ impl FrameRecorder {
             let event = Event::Frame {
                 kind,
                 micros: u32::try_from(time.as_micros()).unwrap_or(u32::MAX),
+                present: 0,
                 shapes: u32::try_from(editor.document().len()).unwrap_or(u32::MAX),
+                zoom: 1000,
             };
             self.records.push((now, event));
         }

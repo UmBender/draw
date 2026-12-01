@@ -25,6 +25,7 @@ use crate::shell::diag::file::{
     LOG_CAP, MAX_DUMPS, SessionLog, dump_name, log_line, prune_dumps, utc,
 };
 use crate::shell::diag::ring::Ring;
+use crate::shell::diag::segment::{Context, FrameSample, Segments};
 use crate::shell::{backend, crash};
 
 /// Name of the session log in the state directory.
@@ -187,6 +188,12 @@ pub struct Diag {
     anomalies: [u32; Anomaly::COUNT],
     /// Automatic dumps written.
     auto_dumps: usize,
+    /// The session summed into segments (ADR-T200-1).
+    segments: Segments,
+    /// Marks dropped so far.
+    marks: u32,
+    /// Tablet tools added and removed, for the collapsed line.
+    tablet_tools: [u32; 2],
 }
 
 impl Diag {
@@ -217,7 +224,34 @@ impl Diag {
             idle: IdleWatch::new(),
             anomalies: [0; Anomaly::COUNT],
             auto_dumps: 0,
+            segments: Segments::new(),
+            marks: 0,
+            tablet_tools: [0; 2],
         }
+    }
+
+    /// Records a frame drawn at `at` and adds it to the segments.
+    pub fn frame(&mut self, at: Instant, sample: FrameSample) {
+        todo!("{at:?} {sample:?}")
+    }
+
+    /// Drops the next numbered mark at `at` in `context`: records it,
+    /// writes its `INFO` line and ends the open segment. Returns its
+    /// number, from 1.
+    pub fn mark(&mut self, at: Instant, context: Context) -> u32 {
+        todo!("{at:?} {context:?}")
+    }
+
+    /// The session's segments.
+    #[must_use]
+    pub fn segments(&self) -> &Segments {
+        &self.segments
+    }
+
+    /// Writes the collapsed tablet tool line, if any, then the exit line
+    /// for `reason` at `now`.
+    pub fn finish(&mut self, reason: &str, now: Instant) {
+        todo!("{reason} {now:?}")
     }
 
     /// When the recorder started.
@@ -260,7 +294,7 @@ impl Diag {
         match event {
             Event::Anomaly(anomaly) => self.anomaly(anomaly),
             Event::Frame { micros, .. } => {
-                self.frame(Duration::from_micros(u64::from(micros)), event);
+                self.frame_lines(Duration::from_micros(u64::from(micros)), event);
             }
             Event::Capabilities { .. }
             | Event::DeviceCreated(_)
@@ -296,7 +330,8 @@ impl Diag {
             | Event::Tool(_)
             | Event::Revision(_)
             | Event::Idle { .. }
-            | Event::DumpRequested => {}
+            | Event::DumpRequested
+            | Event::Mark(_) => {}
         }
         if event.is_input()
             && let Some(gap) = self.idle.input(micros)
@@ -338,7 +373,7 @@ impl Diag {
     }
 
     /// Writes the slow-frame or over-budget line of a frame of `time`.
-    fn frame(&mut self, time: Duration, event: Event) {
+    fn frame_lines(&mut self, time: Duration, event: Event) {
         if time >= SLOW_FRAME && self.enabled(Level::Info) {
             match self.limiter.check(Topic::SlowFrame) {
                 Verdict::Write => self.log(Level::Info, &format!("slow {event}")),
@@ -528,6 +563,18 @@ pub fn record_all(records: &mut Vec<(Instant, Event)>) {
     records.clear();
 }
 
+/// Records the frame `sample` drawn at `at` and adds it to the segments.
+pub fn frame(at: Instant, sample: FrameSample) {
+    with(|diag| diag.frame(at, sample));
+}
+
+/// Drops the next numbered mark at `at` in `context`; its number, or
+/// `None` without a recorder.
+#[must_use = "show the mark's number"]
+pub fn mark(at: Instant, context: Context) -> Option<u32> {
+    with(|diag| diag.mark(at, context))
+}
+
 /// Writes `message` to the session log at `level`.
 pub fn log(level: Level, message: &str) {
     with(|diag| diag.log(level, message));
@@ -554,10 +601,7 @@ pub fn on_panic(message: &str) {
 
 /// Writes the exit line for `reason`.
 pub fn finish(reason: &str) {
-    with(|diag| {
-        let line = diag.exit_line(reason, Instant::now());
-        diag.log(Level::Info, &line);
-    });
+    with(|diag| diag.finish(reason, Instant::now()));
 }
 
 #[cfg(test)]

@@ -1,5 +1,419 @@
 //! Segments of a session: frame time sums split by marks and by changes of
 //! zoom band, tool, page and document size band (T200, ADR-T200-1).
+//!
+//! Sums are kept as the session runs, so they cover the whole session
+//! whatever the flight recorder's ring forgot. Every value here is a
+//! number or an enum: no typed text can enter a segment. Recording a frame
+//! allocates nothing: the closed list is allocated once and segments are
+//! fixed-size values.
+
+use std::fmt;
+
+use crate::core::command::Tool;
+use crate::shell::diag::event::FrameKind;
+
+/// How long a new zoom band, tool, page or size band must hold before it
+/// starts a segment, in microseconds.
+pub const HOLD_MICROS: u64 = 2_000_000;
+
+/// Buckets in a frame time [`Histogram`].
+pub const BUCKETS: usize = 64;
+
+/// Closed segments kept before the oldest merge into the `earlier` row.
+pub const MAX_SEGMENTS: usize = 64;
+
+/// Frames with more CPU time than this are over budget (ADR-T24-5).
+pub const OVER_BUDGET_MICROS: u32 = 16_000;
+
+/// Upper edge of the first histogram bucket, in microseconds.
+const FIRST_EDGE: u32 = 64;
+
+/// Zoom below this is [`ZoomBand::Far`].
+const FAR_BELOW: f32 = 0.5;
+
+/// Zoom above this is [`ZoomBand::Near`].
+const NEAR_ABOVE: f32 = 2.0;
+
+/// How far the view is zoomed, in the owner's three bands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ZoomBand {
+    /// Below 50 %.
+    Far,
+    /// From 50 % to 200 %, both included.
+    Mid,
+    /// Above 200 %.
+    Near,
+}
+
+impl ZoomBand {
+    /// Every band, farthest first.
+    pub const ALL: [Self; 3] = [Self::Far, Self::Mid, Self::Near];
+
+    /// The band of `zoom`; a non-finite zoom is [`ZoomBand::Mid`].
+    #[must_use]
+    pub fn of(zoom: f32) -> Self {
+        todo!("{zoom}")
+    }
+
+    /// Whether the finite `zoom` lies in this band.
+    #[must_use]
+    pub fn contains(self, zoom: f32) -> bool {
+        todo!("{zoom}")
+    }
+
+    /// The band's name in logs and dumps.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Far => "far",
+            Self::Mid => "mid",
+            Self::Near => "near",
+        }
+    }
+}
+
+/// How large the document is, by decades of shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SizeBand {
+    /// Fewer than 100 shapes.
+    Small,
+    /// 100 to 999 shapes.
+    Medium,
+    /// 1 000 to 9 999 shapes.
+    Large,
+    /// 10 000 shapes or more.
+    Huge,
+}
+
+impl SizeBand {
+    /// Every band, smallest first.
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::Huge];
+
+    /// The band of a document of `shapes` shapes.
+    #[must_use]
+    pub fn of(shapes: u32) -> Self {
+        todo!("{shapes}")
+    }
+
+    /// Whether `shapes` lies in this band.
+    #[must_use]
+    pub const fn contains(self, shapes: u32) -> bool {
+        todo!()
+    }
+
+    /// The band's name in logs and dumps.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Small => "<100",
+            Self::Medium => "100-999",
+            Self::Large => "1k-9k",
+            Self::Huge => "10k+",
+        }
+    }
+}
+
+/// `zoom` in thousandths, rounded and saturated; a non-finite zoom is
+/// `1000`.
+#[must_use]
+pub fn zoom_milli(zoom: f32) -> u32 {
+    todo!("{zoom}")
+}
+
+/// The situation a frame was drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Context {
+    /// Zoom in thousandths: `1000` is 100 %.
+    pub zoom_milli: u32,
+    /// The band of the zoom, taken before rounding.
+    pub zoom_band: ZoomBand,
+    /// Shapes in the document.
+    pub shapes: u32,
+    /// The pointer tool.
+    pub tool: Tool,
+    /// The page, `0` for page 1, saturated.
+    pub page: u8,
+}
+
+impl Context {
+    /// The context of a frame at `zoom` (pixels per world unit) with
+    /// `shapes` shapes, `tool` and page `page` (`0` for page 1).
+    #[must_use]
+    pub fn new(zoom: f32, shapes: u32, tool: Tool, page: usize) -> Self {
+        todo!("{zoom} {shapes} {tool:?} {page}")
+    }
+
+    /// What a segment is split by.
+    #[must_use]
+    pub fn key(&self) -> Key {
+        todo!()
+    }
+}
+
+/// The fields whose change, once held, starts a segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    /// The zoom band.
+    pub zoom: ZoomBand,
+    /// The document size band.
+    pub size: SizeBand,
+    /// The pointer tool.
+    pub tool: Tool,
+    /// The page, `0` for page 1.
+    pub page: u8,
+}
+
+/// One frame as the segments see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameSample {
+    /// What the frame re-rendered.
+    pub kind: FrameKind,
+    /// CPU time in microseconds (ADR-T200-1 §2).
+    pub cpu_micros: u32,
+    /// Present and wait time in microseconds (ADR-T200-1 §2).
+    pub present_micros: u32,
+    /// The situation it was drawn in.
+    pub context: Context,
+}
+
+/// Why a segment started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// The session started.
+    Start,
+    /// The user dropped this mark.
+    Mark(u32),
+    /// The zoom band changed and held.
+    Zoom,
+    /// The tool changed and held.
+    Tool,
+    /// The page changed and held.
+    Page,
+    /// The document size band changed and held.
+    Size,
+    /// The row of the oldest segments, merged when the list was full.
+    Earlier,
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Start => f.write_str("start"),
+            Self::Mark(number) => write!(f, "mark {number}"),
+            Self::Zoom => f.write_str("zoom"),
+            Self::Tool => f.write_str("tool"),
+            Self::Page => f.write_str("page"),
+            Self::Size => f.write_str("size"),
+            Self::Earlier => f.write_str("earlier"),
+        }
+    }
+}
+
+/// The bucket of a frame time of `micros`: bucket 0 is below 64 µs, then
+/// four buckets per octave; the last one is open-ended.
+#[must_use]
+pub fn bucket_of(micros: u32) -> usize {
+    todo!("{micros}")
+}
+
+/// The microseconds bucket `bucket` holds, as `low..high`.
+#[must_use]
+pub fn bucket_bounds(bucket: usize) -> (u64, u64) {
+    todo!("{bucket}")
+}
+
+/// Frame times in fixed buckets, with the count and the maximum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Histogram {
+    buckets: [u32; BUCKETS],
+    count: u32,
+    max: u32,
+}
+
+impl Histogram {
+    /// No frames.
+    pub const EMPTY: Self = Self {
+        buckets: [0; BUCKETS],
+        count: 0,
+        max: 0,
+    };
+
+    /// Adds a frame time of `micros`.
+    pub fn record(&mut self, micros: u32) {
+        todo!("{micros}")
+    }
+
+    /// Adds every frame time of `other`.
+    pub fn absorb(&mut self, other: &Self) {
+        todo!("{other:?}")
+    }
+
+    /// Frames recorded, saturated.
+    #[must_use]
+    pub const fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// The longest frame time recorded, `0` for none.
+    #[must_use]
+    pub const fn max(&self) -> u32 {
+        self.max
+    }
+
+    /// The `pct`-th percentile (nearest rank), as a value inside the bucket
+    /// that holds it; `0` for no frames.
+    #[must_use]
+    pub fn percentile(&self, pct: u32) -> u32 {
+        todo!("{pct}")
+    }
+}
+
+/// The sums of one redraw kind in a segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindStats {
+    /// Frames of this kind.
+    pub frames: u32,
+    /// Their CPU times.
+    pub cpu: Histogram,
+    /// Their present times.
+    pub present: Histogram,
+    /// Frames with CPU time over [`OVER_BUDGET_MICROS`].
+    pub over_budget: u32,
+}
+
+impl KindStats {
+    /// No frames.
+    pub const EMPTY: Self = Self {
+        frames: 0,
+        cpu: Histogram::EMPTY,
+        present: Histogram::EMPTY,
+        over_budget: 0,
+    };
+}
+
+/// A stretch of the session in one situation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Segment {
+    /// Start, in microseconds since the recorder started.
+    pub start: u64,
+    /// End: the last frame, or where the next segment began.
+    pub end: u64,
+    /// Why it started.
+    pub reason: Reason,
+    /// Its situation.
+    pub key: Key,
+    /// Lowest and highest zoom of its frames, in thousandths.
+    pub zoom_milli: (u32, u32),
+    /// Fewest and most shapes of its frames.
+    pub shapes: (u32, u32),
+    /// Sums per redraw kind, by [`FrameKind::index`].
+    pub kinds: [KindStats; FrameKind::COUNT],
+    /// How many segments it holds: 1, or more for the `earlier` row.
+    pub merged: u32,
+}
+
+impl Segment {
+    /// An empty segment starting at `at` for `reason` in `context`.
+    #[must_use]
+    pub fn new(at: u64, reason: Reason, context: &Context) -> Self {
+        todo!("{at} {reason} {context:?}")
+    }
+
+    /// The sums of redraw kind `kind`.
+    #[must_use]
+    pub fn kind(&self, kind: FrameKind) -> &KindStats {
+        &self.kinds[kind.index()]
+    }
+
+    /// Frames of every kind, saturated.
+    #[must_use]
+    pub fn frames(&self) -> u32 {
+        todo!()
+    }
+
+    /// End minus start, in microseconds.
+    #[must_use]
+    pub const fn length(&self) -> u64 {
+        self.end.saturating_sub(self.start)
+    }
+}
+
+/// The segments of a session: the closed ones, the open one and a pending
+/// one whose situation has not yet held for [`HOLD_MICROS`].
+#[derive(Debug, Clone)]
+pub struct Segments {
+    /// Closed segments, oldest first; allocated once.
+    closed: Vec<Segment>,
+    /// The oldest segments, merged when `closed` was full.
+    earlier: Option<Segment>,
+    /// The segment frames go to.
+    open: Option<Segment>,
+    /// Frames in a new situation that has not held yet.
+    pending: Option<Segment>,
+    /// The context of the latest frame.
+    last: Option<Context>,
+    /// Why the next segment starts, when a mark came before any frame.
+    next_reason: Reason,
+}
+
+impl Default for Segments {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Segments {
+    /// No segments yet; the closed list is allocated here, once.
+    #[must_use]
+    pub fn new() -> Self {
+        todo!()
+    }
+
+    /// Adds a frame drawn at `at` (microseconds since start).
+    pub fn frame(&mut self, at: u64, sample: &FrameSample) {
+        todo!("{at} {sample:?}")
+    }
+
+    /// Ends the open segment at `at` for mark `number`.
+    pub fn mark(&mut self, at: u64, number: u32) {
+        todo!("{at} {number}")
+    }
+
+    /// Closed segments, oldest first.
+    #[must_use]
+    pub fn closed(&self) -> &[Segment] {
+        &self.closed
+    }
+
+    /// The row of the oldest segments, merged when the list was full.
+    #[must_use]
+    pub fn earlier(&self) -> Option<&Segment> {
+        self.earlier.as_ref()
+    }
+
+    /// The segment frames go to.
+    #[must_use]
+    pub fn open(&self) -> Option<&Segment> {
+        self.open.as_ref()
+    }
+
+    /// Frames in a new situation that has not held yet.
+    #[must_use]
+    pub fn pending(&self) -> Option<&Segment> {
+        self.pending.as_ref()
+    }
+
+    /// Closed segments the list has room for without allocating.
+    #[must_use]
+    pub fn allocated(&self) -> usize {
+        self.closed.capacity()
+    }
+
+    /// Writes the `segments:` section of a dump into `out`.
+    pub fn write(&self, out: &mut String) {
+        todo!("{}", out.len())
+    }
+}
 
 #[cfg(test)]
 mod tests {
