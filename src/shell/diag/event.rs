@@ -763,6 +763,36 @@ mod tests {
     }
 
     #[test]
+    fn frame_line_names_zoom_cpu_and_present() {
+        // Arrange
+        let frame = Event::Frame {
+            kind: FrameKind::Full,
+            micros: 1234,
+            present: 500,
+            shapes: 9,
+            zoom: 250,
+        };
+        let rounded = Event::Frame {
+            kind: FrameKind::Overlay,
+            micros: 16_000,
+            present: 0,
+            shapes: 0,
+            zoom: 1255,
+        };
+
+        // Act
+        let line = frame.to_string();
+
+        // Assert
+        assert_eq!(line, "frame full 1.234+0.500 ms 9 shapes zoom 25%");
+        assert_eq!(
+            rounded.to_string(),
+            "frame overlay 16.000+0.000 ms 0 shapes zoom 126%"
+        );
+        assert_eq!(Event::Mark(3).to_string(), "mark 3");
+    }
+
+    #[test]
     fn keymap_ignored_line_names_format_and_size() {
         // Arrange
         let event = Event::KeymapIgnored { format: 0, size: 0 };
@@ -830,15 +860,18 @@ mod tests {
             Event::Wheel,
             Event::PointerMoves { count: u32::MAX },
             Event::Frame {
-                kind: FrameKind::Moved,
+                kind: FrameKind::Overlay,
                 micros: u32::MAX,
+                present: u32::MAX,
                 shapes: u32::MAX,
+                zoom: u32::MAX,
             },
             Event::Tool(Tool::Bucket),
             Event::Revision(u32::MAX),
             Event::Idle { secs: u32::MAX },
             Event::Anomaly(Anomaly::HeldKeyPressedAgain),
             Event::DumpRequested,
+            Event::Mark(u32::MAX),
         ];
 
         for event in events {

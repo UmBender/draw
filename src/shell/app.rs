@@ -2931,6 +2931,117 @@ mod tests {
     }
 
     #[test]
+    fn mark_chord_is_ctrl_shift_m() {
+        // Arrange
+        use crate::core::input::{Key, Modifiers};
+        use crate::core::keymap::KeyChord;
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        };
+        let press = |key, mods| InputEvent::KeyDown { key, mods };
+
+        // Act / Assert
+        assert_eq!(MARK_CHORD, KeyChord::ctrl_shift(Key::M));
+        assert!(is_mark_chord(&press(Key::M, ctrl_shift)));
+        assert!(!is_mark_chord(&press(Key::M, Modifiers::NONE)));
+        assert!(!is_mark_chord(&press(
+            Key::M,
+            Modifiers {
+                shift: false,
+                ..ctrl_shift
+            }
+        )));
+        assert!(!is_mark_chord(&press(Key::L, ctrl_shift)));
+        assert!(!is_mark_chord(&InputEvent::KeyUp {
+            key: Key::M,
+            mods: ctrl_shift
+        }));
+        for other in [DUMP_CHORD, SNAPSHOT_CHORD, e2e::SYNC_CHORD] {
+            assert_ne!(MARK_CHORD, other);
+        }
+    }
+
+    #[test]
+    fn mark_chord_is_not_an_editor_command() {
+        // Arrange / Act / Assert
+        assert_eq!(
+            crate::core::keymap::resolve(MARK_CHORD.key, MARK_CHORD.mods),
+            None
+        );
+    }
+
+    #[test]
+    fn mark_chord_is_caught_before_the_editor() {
+        use crate::shell::recording::RecordingPlatform;
+        use draw_sys::platform::{RawKey, RawMods, WindowMetrics};
+
+        // Arrange
+        let metrics = WindowMetrics {
+            width: 640.0,
+            height: 480.0,
+            scale: 1.0,
+        };
+        let mut platform = RecordingPlatform::new(metrics);
+        let mods = RawMods {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        };
+        for down in [true, false] {
+            platform.queue(RawEvent::Key {
+                key: RawKey::Letter('M'),
+                mods,
+                down,
+                repeat: false,
+            });
+        }
+        let mut editor = Editor::new();
+        let before = (editor.document_revision(), editor.tool(), editor.page());
+        let mut collector = Collector::new();
+        let mut laser = LaserLayer::new();
+        let mut state = InputState::default();
+
+        // Act
+        let gathered = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+
+        // Assert
+        assert!(gathered.mark_asked);
+        assert!(!gathered.dump_asked);
+        let after = (editor.document_revision(), editor.tool(), editor.page());
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn mark_badge_shows_number_then_expires() {
+        // Arrange
+        let start = Instant::now();
+        let mut badge = MarkBadge::default();
+        assert_eq!(badge.label(), None);
+
+        // Act
+        badge.show(3, start);
+        let early = badge.expire(start + Duration::from_millis(1000));
+        let shown = badge.label().map(str::to_owned);
+        let gone = badge.expire(start + MARK_BADGE_TIME);
+        let again = badge.expire(start + Duration::from_secs(5));
+
+        // Assert
+        assert!(!early);
+        assert_eq!(shown.as_deref(), Some("mark 3"));
+        assert!(gone);
+        assert_eq!(badge.label(), None);
+        assert!(!again);
+    }
+
+    #[test]
     fn quit_signal_numbers_and_names_match_linux() {
         // Arrange
         let cases = [
