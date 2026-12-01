@@ -5,7 +5,7 @@
 //! segment starts become global instants (`i`). The JSON is written by
 //! hand. Typed text is not in a dump, so it is not in the export.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::path::Path;
 
 /// Why a dump could not be exported.
@@ -26,8 +26,118 @@ impl fmt::Display for ParseError {
 /// `text` as a quoted JSON string.
 #[must_use]
 pub fn json_string(text: &str) -> String {
-    let _ = text;
-    todo!("escape the text")
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            // Writing to a String cannot fail.
+            ch if ch < ' ' => {
+                let _ = write!(out, "\\u{:04x}", u32::from(ch));
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The process and thread every event is on.
+const IDS: &str = r#""pid":1,"tid":1"#;
+
+/// The error at `line`.
+fn bad(line: usize, message: impl Into<String>) -> ParseError {
+    ParseError {
+        line,
+        message: message.into(),
+    }
+}
+
+/// `S.mmm` (seconds or milliseconds with three decimals) as thousandths.
+fn thousandths(text: &str) -> Option<u64> {
+    let (whole, frac) = text.split_once('.')?;
+    if frac.len() != 3 {
+        return None;
+    }
+    whole
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(frac.parse::<u64>().ok()?)
+}
+
+/// A record's `<seconds>.<micros>` as microseconds.
+fn record_micros(text: &str) -> Option<u64> {
+    let (secs, micros) = text.split_once('.')?;
+    if micros.len() != 6 {
+        return None;
+    }
+    secs.parse::<u64>()
+        .ok()?
+        .checked_mul(1_000_000)?
+        .checked_add(micros.parse::<u64>().ok()?)
+}
+
+/// One counter sample.
+fn counter(name: &str, at: u64, value: u64) -> String {
+    let name = json_string(name);
+    format!(
+        r#"{{"name":{name},"cat":"counter","ph":"C","ts":{at},{IDS},"args":{{{name}:{value}}}}}"#
+    )
+}
+
+/// One global instant.
+fn instant(name: &str, cat: &str, at: u64) -> String {
+    format!(
+        r#"{{"name":{},"cat":"{cat}","ph":"i","s":"g","ts":{at},{IDS}}}"#,
+        json_string(name)
+    )
+}
+
+/// The events of the frame record `rest` (after `frame `) at `at`.
+fn frame(rest: &str, at: u64, line: usize) -> Result<[String; 3], ParseError> {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let [kind, times, "ms", shapes, "shapes", "zoom", zoom] = words.as_slice() else {
+        return Err(bad(line, "a frame record has the wrong shape"));
+    };
+    let (cpu, present) = times
+        .split_once('+')
+        .and_then(|(cpu, present)| Some((thousandths(cpu)?, thousandths(present)?)))
+        .ok_or_else(|| bad(line, "the frame times are not `cpu+present`"))?;
+    let shapes: u64 = shapes
+        .parse()
+        .map_err(|_| bad(line, "the shape count is not a number"))?;
+    let zoom: u64 = zoom
+        .strip_suffix('%')
+        .and_then(|pct| pct.parse().ok())
+        .ok_or_else(|| bad(line, "the zoom is not a percent"))?;
+    let name = json_string(&format!("frame {kind}"));
+    let start = at.saturating_sub(cpu);
+    let slice = format!(
+        r#"{{"name":{name},"cat":"frame","ph":"X","ts":{start},"dur":{cpu},{IDS},"args":{{"present_us":{present},"shapes":{shapes},"zoom_pct":{zoom}}}}}"#
+    );
+    Ok([slice, counter("zoom %", at, zoom), counter("shapes", at, shapes)])
+}
+
+/// The instant of the `seg` line `rest` (after `seg `).
+fn segment(rest: &str, line: usize) -> Result<String, ParseError> {
+    let mut words = rest.split_whitespace();
+    let label = words.next().ok_or_else(|| bad(line, "a segment has no number"))?;
+    let start = rest
+        .split_once(" start ")
+        .and_then(|(_, after)| after.split_whitespace().next())
+        .and_then(thousandths)
+        .ok_or_else(|| bad(line, "a segment has no start time"))?;
+    let reason = rest
+        .split_once(" reason ")
+        .and_then(|(_, after)| after.split_once(" zoom "))
+        .map(|(reason, _)| reason)
+        .ok_or_else(|| bad(line, "a segment has no reason"))?;
+    Ok(instant(&format!("segment {label}: {reason}"), "segment", start * 1000))
 }
 
 /// The Chrome JSON trace of the dump in `dump`.
@@ -36,8 +146,42 @@ pub fn json_string(text: &str) -> String {
 ///
 /// When `dump` is not a diagnostics dump, or a frame line is malformed.
 pub fn export(dump: &str) -> Result<String, ParseError> {
-    let _ = dump;
-    todo!("parse the dump")
+    let mut lines = dump.lines();
+    if lines.next().map(str::trim_end) != Some("draw diagnostics dump") {
+        return Err(bad(1, "not a draw diagnostics dump"));
+    }
+    let mut reason = "";
+    let mut events = vec![
+        format!(
+            r#"{{"name":"process_name","ph":"M",{IDS},"args":{{"name":"draw"}}}}"#
+        ),
+        format!(
+            r#"{{"name":"thread_name","ph":"M",{IDS},"args":{{"name":"frames"}}}}"#
+        ),
+    ];
+    for (index, text) in lines.enumerate() {
+        let line = index + 2;
+        if let Some(found) = text.strip_prefix("reason: ") {
+            reason = found;
+        } else if let Some(rest) = text.strip_prefix("seg ") {
+            events.push(segment(rest, line)?);
+        } else if let Some((time, rest)) = text.trim_start().split_once(' ')
+            && let Some(at) = record_micros(time)
+        {
+            if let Some(rest) = rest.strip_prefix("frame ") {
+                events.extend(frame(rest, at, line)?);
+            } else if let Some(number) = rest.strip_prefix("mark ") {
+                events.push(instant(&format!("mark {number}"), "mark", at));
+            } else if let Some(what) = rest.strip_prefix("anomaly: ") {
+                events.push(instant(what, "anomaly", at));
+            }
+        }
+    }
+    Ok(format!(
+        "{{\"traceEvents\":[\n{}\n],\"displayTimeUnit\":\"ms\",\"metadata\":{{\"source\":\"draw diagnostics dump\",\"reason\":{}}}}}\n",
+        events.join(",\n"),
+        json_string(reason)
+    ))
 }
 
 /// Reads the dump in `input` and writes its trace to `output`; the
@@ -48,8 +192,11 @@ pub fn export(dump: &str) -> Result<String, ParseError> {
 /// A message naming the file that cannot be read or written, or the line
 /// of a dump that cannot be exported.
 pub fn run(input: &Path, output: &Path) -> Result<String, String> {
-    let _ = (input, output);
-    todo!("read, export and write")
+    let text = std::fs::read_to_string(input)
+        .map_err(|problem| format!("{}: {problem}", input.display()))?;
+    let json = export(&text).map_err(|problem| format!("{}: {problem}", input.display()))?;
+    std::fs::write(output, json).map_err(|problem| format!("{}: {problem}", output.display()))?;
+    Ok(format!("wrote {}\n", output.display()))
 }
 
 #[cfg(test)]
