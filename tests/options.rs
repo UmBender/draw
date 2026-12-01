@@ -243,6 +243,29 @@ fn report_flag_refuses_three_files() {
 }
 
 #[test]
+fn trace_export_flag_takes_dump_and_output() {
+    // Act
+    let two = run(&["--trace-export", "d.log", "o.json"]);
+    let equals = run(&["--trace-export=d.log", "o.json"]);
+
+    // Assert
+    assert_eq!(
+        two.trace_export,
+        Some((PathBuf::from("d.log"), PathBuf::from("o.json")))
+    );
+    assert_eq!(equals.trace_export, two.trace_export);
+    assert_eq!(run(&[]).trace_export, None);
+}
+
+#[test]
+fn trace_export_flag_refuses_missing_or_extra_files() {
+    assert!(refused(&["--trace-export"]).contains("--trace-export"));
+    assert!(refused(&["--trace-export", "d.log"]).contains("--trace-export"));
+    assert!(refused(&["--trace-export", "a", "b", "c"]).contains("--trace-export"));
+    assert!(refused(&["--trace-export", "--log", "info"]).contains("--trace-export"));
+}
+
+#[test]
 fn help_and_version_win() {
     assert!(matches!(parse(args(&["--help"])), Parsed::Help));
     assert!(matches!(parse(args(&["--version"])), Parsed::Version));

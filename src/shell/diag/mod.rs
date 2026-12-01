@@ -14,6 +14,7 @@ pub mod file;
 pub mod report;
 pub mod ring;
 pub mod segment;
+pub mod trace;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -1033,6 +1034,40 @@ mod tests {
         for logged in [&text, &log] {
             assert!(!logged.to_lowercase().contains("secret"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn export_of_real_dump_text_has_one_slice_per_frame_record() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("trace")?;
+        let mut diag = diag(&dir, Level::Info);
+        for n in 1..=3 {
+            let when = at(&diag, n);
+            diag.record(
+                when,
+                Event::Frame {
+                    kind: FrameKind::Full,
+                    micros: 1234,
+                    present: 0,
+                    shapes: 9,
+                    zoom: 1000,
+                },
+            );
+        }
+        let when = at(&diag, 4);
+        diag.record(when, Event::Mark(1));
+        let text = std::fs::read_to_string(diag.dump("manual").unwrap_or_default())?;
+
+        // Act
+        let json = trace::export(&text);
+
+        // Assert
+        let Ok(json) = json else {
+            panic!("the recorder's own dump does not export:\n{text}");
+        };
+        assert_eq!(json.matches(r#""ph":"X""#).count(), 3, "{json}");
+        assert!(json.contains(r#""name":"mark 1""#), "{json}");
         Ok(())
     }
 
