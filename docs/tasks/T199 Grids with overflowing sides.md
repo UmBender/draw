@@ -1,7 +1,7 @@
 ---
 id: T199
 title: Grids with overflowing sides
-status: review
+status: done
 wave: 83
 branch: fix/grid-side-overflow
 depends_on: []

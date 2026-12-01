@@ -653,4 +653,4 @@ flowchart TD
 | [[T196 Pen pressure on X11 through Xwayland]] | done | — | `fix/x11-pen-pressure-xwayland` |
 | [[T197 Idle frame wait ends early on X11]] | done | — | `fix/x11-idle-frame-wait` |
 | [[T198 Raw motion in the X11 tests on the Ubuntu runners]] | done | — | `fix/x11-raw-motion-xdotool` |
-| [[T199 Grids with overflowing sides]] | ready | — | `fix/grid-side-overflow` |
+| [[T199 Grids with overflowing sides]] | done | — | `fix/grid-side-overflow` |
