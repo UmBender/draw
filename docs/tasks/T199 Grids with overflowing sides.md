@@ -1,11 +1,11 @@
 ---
 id: T199
 title: Grids with overflowing sides
-status: ready
+status: in-progress
 wave: 83
 branch: fix/grid-side-overflow
 depends_on: []
-adrs: []
+adrs: ["[[ADR-T199-1 Two-corner shapes need finite sides]]"]
 feature: ""
 tutorial: ""
 tags: [task, bug]
@@ -68,26 +68,30 @@ cc e79ba49d41a83512f1615110f01c449fb7a7febcbca7abcc114ab1dea7643dcf # shrinks to
 
 ## Spec
 
-Draft; the spec step names the final tests. The proposed fix is at the
-source: a grid is valid only if its sides and bounds are finite, the
-rule transforms already apply. Guarding only the text tool would leave
-the other users of the cell arithmetic exposed. The spec step confirms
-this, decides whether the rule covers the other two-corner shapes, and
-writes an ADR if it changes which files are accepted.
+Decided in [[ADR-T199-1 Two-corner shapes need finite sides]]: the rule
+lives in `Shape::is_finite`, which the document, the tools and the
+snapshot reader already call. It covers every two-corner shape, since
+`text_frame` of a rectangle or an ellipse with an overflowing side
+computes `inf - inf`, which is `NaN` too.
 
-- **AC-1** — Regression: the minimal session leaves an editor equal to
-  its own clone after every event, and the saved fuzz case passes.
-  Tests: `regression_T199_text_on_an_overflowing_grid_stays_finite`,
-  the three snapshot round-trip properties.
-- **AC-2** — A grid drag or a text grid whose sides or bounds are not
-  finite commits nothing.
-  Tests: `grid_drag_with_overflowing_sides_commits_nothing`,
-  `grid_text_with_overflowing_sides_is_none`.
-- **AC-3** — A snapshot or `.draw` text holding such a grid is rejected
+- **AC-1** — Regression: from the state just before the grid is
+  committed, releasing the drag and clicking with the text tool leaves an
+  editor equal to its own clone, and the saved fuzz case passes.
+  Tests: `regression_T199_text_on_an_overflowing_grid_stays_finite`
+  (`tests/snapshots.rs`), the three snapshot round-trip properties.
+- **AC-2** — A two-corner shape whose sides are not finite is not a finite
+  shape; a grid also needs finite bounds. A grid drag and a text grid like
+  that commit nothing.
+  Tests: `two_corner_shapes_with_overflowing_sides_are_not_finite`,
+  `grid_with_overflowing_index_band_is_not_finite` (`shape.rs`),
+  `grid_drag_with_overflowing_sides_commits_nothing`,
+  `grid_text_with_overflowing_sides_is_none` (`tools/grid.rs`).
+- **AC-3** — A snapshot or `.draw` text holding such a shape is rejected
   with an error naming the line.
-  Test: `snapshot_rejects_a_grid_with_overflowing_sides`.
-- **AC-4** — The fuzz invariants require finite grid sides and bounds
-  after every event (`check_invariants` in `tests/fuzz.rs`).
+  Test: `snapshot_rejects_a_shape_with_overflowing_sides`
+  (`snapshot.rs`).
+- **AC-4** — The fuzz invariants require finite sides after every event
+  (`check_invariants` in `tests/fuzz.rs`, through `Shape::is_finite`).
 
 ## Out of scope
 
@@ -103,6 +107,8 @@ writes an ADR if it changes which files are accepted.
   [[T186 CRLF line endings in draw files]] edits `Reader::new` in this
   file, so do not run the two in parallel)
 - `tests/fuzz.rs`, `tests/fuzz.proptest-regressions`
+- `tests/snapshots.rs`,
+  `tests/snapshots/regressions/T199-text-on-overflowing-grid.snap`
 - the ADR this task writes, if any
 - this note
 
