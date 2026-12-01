@@ -74,6 +74,9 @@ pub struct Options {
     /// A Markdown file to convert to `.draw` without opening a window
     /// (`--from-md`).
     pub from_md: Option<PathBuf>,
+    /// A diagnostics report to print, and one to compare it with, without
+    /// opening a window (`--report A [B]`).
+    pub report: Option<(PathBuf, Option<PathBuf>)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
 }
@@ -92,6 +95,7 @@ impl Default for Options {
             renderer: Renderer::Layers,
             launch: Launch::Normal,
             from_md: None,
+            report: None,
             file: None,
         }
     }

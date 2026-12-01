@@ -1,4 +1,193 @@
 //! The compact report beside each dump (T201, ADR-T201-1).
+//!
+//! One plain-text form serves the person and the program: [`Report::render`]
+//! writes it, [`Report::parse`] reads it back, [`compare`] sets two of them
+//! side by side. Only numbers and enums enter a report; no typed text can.
+
+use std::fmt;
+use std::path::Path;
+
+use crate::core::command::Tool;
+use crate::shell::diag::event::{FrameKind, Record};
+use crate::shell::diag::segment::{Reason, Segments, SizeBand, ZoomBand};
+
+/// The first line of a report, and its version.
+pub const REPORT_VERSION: u32 = 1;
+
+/// The most bytes a report may have.
+pub const REPORT_CAP: usize = 16 * 1024;
+
+/// Worst frames a report lists.
+pub const WORST_FRAMES: usize = 5;
+
+/// What a report says about the session as a whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    /// Crate version.
+    pub version: String,
+    /// GNU build id of the binary, or `unknown`.
+    pub build: String,
+    /// Window backend.
+    pub backend: String,
+    /// Pen tablet mode.
+    pub tablet: String,
+    /// Seconds from the start to the dump.
+    pub uptime_secs: u64,
+    /// Anomalies seen, by description, with their counts; none is left out
+    /// for a count of zero.
+    pub anomalies: Vec<(String, u32)>,
+}
+
+/// The median, the 95th percentile and the longest of some times, in
+/// microseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Percentiles {
+    /// Median.
+    pub p50: u32,
+    /// 95th percentile.
+    pub p95: u32,
+    /// Longest.
+    pub max: u32,
+}
+
+/// One redraw kind of a segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindRow {
+    /// The kind.
+    pub kind: FrameKind,
+    /// Frames of it.
+    pub frames: u32,
+    /// Frames with CPU time over 16 ms.
+    pub over_budget: u32,
+    /// CPU times.
+    pub cpu: Percentiles,
+    /// Present times.
+    pub present: Percentiles,
+}
+
+/// One segment of the session, to the millisecond.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentRow {
+    /// Start, in milliseconds since the recorder started.
+    pub start_ms: u64,
+    /// Length in milliseconds.
+    pub length_ms: u64,
+    /// Why it started.
+    pub reason: Reason,
+    /// Zoom band.
+    pub zoom: ZoomBand,
+    /// Document size band.
+    pub size: SizeBand,
+    /// Pointer tool.
+    pub tool: Tool,
+    /// Page, `0` for page 1.
+    pub page: u8,
+    /// Lowest and highest zoom in whole percent.
+    pub zoom_pct: (u32, u32),
+    /// Fewest and most shapes.
+    pub shapes: (u32, u32),
+    /// Segments it holds: more than 1 only for the `earlier` row.
+    pub merged: u32,
+    /// The redraw kinds that had frames.
+    pub kinds: Vec<KindRow>,
+}
+
+/// One slow frame and the situation it was drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorstFrame {
+    /// Milliseconds since the recorder started.
+    pub at_ms: u64,
+    /// What it re-rendered.
+    pub kind: FrameKind,
+    /// CPU time in microseconds.
+    pub cpu: u32,
+    /// Present time in microseconds.
+    pub present: u32,
+    /// Shapes in the document.
+    pub shapes: u32,
+    /// Zoom in whole percent.
+    pub zoom_pct: u32,
+}
+
+/// A whole report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// The session.
+    pub header: Header,
+    /// Segments left out to keep to [`REPORT_CAP`].
+    pub omitted: u32,
+    /// The segments kept, oldest first.
+    pub segments: Vec<SegmentRow>,
+    /// The longest frames, longest first.
+    pub worst: Vec<WorstFrame>,
+}
+
+/// Why a report could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    /// The line, from 1.
+    pub line: usize,
+    /// What is wrong with it.
+    pub message: String,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+impl Report {
+    /// The report of `segments` and the frames among `records`, under
+    /// `header`, cut to [`REPORT_CAP`].
+    #[must_use]
+    pub fn build<'a>(
+        header: Header,
+        segments: &Segments,
+        records: impl Iterator<Item = &'a Record>,
+    ) -> Self {
+        let _ = (header, segments, records);
+        todo!("T201 behaviour")
+    }
+
+    /// The report as text.
+    #[must_use]
+    pub fn render(&self) -> String {
+        todo!("T201 behaviour")
+    }
+
+    /// Reads a report written by [`Report::render`].
+    ///
+    /// # Errors
+    ///
+    /// A [`ParseError`] naming the first line that is not valid, a newer
+    /// version included.
+    pub fn parse(text: &str) -> Result<Self, ParseError> {
+        let _ = text;
+        todo!("T201 behaviour")
+    }
+}
+
+/// `a` and `b` side by side: the change of CPU p50, p95 and maximum per
+/// matching segment and kind, then the segments with no partner.
+#[must_use]
+pub fn compare(a: &Report, b: &Report) -> String {
+    let _ = (a, b);
+    todo!("T201 behaviour")
+}
+
+/// What `draw --report A [B]` prints: the report in file `a`, and the
+/// comparison with file `b` when given.
+///
+/// # Errors
+///
+/// A message naming the file, and the line for a file that is not a report.
+pub fn show(a: &Path, b: Option<&Path>) -> Result<String, String> {
+    let _ = (a, b);
+    todo!("T201 behaviour")
+}
 
 #[cfg(test)]
 mod tests {

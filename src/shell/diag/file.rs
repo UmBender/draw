@@ -97,6 +97,14 @@ pub fn dump_name(unix_secs: u64, reason: &str) -> String {
     format!("dump-{}-{reason}.log", utc_stamp(unix_secs))
 }
 
+/// `report-<stamp>-<reason>.txt` for the dump file name `dump`
+/// (`dump-<stamp>-<reason>.log`); `None` when `dump` is not a dump's name.
+#[must_use]
+pub fn report_name(dump: &str) -> Option<String> {
+    let _ = dump;
+    todo!("T201 behaviour")
+}
+
 /// Whether `name` is a dump file's name.
 fn is_dump(name: &str) -> bool {
     name.starts_with("dump-") && Path::new(name).extension().is_some_and(|ext| ext == "log")
