@@ -1,7 +1,7 @@
 ---
 id: T188
 title: Win32 window thread and message loop
-status: in-progress
+status: review
 wave: 78
 branch: task/T188-win32-window-thread-and-message-loop
 depends_on: [T187]
@@ -111,11 +111,12 @@ it between monitors with different scales; the window follows.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T188): specify the Win32 window`
-- [ ] tests — `test(T188): add failing tests for the Win32 window`
-- [ ] models — `feat(T188): add the Win32 window types`
-- [ ] behaviour — `feat(T188): implement the Win32 window thread`
-- [ ] quality — `chore(T188): pass clippy and rustfmt`
+- [x] spec — `docs(T188): specify the Win32 window`
+- [x] tests — `test(T188): add failing tests for the Win32 window`
+- [x] models — `feat(T188): add the Win32 window types`
+- [x] behaviour — `feat(T188): implement the Win32 window thread`
+- [x] quality — `chore(T188): pass clippy and rustfmt`
+- [x] docs — `docs(T188): add the Windows feature note`
 
 ## Log
 
@@ -131,3 +132,27 @@ it between monitors with different scales; the window follows.
 - 2026-12-02 — UNATTENDED CHOICE: the pure decoder of the suggested
   rectangle is `suggested_rect([left, top, right, bottom])`; the window
   procedure reads the `RECT` that `lParam` points to and passes its edges.
+- 2026-12-02 — tests pushed red: CI run 46837056720 (failure; the tests
+  do not compile without `win32::decode`).
+- 2026-12-02 — behaviour pushed: CI run 46839509819, windows job red on
+  rustfmt only (fixed in the quality step).
+- 2026-12-02 — quality pushed: CI run 46840428329, **windows job green**
+  with all 11 `win32_*` tests passing on the runner, gates and msrv green.
+  `scripts/check.sh` green locally, including the Windows-target clippy.
+- 2026-12-02 — owner to do at integration: the coverage job is red only
+  with `coverage.sh: win32: no baseline in coverage-baseline.toml`, because
+  `win32/decode.rs` is a new module measured on Linux (100.0 % in run
+  46840428329). Add `win32 = 100.0` to `coverage-baseline.toml`, which
+  this task does not own.
+- 2026-12-02 — owner to do at integration: `docs/architecture/
+  Architecture.md` (not owned) does not mention `draw-sys::win32` yet;
+  the module is described in [[Windows]].
+- 2026-12-02 — `Cargo.toml` of `draw-sys` gains the `windows` features
+  `Win32_Graphics_Dwm`, `Win32_Graphics_Gdi`, `Win32_Security` (needed by
+  `CreateEventW`), `Win32_System_LibraryLoader`, `Win32_System_Threading`,
+  `Win32_UI_HiDpi`, `Win32_UI_Input_Pointer`,
+  `Win32_UI_WindowsAndMessaging`; `Cargo.lock` is unchanged.
+- 2026-12-02 — the `Win32Platform` test hooks (`simulate`,
+  `set_logical_size`, `title`, `class_name`, `client_size`,
+  `requested_size`, `in_modal_loop`) are public so the T192 e2e harness
+  can use them.
