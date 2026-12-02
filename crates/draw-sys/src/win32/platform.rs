@@ -12,7 +12,12 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, LPARAM, WPARAM,
+};
+use windows::Win32::System::Threading::{GetCurrentProcess, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindowTextW, IsWindow, PostMessageW,
 };
@@ -26,8 +31,12 @@ use super::window::{
 use crate::platform::{Platform, RawEvent, WindowMetrics};
 
 /// The longest `next_frame` waits for an event while there is no swap
-/// chain to pace it (T189 adds the frame-latency handle).
+/// chain to pace it.
 const FRAME_WAIT: Duration = Duration::from_millis(16);
+
+/// The longest `next_frame` waits on the swap chain's frame-latency
+/// object (ADR-T189-1).
+const LATENCY_WAIT: Duration = Duration::from_secs(1);
 
 /// Why the window could not open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,8 +169,14 @@ impl Win32Platform {
     /// # Errors
     /// [`Win32Error`] if the handle cannot be duplicated.
     pub fn set_frame_latency_handle(&mut self, handle: Option<usize>) -> Result<(), Win32Error> {
-        let _ = handle;
-        todo!()
+        let own = match handle {
+            Some(raw) => Some(duplicate(raw)?),
+            None => None,
+        };
+        if let Some(old) = std::mem::replace(&mut self.latency, own) {
+            close(old);
+        }
+        Ok(())
     }
 
     /// Whether [`Platform::next_frame`] waits on a frame-latency handle.
@@ -302,7 +317,55 @@ impl Drop for Win32Platform {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        if let Some(latency) = self.latency.take() {
+            close(latency);
+        }
     }
+}
+
+/// The handle of the raw value `raw`.
+fn handle_from(raw: usize) -> HANDLE {
+    HANDLE(std::ptr::with_exposed_provenance_mut::<c_void>(raw))
+}
+
+/// A duplicate of the handle `raw`, owned by the caller.
+fn duplicate(raw: usize) -> Result<usize, Win32Error> {
+    let mut own = HANDLE::default();
+    // TEST: d3d11_frame_latency_wait_paces_frames
+    // SAFETY: both process handles are the current-process pseudo handle;
+    // `raw` is a handle the caller holds open for the call; `own` is a
+    // live local the call writes once.
+    unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            handle_from(raw),
+            GetCurrentProcess(),
+            &raw mut own,
+            0,
+            false,
+            DUPLICATE_SAME_ACCESS,
+        )
+    }
+    .map_err(|e| Win32Error::new("DuplicateHandle", &e))?;
+    Ok(own.0.expose_provenance())
+}
+
+/// Closes a handle made by [`duplicate`].
+fn close(raw: usize) {
+    // TEST: d3d11_frame_latency_wait_paces_frames
+    // SAFETY: `raw` came from `duplicate`, is owned by the platform and is
+    // closed exactly once.
+    let _ = unsafe { CloseHandle(handle_from(raw)) };
+}
+
+/// Waits until the frame-latency object `raw` is signalled or `timeout`
+/// passes.
+fn wait_latency(raw: usize, timeout: Duration) {
+    let millis = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    // TEST: d3d11_frame_latency_wait_paces_frames
+    // SAFETY: `raw` is the platform's own open duplicate of a waitable
+    // object; the wait only reads it.
+    let _ = unsafe { WaitForSingleObject(handle_from(raw), millis) };
 }
 
 /// Whether `handle` (from [`Win32Platform::handle`]) is still a window.
@@ -364,7 +427,11 @@ impl Platform for Win32Platform {
     }
 
     fn next_frame(&mut self) -> impl Future<Output = ()> {
-        if !std::mem::take(&mut self.update_scheduled) && !self.close_requested() {
+        if let Some(latency) = self.latency {
+            // Paced by the swap chain: at most one frame queued.
+            self.update_scheduled = false;
+            wait_latency(latency, LATENCY_WAIT);
+        } else if !std::mem::take(&mut self.update_scheduled) && !self.close_requested() {
             wait_any(&[&self.shared.wake], Some(FRAME_WAIT));
         }
         ready(())

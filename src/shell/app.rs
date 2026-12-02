@@ -791,7 +791,36 @@ pub async fn run<P: Platform, G: Gpu>(
         )
         .await;
         let _ = presented;
+        if ctx.gpu_mut().take_device_lost() {
+            ctx = rebuild_after_device_loss(ctx, &mut frame);
+            platform.schedule_update();
+        }
     }
+}
+
+/// Drops every GPU resource kept from before a device loss (glyph pages,
+/// pipelines, menu glyphs, the document layer, the minimap overview and
+/// the retained buffers), keeping the settings, and makes the next frame
+/// draw in full from the document (ADR-T189-2).
+fn rebuild_after_device_loss<G: Gpu>(ctx: RenderCtx<G>, frame: &mut CachedFrame<G>) -> RenderCtx<G> {
+    diag::log(
+        Level::Error,
+        "gpu device lost: rebuilding the layers from the document",
+    );
+    let (window, dpi) = (ctx.window(), ctx.dpi());
+    let RenderCtx { gpu, .. } = ctx;
+    let mut ctx = RenderCtx::new(gpu);
+    ctx.set_window(window, dpi);
+    load_fonts(&mut ctx);
+    let mut fresh = CachedFrame::new(frame.samples, frame.timed);
+    fresh.preview_aa = frame.preview_aa;
+    fresh.badge = std::mem::take(&mut frame.badge);
+    if frame.retained.is_some() {
+        fresh.retained = Some(RetainedScene::new());
+    }
+    fresh.rerender = true;
+    *frame = fresh;
+    ctx
 }
 
 #[allow(clippy::too_many_arguments)]

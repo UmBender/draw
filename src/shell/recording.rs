@@ -261,7 +261,16 @@ impl Gpu for RecordingGpu {
         self.record(GpuCall::Submit {
             commands: list.commands().to_vec(),
         });
+        self.submits = self.submits.saturating_add(1);
+        if self.lose_at == Some(self.submits) {
+            self.lost = true;
+            return Err(GpuError::DeviceLost);
+        }
         Ok(())
+    }
+
+    fn take_device_lost(&mut self) -> bool {
+        std::mem::take(&mut self.lost)
     }
 }
 
