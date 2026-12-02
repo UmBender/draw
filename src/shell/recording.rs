@@ -518,18 +518,18 @@ mod tests {
 
         // Act
         let first = gpu.submit(&list);
-        let lost_before = gpu.take_device_lost();
+        let told_early = gpu.take_device_lost();
         let second = gpu.submit(&list);
-        let lost = gpu.take_device_lost();
-        let lost_again = gpu.take_device_lost();
+        let told = gpu.take_device_lost();
+        let told_twice = gpu.take_device_lost();
         let third = gpu.submit(&list);
 
         // Assert
         assert_eq!(first, Ok(()));
-        assert!(!lost_before);
+        assert!(!told_early);
         assert_eq!(second, Err(GpuError::DeviceLost));
-        assert!(lost);
-        assert!(!lost_again);
+        assert!(told);
+        assert!(!told_twice);
         assert_eq!(third, Ok(()));
         assert_eq!(gpu.calls().len(), 3);
     }

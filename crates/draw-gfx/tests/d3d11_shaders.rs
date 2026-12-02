@@ -52,10 +52,10 @@ fn fxc() -> PathBuf {
         })
         .collect();
     found.sort();
-    found
-        .pop()
-        .map(|(_, path)| path)
-        .unwrap_or_else(|| panic!("no fxc.exe under {}", bin.display()))
+    match found.pop() {
+        Some((_, path)) => path,
+        None => panic!("no fxc.exe under {}", bin.display()),
+    }
 }
 
 /// Every `.hlsl` source with its profile, sorted by name.

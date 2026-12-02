@@ -54,7 +54,13 @@ pub const SHADERS: [Shader; 3] = [VERTEX_SHADER, PLAIN_SHADER, FEATHERED_SHADER]
 /// driver failure (ADR-T189-2).
 #[must_use]
 pub fn is_device_lost(hresult: i32) -> bool {
-    [DEVICE_REMOVED, DEVICE_HUNG, DEVICE_RESET, DRIVER_INTERNAL_ERROR].contains(&hresult)
+    [
+        DEVICE_REMOVED,
+        DEVICE_HUNG,
+        DEVICE_RESET,
+        DRIVER_INTERNAL_ERROR,
+    ]
+    .contains(&hresult)
 }
 
 /// The error value of `hresult` returned by `call`.
@@ -85,7 +91,7 @@ pub fn frame_constants(view: View, camera: Camera, target: bool) -> [f32; 8] {
     ]
 }
 
-/// How to make a [`D3d11Gpu`].
+/// How to make a `D3d11Gpu` (Windows only).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct D3d11Options {
     /// WARP only, no hardware device.
@@ -94,7 +100,7 @@ pub struct D3d11Options {
     pub debug: bool,
 }
 
-/// The kind of device a [`D3d11Gpu`] runs on.
+/// The kind of device a `D3d11Gpu` runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Adapter {
     /// A GPU driver.
@@ -140,8 +146,8 @@ mod imp {
         ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
-        DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM,
-        DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+        DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_UINT,
+        DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
     };
     use windows::Win32::Graphics::Dxgi::{
         DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
@@ -205,7 +211,9 @@ mod imp {
     }
 
     fn bind(flags: &[D3D11_BIND_FLAG]) -> u32 {
-        flags.iter().fold(0, |all, flag| all | flag.0.cast_unsigned())
+        flags
+            .iter()
+            .fold(0, |all, flag| all | flag.0.cast_unsigned())
     }
 
     fn hwnd_from(raw: usize) -> HWND {
@@ -339,7 +347,11 @@ mod imp {
         // hold `height` rows of `width * 4` bytes, checked by the caller)
         // and the out-parameter are live.
         unsafe {
-            device.CreateTexture2D(&desc, init.as_ref().map(from_ref), Some(&raw mut texture))
+            device.CreateTexture2D(
+                &raw const desc,
+                init.as_ref().map(from_ref),
+                Some(&raw mut texture),
+            )
         }
         .map_err(at("CreateTexture2D"))?;
         made(texture, "CreateTexture2D")
@@ -358,7 +370,10 @@ mod imp {
         made(view, "CreateShaderResourceView")
     }
 
-    fn target_view(device: &ID3D11Device, texture: &ID3D11Texture2D) -> Done<ID3D11RenderTargetView> {
+    fn target_view(
+        device: &ID3D11Device,
+        texture: &ID3D11Texture2D,
+    ) -> Done<ID3D11RenderTargetView> {
         let mut view = None;
         // TEST: d3d11_target_texture_reads_what_was_drawn
         // SAFETY: `texture` is a live render-target texture of `device`;
@@ -383,7 +398,7 @@ mod imp {
         let mut state = None;
         // TEST: d3d11_target_texture_reads_what_was_drawn
         // SAFETY: `desc` and the out-parameter are live locals.
-        unsafe { device.CreateBlendState(&desc, Some(&raw mut state)) }
+        unsafe { device.CreateBlendState(&raw const desc, Some(&raw mut state)) }
             .map_err(at("CreateBlendState"))?;
         made(state, "CreateBlendState")
     }
@@ -404,7 +419,7 @@ mod imp {
         let mut state = None;
         // TEST: d3d11_target_texture_reads_what_was_drawn
         // SAFETY: `desc` and the out-parameter are live locals.
-        unsafe { device.CreateSamplerState(&desc, Some(&raw mut state)) }
+        unsafe { device.CreateSamplerState(&raw const desc, Some(&raw mut state)) }
             .map_err(at("CreateSamplerState"))?;
         made(state, "CreateSamplerState")
     }
@@ -424,7 +439,7 @@ mod imp {
     /// A device and what every draw on it shares.
     #[derive(Debug)]
     struct Device {
-        device: ID3D11Device,
+        d3d: ID3D11Device,
         context: ID3D11DeviceContext,
         adapter: Adapter,
         debug: bool,
@@ -463,7 +478,11 @@ mod imp {
                     (D3D_DRIVER_TYPE_WARP, Adapter::Warp),
                 ]
             };
-            let layers: &[bool] = if options.debug { &[true, false] } else { &[false] };
+            let layers: &[bool] = if options.debug {
+                &[true, false]
+            } else {
+                &[false]
+            };
             let mut last = None;
             for &(kind, adapter) in kinds {
                 for &debug in layers {
@@ -546,7 +565,7 @@ mod imp {
             let mut rasterizer = None;
             // TEST: d3d11_target_texture_reads_what_was_drawn
             // SAFETY: `raster` and the out-parameter are live locals.
-            unsafe { device.CreateRasterizerState(&raster, Some(&raw mut rasterizer)) }
+            unsafe { device.CreateRasterizerState(&raw const raster, Some(&raw mut rasterizer)) }
                 .map_err(at("CreateRasterizerState"))?;
             let white = new_texture(
                 &device,
@@ -567,7 +586,7 @@ mod imp {
                 layout: made(layout, "CreateInputLayout")?,
                 rasterizer: made(rasterizer, "CreateRasterizerState")?,
                 constants,
-                device,
+                d3d: device,
                 context,
                 adapter,
                 debug,
@@ -585,22 +604,22 @@ mod imp {
             bytes: &[u8],
         ) -> Done<ID3D11Buffer> {
             let need = bytes.len().max(4);
-            let buffer = match slot.as_ref().filter(|(_, room)| *room >= need) {
-                Some((buffer, _)) => buffer.clone(),
-                None => {
-                    let room = need.next_power_of_two();
-                    let desc = D3D11_BUFFER_DESC {
-                        ByteWidth: byte_width(room)?,
-                        Usage: D3D11_USAGE_DYNAMIC,
-                        BindFlags: bind(&[flag]),
-                        CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0.cast_unsigned(),
-                        MiscFlags: 0,
-                        StructureByteStride: 0,
-                    };
-                    let buffer = new_buffer(&self.device, &desc, None)?;
-                    *slot = Some((buffer.clone(), room));
-                    buffer
-                }
+            let buffer = if let Some((buffer, _)) = slot.as_ref().filter(|(_, room)| *room >= need)
+            {
+                buffer.clone()
+            } else {
+                let room = need.next_power_of_two();
+                let desc = D3D11_BUFFER_DESC {
+                    ByteWidth: byte_width(room)?,
+                    Usage: D3D11_USAGE_DYNAMIC,
+                    BindFlags: bind(&[flag]),
+                    CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0.cast_unsigned(),
+                    MiscFlags: 0,
+                    StructureByteStride: 0,
+                };
+                let buffer = new_buffer(&self.d3d, &desc, None)?;
+                *slot = Some((buffer.clone(), room));
+                buffer
             };
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             // TEST: d3d11_buffer_geometry_matches_inline
@@ -609,9 +628,19 @@ mod imp {
             // any other use of the buffer.
             unsafe {
                 self.context
-                    .Map(&buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&raw mut mapped))
+                    .Map(
+                        &buffer,
+                        0,
+                        D3D11_MAP_WRITE_DISCARD,
+                        0,
+                        Some(&raw mut mapped),
+                    )
                     .map_err(at("Map"))?;
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), mapped.pData.cast::<u8>(), bytes.len());
+                std::ptr::copy_nonoverlapping(
+                    bytes.as_ptr(),
+                    mapped.pData.cast::<u8>(),
+                    bytes.len(),
+                );
                 self.context.Unmap(&buffer, 0);
             }
             Ok(buffer)
@@ -638,8 +667,11 @@ mod imp {
             let mut staging = None;
             // TEST: d3d11_texture_write_and_read_back_round_trip
             // SAFETY: `desc` and the out-parameter are live locals.
-            unsafe { self.device.CreateTexture2D(&desc, None, Some(&raw mut staging)) }
-                .map_err(at("CreateTexture2D"))?;
+            unsafe {
+                self.d3d
+                    .CreateTexture2D(&raw const desc, None, Some(&raw mut staging))
+            }
+            .map_err(at("CreateTexture2D"))?;
             let staging = made(staging, "CreateTexture2D")?;
             let row = size.0 as usize * 4;
             let mut out = Vec::with_capacity(row * size.1 as usize);
@@ -655,7 +687,8 @@ mod imp {
                     .map_err(at("Map"))?;
                 let base = mapped.pData.cast::<u8>().cast_const();
                 for y in 0..size.1 as usize {
-                    let line = std::slice::from_raw_parts(base.add(y * mapped.RowPitch as usize), row);
+                    let line =
+                        std::slice::from_raw_parts(base.add(y * mapped.RowPitch as usize), row);
                     out.extend_from_slice(line);
                 }
                 self.context.Unmap(&staging, 0);
@@ -669,7 +702,7 @@ mod imp {
             while samples > 1 {
                 // TEST: d3d11_msaa_target_resolves
                 // SAFETY: a plain query of a live device.
-                let levels = unsafe { self.device.CheckMultisampleQualityLevels(FORMAT, samples) };
+                let levels = unsafe { self.d3d.CheckMultisampleQualityLevels(FORMAT, samples) };
                 if levels.is_ok_and(|levels| levels > 0) {
                     break;
                 }
@@ -700,7 +733,7 @@ mod imp {
 
     impl SwapChain {
         fn new(device: &Device, hwnd: usize, size: (u32, u32)) -> Done<Self> {
-            let dxgi: IDXGIDevice = device.device.cast().map_err(at("IDXGIDevice"))?;
+            let dxgi: IDXGIDevice = device.d3d.cast().map_err(at("IDXGIDevice"))?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: size.0,
                 Height: size.1,
@@ -715,7 +748,9 @@ mod imp {
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 AlphaMode: DXGI_ALPHA_MODE_UNSPECIFIED,
-                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0.cast_unsigned(),
+                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+                    .0
+                    .cast_unsigned(),
             };
             let window = hwnd_from(hwnd);
             // TEST: d3d11_swap_chain_presents_and_resizes
@@ -725,7 +760,7 @@ mod imp {
                 let adapter = dxgi.GetAdapter().map_err(at("GetAdapter"))?;
                 let factory: IDXGIFactory2 = adapter.GetParent().map_err(at("GetParent"))?;
                 let chain = factory
-                    .CreateSwapChainForHwnd(&device.device, window, &desc, None, None)
+                    .CreateSwapChainForHwnd(&device.d3d, window, &raw const desc, None, None)
                     .map_err(at("CreateSwapChainForHwnd"))?;
                 let _ = factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
                 chain
@@ -752,7 +787,7 @@ mod imp {
             // SAFETY: buffer 0 of a flip-model chain is its back buffer.
             let texture: ID3D11Texture2D =
                 unsafe { self.chain.GetBuffer(0) }.map_err(at("GetBuffer"))?;
-            let view = target_view(&device.device, &texture)?;
+            let view = target_view(&device.d3d, &texture)?;
             Ok((texture, view))
         }
     }
@@ -805,38 +840,35 @@ mod imp {
         fn resize(&mut self, device: &Device, size: (u32, u32)) -> Done<()> {
             self.image = None;
             device.unbind();
-            match &self.chain {
-                Some(chain) => {
-                    // TEST: d3d11_swap_chain_presents_and_resizes
-                    // SAFETY: no view of the back buffers is held: the image
-                    // was dropped and the context's bindings cleared.
-                    unsafe {
-                        device.context.ClearState();
-                        device.context.Flush();
-                        chain
-                            .chain
-                            .ResizeBuffers(
-                                0,
-                                size.0,
-                                size.1,
-                                DXGI_FORMAT_UNKNOWN,
-                                DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-                            )
-                            .map_err(at("ResizeBuffers"))?;
-                    }
-                    self.image = Some(chain.back_buffer(device)?);
+            if let Some(chain) = &self.chain {
+                // TEST: d3d11_swap_chain_presents_and_resizes
+                // SAFETY: no view of the back buffers is held: the image
+                // was dropped and the context's bindings cleared.
+                unsafe {
+                    device.context.ClearState();
+                    device.context.Flush();
+                    chain
+                        .chain
+                        .ResizeBuffers(
+                            0,
+                            size.0,
+                            size.1,
+                            DXGI_FORMAT_UNKNOWN,
+                            DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
+                        )
+                        .map_err(at("ResizeBuffers"))?;
                 }
-                None => {
-                    let texture = new_texture(
-                        &device.device,
-                        size,
-                        1,
-                        bind(&[D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE]),
-                        None,
-                    )?;
-                    let view = target_view(&device.device, &texture)?;
-                    self.image = Some((texture, view));
-                }
+                self.image = Some(chain.back_buffer(device)?);
+            } else {
+                let texture = new_texture(
+                    &device.d3d,
+                    size,
+                    1,
+                    bind(&[D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE]),
+                    None,
+                )?;
+                let view = target_view(&device.d3d, &texture)?;
+                self.image = Some((texture, view));
             }
             self.size = size;
             Ok(())
@@ -969,7 +1001,7 @@ mod imp {
             if !self.device.debug {
                 return Vec::new();
             }
-            let Ok(queue) = self.device.device.cast::<ID3D11InfoQueue>() else {
+            let Ok(queue) = self.device.d3d.cast::<ID3D11InfoQueue>() else {
                 return Vec::new();
             };
             let mut found = Vec::new();
@@ -1005,7 +1037,9 @@ mod imp {
                             message.pDescription.cast::<u8>(),
                             message.DescriptionByteLength,
                         );
-                        String::from_utf8_lossy(bytes).trim_end_matches('\0').to_owned()
+                        String::from_utf8_lossy(bytes)
+                            .trim_end_matches('\0')
+                            .to_owned()
                     })
                 };
                 found.extend(text);
@@ -1145,7 +1179,7 @@ mod imp {
                     let code = error.code().0;
                     // TEST: d3d11_device_loss_recreates_the_device
                     // SAFETY: a plain query of a live device.
-                    let removed = unsafe { self.device.device.GetDeviceRemovedReason() }.is_err();
+                    let removed = unsafe { self.device.d3d.GetDeviceRemovedReason() }.is_err();
                     if is_device_lost(code) || removed {
                         Err(self.recover())
                     } else {
@@ -1170,9 +1204,15 @@ mod imp {
             Ok(value)
         }
 
-        fn texture_handle(&self, size: (u32, u32), filter: Filter, rgba: Option<&[u8]>, flags: u32) -> Done<D3d11Texture> {
-            let texture = new_texture(&self.device.device, size, 1, flags, rgba)?;
-            let view = shader_view(&self.device.device, &texture)?;
+        fn texture_handle(
+            &self,
+            size: (u32, u32),
+            filter: Filter,
+            rgba: Option<&[u8]>,
+            flags: u32,
+        ) -> Done<D3d11Texture> {
+            let texture = new_texture(&self.device.d3d, size, 1, flags, rgba)?;
+            let view = shader_view(&self.device.d3d, &texture)?;
             Ok(D3d11Texture(Rc::new(TextureInner {
                 owner: self.id,
                 texture,
@@ -1197,7 +1237,7 @@ mod imp {
                     MiscFlags: 0,
                     StructureByteStride: 0,
                 };
-                new_buffer(&self.device.device, &desc, Some(bytes)).map(Some)
+                new_buffer(&self.device.d3d, &desc, Some(bytes)).map(Some)
             };
             let mut bytes = Vec::new();
             encode_vertices(vertices, &mut bytes);
@@ -1220,10 +1260,16 @@ mod imp {
                 None,
                 bind(&[D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE]),
             )?;
-            let view = target_view(&self.device.device, &texture.0.texture)?;
+            let view = target_view(&self.device.d3d, &texture.0.texture)?;
             let msaa = if samples > 1 {
-                let msaa = new_texture(&self.device.device, size, samples, bind(&[D3D11_BIND_RENDER_TARGET]), None)?;
-                let view = target_view(&self.device.device, &msaa)?;
+                let msaa = new_texture(
+                    &self.device.d3d,
+                    size,
+                    samples,
+                    bind(&[D3D11_BIND_RENDER_TARGET]),
+                    None,
+                )?;
+                let view = target_view(&self.device.d3d, &msaa)?;
                 Some((msaa, view))
             } else {
                 None
@@ -1247,7 +1293,9 @@ mod imp {
                         clear,
                     } => {
                         if pass.is_some() {
-                            return Err(GpuError::Backend("BeginPass inside a pass".to_owned()).into());
+                            return Err(
+                                GpuError::Backend("BeginPass inside a pass".to_owned()).into()
+                            );
                         }
                         self.begin_pass(target.as_ref(), *clear)?;
                         pass = Some(Pass {
@@ -1258,7 +1306,9 @@ mod imp {
                     }
                     Command::SetCamera(camera) => {
                         let Some(open) = pass.as_mut() else {
-                            return Err(GpuError::Backend("SetCamera outside a pass".to_owned()).into());
+                            return Err(
+                                GpuError::Backend("SetCamera outside a pass".to_owned()).into()
+                            );
                         };
                         open.camera = *camera;
                     }
@@ -1278,12 +1328,15 @@ mod imp {
                             }
                             None => (self.device.white.clone(), Filter::Nearest),
                         };
-                        let constants = frame_constants(open.view, open.camera, open.target.is_some());
+                        let constants =
+                            frame_constants(open.view, open.camera, open.target.is_some());
                         self.draw(&constants, pipeline.blend, &view, filter, geometry)?;
                     }
                     Command::EndPass => {
                         let Some(open) = pass.take() else {
-                            return Err(GpuError::Backend("EndPass outside a pass".to_owned()).into());
+                            return Err(
+                                GpuError::Backend("EndPass outside a pass".to_owned()).into()
+                            );
                         };
                         self.end_pass(open.target.as_ref());
                     }
@@ -1300,7 +1353,11 @@ mod imp {
             let (view, size) = match target {
                 Some(target) => {
                     self.owned(target.0.owner)?;
-                    let view = target.0.msaa.as_ref().map_or(&target.0.view, |(_, view)| view);
+                    let view = target
+                        .0
+                        .msaa
+                        .as_ref()
+                        .map_or(&target.0.view, |(_, view)| view);
                     let texture = &target.0.texture.0;
                     (view.clone(), (texture.width, texture.height))
                 }
@@ -1360,7 +1417,13 @@ mod imp {
             };
             let view = View { width, height };
             let constants = frame_constants(view, Camera::IDENTITY, true);
-            self.draw(&constants, Blend::Opaque, &target.0.texture.0.view, Filter::Nearest, &geometry)
+            self.draw(
+                &constants,
+                Blend::Opaque,
+                &target.0.texture.0.view,
+                Filter::Nearest,
+                &geometry,
+            )
         }
 
         fn draw(
@@ -1388,7 +1451,8 @@ mod imp {
                         bytes,
                     } = &mut *scratch;
                     encode_vertices(vertices, bytes);
-                    let vertex_buffer = device.upload(vertex_slot, D3D11_BIND_VERTEX_BUFFER, bytes)?;
+                    let vertex_buffer =
+                        device.upload(vertex_slot, D3D11_BIND_VERTEX_BUFFER, bytes)?;
                     encode_indices(indices, bytes);
                     let index_buffer = device.upload(index_slot, D3D11_BIND_INDEX_BUFFER, bytes)?;
                     (vertex_buffer, index_buffer, 0, count)
@@ -1429,7 +1493,14 @@ mod imp {
             // `constants` holds the 32 bytes of the constant buffer; the
             // index range was checked against the buffer.
             unsafe {
-                context.UpdateSubresource(&device.constants, 0, None, constants.as_ptr().cast(), 0, 0);
+                context.UpdateSubresource(
+                    &device.constants,
+                    0,
+                    None,
+                    constants.as_ptr().cast(),
+                    0,
+                    0,
+                );
                 context.IASetInputLayout(&device.layout);
                 context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 context.IASetVertexBuffers(
@@ -1461,9 +1532,13 @@ mod imp {
                 // SAFETY: both textures are of this target: same size and
                 // format, one sample and `samples`.
                 unsafe {
-                    self.device
-                        .context
-                        .ResolveSubresource(&target.0.texture.0.texture, 0, msaa, 0, FORMAT);
+                    self.device.context.ResolveSubresource(
+                        &target.0.texture.0.texture,
+                        0,
+                        msaa,
+                        0,
+                        FORMAT,
+                    );
                 }
             }
             self.device.unbind();
@@ -1503,8 +1578,12 @@ mod imp {
                     got: rgba.len(),
                 });
             }
-            let result =
-                self.texture_handle(size, desc.filter, Some(rgba), bind(&[D3D11_BIND_SHADER_RESOURCE]));
+            let result = self.texture_handle(
+                size,
+                desc.filter,
+                Some(rgba),
+                bind(&[D3D11_BIND_SHADER_RESOURCE]),
+            );
             self.settle(result)
         }
 
@@ -1517,8 +1596,11 @@ mod imp {
             self.check_loss()?;
             self.owned(texture.0.owner).map_err(plain)?;
             let [x, y, width, height] = rect;
-            let fits = x.checked_add(width).is_some_and(|end| end <= texture.0.width)
-                && y.checked_add(height).is_some_and(|end| end <= texture.0.height);
+            let fits = x
+                .checked_add(width)
+                .is_some_and(|end| end <= texture.0.width)
+                && y.checked_add(height)
+                    .is_some_and(|end| end <= texture.0.height);
             if !fits {
                 return Err(GpuError::BadSize);
             }
@@ -1665,10 +1747,7 @@ mod tests {
 
         let constants = frame_constants(view, Camera::IDENTITY, false);
 
-        assert!(close(
-            &constants,
-            &[8.0, 4.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]
-        ));
+        assert!(close(&constants, &[8.0, 4.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]));
     }
 
     #[test]
@@ -1691,7 +1770,11 @@ mod tests {
         assert_eq!(named, on_disk);
         for shader in SHADERS {
             let bytecode = dir.join(format!("{}.dxbc", shader.stem));
-            assert!(bytecode.is_file(), "{} is not checked in", bytecode.display());
+            assert!(
+                bytecode.is_file(),
+                "{} is not checked in",
+                bytecode.display()
+            );
         }
     }
 }

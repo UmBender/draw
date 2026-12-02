@@ -802,7 +802,10 @@ pub async fn run<P: Platform, G: Gpu>(
 /// pipelines, menu glyphs, the document layer, the minimap overview and
 /// the retained buffers), keeping the settings, and makes the next frame
 /// draw in full from the document (ADR-T189-2).
-fn rebuild_after_device_loss<G: Gpu>(ctx: RenderCtx<G>, frame: &mut CachedFrame<G>) -> RenderCtx<G> {
+fn rebuild_after_device_loss<G: Gpu>(
+    ctx: RenderCtx<G>,
+    frame: &mut CachedFrame<G>,
+) -> RenderCtx<G> {
     diag::log(
         Level::Error,
         "gpu device lost: rebuilding the layers from the document",
@@ -2304,8 +2307,7 @@ mod tests {
             .enumerate()
             .filter(|(_, call)| matches!(call, GpuCall::Submit { .. }))
             .nth(1)
-            .map(|(at, _)| at)
-            .unwrap_or(calls.len());
+            .map_or(calls.len(), |(at, _)| at);
         let (before, after) = calls.split_at((lost_at + 1).min(calls.len()));
         let targets = |calls: &[GpuCall]| {
             calls
