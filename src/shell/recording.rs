@@ -123,6 +123,12 @@ pub struct RecordingGpu {
     handles: Handles,
     /// Size of every texture and target, for `read_texture`.
     sizes: Sizes,
+    /// The 1-based number of the `submit` that loses the device.
+    lose_at: Option<usize>,
+    /// `submit` calls so far.
+    submits: usize,
+    /// A loss not yet taken by [`Gpu::take_device_lost`].
+    lost: bool,
 }
 
 /// Texel size of the textures an interpreter made, by handle.
@@ -162,6 +168,12 @@ impl RecordingGpu {
     #[must_use]
     pub fn calls_handle(&self) -> Rc<RefCell<Vec<GpuCall>>> {
         Rc::clone(&self.shared)
+    }
+
+    /// Makes the `n`-th `submit` (1-based) record its list, then return
+    /// [`GpuError::DeviceLost`] as a lost device would (ADR-T189-2).
+    pub fn lose_device_at_submit(&mut self, n: usize) {
+        self.lose_at = Some(n);
     }
 
     fn record(&mut self, call: GpuCall) {

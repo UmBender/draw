@@ -112,6 +112,10 @@ pub struct Win32Platform {
     closing: Closing,
     minimized: bool,
     update_scheduled: bool,
+    /// The platform's own duplicate of the swap chain's frame-latency
+    /// waitable object, as its raw `HANDLE` value; closed on drop
+    /// (ADR-T189-1).
+    latency: Option<usize>,
 }
 
 impl Win32Platform {
@@ -143,7 +147,27 @@ impl Win32Platform {
             closing: Closing::Open,
             minimized: false,
             update_scheduled: false,
+            latency: None,
         })
+    }
+
+    /// Makes [`Platform::next_frame`] wait on the frame-latency waitable
+    /// object `handle` (a raw `HANDLE` from the Direct3D swap chain), at
+    /// most one second, instead of its timer: at most one frame is queued
+    /// (ADR-T189-1). The platform keeps its own duplicate, so the swap
+    /// chain may go first; `None` goes back to the timer.
+    ///
+    /// # Errors
+    /// [`Win32Error`] if the handle cannot be duplicated.
+    pub fn set_frame_latency_handle(&mut self, handle: Option<usize>) -> Result<(), Win32Error> {
+        let _ = handle;
+        todo!()
+    }
+
+    /// Whether [`Platform::next_frame`] waits on a frame-latency handle.
+    #[must_use]
+    pub fn waits_on_frame_latency(&self) -> bool {
+        self.latency.is_some()
     }
 
     /// The `HWND`, as its raw value (see [`is_window`]).

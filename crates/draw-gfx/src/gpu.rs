@@ -320,6 +320,9 @@ pub enum GpuError {
     UnknownHandle,
     /// The backend failed; the text is for the log.
     Backend(String),
+    /// The device was removed or reset (ADR-T189-2): every handle made
+    /// before is unknown now, the calls after this one use a new device.
+    DeviceLost,
 }
 
 impl fmt::Display for GpuError {
@@ -331,6 +334,7 @@ impl fmt::Display for GpuError {
             Self::BadSize => f.write_str("size is zero or too large"),
             Self::UnknownHandle => f.write_str("unknown resource handle"),
             Self::Backend(text) => write!(f, "gpu backend: {text}"),
+            Self::DeviceLost => f.write_str("gpu device lost (removed or reset)"),
         }
     }
 }
@@ -413,6 +417,14 @@ pub trait Gpu {
     fn submit(&mut self, list: &CommandList<Self>) -> Result<(), GpuError>
     where
         Self: Sized;
+
+    /// Whether the device was lost since the last call, which clears it
+    /// (ADR-T189-2). The caller then drops every handle it keeps and makes
+    /// them again. An interpreter that cannot lose its device keeps the
+    /// default, `false`.
+    fn take_device_lost(&mut self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
