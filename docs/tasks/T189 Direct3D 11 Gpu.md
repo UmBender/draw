@@ -133,3 +133,15 @@ file).
   UNATTENDED CHOICE: the debug layer is optional at run time (made without
   it when Windows lacks Graphics Tools); the Windows job tries to add
   Graphics Tools and goes on if it cannot.
+- 2026-12-02 — tests: the HLSL sources go in with the tests, as the input
+  of `hlsl_bytecode_matches_the_sources`, so the first CI run already
+  makes the DXBC. GL goldens written on this machine's Mesa (EGL
+  surfaceless; `LIBGL_ALWAYS_SOFTWARE=1` was not allowed as a command
+  prefix); the gates job checks them on llvmpipe within the tolerance.
+  **Bug found (not owned, for the owner):** `GlGpu` fails a pass with
+  `clear: None` on a multisampled target: `glBlitFramebuffer` into a
+  multisampled draw framebuffer is `GL_INVALID_OPERATION` in GLES 3.0
+  (`gl.rs` `begin_pass`). The parity scene of a pass that keeps an MSAA
+  target's contents was replaced by a single MSAA pass (`msaa`); a fix
+  task for `gl.rs` is needed (draw the resolved texture back, as D3D11
+  does).

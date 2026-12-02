@@ -9,6 +9,7 @@
 
 use std::fmt;
 
+pub mod d3d11;
 #[cfg(target_os = "linux")]
 pub mod gl;
 
@@ -435,5 +436,12 @@ mod tests {
 
         assert!((at[0] - 2.0).abs() < 1e-6);
         assert!((at[1] - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn device_lost_displays_its_cause() {
+        let text = GpuError::DeviceLost.to_string();
+
+        assert_eq!(text, "gpu device lost (removed or reset)");
     }
 }

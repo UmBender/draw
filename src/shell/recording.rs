@@ -476,4 +476,40 @@ mod tests {
         );
         assert_eq!(again, []);
     }
+
+    #[test]
+    fn take_device_lost_defaults_to_false() {
+        let mut gpu = NullGpu::default();
+        let list = CommandList::<NullGpu>::new();
+
+        let submitted = gpu.submit(&list);
+
+        assert_eq!(submitted, Ok(()));
+        assert!(!gpu.take_device_lost());
+    }
+
+    #[test]
+    fn recording_gpu_loses_the_device_at_the_asked_submit() {
+        // Arrange: the second submit loses the device (ADR-T189-2).
+        let mut gpu = RecordingGpu::new();
+        gpu.lose_device_at_submit(2);
+        let list = CommandList::<RecordingGpu>::new();
+
+        // Act
+        let first = gpu.submit(&list);
+        let lost_before = gpu.take_device_lost();
+        let second = gpu.submit(&list);
+        let lost = gpu.take_device_lost();
+        let lost_again = gpu.take_device_lost();
+        let third = gpu.submit(&list);
+
+        // Assert
+        assert_eq!(first, Ok(()));
+        assert!(!lost_before);
+        assert_eq!(second, Err(GpuError::DeviceLost));
+        assert!(lost);
+        assert!(!lost_again);
+        assert_eq!(third, Ok(()));
+        assert_eq!(gpu.calls().len(), 3);
+    }
 }
