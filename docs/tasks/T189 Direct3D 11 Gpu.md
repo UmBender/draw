@@ -145,3 +145,32 @@ file).
   target's contents was replaced by a single MSAA pass (`msaa`); a fix
   task for `gl.rs` is needed (draw the resolved texture back, as D3D11
   does).
+- 2026-12-02 — red run 46885448301 (Windows job: compile errors, as
+  designed); its artifact `dxbc` is the checked-in bytecode (models
+  commit). Behaviour and quality pushed together (the Windows clippy gate
+  would have stopped a behaviour-only push before the tests): run
+  46888739850 — on the Windows job all 17 Direct3D 11 tests pass on WARP
+  (device, resources, MSAA, headless window, swap chain resize and DPI,
+  frame latency, device loss, parity with the GL goldens within 3,
+  `hlsl_bytecode_matches_the_sources`); Linux `check.sh` and the Windows
+  `check.ps1` are green except the guard below. The coverage job is red as
+  in T188 (`coverage-baseline.toml`, not owned). Parity test: no
+  `DRAW_UPDATE_SNAPSHOTS` (the T154 guard forbids `"DRAW_` in `crates/`);
+  a missing golden is written, so a golden is refreshed by deleting it
+  (corrects ADR-T189-1 §4). Stash `batch-T189-2026-12-02 hex copies of the
+  DXBC` holds an abandoned hex-text attempt; it can be dropped.
+- 2026-12-02 — BLOCKED (batch): `tests/ci.rs`
+  `gitattributes_keeps_lf_and_binary_goldens` fails because the checked-in
+  `crates/draw-gfx/shaders/*.dxbc` and `crates/draw-gfx/tests/goldens/*.rgba`
+  are binary and the root `.gitattributes` (not in Files owned) has no
+  rule for them. Tried: per-directory `.gitattributes` (the guard reads
+  only the root one), hex-text files instead (the binaries already
+  committed cannot be removed: `rm`, `git rm`, `git restore` and
+  `git reset -- <path>` are not allowed, and Write refuses binary files).
+  Recommended fix: add `*.dxbc binary` and `*.rgba binary` to the root
+  `.gitattributes` (one commit on this branch, e.g.
+  `fix(T189): mark the DXBC and the parity goldens binary`), then run
+  `scripts/check.sh` and finish the docs step (feature note update, status
+  `review`); also delete the two per-directory `.gitattributes`
+  (`crates/draw-gfx/shaders/`, `crates/draw-gfx/tests/goldens/`), now
+  redundant.
