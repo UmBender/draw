@@ -555,13 +555,17 @@ cmd_run() {
     log "batch started (pid $$)"
     local id base why
     while read -r id base _; do
-        case $(get "$id" status) in review | blocked | failed | skipped | done) continue ;; esac
+        case $(get "$id" status) in review | blocked | failed | done) continue ;; esac
+        # A skip is not final: once its dependency is unblocked and reaches
+        # review, the skipped task runs (resuming its session if it had one).
         if why=$(skip_reason "$id" "$base"); then
+            [[ $(get "$id" status) == skipped && $(get "$id" note) == "$why" ]] && continue
             set_state "$id" status skipped
             set_state "$id" note "$why"
             log "$id: skipped — $why"
             continue
         fi
+        [[ $(get "$id" status) == skipped ]] && log "$id: no longer skipped — its dependencies reached review"
         run_task "$id" "$base" || { log "batch stopped"; cmd_report >/dev/null; exit 1; }
         if tree_clean && [[ $(current_branch) != main ]]; then git switch -q main; fi
     done < <(queue)

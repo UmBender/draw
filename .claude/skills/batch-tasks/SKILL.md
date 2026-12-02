@@ -86,7 +86,7 @@ Tested with agy 1.5.16:
 | A question for the owner | `AskUserQuestion` is disabled. The session follows the plan's answers and its *Open choices* policy, or blocks. |
 | Session hangs or loops | Each attempt is killed after `BATCH_TASK_TIMEOUT` (4 h) and resumed; after 2 failed attempts the task is `failed`. |
 | Session claims success wrongly | Runner re-runs `scripts/check.sh` on the task branch; red → `blocked`. |
-| Blocked or failed task | Recorded with the reason; the batch moves on. Queued tasks that depend on it become `skipped`. |
+| Blocked or failed task | Recorded with the reason; the batch moves on. Queued tasks that depend on it become `skipped`; after `unblock` or `reset` and a new `run`, they run again once the dependency reaches `review`. |
 | Two runners | `flock` on `.batch/lock`: the second one exits. |
 | Dirty tree on a foreign branch, disk below 5 GB | The batch stops (safe) instead of mixing work. |
 
