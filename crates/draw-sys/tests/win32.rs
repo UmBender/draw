@@ -95,7 +95,10 @@ fn win32_window_opens_with_title_and_logical_size() {
     let requested = platform.requested_size();
     assert_eq!(
         requested,
-        (logical_to_physical(1280, dpi), logical_to_physical(800, dpi))
+        (
+            logical_to_physical(1280, dpi),
+            logical_to_physical(800, dpi)
+        )
     );
     // A small screen may clamp the window; it never grows past the request.
     let client = platform.client_size();

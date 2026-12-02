@@ -180,7 +180,8 @@ pub(crate) fn init_process() {
         // TEST: win32_window_opens_with_title_and_logical_size
         // SAFETY: a process-wide setting with a predefined context value;
         // it fails harmlessly when a manifest already set it.
-        let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let _ =
+            unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         // TEST: win32_window_opens_with_title_and_logical_size
         // SAFETY: called once, before this process creates any window.
         let _ = unsafe { EnableMouseInPointer(true) };
@@ -452,9 +453,8 @@ fn simulate_dpi(hwnd: HWND, dpi: u32) {
     if unsafe { GetWindowRect(hwnd, &raw mut rect) }.is_err() {
         return;
     }
-    let scale = |span: i32| {
-        i32::try_from(i64::from(span) * i64::from(dpi) / old).unwrap_or(i32::MAX)
-    };
+    let scale =
+        |span: i32| i32::try_from(i64::from(span) * i64::from(dpi) / old).unwrap_or(i32::MAX);
     let width = scale(rect.right.saturating_sub(rect.left));
     let height = scale(rect.bottom.saturating_sub(rect.top));
     let edges = [
@@ -467,7 +467,12 @@ fn simulate_dpi(hwnd: HWND, dpi: u32) {
 }
 
 /// The window procedure. It never panics: a panic here would abort.
-extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+extern "system" fn window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match message {
         WM_APP_STOP => {
             // TEST: win32_drop_joins_the_window_thread

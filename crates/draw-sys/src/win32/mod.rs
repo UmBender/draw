@@ -2,7 +2,7 @@
 //!
 //! [`decode`] is pure and compiled on every OS, so its tests run on Linux;
 //! the rest needs Windows. The window lives on its own thread
-//! (ADR-T187-4): [`Win32Platform`] is the app thread's side of it.
+//! (ADR-T187-4): `Win32Platform` is the app thread's side of it.
 
 pub mod decode;
 #[cfg(windows)]
