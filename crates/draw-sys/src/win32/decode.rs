@@ -75,44 +75,83 @@ pub struct SuggestedRect {
 /// height in the high word.
 #[must_use]
 pub fn size_from_lparam(lparam: isize) -> (u32, u32) {
-    todo!("{lparam}")
+    let bits = lparam as usize;
+    ((bits & 0xFFFF) as u32, ((bits >> 16) & 0xFFFF) as u32)
 }
 
 /// The DPI `WM_DPICHANGED` packs in `wParam` (the low word; the high word
 /// holds the same value).
 #[must_use]
 pub fn dpi_from_wparam(wparam: usize) -> u32 {
-    todo!("{wparam}")
+    (wparam & 0xFFFF) as u32
 }
 
 /// The suggested rectangle of `WM_DPICHANGED` from the edges of the
 /// `RECT` its `lParam` points to: `[left, top, right, bottom]`.
 #[must_use]
 pub fn suggested_rect(edges: [i32; 4]) -> SuggestedRect {
-    todo!("{edges:?}")
+    let [left, top, right, bottom] = edges;
+    let span = |from: i32, to: i32| {
+        u32::try_from((i64::from(to) - i64::from(from)).max(0)).unwrap_or(u32::MAX)
+    };
+    SuggestedRect {
+        x: left,
+        y: top,
+        width: span(left, right),
+        height: span(top, bottom),
+    }
 }
 
 /// Physical pixels per logical pixel at `dpi`; 1 for a zero DPI.
 #[must_use]
 pub fn scale_from_dpi(dpi: u32) -> f32 {
-    todo!("{dpi}")
+    if dpi == 0 {
+        1.0
+    } else {
+        dpi as f32 / BASE_DPI as f32
+    }
 }
 
 /// `logical` pixels in physical pixels at `dpi`, rounded half up like
 /// `MulDiv`, saturating; a zero DPI keeps the size.
 #[must_use]
 pub fn logical_to_physical(logical: u32, dpi: u32) -> u32 {
-    todo!("{logical} {dpi}")
+    if dpi == 0 {
+        return logical;
+    }
+    let base = u64::from(BASE_DPI);
+    let scaled = (u64::from(logical) * u64::from(dpi) + base / 2) / base;
+    u32::try_from(scaled).unwrap_or(u32::MAX)
 }
 
 /// The metrics of a `width × height` physical client area at `dpi`.
 #[must_use]
 pub fn window_metrics(width: u32, height: u32, dpi: u32) -> WindowMetrics {
-    todo!("{width} {height} {dpi}")
+    let scale = scale_from_dpi(dpi);
+    WindowMetrics {
+        width: width as f32 / scale,
+        height: height as f32 / scale,
+        scale,
+    }
 }
 
 /// Decodes the window message `message` with its parameters.
 #[must_use]
 pub fn decode(message: u32, wparam: usize, lparam: isize) -> WindowMessage {
-    todo!("{message} {wparam} {lparam}")
+    match message {
+        WM_SIZE if wparam == SIZE_MINIMIZED => WindowMessage::Minimized,
+        WM_SIZE => {
+            let (width, height) = size_from_lparam(lparam);
+            WindowMessage::Resize { width, height }
+        }
+        WM_DPICHANGED => WindowMessage::DpiChanged {
+            dpi: dpi_from_wparam(wparam),
+        },
+        WM_CLOSE => WindowMessage::Close,
+        WM_QUERYENDSESSION => WindowMessage::QueryEndSession,
+        WM_ENDSESSION => WindowMessage::EndSession {
+            ending: wparam != 0,
+        },
+        _ => WindowMessage::Other,
+    }
 }
