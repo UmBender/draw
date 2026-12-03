@@ -19,8 +19,8 @@ with these differences:
   `||`, `echo` added after the command, or `git -c …`. A plain `| tail -n
   40` or `| grep …` is fine when both sides are allowed. Run the command
   exactly as you need it, nothing appended.
-- A refused command ends your turn at once. The runner resumes you and
-  says that a command was refused: do not retry the same command or a
+- A refused command ends your turn at once. The runner starts a fresh
+  session that is told that a command was refused: do not retry the same command or a
   rephrased one; use an allowed alternative, or block the task naming the
   command and why it is needed.
 - A command you start in the background still has to finish before you

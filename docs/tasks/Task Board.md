@@ -358,9 +358,11 @@ flowchart TD
   T188 --> T189[T189 Direct3D 11 Gpu]
   T188 --> T190[T190 Windows keyboard + pointer]
   T190 --> T191[T191 Windows pen + clipboard]
-  T189 --> T192[T192 Windows in main + e2e]
+  T189 --> T192[T192 Windows in main + console + preflight]
   T191 --> T192
-  T192 --> T193[T193 Windows installer + signing]
+  T192 --> T203[T203 Windows clean exit + crash dump]
+  T203 --> T204[T204 Windows e2e + release gate]
+  T204 --> T193[T193 Windows installer + signing]
   T199[T199 Grids with overflowing sides]
   T200[T200 Segments + marks] --> T201[T201 Compact report]
   T201 --> T202[T202 Trace export]
@@ -452,9 +454,9 @@ flowchart TD
 | 79 | [[T189 Direct3D 11 Gpu]] · [[T190 Windows keyboard and pointer]] · [[T198 Raw motion in the X11 tests on the Ubuntu runners]] |
 | 80 | [[T191 Windows pen and clipboard]] |
 | 81 | [[T192 Windows platform in main and the e2e suite]] |
-| 82 | [[T193 Windows installer, signing and packages]] |
-| 83 | [[T199 Grids with overflowing sides]] |
-| 84 | [[T200 Segments, marks and frame context]] |
+| 82 | [[T203 Windows clean exit and crash dump]] |
+| 83 | [[T199 Grids with overflowing sides]] · [[T204 Windows e2e suite and release gate]] |
+| 84 | [[T200 Segments, marks and frame context]] · [[T193 Windows installer, signing and packages]] |
 | 85 | [[T201 Compact diagnostics report]] |
 | 86 | [[T202 Diagnostics trace export]] |
 
@@ -652,7 +654,9 @@ flowchart TD
 | [[T190 Windows keyboard and pointer]] | todo | T188 | `task/T190-windows-keyboard-and-pointer` |
 | [[T191 Windows pen and clipboard]] | todo | T190 | `task/T191-windows-pen-and-clipboard` |
 | [[T192 Windows platform in main and the e2e suite]] | todo | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
-| [[T193 Windows installer, signing and packages]] | todo | T192 | `task/T193-windows-installer-signing-and-packages` |
+| [[T193 Windows installer, signing and packages]] | todo | T204 | `task/T193-windows-installer-signing-and-packages` |
+| [[T203 Windows clean exit and crash dump]] | todo | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
+| [[T204 Windows e2e suite and release gate]] | todo | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
 | [[T194 Nightly Miri and X11 end-to-end jobs]] | done | — | `fix/nightly-miri-and-x11-e2e` |
 | [[T195 X11 GLX window is double-buffered]] | done | — | `fix/x11-glx-double-buffer` |
 | [[T196 Pen pressure on X11 through Xwayland]] | done | — | `fix/x11-pen-pressure-xwayland` |

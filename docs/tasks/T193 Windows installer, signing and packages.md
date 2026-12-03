@@ -2,9 +2,9 @@
 id: T193
 title: Windows installer, signing and packages
 status: todo
-wave: 82
+wave: 84
 branch: task/T193-windows-installer-signing-and-packages
-depends_on: [T192]
+depends_on: [T204]
 adrs: []
 feature: "[[Windows]]"
 tutorial: ""
