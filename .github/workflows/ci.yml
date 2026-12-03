@@ -31,6 +31,8 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+          # check.sh lints the Windows target from Linux (ADR-T187-7).
+          targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
       # The GL tests (T145) run on Mesa's software renderer: headless EGL,
       # and GLX under their own Xvfb.
@@ -39,6 +41,32 @@ jobs:
       # list, T194).
       - run: sudo apt-get update && sudo apt-get install -y sway wtype xclip xdotool xvfb wl-clipboard x11-utils libx11-6 libxi6 libxkbcommon0 libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libwayland-client0 libwayland-egl1
       - run: scripts/check.sh
+
+  # The gates on Windows (T187, ADR-T187-7): scripts/check.ps1 runs the
+  # gates of check.sh minus the Linux-only ones. Windows tests run only
+  # here.
+  windows:
+    name: windows (stable)
+    runs-on: windows-latest
+    steps:
+      # One task note has a `*` in its name, which Windows cannot write:
+      # let Git read it into the index and leave it out of the checkout
+      # (T187 log; renaming the note is the lasting fix).
+      - run: git config --global core.protectNTFS false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/tasks/T152 Command line and DRAW_* variables audit.md
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - run: ./scripts/check.ps1
+        shell: pwsh
 
   # Line coverage per module may not fall, and a rise must be recorded in
   # coverage-baseline.toml (T130, scripts/coverage.sh).

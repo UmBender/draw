@@ -1,6 +1,7 @@
 //! EGL contexts on a headless surface (T145 AC-1). These need a working EGL
 //! (Mesa's llvmpipe is enough); without it they fail, they do not skip.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 use draw_sys::egl::{ContextError, EglContext, GlContext};

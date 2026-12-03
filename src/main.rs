@@ -5,25 +5,37 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
 use std::future::Future;
+#[cfg(target_os = "linux")]
 use std::task::{Context, Poll, Waker};
 
+#[cfg(target_os = "linux")]
 use draw::shell::app;
+#[cfg(target_os = "linux")]
 use draw::shell::backend::Backend;
+#[cfg(target_os = "linux")]
 use draw::shell::diag::{self, Level};
+#[cfg(target_os = "linux")]
 use draw::shell::gpu_native::{ClosingWayland, ClosingX11, WaylandGpu, X11Gpu};
 use draw::shell::options::{self, Parsed};
+#[cfg(target_os = "linux")]
 use draw::shell::{backend, tablet};
+#[cfg(target_os = "linux")]
 use draw_sys::signal;
+#[cfg(target_os = "linux")]
 use draw_sys::wayland::WaylandPlatform;
+#[cfg(target_os = "linux")]
 use draw_sys::x11::{GlBackend, X11Platform};
 
 /// The size of the window: pixels on X11, logical pixels on Wayland when
 /// the compositor lets the window choose (T185).
+#[cfg(target_os = "linux")]
 const NATIVE_SIZE: (u32, u32) = (1280, 800);
 
 /// Runs `future` to its end on this thread. The native platform's futures
 /// are ready at once, so polling in a loop is enough.
+#[cfg(target_os = "linux")]
 fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let mut cx = Context::from_waker(Waker::noop());
@@ -111,6 +123,12 @@ fn main() {
         }
         return;
     }
+    start(options);
+}
+
+/// Opens the window and runs the app until it closes (ADR-T48-1).
+#[cfg(target_os = "linux")]
+fn start(options: options::Options) {
     let backend = backend::choose(
         options.backend,
         std::env::var_os(backend::WAYLAND_DISPLAY_ENV).as_deref(),
@@ -139,6 +157,17 @@ fn main() {
     finish(signal::received());
 }
 
+/// No window backend off Linux yet: says so and fails (ADR-T187-6), until
+/// T192 brings the Windows window.
+#[cfg(not(target_os = "linux"))]
+fn start(_options: options::Options) {
+    eprintln!(
+        "draw: the Windows window is not ready yet; \
+         --help, --version, --from-md, --report and --trace-export work"
+    );
+    std::process::exit(1);
+}
+
 /// Converts a Markdown file at `input` into a `.draw` file at `output`
 /// (defaulting to `input` with a `.draw` extension).
 fn convert_markdown(
@@ -159,6 +188,7 @@ fn convert_markdown(
 
 /// Runs the app over the own X11 backend and the OpenGL ES Gpu
 /// (T178, ADR-T178-1).
+#[cfg(target_os = "linux")]
 fn run_x11(options: options::Options, backend: Backend, tablet: tablet::Choice) {
     let opened = X11Platform::open(
         None,
@@ -192,6 +222,7 @@ fn run_x11(options: options::Options, backend: Backend, tablet: tablet::Choice) 
 
 /// Runs the app over the own Wayland backend and the OpenGL ES Gpu
 /// (T171, ADR-T171-1).
+#[cfg(target_os = "linux")]
 fn run_wayland(options: options::Options, backend: Backend, tablet: tablet::Choice) {
     // `--renderer retained` already anti-aliases every world shape via
     // feathered edges (`FEATHERED_FRAGMENT_SOURCE`), so window MSAA is
@@ -226,6 +257,7 @@ fn run_wayland(options: options::Options, backend: Backend, tablet: tablet::Choi
 }
 
 /// Logs the end of the session and ends the process by `received`'s signal.
+#[cfg(target_os = "linux")]
 fn finish(received: Option<signal::QuitSignal>) {
     if let Some(quit) = received {
         diag::log(Level::Info, &app::signal_line(quit));
@@ -238,6 +270,7 @@ fn finish(received: Option<signal::QuitSignal>) {
 
 /// The end of a native run: the window closed, or the quit signal
 /// `number` came. The frame loop never returns, so this ends the process.
+#[cfg(target_os = "linux")]
 fn finish_native(number: Option<i32>) {
     finish(number.and_then(signal::QuitSignal::from_number));
     std::process::exit(0);

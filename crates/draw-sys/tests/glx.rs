@@ -1,6 +1,7 @@
 //! GLX contexts under a private Xvfb (T145 AC-1). A missing `Xvfb` fails
 //! the test.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 #[path = "common/xvfb.rs"]

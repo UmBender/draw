@@ -8,6 +8,7 @@
 //! cargo test -p draw-sys --test wayland_generator -- --ignored write_generated_protocol
 //! ```
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::HashMap;

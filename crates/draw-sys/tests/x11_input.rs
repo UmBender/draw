@@ -1,6 +1,7 @@
 //! Keyboard, pointer and `XInput2` of `X11Platform` under a private Xvfb
 //! (T176 AC-1 to AC-3). A missing `Xvfb` or `xdotool` fails the test.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 #[path = "common/xvfb.rs"]

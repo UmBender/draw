@@ -1,6 +1,7 @@
 //! Quit signals end the X11 loop the way a window-manager close does (T177
 //! AC-2). One test: the signal flag is process-wide.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 #[path = "common/xvfb.rs"]

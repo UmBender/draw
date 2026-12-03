@@ -1,6 +1,7 @@
 //! The X11 selections under a private Xvfb with `xclip` as the other
 //! client (T177 AC-1). A missing `Xvfb` or `xclip` fails the test.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 #[path = "common/xvfb.rs"]

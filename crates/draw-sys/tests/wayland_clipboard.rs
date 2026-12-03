@@ -2,6 +2,7 @@
 //! path against a private headless sway with `wl-copy` and `wl-paste`. A
 //! missing tool fails the tests, it never skips them.
 
+#![cfg(target_os = "linux")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

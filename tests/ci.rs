@@ -3,16 +3,25 @@
 //! pin every action. The workflows are read as plain text, line by line,
 //! so no YAML parser is needed (ADR-0014).
 //!
-//! Also runs `scripts/check.sh` with stand-ins for `cargo`, `systemd-run`
-//! and `systemctl`, to check the limits every step gets (T77).
+//! Also runs `scripts/check.sh` with stand-ins for `cargo`, `rustc`,
+//! `systemd-run` and `systemctl`, to check the limits every step gets (T77)
+//! and the Windows clippy (T187). Those runs need bash and are Linux-only;
+//! the static checks run on the Windows job too.
 
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::process::Command;
+#[cfg(target_os = "linux")]
 use std::sync::OnceLock;
 
 const CI: &str = ".github/workflows/ci.yml";
 const NIGHTLY: &str = ".github/workflows/nightly.yml";
+
+/// The Windows target of the port (ADR-T187-7).
+const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 
 fn read(path: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
@@ -300,7 +309,7 @@ fn programs_started_by_tests() -> Vec<String> {
 /// every runner has.
 fn package_of_test_program(program: &str) -> Option<&'static str> {
     match program {
-        "bash" | "sh" | "kill" | "sleep" | "true" => None,
+        "bash" | "sh" | "kill" | "sleep" | "true" | "git" => None,
         built if built.starts_with("CARGO_BIN_EXE_") => None,
         "sway" | "swaymsg" => Some("sway"),
         "wtype" => Some("wtype"),
@@ -497,6 +506,7 @@ fn readme_has_ci_badge() {
 }
 
 /// Records one line per step: its arguments and what it runs under.
+#[cfg(target_os = "linux")]
 const FAKE_CARGO: &str = r#"#!/usr/bin/env bash
 printf '%s | jobs=%s | threads=%s | nice=%s | io=%s | scope=%s\n' "$*" \
     "${CARGO_BUILD_JOBS:-}" "${RUST_TEST_THREADS:-}" "$(nice)" "$(ionice)" \
@@ -510,7 +520,15 @@ if [[ "$1" == llvm-cov && -n "${FAKE_SUMMARY:-}" ]]; then
 fi
 "#;
 
+/// Answers `--print sysroot` with the sysroot the test asked for.
+#[cfg(target_os = "linux")]
+const FAKE_RUSTC: &str = r#"#!/usr/bin/env bash
+[[ "$*" == "--print sysroot" ]] || exit 3
+printf '%s\n' "$FAKE_SYSROOT"
+"#;
+
 /// Runs the command after `--`, passing its own options on to it.
+#[cfg(target_os = "linux")]
 const FAKE_SYSTEMD_RUN: &str = r#"#!/usr/bin/env bash
 [[ -z "${FAKE_SCOPE_FAILS:-}" ]] || exit 1
 options=()
@@ -520,16 +538,42 @@ GATE_SCOPE="${options[*]}" exec "$@"
 "#;
 
 /// Answers `show` with the result the test asked for.
+#[cfg(target_os = "linux")]
 const FAKE_SYSTEMCTL: &str = r#"#!/usr/bin/env bash
 [[ " $* " != *" show "* ]] || printf '%s\n' "${FAKE_SCOPE_RESULT:-success}"
 "#;
 
-/// The `cargo` subcommands of `check.sh --fuzz`, in order.
-const GATES: [&str; 5] = ["fmt", "clippy", "test", "doc", "test"];
+/// The `cargo` subcommands of `check.sh --fuzz`, in order: the second
+/// `clippy` is the Windows one (T187).
+#[cfg(target_os = "linux")]
+const GATES: [&str; 6] = ["fmt", "clippy", "clippy", "test", "doc", "test"];
+
+/// A sysroot for the fake `rustc`, with the Windows target's library
+/// directory when `windows` (T187).
+#[cfg(target_os = "linux")]
+fn fake_sysroot(windows: bool) -> PathBuf {
+    let name = if windows {
+        "with-windows"
+    } else {
+        "without-windows"
+    };
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("gate-sysroot")
+        .join(name);
+    let lib = root.join("lib/rustlib");
+    let dir = if windows {
+        lib.join(WINDOWS_TARGET)
+    } else {
+        lib.join("x86_64-unknown-linux-gnu")
+    };
+    std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+    root
+}
 
 /// The directory of the stand-ins. They are written once, before any
 /// test starts a process: a script still open for writing in a forked
 /// child could not be executed (`ETXTBSY`).
+#[cfg(target_os = "linux")]
 fn fake_tools() -> &'static Path {
     static TOOLS: OnceLock<PathBuf> = OnceLock::new();
     TOOLS.get_or_init(|| {
@@ -537,6 +581,7 @@ fn fake_tools() -> &'static Path {
         std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
         for (name, body) in [
             ("cargo", FAKE_CARGO),
+            ("rustc", FAKE_RUSTC),
             ("systemd-run", FAKE_SYSTEMD_RUN),
             ("systemctl", FAKE_SYSTEMCTL),
         ] {
@@ -550,6 +595,7 @@ fn fake_tools() -> &'static Path {
 }
 
 /// What one run of `check.sh --fuzz` did.
+#[cfg(target_os = "linux")]
 struct GateRun {
     code: Option<i32>,
     /// Standard output followed by standard error.
@@ -559,7 +605,10 @@ struct GateRun {
 }
 
 /// Runs `check.sh --fuzz` with the stand-ins, in an environment holding
-/// none of the limits, so that they can only come from the script.
+/// none of the limits, so that they can only come from the script. The
+/// fake `rustc` has the Windows target unless `env` names another
+/// `FAKE_SYSROOT`.
+#[cfg(target_os = "linux")]
 fn run_gates(test: &str, env: &[(&str, &str)]) -> GateRun {
     let tools = fake_tools();
     let log = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gate-{test}.log"));
@@ -572,6 +621,7 @@ fn run_gates(test: &str, env: &[(&str, &str)]) -> GateRun {
     let result = Command::new(script)
         .arg("--fuzz")
         .env("PATH", format!("{}:{path}", tools.display()))
+        .env("FAKE_SYSROOT", fake_sysroot(true))
         .env("GATE_LOG", &log)
         .env_remove("CARGO_BUILD_JOBS")
         .env_remove("RUST_TEST_THREADS")
@@ -593,6 +643,7 @@ fn run_gates(test: &str, env: &[(&str, &str)]) -> GateRun {
 }
 
 /// The value of `name` in a recorded step.
+#[cfg(target_os = "linux")]
 fn field<'a>(step: &'a str, name: &str) -> &'a str {
     let prefix = format!("{name}=");
     step.split(" | ")
@@ -601,15 +652,70 @@ fn field<'a>(step: &'a str, name: &str) -> &'a str {
 }
 
 /// The `cargo` subcommand of a recorded step.
+#[cfg(target_os = "linux")]
 fn subcommand(step: &str) -> &str {
     step.split(' ').next().unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
 fn subcommands(run: &GateRun) -> Vec<&str> {
     run.steps.iter().map(|step| subcommand(step)).collect()
 }
 
+/// The arguments of a recorded step, without what it runs under.
+#[cfg(target_os = "linux")]
+fn arguments(step: &str) -> &str {
+    step.split(" | ").next().unwrap_or_default()
+}
+
+/// T187 AC-1: the Windows target is linted from Linux, right after the
+/// Linux clippy, within the same limits.
 #[test]
+#[cfg(target_os = "linux")]
+fn check_sh_lints_the_windows_target() {
+    // Arrange, Act
+    let run = run_gates("windows-clippy", &[]);
+
+    // Assert
+    assert_eq!(run.code, Some(0), "{}", run.output);
+    assert_eq!(subcommands(&run), GATES);
+    let expected =
+        format!("clippy --target {WINDOWS_TARGET} --workspace --all-targets -- -D warnings");
+    assert_eq!(arguments(&run.steps[2]), expected, "{:?}", run.steps);
+    assert!(run.output.contains("==> clippy-windows"), "{}", run.output);
+}
+
+/// T187 AC-1: without the Windows target, `check.sh` says how to install
+/// it and runs the other gates.
+#[test]
+#[cfg(target_os = "linux")]
+fn check_sh_says_how_to_install_the_windows_target() {
+    // Arrange
+    let sysroot = fake_sysroot(false);
+    let sysroot = sysroot.to_str().unwrap_or_default();
+
+    // Act
+    let run = run_gates("no-windows-target", &[("FAKE_SYSROOT", sysroot)]);
+
+    // Assert
+    assert_eq!(run.code, Some(0), "{}", run.output);
+    assert_eq!(
+        subcommands(&run),
+        ["fmt", "clippy", "test", "doc", "test"],
+        "{:?}",
+        run.steps
+    );
+    let hint = format!("rustup target add {WINDOWS_TARGET}");
+    assert!(run.output.contains(&hint), "{}", run.output);
+    assert!(
+        !run.steps.iter().any(|step| step.contains("--target")),
+        "{:?}",
+        run.steps
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn gates_limit_threads() {
     // Arrange, Act
     let run = run_gates("threads", &[]);
@@ -624,6 +730,7 @@ fn gates_limit_threads() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gates_stop_when_the_compile_fail_tests_fail() {
     // Arrange, Act
     let run = run_gates("compile-fail", &[("COMPILE_FAIL_CMD", "false")]);
@@ -631,10 +738,11 @@ fn gates_stop_when_the_compile_fail_tests_fail() {
     // Assert
     assert_ne!(run.code, Some(0), "{}", run.output);
     assert!(run.output.contains("==> compile-fail"), "{}", run.output);
-    assert_eq!(subcommands(&run), ["fmt", "clippy", "test"]);
+    assert_eq!(subcommands(&run), ["fmt", "clippy", "clippy", "test"]);
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gates_run_under_a_memory_cap() {
     // Arrange, Act
     let run = run_gates("cap", &[]);
@@ -657,6 +765,7 @@ fn gates_run_under_a_memory_cap() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gates_run_at_low_priority() {
     // Arrange, Act
     let run = run_gates("priority", &[]);
@@ -675,6 +784,7 @@ fn gates_run_at_low_priority() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gates_warn_without_a_memory_cap() {
     // Arrange, Act
     let run = run_gates("no-cap", &[("FAKE_SCOPE_FAILS", "1")]);
@@ -699,6 +809,7 @@ fn gates_warn_without_a_memory_cap() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gates_name_step_and_limit_when_out_of_memory() {
     // Arrange, Act
     let run = run_gates(
@@ -722,6 +833,7 @@ fn gates_name_step_and_limit_when_out_of_memory() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gates_blame_no_limit_for_an_ordinary_failure() {
     // Arrange, Act
     let run = run_gates("ordinary-failure", &[("FAKE_CARGO_FAILS", "clippy")]);
@@ -735,6 +847,7 @@ fn gates_blame_no_limit_for_an_ordinary_failure() {
 // ---- coverage ratchet (T130) ----
 
 /// A `cargo llvm-cov --json` summary: `(file, lines, covered)`.
+#[cfg(target_os = "linux")]
 fn summary_json(files: &[(&str, u32, u32)]) -> String {
     let files: Vec<String> = files
         .iter()
@@ -748,6 +861,7 @@ fn summary_json(files: &[(&str, u32, u32)]) -> String {
 }
 
 /// What one run of `coverage.sh` did.
+#[cfg(target_os = "linux")]
 struct CoverageRun {
     code: Option<i32>,
     /// Standard output followed by standard error.
@@ -759,6 +873,7 @@ struct CoverageRun {
 /// Runs `coverage.sh` with the stand-ins. `summary` is the JSON the fake
 /// `cargo llvm-cov` writes (when `use_flag` is false) or the file passed
 /// with `--summary`; `baseline` is the content of the baseline file.
+#[cfg(target_os = "linux")]
 fn run_coverage(test: &str, summary: &str, baseline: &str, use_flag: bool) -> CoverageRun {
     let tools = fake_tools();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("coverage-{test}"));
@@ -808,6 +923,7 @@ fn run_coverage(test: &str, summary: &str, baseline: &str, use_flag: bool) -> Co
 
 /// Two `core` files at 90 % together, one `shell` file at 50 %, and a
 /// file outside `src/` that is ignored.
+#[cfg(target_os = "linux")]
 fn sample_summary() -> String {
     summary_json(&[
         ("src/core/a.rs", 100, 90),
@@ -818,6 +934,7 @@ fn sample_summary() -> String {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn coverage_summary_is_parsed() {
     // Arrange, Act
     let run = run_coverage(
@@ -837,6 +954,7 @@ fn coverage_summary_is_parsed() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn coverage_script_runs_under_the_caps() {
     // Arrange, Act
     let run = run_coverage(
@@ -858,6 +976,7 @@ fn coverage_script_runs_under_the_caps() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn ratchet_fails_when_a_module_falls() {
     // Arrange: core is 90.0, the baseline says 91.0.
     let run = run_coverage(
@@ -877,6 +996,7 @@ fn ratchet_fails_when_a_module_falls() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn ratchet_asks_to_raise_the_baseline() {
     // Arrange: shell is 50.0, the baseline says 49.0.
     let run = run_coverage(
@@ -896,6 +1016,7 @@ fn ratchet_asks_to_raise_the_baseline() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn ratchet_passes_within_the_tolerance() {
     // Arrange: 0.5 below and 0.5 above are both accepted.
     let run = run_coverage(
@@ -910,6 +1031,7 @@ fn ratchet_passes_within_the_tolerance() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn ratchet_fails_for_a_module_without_a_baseline() {
     // Arrange, Act
     let run = run_coverage("missing", &sample_summary(), "core = 90.0\n", true);
@@ -956,5 +1078,239 @@ fn quality_gates_name_the_coverage_ratchet() {
     assert!(
         done.contains("coverage"),
         "Definition of Done does not name coverage"
+    );
+}
+
+// ---- Windows (T187) ----
+
+/// The gates of `check.sh` that `check.ps1` leaves out: the Windows clippy
+/// (clippy on Windows already lints Windows) and the compile-fail tests (a
+/// bash script over Linux-only code), ADR-T187-7.
+const LINUX_ONLY_GATES: [&str; 2] = ["clippy-windows", "compile-fail"];
+
+/// One gate of a check script.
+#[derive(Debug, PartialEq, Eq)]
+struct Gate {
+    /// Variables set for this gate only, as `(name, value)`.
+    env: Vec<(String, String)>,
+    name: String,
+    /// The command, quotes removed.
+    command: String,
+}
+
+/// The gates of `check.sh`: lines `[VAR=value] gate "name" command...`.
+fn sh_gates(text: &str) -> Vec<Gate> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| {
+            let (prefix, rest) = line.split_once("gate \"")?;
+            let (name, command) = rest.split_once('"')?;
+            let env = prefix
+                .trim()
+                .split_once('=')
+                .map(|(key, value)| (key.to_owned(), value.trim_matches('"').to_owned()))
+                .into_iter()
+                .collect();
+            Some(Gate {
+                env,
+                name: name.to_owned(),
+                command: command.trim().to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The gates of `check.ps1`: lines `gate 'name' { command }`, each with the
+/// `$env:VAR = 'value'` lines just before it.
+fn ps1_gates(text: &str) -> Vec<Gate> {
+    let mut env = Vec::new();
+    let mut gates = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.strip_prefix("$env:").and_then(|r| r.split_once('=')) {
+            env.push((
+                key.trim().to_owned(),
+                value.trim().trim_matches('\'').to_owned(),
+            ));
+            continue;
+        }
+        let Some((name, rest)) = line
+            .strip_prefix("gate '")
+            .and_then(|rest| rest.split_once('\''))
+        else {
+            continue;
+        };
+        let command = rest
+            .trim()
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+            .unwrap_or_else(|| panic!("gate '{name}' has no {{ command }}: {line}"));
+        gates.push(Gate {
+            env: std::mem::take(&mut env),
+            name: name.to_owned(),
+            command: command.replace('\'', "").trim().to_owned(),
+        });
+    }
+    gates
+}
+
+/// T187 AC-1: the CI `gates` job can run the Windows clippy of `check.sh`.
+#[test]
+fn ci_gates_job_installs_the_windows_target() {
+    // Arrange
+    let ci = read(CI);
+
+    // Act
+    let gates = job(&ci, "gates");
+
+    // Assert
+    assert_eq!(values(&gates, "targets"), [WINDOWS_TARGET], "{gates:?}");
+}
+
+/// T187 AC-6: a Windows job runs `check.ps1`, which has fmt, clippy and
+/// the whole test suite.
+#[test]
+fn ci_has_a_windows_job_with_the_gates() {
+    // Arrange
+    let ci = read(CI);
+
+    // Act
+    let windows = job(&ci, "windows");
+    let gates = ps1_gates(&read("scripts/check.ps1"));
+
+    // Assert
+    assert_eq!(values(&windows, "runs-on"), ["windows-latest"]);
+    assert_eq!(values(&windows, "toolchain"), ["stable"]);
+    let components = values(&windows, "components").join(",");
+    assert!(
+        components.contains("rustfmt") && components.contains("clippy"),
+        "{components}"
+    );
+    assert!(
+        values(&windows, "run").contains(&"./scripts/check.ps1"),
+        "{windows:?}"
+    );
+    assert_eq!(values(&windows, "shell"), ["pwsh"]);
+    for (name, command) in [
+        ("format", "cargo fmt --all -- --check"),
+        (
+            "clippy",
+            "cargo clippy --workspace --all-targets -- -D warnings",
+        ),
+        ("tests", "cargo test --workspace --all-targets"),
+    ] {
+        assert!(
+            gates.iter().any(|g| g.name == name && g.command == command),
+            "{name}: {command} missing from {gates:?}"
+        );
+    }
+}
+
+/// T187 AC-6: `check.ps1` runs the gates of `check.sh`, in the same order,
+/// with the same commands and variables, minus the Linux-only ones.
+#[test]
+fn check_ps1_and_check_sh_run_the_same_gates() {
+    // Arrange
+    let sh = sh_gates(&read("scripts/check.sh"));
+    let ps1 = ps1_gates(&read("scripts/check.ps1"));
+
+    // Act
+    let portable: Vec<Gate> = sh
+        .into_iter()
+        .filter(|gate| !LINUX_ONLY_GATES.contains(&gate.name.as_str()))
+        .collect();
+
+    // Assert
+    assert!(
+        portable.iter().any(|gate| gate.name == "tests"),
+        "{portable:?}"
+    );
+    assert_eq!(ps1, portable);
+}
+
+/// T187 AC-5: every text file is checked out with LF on every OS, the
+/// index holds no CRLF, and every file that is not text is `binary`.
+#[test]
+fn gitattributes_keeps_lf_and_binary_goldens() {
+    // Arrange
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = read(".gitattributes");
+    let rules: Vec<Vec<&str>> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    let binary: Vec<&str> = rules
+        .iter()
+        .filter(|rule| rule.len() == 2 && rule[1] == "binary")
+        .filter_map(|rule| rule[0].strip_prefix("*."))
+        .collect();
+
+    // Act
+    let listed = Command::new("git")
+        .args(["ls-files", "--eol"])
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|err| panic!("git ls-files: {err}"));
+    let listed = String::from_utf8_lossy(&listed.stdout);
+
+    // Assert
+    assert!(
+        rules
+            .iter()
+            .any(|rule| rule == &["*", "text=auto", "eol=lf"]),
+        "{rules:?}"
+    );
+    for extension in ["png", "ppm", "ttf", "otf"] {
+        assert!(binary.contains(&extension), "{extension}: {binary:?}");
+    }
+    let mut files = 0;
+    for line in listed.lines() {
+        let Some((info, name)) = line.split_once('\t') else {
+            continue;
+        };
+        files += 1;
+        let index = info.split_whitespace().next().unwrap_or_default();
+        assert!(
+            index != "i/crlf" && index != "i/mixed",
+            "{name} has CRLF in the index"
+        );
+        let Ok(bytes) = std::fs::read(root.join(name)) else {
+            continue;
+        };
+        if std::str::from_utf8(&bytes).is_err() || bytes.contains(&0) {
+            let extension = Path::new(name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
+            assert!(
+                binary.contains(&extension),
+                "{name} is not text and has no binary rule"
+            );
+        }
+    }
+    assert!(files > 100, "git listed {files} files");
+}
+
+/// T187 AC-7: until T192 there is no window on Windows; starting the app
+/// says so and fails, without opening anything.
+#[test]
+#[cfg(windows)]
+fn windows_without_a_window_backend_exits_with_a_message() {
+    // Arrange, Act
+    let output = Command::new(env!("CARGO_BIN_EXE_draw"))
+        .output()
+        .unwrap_or_else(|err| panic!("draw: {err}"));
+
+    // Assert
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("Windows window is not ready yet"),
+        "{stderr}"
     );
 }

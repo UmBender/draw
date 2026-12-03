@@ -1,5 +1,5 @@
-//! Guard: no crate of the workspace has a dependency that `ADR-T127-3` and
-//! `ADR-T132-1` do not list.
+//! Guard: no crate of the workspace has a dependency that `ADR-T127-3`,
+//! `ADR-T132-1` and `ADR-T187-2` do not list.
 
 use std::fs;
 use std::path::PathBuf;
@@ -32,6 +32,22 @@ fn runtime_allowed(krate: &str) -> &'static [&'static str] {
     }
 }
 
+/// The `cfg` of the target tables that may hold Windows dependencies.
+const WINDOWS_CFG: &str = "cfg(windows)";
+
+/// The crates that call Windows through the `windows` crate (ADR-T187-2).
+const WINDOWS_USERS: [&str; 2] = ["draw-gfx", "draw-sys"];
+
+/// What each crate may depend on at run time on Windows only, in
+/// `[target.'cfg(windows)'.dependencies]` (ADR-T187-2).
+fn windows_allowed(krate: &str) -> &'static [&'static str] {
+    if WINDOWS_USERS.contains(&krate) {
+        &["windows"]
+    } else {
+        &[]
+    }
+}
+
 /// What each crate may depend on for its tests (ADR-T127-3).
 fn dev_allowed(_krate: &str) -> &'static [&'static str] {
     &["proptest"]
@@ -52,43 +68,92 @@ struct Dep {
     name: String,
     /// `dependencies`, `dev-dependencies` or `build-dependencies`.
     table: String,
+    /// The `cfg` or triple of a `[target.<x>.…]` table, quotes removed.
+    target: Option<String>,
     path: bool,
+    /// The version requirement, when the line gives one.
+    version: Option<String>,
 }
 
-/// The dependency kind of a table header, if it is a dependency table:
-/// `[dependencies]`, `[dev-dependencies]`, `[target.x.dependencies]`, and
-/// the `[dependencies.name]` form, which also gives the name.
-fn table_kind(header: &str) -> Option<(String, Option<String>)> {
+/// One dependency table: its kind, its target and, for the
+/// `[dependencies.name]` form, the dependency's name.
+struct Table {
+    kind: String,
+    target: Option<String>,
+    named: Option<String>,
+}
+
+/// The dependency table of a header, if it is one: `[dependencies]`,
+/// `[dev-dependencies]`, `[target.x.dependencies]`, and the
+/// `[dependencies.name]` form, which also gives the name.
+fn table_kind(header: &str) -> Option<Table> {
     let inner = header.trim_start_matches('[').trim_end_matches(']').trim();
     for kind in ["dev-dependencies", "build-dependencies", "dependencies"] {
-        if inner == kind || (inner.starts_with("target.") && inner.ends_with(kind)) {
-            return Some((kind.to_owned(), None));
+        if inner == kind {
+            return Some(Table {
+                kind: kind.to_owned(),
+                target: None,
+                named: None,
+            });
+        }
+        if let Some(target) = inner
+            .strip_prefix("target.")
+            .and_then(|rest| rest.strip_suffix(&format!(".{kind}")))
+        {
+            return Some(Table {
+                kind: kind.to_owned(),
+                target: Some(target.trim_matches(|c| c == '\'' || c == '"').to_owned()),
+                named: None,
+            });
         }
         if let Some(rest) = inner.strip_prefix(&format!("{kind}.")) {
-            return Some((kind.to_owned(), Some(rest.trim_matches('"').to_owned())));
+            return Some(Table {
+                kind: kind.to_owned(),
+                target: None,
+                named: Some(rest.trim_matches('"').to_owned()),
+            });
         }
     }
     None
 }
 
+/// The version requirement of a dependency line's value: `"1"` or
+/// `{ version = "=1.2.3", … }`.
+fn version_of(value: &str) -> Option<String> {
+    let value = value.trim();
+    if let Some(plain) = value.strip_prefix('"') {
+        return plain.split('"').next().map(str::to_owned);
+    }
+    let (_, rest) = value.split_once("version")?;
+    let (_, rest) = rest.split_once('"')?;
+    rest.split('"').next().map(str::to_owned)
+}
+
 /// Every dependency of a manifest, from every dependency table.
 fn read_deps(manifest: &str) -> Vec<Dep> {
     let mut deps: Vec<Dep> = Vec::new();
-    let mut current: Option<(String, Option<String>)> = None;
+    let mut current: Option<Table> = None;
     for line in manifest.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             current = table_kind(line);
-            if let Some((table, Some(name))) = &current {
+            if let Some(Table {
+                kind,
+                target,
+                named: Some(name),
+            }) = &current
+            {
                 deps.push(Dep {
                     name: name.clone(),
-                    table: table.clone(),
+                    table: kind.clone(),
+                    target: target.clone(),
                     path: false,
+                    version: None,
                 });
             }
             continue;
         }
-        let Some((table, named)) = &current else {
+        let Some(table) = &current else {
             continue;
         };
         if line.is_empty() || line.starts_with('#') {
@@ -98,18 +163,22 @@ fn read_deps(manifest: &str) -> Vec<Dep> {
             continue;
         };
         let key = key.trim();
-        match named {
+        match &table.named {
             Some(_) => {
-                if key == "path"
-                    && let Some(last) = deps.last_mut()
-                {
-                    last.path = true;
+                if let Some(last) = deps.last_mut() {
+                    if key == "path" {
+                        last.path = true;
+                    } else if key == "version" {
+                        last.version = version_of(value);
+                    }
                 }
             }
             None => deps.push(Dep {
                 name: key.split('.').next().unwrap_or(key).to_owned(),
-                table: table.clone(),
+                table: table.kind.clone(),
+                target: table.target.clone(),
                 path: value.contains("path"),
+                version: version_of(value),
             }),
         }
     }
@@ -129,6 +198,8 @@ png.workspace = true
 proptest = "1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.101.0", features = ["Win32_UI_Shell"] }
 [dependencies.serde]
 version = "1"
 [lints.rust]
@@ -137,21 +208,76 @@ unsafe_code = "forbid"
 
     let deps = read_deps(manifest);
 
-    let names: Vec<(&str, &str, bool)> = deps
+    let names: Vec<_> = deps
         .iter()
-        .map(|d| (d.name.as_str(), d.table.as_str(), d.path))
+        .map(|d| {
+            (
+                d.name.as_str(),
+                d.table.as_str(),
+                d.target.as_deref(),
+                d.path,
+                d.version.as_deref(),
+            )
+        })
         .collect();
     assert_eq!(
         names,
         vec![
-            ("fontdue", "dependencies", false),
-            ("inner", "dependencies", true),
-            ("png", "dependencies", false),
-            ("proptest", "dev-dependencies", false),
-            ("libc", "dependencies", false),
-            ("serde", "dependencies", false),
+            ("fontdue", "dependencies", None, false, Some("0.9")),
+            ("inner", "dependencies", None, true, None),
+            ("png", "dependencies", None, false, None),
+            ("proptest", "dev-dependencies", None, false, Some("1")),
+            (
+                "libc",
+                "dependencies",
+                Some("cfg(unix)"),
+                false,
+                Some("0.2")
+            ),
+            (
+                "windows",
+                "dependencies",
+                Some("cfg(windows)"),
+                false,
+                Some("=0.101.0")
+            ),
+            ("serde", "dependencies", None, false, Some("1")),
         ]
     );
+}
+
+/// T187 AC-4: `windows` is a dependency of `draw-sys` and `draw-gfx` on
+/// the Windows target only, pinned to one version; no other crate and no
+/// other table has it, so a Linux build never compiles it.
+#[test]
+fn windows_crate_only_on_the_windows_target() {
+    // Arrange
+    let mut found = Vec::new();
+    let mut misplaced = Vec::new();
+
+    // Act
+    for krate in CRATES {
+        let path = manifest_path(krate);
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        for dep in read_deps(&text).into_iter().filter(|d| d.name == "windows") {
+            let pinned = dep.version.as_deref().is_some_and(|v| v.starts_with('='));
+            if dep.table == "dependencies"
+                && dep.target.as_deref() == Some(WINDOWS_CFG)
+                && pinned
+                && WINDOWS_USERS.contains(&krate)
+            {
+                found.push((krate, dep.version));
+            } else {
+                misplaced.push(format!("{krate}: {dep:?}"));
+            }
+        }
+    }
+
+    // Assert
+    assert!(misplaced.is_empty(), "{misplaced:?}");
+    let crates: Vec<&str> = found.iter().map(|(krate, _)| *krate).collect();
+    assert_eq!(crates, WINDOWS_USERS, "{found:?}");
+    assert_eq!(found[0].1, found[1].1, "one version: {found:?}");
 }
 
 #[test]
@@ -163,6 +289,8 @@ fn deps_match_the_adr() {
         for dep in read_deps(&text) {
             let allowed = if dep.table == "dev-dependencies" {
                 dev_allowed(krate)
+            } else if dep.target.as_deref() == Some(WINDOWS_CFG) {
+                windows_allowed(krate)
             } else {
                 runtime_allowed(krate)
             };

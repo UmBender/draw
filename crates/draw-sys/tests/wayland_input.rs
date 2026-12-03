@@ -3,6 +3,7 @@
 //! with `wtype` and `swaymsg seat - cursor`. A missing sway or `wtype` fails
 //! the tests, it never skips them.
 
+#![cfg(target_os = "linux")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

@@ -14,6 +14,8 @@ readonly CPU_WEIGHT=1
 readonly IO_WEIGHT=1
 readonly NICENESS=19
 readonly IO_CLASS_IDLE=3
+# Linted from Linux by the clippy-windows gate (ADR-T187-7).
+readonly WINDOWS_TARGET=x86_64-pc-windows-msvc
 
 fuzz=false
 for arg in "$@"; do
@@ -45,6 +47,13 @@ if ! systemd-run --user --scope -q "${limits[@]}" -- true >/dev/null 2>&1; then
     echo "check.sh: systemd-run --user is not usable, the memory cap is not enforced" >&2
 fi
 
+windows_target=true
+if [[ ! -d "$(rustc --print sysroot 2>/dev/null)/lib/rustlib/$WINDOWS_TARGET" ]]; then
+    windows_target=false
+    echo "check.sh: the Windows target is not installed, the Windows clippy is skipped;" \
+        "install it with: rustup target add $WINDOWS_TARGET" >&2
+fi
+
 # gate NAME COMMAND...: runs one step within the limits. NAME's first word
 # identifies its unit.
 gate() {
@@ -72,6 +81,9 @@ gate() {
 
 gate "format" cargo fmt --all -- --check
 gate "clippy" cargo clippy --workspace --all-targets -- -D warnings
+if $windows_target; then
+    gate "clippy-windows" cargo clippy --target "$WINDOWS_TARGET" --workspace --all-targets -- -D warnings
+fi
 gate "tests" cargo test --workspace --all-targets
 # COMPILE_FAIL_CMD is overridden by tests/ci.rs, which runs this script with a fake cargo.
 gate "compile-fail" ${COMPILE_FAIL_CMD:-scripts/compile_fail.sh}

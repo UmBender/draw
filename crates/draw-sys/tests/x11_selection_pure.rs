@@ -2,6 +2,7 @@
 //! tables, without a server (T177 AC-1, AC-3). The fuzz uses a seeded
 //! xorshift generator: `proptest` is not a dev-dependency of this crate.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 use draw_sys::x11::selection::{

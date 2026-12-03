@@ -1,6 +1,7 @@
 //! The shared GL handle of `X11Platform` (T178 AC-0, ADR-T178-1) under a
 //! private Xvfb. A missing `Xvfb` or `xdotool` fails the test.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 #[path = "common/xvfb.rs"]

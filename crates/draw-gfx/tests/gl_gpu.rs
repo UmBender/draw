@@ -1,6 +1,7 @@
 //! The GL `Gpu` on a headless EGL context (T145 AC-3). Pixel reads are exact
 //! where the geometry is aligned to pixel edges.
 
+#![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
 mod common {
