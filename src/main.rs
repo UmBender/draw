@@ -353,6 +353,43 @@ mod tests {
         }
     }
 
+    /// T192 AC-1: on Windows `main` runs `app::run` over the Win32 platform
+    /// and the D3D11 GPU, without `dyn`; AC-2/AC-4: no console window, the
+    /// DLL search is restricted first.
+    #[test]
+    fn main_runs_the_windows_arm() {
+        let source = include_str!("main.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let Some((_, after)) = production.split_once("#[cfg(windows)]\nfn start(") else {
+            panic!("the cfg(windows) start is missing");
+        };
+        let body = after.split("\n}\n").next().unwrap_or(after);
+
+        for needed in ["Win32Platform", "D3d11Gpu", "Backend::Windows", "app::run("] {
+            assert!(body.contains(needed), "{needed} missing: {body}");
+        }
+        assert!(!body.contains("dyn "), "{body}");
+        assert!(
+            production.contains("#![cfg_attr(windows, windows_subsystem = \"windows\")]"),
+            "the console is not hidden"
+        );
+        for needed in [
+            "restrict_dll_search()",
+            "attach_parent_console()",
+            "needs_console(",
+        ] {
+            assert!(production.contains(needed), "{needed} missing");
+        }
+    }
+
+    #[test]
+    fn help_does_not_list_the_gpu_flag() {
+        let text = help_text();
+
+        assert!(!text.contains("--gpu"), "{text}");
+        assert!(!text.contains("warp"), "{text}");
+    }
+
     #[test]
     fn version_prints_package_version() {
         assert!(version_text().contains(env!("CARGO_PKG_VERSION")));

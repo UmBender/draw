@@ -206,6 +206,38 @@ mod tests {
         assert!((WINDOWS_WHEEL_UNITS_PER_NOTCH - 1.0).abs() < f32::EPSILON);
     }
 
+    #[test]
+    fn backend_flag_is_ignored_on_windows() {
+        // Arrange / Act
+        let x11 = ignored_on_windows(Some(Backend::X11));
+        let wayland = ignored_on_windows(Some(Backend::Wayland));
+
+        // Assert: a warning that names the flag.
+        assert!(
+            x11.as_deref()
+                .is_some_and(|text| text.contains("--backend"))
+        );
+        assert!(
+            wayland
+                .as_deref()
+                .is_some_and(|text| text.contains("--backend"))
+        );
+    }
+
+    #[test]
+    fn no_backend_flag_gives_no_windows_warning() {
+        // Arrange / Act / Assert
+        assert_eq!(ignored_on_windows(None), None);
+    }
+
+    #[test]
+    fn windows_backend_is_not_a_flag_value() {
+        // Arrange / Act / Assert: the flag only picks Linux backends.
+        assert_eq!(Backend::Windows.name(), "windows");
+        assert_eq!(Backend::from_name("windows"), None);
+        assert_eq!(Backend::from_name(" WINDOWS "), None);
+    }
+
     proptest! {
         #[test]
         fn choose_follows_flag_then_session(

@@ -161,7 +161,7 @@ from Explorer and from a terminal without a console window.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T192): specify the Windows main, console and preflight`
-- [ ] tests — `test(T192): add failing tests for the Windows main`
+- [x] tests — `test(T192): add failing tests for the Windows main`
 - [ ] models — `feat(T192): add the Windows arm, console and preflight types`
 - [ ] behaviour — `feat(T192): run draw.exe on Windows`
 - [ ] quality — `chore(T192): pass clippy and rustfmt`
@@ -192,3 +192,13 @@ from Explorer and from a terminal without a console window.
 - 2026-12-03 — UNATTENDED CHOICE: a `Backend::Windows` variant instead of
   passing a Linux backend to `app::run` on Windows; `--backend windows` is
   not accepted (the flag only picks Linux backends).
+- 2026-12-03 — tests step (batch): the tests of AC-1..AC-4 are written and
+  red (missing items). Contract details the tests pin: `WindowsVersion`
+  and `GpuChoice` derive `Debug, Clone, Copy, PartialEq, Eq`; an extra test
+  `windows_preflight_prefers_hardware` (hardware tried once, chosen when it
+  works); `main_runs_the_windows_arm` finds `#[cfg(windows)]\nfn start(`
+  and also checks the `windows_subsystem` attribute and the calls
+  `restrict_dll_search()`, `attach_parent_console()` and `needs_console(`
+  in `main.rs`; `build.rs` reads the target from `CARGO_CFG_TARGET_*`,
+  never `cfg!(windows)`. `Options` gains `gpu`, so the models step must
+  update the struct literals that build `Options`.

@@ -821,4 +821,111 @@ libc.so.6            linked    glibc           libc6
         assert!(args.contains(&"x11"), "{args:?}");
         assert!(!args.contains(&"fallback-x11"), "{args:?}");
     }
+
+    fn windows(major: u32, minor: u32, build: u32) -> WindowsVersion {
+        WindowsVersion {
+            major,
+            minor,
+            build,
+        }
+    }
+
+    #[test]
+    fn windows_preflight_needs_1809() {
+        // Arrange
+        let old = [
+            windows(10, 0, 17134),
+            windows(10, 0, 0),
+            windows(6, 3, 9600),
+        ];
+
+        // Act / Assert
+        assert_eq!(MIN_WINDOWS_BUILD, 17763);
+        for version in old {
+            let problem = check_windows_version(version);
+            assert_eq!(problem, Err(Problem::WindowsTooOld(version)));
+            let text = problem.err().map(|problem| problem.to_string());
+            assert!(text.is_some_and(|text| !text.is_empty()));
+        }
+    }
+
+    #[test]
+    fn windows_preflight_accepts_1809_and_later() {
+        // Arrange
+        let supported = [
+            windows(10, 0, 17763),
+            windows(10, 0, 19045),
+            windows(10, 0, 22631),
+            windows(11, 0, 0),
+        ];
+
+        // Act / Assert
+        for version in supported {
+            assert_eq!(check_windows_version(version), Ok(()), "{version:?}");
+        }
+    }
+
+    #[test]
+    fn windows_preflight_falls_back_to_warp() {
+        // Arrange
+        let mut tried = Vec::new();
+
+        // Act
+        let choice = choose_gpu(false, |gpu| {
+            tried.push(gpu);
+            match gpu {
+                GpuChoice::Hardware => Err("no adapter".to_owned()),
+                GpuChoice::Warp => Ok(()),
+            }
+        });
+
+        // Assert
+        assert_eq!(choice, Ok(GpuChoice::Warp));
+        assert_eq!(tried, vec![GpuChoice::Hardware, GpuChoice::Warp]);
+    }
+
+    #[test]
+    fn windows_preflight_prefers_hardware() {
+        // Arrange
+        let mut tried = Vec::new();
+
+        // Act
+        let choice = choose_gpu(false, |gpu| {
+            tried.push(gpu);
+            Ok(())
+        });
+
+        // Assert
+        assert_eq!(choice, Ok(GpuChoice::Hardware));
+        assert_eq!(tried, vec![GpuChoice::Hardware]);
+    }
+
+    #[test]
+    fn windows_preflight_forced_warp_skips_hardware() {
+        // Arrange
+        let mut tried = Vec::new();
+
+        // Act
+        let choice = choose_gpu(true, |gpu| {
+            tried.push(gpu);
+            Ok(())
+        });
+
+        // Assert
+        assert_eq!(choice, Ok(GpuChoice::Warp));
+        assert_eq!(tried, vec![GpuChoice::Warp]);
+    }
+
+    #[test]
+    fn windows_preflight_fails_when_no_device_works() {
+        // Arrange / Act
+        let choice = choose_gpu(false, |gpu| Err(format!("{gpu:?} failed")));
+        let forced = choose_gpu(true, |_| Err("warp failed".to_owned()));
+
+        // Assert: the last error is kept, with a readable message.
+        assert_eq!(choice, Err(Problem::NoGpuDevice("Warp failed".to_owned())));
+        assert_eq!(forced, Err(Problem::NoGpuDevice("warp failed".to_owned())));
+        let text = choice.err().map(|problem| problem.to_string());
+        assert!(text.is_some_and(|text| text.contains("Warp failed")));
+    }
 }
