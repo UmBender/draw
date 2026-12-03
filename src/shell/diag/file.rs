@@ -97,6 +97,23 @@ pub fn dump_name(unix_secs: u64, reason: &str) -> String {
     format!("dump-{}-{reason}.log", utc_stamp(unix_secs))
 }
 
+/// `report-<stamp>-<reason>.txt` for the dump file name `dump`
+/// (`dump-<stamp>-<reason>.log`); `None` when `dump` is not a dump's name.
+#[must_use]
+pub fn report_name(dump: &str) -> Option<String> {
+    if !is_dump(dump) {
+        return None;
+    }
+    let stem = dump.strip_prefix("dump-")?.strip_suffix(".log")?;
+    Some(format!("report-{stem}.txt"))
+}
+
+/// The dump a report belongs to, by name.
+fn dump_of_report(report: &str) -> Option<String> {
+    let stem = report.strip_prefix("report-")?.strip_suffix(".txt")?;
+    Some(format!("dump-{stem}.log"))
+}
+
 /// Whether `name` is a dump file's name.
 fn is_dump(name: &str) -> bool {
     name.starts_with("dump-") && Path::new(name).extension().is_some_and(|ext| ext == "log")
@@ -110,16 +127,30 @@ fn is_dump(name: &str) -> bool {
 /// When `dir` cannot be read or a file cannot be removed.
 pub fn prune_dumps(dir: &Path, keep: usize) -> io::Result<()> {
     let mut dumps = Vec::new();
+    let mut reports = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name();
-        if name.to_str().is_some_and(is_dump) {
-            dumps.push(name);
+        match name.to_str() {
+            Some(text) if is_dump(text) => dumps.push(name),
+            Some(text) if dump_of_report(text).is_some() => reports.push(name),
+            _ => {}
         }
     }
     dumps.sort();
     let extra = dumps.len().saturating_sub(keep);
     for name in &dumps[..extra] {
         std::fs::remove_file(dir.join(name))?;
+    }
+    // A report goes with its dump, and one whose dump is gone goes too.
+    let kept: Vec<&str> = dumps[extra..]
+        .iter()
+        .filter_map(|name| name.to_str())
+        .collect();
+    for name in &reports {
+        let owner = name.to_str().and_then(dump_of_report);
+        if owner.is_none_or(|owner| !kept.contains(&owner.as_str())) {
+            std::fs::remove_file(dir.join(name))?;
+        }
     }
     Ok(())
 }
@@ -379,6 +410,49 @@ mod tests {
             dump_name(1_762_092_192, "Bad Reason/../x"),
             "dump-20251102T140312Z-bad-reason----x.log"
         );
+    }
+
+    #[test]
+    fn report_name_follows_the_dump_name() {
+        assert_eq!(
+            report_name("dump-19700101T000000Z-panic.log").as_deref(),
+            Some("report-19700101T000000Z-panic.txt")
+        );
+        assert_eq!(report_name("draw.log"), None);
+    }
+
+    #[test]
+    fn prune_dumps_removes_the_report_of_a_pruned_dump() -> std::io::Result<()> {
+        // Arrange
+        let dir = temp_dir("prune-reports")?;
+        for second in 0..7 {
+            let dump = dump_name(second, "x");
+            std::fs::write(dir.join(&dump), "")?;
+            if let Some(report) = report_name(&dump) {
+                std::fs::write(dir.join(report), "")?;
+            }
+        }
+        // A report whose dump is long gone.
+        std::fs::write(dir.join("report-19000101T000000Z-old.txt"), "")?;
+
+        // Act
+        prune_dumps(&dir, MAX_DUMPS)?;
+
+        // Assert
+        let mut left = Vec::new();
+        for entry in std::fs::read_dir(&dir)? {
+            left.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        left.sort();
+        let mut expected = Vec::new();
+        for second in 2..7 {
+            let dump = dump_name(second, "x");
+            expected.extend(report_name(&dump));
+            expected.push(dump);
+        }
+        expected.sort();
+        assert_eq!(left, expected);
+        Ok(())
     }
 
     #[test]

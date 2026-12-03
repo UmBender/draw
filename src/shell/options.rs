@@ -74,6 +74,9 @@ pub struct Options {
     /// A Markdown file to convert to `.draw` without opening a window
     /// (`--from-md`).
     pub from_md: Option<PathBuf>,
+    /// A diagnostics report to print, and one to compare it with, without
+    /// opening a window (`--report A [B]`).
+    pub report: Option<(PathBuf, Option<PathBuf>)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
 }
@@ -92,6 +95,7 @@ impl Default for Options {
             renderer: Renderer::Layers,
             launch: Launch::Normal,
             from_md: None,
+            report: None,
             file: None,
         }
     }
@@ -99,6 +103,10 @@ impl Default for Options {
 
 /// What [`parse`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "built once at start-up and moved once; boxing would change every caller"
+)]
 pub enum Parsed {
     /// Start the app with these options.
     Run(Options),
@@ -168,6 +176,14 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 });
                 rest.extend(value);
             }
+            "report" => {
+                let is_word = |next: &&OsString| !next.to_string_lossy().starts_with('-');
+                let first = inline
+                    .or_else(|| words.next_if(is_word).cloned())
+                    .ok_or("`--report` needs a report file")?;
+                let second = words.next_if(is_word).cloned();
+                options.report = Some((PathBuf::from(first), second.map(PathBuf::from)));
+            }
             "log" | "msaa" | "backend" | "tablet" | "renderer" | "from-md" | "snapshot"
             | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
                 let value = inline
@@ -177,6 +193,9 @@ fn read(args: &[OsString]) -> Result<Options, String> {
             }
             _ => return Err(format!("unknown option `--{flag}`")),
         }
+    }
+    if options.report.is_some() && !rest.is_empty() {
+        return Err("`--report` takes one or two report files and nothing else".to_owned());
     }
     options.launch = Launch::from_args(rest.iter().cloned());
     options.file = crate::shell::file::path_from_args(rest);

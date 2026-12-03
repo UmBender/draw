@@ -46,10 +46,12 @@ fn help_text() -> String {
         "{}\n\n\
 Usage: draw [FILE.draw] [OPTIONS]\n\
        draw --from-md FILE.md [OUT.draw]\n\
+       draw --report REPORT.txt [OTHER.txt]\n\
        draw --help | --version\n\n\
 Options:\n  \
   --from-md <file>  Convert a Markdown file to .draw and exit\n  \
   --recover [prev]  Open the last autosave (or the one before it)\n  \
+  --report <a> [b]  Print a diagnostics report, or compare two, and exit\n  \
   --help            Show this help\n  \
   --version         Show the version\n\n\
 Debugging (for troubleshooting only):\n  \
@@ -80,6 +82,16 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Some((first, second)) = options.report.as_ref() {
+        match draw::shell::diag::report::show(first, second.as_deref()) {
+            Ok(text) => print!("{text}"),
+            Err(problem) => {
+                eprintln!("draw: {problem}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if let Some(input) = options.from_md.as_deref() {
         if let Err(problem) = convert_markdown(input, options.file.as_deref()) {
             eprintln!("draw: {problem}");

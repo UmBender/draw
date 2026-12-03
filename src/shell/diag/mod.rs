@@ -11,6 +11,7 @@ pub mod detect;
 pub mod e2e;
 pub mod event;
 pub mod file;
+pub mod report;
 pub mod ring;
 pub mod segment;
 
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::shell::diag::detect::{BackendWatch, IdleWatch, Limiter, Topic, Verdict};
 use crate::shell::diag::event::{Anomaly, Event, Record};
 use crate::shell::diag::file::{
-    LOG_CAP, MAX_DUMPS, SessionLog, dump_name, log_line, prune_dumps, utc,
+    LOG_CAP, MAX_DUMPS, SessionLog, dump_name, log_line, prune_dumps, report_name, utc,
 };
 use crate::shell::diag::ring::Ring;
 use crate::shell::diag::segment::{Context, FrameSample, Segments};
@@ -205,6 +206,8 @@ pub struct Diag {
     marks: u32,
     /// Tablet tools added and removed, for the collapsed line.
     tablet_tools: [u32; 2],
+    /// The window backend and tablet mode, for the report.
+    session: (String, String),
 }
 
 impl Diag {
@@ -238,6 +241,7 @@ impl Diag {
             segments: Segments::new(),
             marks: 0,
             tablet_tools: [0; 2],
+            session: ("unknown".to_owned(), "unknown".to_owned()),
         }
     }
 
@@ -307,6 +311,7 @@ impl Diag {
     /// Writes the start-up line and keeps the build id for dumps.
     pub fn log_start(&mut self, info: &StartInfo<'_>) {
         self.build_id = info.build_id.map(str::to_owned);
+        self.session = (info.backend.to_owned(), info.tablet.to_owned());
         self.log(Level::Info, &start_line(info));
     }
 
@@ -483,6 +488,27 @@ impl Diag {
         text
     }
 
+    /// The report of the session so far.
+    fn report_text(&self) -> String {
+        let anomalies = Anomaly::ALL
+            .into_iter()
+            .map(|anomaly| (anomaly.describe().to_owned(), self.anomaly_count(anomaly)))
+            .filter(|(_, count)| *count > 0)
+            .collect();
+        let header = report::Header {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            build: self
+                .build_id
+                .clone()
+                .unwrap_or_else(|| "unknown".to_owned()),
+            backend: self.session.0.clone(),
+            tablet: self.session.1.clone(),
+            uptime_secs: self.start.elapsed().as_secs(),
+            anomalies,
+        };
+        report::Report::build(header, &self.segments, self.ring.iter()).render()
+    }
+
     /// Writes the ring to a dump file named for `reason` and returns its
     /// path; `None` without a directory or when writing fails.
     pub fn dump(&mut self, reason: &str) -> Option<PathBuf> {
@@ -498,6 +524,13 @@ impl Diag {
         }
         std::fs::create_dir_all(&dir).ok()?;
         std::fs::write(&path, self.dump_text(reason, now)).ok()?;
+        // The report beside it; a dump without one is still a dump.
+        let report = path
+            .file_name()
+            .and_then(|name| report_name(&name.to_string_lossy()));
+        if let Some(report) = report {
+            let _ = std::fs::write(dir.join(report), self.report_text());
+        }
         // A dump that cannot prune the old ones is still written.
         let _ = prune_dumps(&dir, MAX_DUMPS);
         self.log(Level::Info, &format!("dump written: {}", path.display()));
@@ -812,6 +845,55 @@ mod tests {
         assert_eq!(diag.anomaly_count(Anomaly::BackendOverflow), 1);
         let text = log_text(&dir);
         assert!(text.contains(Anomaly::BackendOverflow.describe()), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn dump_writes_a_report_beside_it() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("report")?;
+        let mut diag = diag(&dir, Level::Info);
+        diag.log_start(&StartInfo {
+            version: "9.9.9",
+            build_id: Some("beef"),
+            pid: 1,
+            backend: "x11",
+            session: None,
+            desktop: None,
+            tablet: "pen",
+            level: Level::Info,
+        });
+        let first = at(&diag, 1);
+        diag.frame(
+            first,
+            FrameSample {
+                kind: FrameKind::Full,
+                cpu_micros: 4321,
+                present_micros: 10,
+                context: Context::new(1.0, 5, Tool::Pen, 0),
+            },
+        );
+
+        // Act
+        let dump = diag.dump("manual").unwrap_or_default();
+
+        // Assert
+        let name = dump
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let report =
+            dump.with_file_name(name.replacen("dump-", "report-", 1).replace(".log", ".txt"));
+        let text = std::fs::read_to_string(&report)?;
+        let Ok(parsed) = report::Report::parse(&text) else {
+            panic!("the report does not parse:\n{text}");
+        };
+        assert_eq!(parsed.header.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(parsed.header.build, "beef");
+        assert_eq!(parsed.header.backend, "x11");
+        assert_eq!(parsed.header.tablet, "pen");
+        assert_eq!(parsed.segments.len(), 1);
+        assert_eq!(parsed.worst.len(), 1);
+        assert_eq!(parsed.worst[0].cpu, 4321);
         Ok(())
     }
 

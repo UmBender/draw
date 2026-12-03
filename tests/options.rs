@@ -215,6 +215,34 @@ fn unknown_flag_is_refused() {
 }
 
 #[test]
+fn report_flag_takes_one_or_two_files() {
+    // Act
+    let one = run(&["--report", "a.txt"]);
+    let two = run(&["--report", "a.txt", "b.txt"]);
+    let equals = run(&["--report=a.txt"]);
+
+    // Assert
+    assert_eq!(one.report, Some((PathBuf::from("a.txt"), None)));
+    assert_eq!(
+        two.report,
+        Some((PathBuf::from("a.txt"), Some(PathBuf::from("b.txt"))))
+    );
+    assert_eq!(equals.report, one.report);
+    assert_eq!(run(&[]).report, None);
+}
+
+#[test]
+fn report_flag_refuses_no_file() {
+    assert!(refused(&["--report"]).contains("--report"));
+    assert!(refused(&["--report", "--log", "info"]).contains("--report"));
+}
+
+#[test]
+fn report_flag_refuses_three_files() {
+    assert!(refused(&["--report", "a", "b", "c"]).contains("--report"));
+}
+
+#[test]
 fn help_and_version_win() {
     assert!(matches!(parse(args(&["--help"])), Parsed::Help));
     assert!(matches!(parse(args(&["--version"])), Parsed::Version));
