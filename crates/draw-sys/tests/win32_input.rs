@@ -70,9 +70,12 @@ fn win32_simulated_key_reaches_poll() {
     // Assert
     let keys: Vec<(RawKey, bool)> = seen
         .iter()
-        .filter_map(|event| match *event {
-            RawEvent::Key { key, down, .. } => Some((key, down)),
-            _ => None,
+        .filter_map(|event| {
+            if let RawEvent::Key { key, down, .. } = *event {
+                Some((key, down))
+            } else {
+                None
+            }
         })
         .collect();
     assert_eq!(
@@ -103,9 +106,12 @@ fn win32_simulated_text_reaches_char_events() {
     // Assert
     let chars: String = seen
         .iter()
-        .filter_map(|event| match *event {
-            RawEvent::Char { ch, .. } => Some(ch),
-            _ => None,
+        .filter_map(|event| {
+            if let RawEvent::Char { ch, .. } = *event {
+                Some(ch)
+            } else {
+                None
+            }
         })
         .collect();
     assert_eq!(chars, "é\u{1F600}");
@@ -196,9 +202,12 @@ fn win32_simulated_wheel_reaches_poll() {
     // Assert
     let wheels: Vec<(f32, f32)> = seen
         .iter()
-        .filter_map(|event| match *event {
-            RawEvent::Wheel { dx, dy } => Some((dx, dy)),
-            _ => None,
+        .filter_map(|event| {
+            if let RawEvent::Wheel { dx, dy } = *event {
+                Some((dx, dy))
+            } else {
+                None
+            }
         })
         .collect();
     assert_eq!(wheels.len(), 2, "{wheels:?}");

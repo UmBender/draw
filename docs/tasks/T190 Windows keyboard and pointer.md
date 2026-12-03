@@ -1,7 +1,7 @@
 ---
 id: T190
 title: Windows keyboard and pointer
-status: in-progress
+status: review
 wave: 79
 branch: task/T190-windows-keyboard-and-pointer
 depends_on: [T188]
@@ -199,7 +199,7 @@ keyboard layout, including AltGr characters inside a text block.
 - [x] tests — `test(T190): add failing tests for Windows input`
 - [x] models — `feat(T190): add the Windows input decoders`
 - [x] behaviour — `feat(T190): implement Windows keyboard and pointer`
-- [ ] quality — `chore(T190): pass clippy and rustfmt`
+- [x] quality — `chore(T190): pass clippy and rustfmt`
 
 ## Log
 
@@ -247,3 +247,12 @@ keyboard layout, including AltGr characters inside a text block.
   `WM_SYSCHAR` return 0 (no menu mode, no beep). The Windows-only code
   is not compiled here (no Windows target): the Windows CI job checks it.
   Next: quality.
+- 2026-12-03 — quality: `scripts/check.sh` green, including the
+  `clippy-windows` gate (the Windows target is installed, so the
+  Windows-only code is linted here after all). Fixes: `AltGr` doc
+  backticks, `cast_signed()` for the signed words, `FromWindow` drops
+  `Eq` (`RawEvent` holds `f32`), `KeyboardState` allows
+  `struct_excessive_bools`; test helpers only lint-fixed (`if let`
+  instead of wildcard arms, `unnecessary_wraps` allowed on
+  `key_event`), no assertion changed. Owner: run the Windows CI job /
+  a manual Windows check of keys, AltGr, touchpad wheel and pen.

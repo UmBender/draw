@@ -338,7 +338,7 @@ impl Win32Platform {
                 // only fails.
                 let _ = unsafe { ClientToScreen(hwnd_from(self.hwnd), &raw mut point) };
                 let flags = (usize::from(buttons) & 0x1F) << 4;
-                let low = |v: i32| (v as u16) as isize;
+                let low = |v: i32| usize::from(v as u16).cast_signed();
                 self.post(
                     WM_POINTERUPDATE,
                     flags << 16,

@@ -248,12 +248,12 @@ fn key_message(message: u32, vk: u16, lparam: isize, time: u32) -> KeyMessage {
     }
 }
 
-/// The synthetic left Ctrl down of AltGr at `time`.
+/// The synthetic left Ctrl down of `AltGr` at `time`.
 fn altgr_ctrl_down(time: u32) -> KeyMessage {
     key_message(WM_KEYDOWN, VK_CONTROL, key_lparam(0x1D, false, false), time)
 }
 
-/// The right Alt down of AltGr at `time`.
+/// The right Alt down of `AltGr` at `time`.
 fn altgr_alt_down(time: u32) -> KeyMessage {
     key_message(WM_KEYDOWN, VK_MENU, key_lparam(0x38, true, false), time)
 }
@@ -262,6 +262,8 @@ fn mods(shift: bool, ctrl: bool, alt: bool) -> RawMods {
     RawMods { shift, ctrl, alt }
 }
 
+/// The expected `KeyboardState::key` result for a key event.
+#[allow(clippy::unnecessary_wraps)]
 fn key_event(key: RawKey, mods: RawMods, down: bool, repeat: bool) -> Option<RawEvent> {
     Some(RawEvent::Key {
         key,

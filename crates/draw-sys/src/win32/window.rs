@@ -70,7 +70,7 @@ pub(crate) const WM_APP_MODAL_END: u32 = 0x8000 + 5;
 const FLUSH_WAIT: Duration = Duration::from_secs(5);
 
 /// What the window thread tells the app thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FromWindow {
     /// The client area is `width × height` physical pixels at `dpi`.
     Resize {
@@ -132,7 +132,7 @@ struct Context {
     events: Sender<FromWindow>,
     shared: Arc<Shared>,
     dpi: Cell<u32>,
-    /// Held modifiers, AltGr and half a surrogate pair (T190).
+    /// Held modifiers, `AltGr` and half a surrogate pair (T190).
     keyboard: RefCell<KeyboardState>,
     /// The last mouse point and buttons (T190).
     pointer: RefCell<PointerState>,

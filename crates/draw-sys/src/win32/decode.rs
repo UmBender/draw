@@ -309,7 +309,7 @@ pub struct KeyMessage {
 }
 
 /// Whether `ctrl` is the synthetic left Ctrl down Windows sends before
-/// the right Alt of AltGr: `next` is an extended Alt down with the same
+/// the right Alt of `AltGr`: `next` is an extended Alt down with the same
 /// time.
 #[must_use]
 pub fn is_altgr_ctrl(ctrl: &KeyMessage, next: Option<&KeyMessage>) -> bool {
@@ -353,9 +353,10 @@ impl Utf16Joiner {
     }
 }
 
-/// Held modifiers and AltGr, tracked from the key messages, and the text
+/// Held modifiers and `AltGr`, tracked from the key messages, and the text
 /// joiner.
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct KeyboardState {
     /// A Shift is held.
     shift: bool,
@@ -363,7 +364,7 @@ pub struct KeyboardState {
     ctrl: bool,
     /// A real Alt is held.
     alt: bool,
-    /// AltGr is held (its synthetic Ctrl was swallowed).
+    /// `AltGr` is held (its synthetic Ctrl was swallowed).
     altgr: bool,
     /// Joins `WM_CHAR` surrogate pairs.
     joiner: Utf16Joiner,
@@ -371,7 +372,7 @@ pub struct KeyboardState {
 
 impl KeyboardState {
     /// The `RawEvent::Key` of `message`, with `next` the message after it
-    /// (for AltGr); `None` for the AltGr Ctrl and other messages.
+    /// (for `AltGr`); `None` for the `AltGr` Ctrl and other messages.
     pub fn key(&mut self, message: &KeyMessage, next: Option<&KeyMessage>) -> Option<RawEvent> {
         let down = is_key_down(message.message);
         if !down && !is_key_up(message.message) {
@@ -432,12 +433,12 @@ impl KeyboardState {
         })
     }
 
-    /// Forgets held modifiers, AltGr and half a surrogate pair.
+    /// Forgets held modifiers, `AltGr` and half a surrogate pair.
     pub fn reset(&mut self) {
         *self = Self::default();
     }
 
-    /// The modifiers held now; AltGr reports neither Ctrl nor Alt.
+    /// The modifiers held now; `AltGr` reports neither Ctrl nor Alt.
     fn mods(&self) -> RawMods {
         RawMods {
             shift: self.shift,
@@ -451,8 +452,8 @@ impl KeyboardState {
 /// in physical pixels.
 #[must_use]
 pub fn client_point(lparam: isize, origin: (i32, i32)) -> (f32, f32) {
-    let x = i32::from((lparam & 0xFFFF) as u16 as i16);
-    let y = i32::from(((lparam >> 16) & 0xFFFF) as u16 as i16);
+    let x = i32::from(((lparam & 0xFFFF) as u16).cast_signed());
+    let y = i32::from((((lparam >> 16) & 0xFFFF) as u16).cast_signed());
     ((x - origin.0) as f32, (y - origin.1) as f32)
 }
 
@@ -515,7 +516,7 @@ impl PointerState {
 /// unrounded notches; `None` for other messages or a zero delta.
 #[must_use]
 pub fn wheel(message: u32, wparam: usize) -> Option<RawEvent> {
-    let delta = high_word(wparam) as i16;
+    let delta = high_word(wparam).cast_signed();
     if delta == 0 {
         return None;
     }
