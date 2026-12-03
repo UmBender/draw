@@ -77,6 +77,9 @@ pub struct Options {
     /// A diagnostics report to print, and one to compare it with, without
     /// opening a window (`--report A [B]`).
     pub report: Option<(PathBuf, Option<PathBuf>)>,
+    /// A dump to turn into a Chrome JSON trace, and where to write it,
+    /// without opening a window (`--trace-export DUMP OUT.json`).
+    pub trace_export: Option<(PathBuf, PathBuf)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
 }
@@ -96,6 +99,7 @@ impl Default for Options {
             launch: Launch::Normal,
             from_md: None,
             report: None,
+            trace_export: None,
             file: None,
         }
     }
@@ -184,6 +188,15 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 let second = words.next_if(is_word).cloned();
                 options.report = Some((PathBuf::from(first), second.map(PathBuf::from)));
             }
+            "trace-export" => {
+                let is_word = |next: &&OsString| !next.to_string_lossy().starts_with('-');
+                let missing = "`--trace-export` needs a dump file and an output file";
+                let dump = inline
+                    .or_else(|| words.next_if(is_word).cloned())
+                    .ok_or(missing)?;
+                let output = words.next_if(is_word).cloned().ok_or(missing)?;
+                options.trace_export = Some((PathBuf::from(dump), PathBuf::from(output)));
+            }
             "log" | "msaa" | "backend" | "tablet" | "renderer" | "from-md" | "snapshot"
             | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
                 let value = inline
@@ -196,6 +209,11 @@ fn read(args: &[OsString]) -> Result<Options, String> {
     }
     if options.report.is_some() && !rest.is_empty() {
         return Err("`--report` takes one or two report files and nothing else".to_owned());
+    }
+    if options.trace_export.is_some() && !rest.is_empty() {
+        return Err(
+            "`--trace-export` takes a dump file and an output file and nothing else".to_owned(),
+        );
     }
     options.launch = Launch::from_args(rest.iter().cloned());
     options.file = crate::shell::file::path_from_args(rest);

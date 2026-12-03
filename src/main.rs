@@ -47,11 +47,13 @@ fn help_text() -> String {
 Usage: draw [FILE.draw] [OPTIONS]\n\
        draw --from-md FILE.md [OUT.draw]\n\
        draw --report REPORT.txt [OTHER.txt]\n\
+       draw --trace-export DUMP.log OUT.json\n\
        draw --help | --version\n\n\
 Options:\n  \
   --from-md <file>  Convert a Markdown file to .draw and exit\n  \
   --recover [prev]  Open the last autosave (or the one before it)\n  \
   --report <a> [b]  Print a diagnostics report, or compare two, and exit\n  \
+  --trace-export <d> <o>  Write a dump as a Perfetto trace (Chrome JSON), and exit\n  \
   --help            Show this help\n  \
   --version         Show the version\n\n\
 Debugging (for troubleshooting only):\n  \
@@ -84,6 +86,16 @@ fn main() {
     };
     if let Some((first, second)) = options.report.as_ref() {
         match draw::shell::diag::report::show(first, second.as_deref()) {
+            Ok(text) => print!("{text}"),
+            Err(problem) => {
+                eprintln!("draw: {problem}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if let Some((dump, output)) = options.trace_export.as_ref() {
+        match draw::shell::diag::trace::run(dump, output) {
             Ok(text) => print!("{text}"),
             Err(problem) => {
                 eprintln!("draw: {problem}");
