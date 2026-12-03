@@ -52,7 +52,8 @@ Constants (documented values): `WM_KEYDOWN = 0x0100`, `WM_KEYUP =
 0x0105`, `WM_SYSCHAR = 0x0106`, `WM_MOUSEWHEEL = 0x020A`,
 `WM_MOUSEHWHEEL = 0x020E`, `WM_POINTERUPDATE = 0x0245`,
 `WM_POINTERDOWN = 0x0246`, `WM_POINTERUP = 0x0247`, `WHEEL_DELTA: f32 =
-120.0`, and the `VK_*` codes the mapping below uses.
+120.0`, and the `VK_*` codes the mapping below uses. The `WM_*`
+constants are `u32`, the `VK_*` constants `u16`.
 
 - `pub fn raw_key(wparam: usize, lparam: isize) -> RawKey` — `wparam` is
   the virtual key, `lparam` bit 24 the extended flag, bits 16..24 the
@@ -77,7 +78,8 @@ Constants (documented values): `WM_KEYDOWN = 0x0100`, `WM_KEYUP =
   and AltGr from the key messages it sees, plus a `Utf16Joiner`.
   - `pub fn key(&mut self, message: &KeyMessage, next:
     Option<&KeyMessage>) -> Option<RawEvent>` — a `RawEvent::Key` with
-    `down` from the message kind, `repeat` from bit 30 and `mods` *after*
+    `down` from the message kind, `repeat` from bit 30 on a down (an up
+    is never a repeat: bit 30 is always set on it) and `mods` *after*
     this key (a Shift down carries `shift: true`). An AltGr synthetic
     Ctrl down (by `is_altgr_ctrl`) returns `None` and starts AltGr; while
     AltGr is held the left Ctrl up returns `None`, the right Alt is a
@@ -131,9 +133,11 @@ Constants (documented values): `WM_KEYDOWN = 0x0100`, `WM_KEYUP =
 - **AC-3** — AltGr: the synthetic left Ctrl before right Alt is not a
   Ctrl press (down nor up), characters typed with AltGr carry no ctrl,
   a real Ctrl+Alt still is Ctrl and Alt; `reset` drops held modifiers.
-  Tests (pure): `altgr_pair_is_not_ctrl`, `altgr_release_is_not_ctrl`,
+  Tests (pure): `altgr_pair_is_not_ctrl`,
+  `altgr_detection_needs_the_same_time_and_sides`, `altgr_release_is_not_ctrl`,
   `altgr_char_has_no_ctrl`, `real_ctrl_alt_is_ctrl_and_alt`,
-  `ctrl_alone_waiting_for_no_next_is_ctrl`, `reset_clears_held_mods`.
+  `ctrl_alone_waiting_for_no_next_is_ctrl`, `reset_clears_held_mods`,
+  `reset_ends_altgr`.
 - **AC-4** — Pointer motion and buttons in physical pixels (negative
   screen coordinates on a left monitor included); the wheel in notches,
   fractions added up.
@@ -192,7 +196,7 @@ keyboard layout, including AltGr characters inside a text block.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T190): specify Windows keyboard and pointer`
-- [ ] tests — `test(T190): add failing tests for Windows input`
+- [x] tests — `test(T190): add failing tests for Windows input`
 - [ ] models — `feat(T190): add the Windows input decoders`
 - [ ] behaviour — `feat(T190): implement Windows keyboard and pointer`
 - [ ] quality — `chore(T190): pass clippy and rustfmt`
@@ -218,3 +222,9 @@ keyboard layout, including AltGr characters inside a text block.
   messages by `KeyboardState` (pure, testable) instead of
   `GetKeyState`; `WM_KILLFOCUS` resets them. AltGr held reports neither
   ctrl nor alt, like X11's level-3 shift.
+- 2026-12-03 — tests: pure tests appended to `win32_pure.rs`, Windows
+  tests in `win32_input.rs`, `wheel_unit_for_windows` in `backend.rs`
+  (red: the decoders, `Simulated` variants and the constant do not exist
+  yet). UNATTENDED CHOICE: a key up never reports `repeat` (Windows sets
+  bit 30 on every `WM_KEYUP`); `VK_*` are `u16`. Two extra AC-3 tests:
+  `altgr_detection_needs_the_same_time_and_sides`, `reset_ends_altgr`.

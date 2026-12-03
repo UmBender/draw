@@ -196,6 +196,12 @@ mod tests {
         assert!((WAYLAND_WHEEL_UNITS_PER_NOTCH - 15.0).abs() < f32::EPSILON);
     }
 
+    #[test]
+    fn wheel_unit_for_windows() {
+        // Arrange / Act / Assert: the Win32 platform already reports notches.
+        assert!((WINDOWS_WHEEL_UNITS_PER_NOTCH - 1.0).abs() < f32::EPSILON);
+    }
+
     proptest! {
         #[test]
         fn choose_follows_flag_then_session(
