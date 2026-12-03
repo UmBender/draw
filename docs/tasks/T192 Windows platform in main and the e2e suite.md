@@ -163,7 +163,7 @@ from Explorer and from a terminal without a console window.
 - [x] spec — `docs(T192): specify the Windows main, console and preflight`
 - [x] tests — `test(T192): add failing tests for the Windows main`
 - [x] models — `feat(T192): add the Windows arm, console and preflight types`
-- [ ] behaviour — `feat(T192): run draw.exe on Windows`
+- [x] behaviour — `feat(T192): run draw.exe on Windows`
 - [ ] quality — `chore(T192): pass clippy and rustfmt`
 - [ ] docs — `docs(T192): extend the Windows feature note`
 
@@ -212,3 +212,11 @@ from Explorer and from a terminal without a console window.
   Windows `start`. Left for behaviour: the `todo!()` bodies, the
   `windows_subsystem` attribute, the console / DLL-search calls in
   `main`, the `--gpu` flag parsing, `build.rs` link args.
+- 2026-12-03 — behaviour step (batch): the `todo!()` bodies, the
+  `windows_subsystem` attribute, `restrict_dll_search` / console attach in
+  `main`, `--gpu` parsing and the `build.rs` link arguments are in; the new
+  `unsafe` blocks in `platform.rs` carry `// TEST:` markers (ADR-T142-1)
+  naming the Windows tests of `tests/windows_main.rs`. Linux tests green;
+  the Windows code is not compiled here (the Windows CI job checks it).
+  Left for quality: `cargo fmt` (import order and one `match` line in
+  `main.rs`), clippy.

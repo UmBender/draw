@@ -49,8 +49,12 @@ impl Backend {
 /// `None` when no backend was asked for.
 #[must_use]
 pub fn ignored_on_windows(requested: Option<Backend>) -> Option<String> {
-    let _ = requested;
-    todo!("T192 behaviour")
+    requested.map(|backend| {
+        format!(
+            "--backend {} is ignored on Windows: the flag only picks a Linux backend",
+            backend.name()
+        )
+    })
 }
 
 /// The backend for `requested` (`--backend`, `None` when not given) in a

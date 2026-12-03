@@ -52,7 +52,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindowTextW, IsWindow, PostMessageW,
 };
-use windows::core::w;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::core::{PCSTR, PCWSTR, s, w};
 
 use super::decode::{
     CLIPBOARD_ATTEMPTS, CLIPBOARD_RETRY_MS, WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP,
@@ -207,6 +208,31 @@ pub struct Win32Platform {
     pen_contact: AtomicBool,
 }
 
+/// A procedure address as `GetProcAddress` returns it.
+// TEST: windows_preflight_passes_on_the_ci_runner
+type RawProc = unsafe extern "system" fn() -> isize;
+
+/// `RTL_OSVERSIONINFOW`.
+#[repr(C)]
+struct OsVersionInfo {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+    service_pack: [u16; 128],
+}
+
+/// The address of `name` in the already loaded system `module` (kernel32,
+/// ntdll), or `None`.
+fn system_proc(module: PCWSTR, name: PCSTR) -> Option<RawProc> {
+    // TEST: windows_preflight_passes_on_the_ci_runner
+    // SAFETY: `module` is a static wide string; the handle is not freed.
+    let handle = unsafe { GetModuleHandleW(module) }.ok()?;
+    // SAFETY: `handle` is a loaded module and `name` a static C string.
+    unsafe { GetProcAddress(handle, name) }
+}
+
 impl Win32Platform {
     /// Attaches the process to its parent's console
     /// (`AttachConsole(ATTACH_PARENT_PROCESS)`, T192), so the command-line
@@ -214,7 +240,19 @@ impl Win32Platform {
     /// is no parent console (started from Explorer).
     #[must_use]
     pub fn attach_parent_console() -> bool {
-        todo!("T192 behaviour")
+        /// `ATTACH_PARENT_PROCESS`: `(DWORD)-1`.
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        // TEST: draw_exe_prints_the_version_in_a_console
+        type AttachConsole = unsafe extern "system" fn(u32) -> i32;
+        let Some(proc) = system_proc(w!("kernel32.dll"), s!("AttachConsole")) else {
+            return false;
+        };
+        // SAFETY: `AttachConsole` has this signature (BOOL WINAPI
+        // AttachConsole(DWORD)); the pointer comes from kernel32.
+        let attach = unsafe { std::mem::transmute::<RawProc, AttachConsole>(proc) };
+        // TEST: draw_exe_prints_the_version_in_a_console
+        // SAFETY: plain call with a constant argument.
+        unsafe { attach(ATTACH_PARENT_PROCESS) != 0 }
     }
 
     /// Restricts DLL loading to System32
@@ -222,14 +260,49 @@ impl Win32Platform {
     /// the first call of the Windows `main`. `false` when it fails.
     #[must_use]
     pub fn restrict_dll_search() -> bool {
-        todo!("T192 behaviour")
+        /// `LOAD_LIBRARY_SEARCH_SYSTEM32`.
+        const SEARCH_SYSTEM32: u32 = 0x0000_0800;
+        // TEST: draw_exe_prints_the_version_in_a_console
+        type SetDefaultDllDirectories = unsafe extern "system" fn(u32) -> i32;
+        let Some(proc) = system_proc(w!("kernel32.dll"), s!("SetDefaultDllDirectories")) else {
+            return false;
+        };
+        // SAFETY: `SetDefaultDllDirectories` has this signature (BOOL WINAPI
+        // SetDefaultDllDirectories(DWORD)); the pointer comes from kernel32.
+        let set = unsafe { std::mem::transmute::<RawProc, SetDefaultDllDirectories>(proc) };
+        // TEST: draw_exe_prints_the_version_in_a_console
+        // SAFETY: plain call with a constant, documented flag.
+        unsafe { set(SEARCH_SYSTEM32) != 0 }
     }
 
     /// The real Windows version as `(major, minor, build)`
     /// (`RtlGetVersion`, T192), not the manifest's view.
     #[must_use]
     pub fn os_version() -> (u32, u32, u32) {
-        todo!("T192 behaviour")
+        // TEST: windows_preflight_passes_on_the_ci_runner
+        type RtlGetVersion = unsafe extern "system" fn(*mut OsVersionInfo) -> i32;
+        let Some(proc) = system_proc(w!("ntdll.dll"), s!("RtlGetVersion")) else {
+            return (0, 0, 0);
+        };
+        // SAFETY: `RtlGetVersion` has this signature (NTSTATUS
+        // RtlGetVersion(PRTL_OSVERSIONINFOW)); the pointer comes from ntdll.
+        let get = unsafe { std::mem::transmute::<RawProc, RtlGetVersion>(proc) };
+        let mut info = OsVersionInfo {
+            size: u32::try_from(std::mem::size_of::<OsVersionInfo>()).unwrap_or(u32::MAX),
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            service_pack: [0; 128],
+        };
+        // TEST: windows_preflight_passes_on_the_ci_runner
+        // SAFETY: `info` is a valid, writable `RTL_OSVERSIONINFOW` with its
+        // size set, alive for the call.
+        let status = unsafe { get(&raw mut info) };
+        if status < 0 {
+            return (0, 0, 0);
+        }
+        (info.major, info.minor, info.build)
     }
 
     /// Opens a window titled `title` of window class `class`, 1280×800

@@ -113,8 +113,11 @@ pub enum GpuChoice {
 ///
 /// [`Problem::WindowsTooOld`] for an older version.
 pub fn check_windows_version(version: WindowsVersion) -> Result<(), Problem> {
-    let _ = version;
-    todo!("T192 behaviour")
+    if version.major > 10 || (version.major == 10 && version.build >= MIN_WINDOWS_BUILD) {
+        Ok(())
+    } else {
+        Err(Problem::WindowsTooOld(version))
+    }
 }
 
 /// Picks the D3D11 device: hardware first (unless `force_warp`), then WARP.
@@ -124,10 +127,14 @@ pub fn check_windows_version(version: WindowsVersion) -> Result<(), Problem> {
 /// [`Problem::NoGpuDevice`] with the last error when no device works.
 pub fn choose_gpu(
     force_warp: bool,
-    try_device: impl FnMut(GpuChoice) -> Result<(), String>,
+    mut try_device: impl FnMut(GpuChoice) -> Result<(), String>,
 ) -> Result<GpuChoice, Problem> {
-    let _ = (force_warp, try_device);
-    todo!("T192 behaviour")
+    if !force_warp && try_device(GpuChoice::Hardware).is_ok() {
+        return Ok(GpuChoice::Hardware);
+    }
+    try_device(GpuChoice::Warp)
+        .map(|()| GpuChoice::Warp)
+        .map_err(Problem::NoGpuDevice)
 }
 
 /// Directories searched after `/etc/ld.so.cache` and `LD_LIBRARY_PATH`.
@@ -327,8 +334,31 @@ pub fn run_windows(
     skip: bool,
     gpu: crate::shell::options::GpuMode,
 ) -> Result<GpuChoice, Problem> {
-    let _ = (skip, gpu);
-    todo!("T192 behaviour")
+    use draw_gfx::gpu::d3d11::{D3d11Gpu, D3d11Options};
+    use draw_sys::win32::Win32Platform;
+
+    let force_warp = gpu == crate::shell::options::GpuMode::Warp;
+    if skip {
+        return Ok(if force_warp {
+            GpuChoice::Warp
+        } else {
+            GpuChoice::Hardware
+        });
+    }
+    let (major, minor, build) = Win32Platform::os_version();
+    check_windows_version(WindowsVersion {
+        major,
+        minor,
+        build,
+    })?;
+    choose_gpu(force_warp, |choice| {
+        D3d11Gpu::new(D3d11Options {
+            warp: choice == GpuChoice::Warp,
+            debug: false,
+        })
+        .map(drop)
+        .map_err(|err| err.to_string())
+    })
 }
 
 impl fmt::Display for ParseError {

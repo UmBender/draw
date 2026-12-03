@@ -4,29 +4,34 @@
 //! then ends the process by that signal (ADR-T48-1).
 
 #![forbid(unsafe_code)]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::future::Future;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::task::{Context, Poll, Waker};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use draw::shell::app;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use draw::shell::backend::Backend;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use draw::shell::diag::{self, Level};
 #[cfg(target_os = "linux")]
 use draw::shell::gpu_native::{ClosingWayland, ClosingX11, WaylandGpu, X11Gpu};
 use draw::shell::options::{self, Parsed};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use draw::shell::{backend, tablet};
+#[cfg(windows)]
+use draw_gfx::gpu::d3d11::{D3d11Gpu, D3d11Options};
 #[cfg(target_os = "linux")]
 use draw_sys::signal;
 #[cfg(target_os = "linux")]
 use draw_sys::wayland::WaylandPlatform;
 #[cfg(target_os = "linux")]
 use draw_sys::x11::{GlBackend, X11Platform};
+#[cfg(windows)]
+use draw_sys::win32::Win32Platform;
 
 /// The size of the window: pixels on X11, logical pixels on Wayland when
 /// the compositor lets the window choose (T185).
@@ -35,7 +40,7 @@ const NATIVE_SIZE: (u32, u32) = (1280, 800);
 
 /// Runs `future` to its end on this thread. The native platform's futures
 /// are ready at once, so polling in a loop is enough.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let mut cx = Context::from_waker(Waker::noop());
@@ -81,7 +86,17 @@ Debugging (for troubleshooting only):\n  \
 }
 
 fn main() {
-    let options = match options::parse(std::env::args_os().skip(1)) {
+    #[cfg(windows)]
+    if !Win32Platform::restrict_dll_search() {
+        eprintln!("draw: SetDefaultDllDirectories failed; DLLs load from the default path");
+    }
+    let parsed = options::parse(std::env::args_os().skip(1));
+    #[cfg(windows)]
+    if options::needs_console(&parsed) {
+        // No parent console (started from Explorer): nothing to print to.
+        let _ = Win32Platform::attach_parent_console();
+    }
+    let options = match parsed {
         Parsed::Run(options) => options,
         Parsed::Help => {
             println!("{}", help_text());
@@ -162,8 +177,48 @@ fn start(options: options::Options) {
 /// The Win32 window and the Direct3D 11 Gpu (T192).
 #[cfg(windows)]
 fn start(options: options::Options) {
-    let _ = options;
-    todo!("T192 behaviour")
+    let backend = Backend::Windows;
+    let tablet = tablet::detect(options.tablet);
+    draw::shell::crash::install_hook();
+    diag::init(options.log, backend, tablet.pen);
+    if let Some(warning) = backend::ignored_on_windows(options.backend) {
+        eprintln!("draw: {warning}");
+        diag::log(Level::Warn, &warning);
+    }
+    let choice = match draw::shell::preflight::run_windows(options.skip_preflight, options.gpu) {
+        Ok(choice) => choice,
+        Err(problem) => {
+            eprintln!("draw: {problem}");
+            diag::log(Level::Error, &format!("preflight: {problem}"));
+            diag::finish("preflight failed");
+            std::process::exit(1);
+        }
+    };
+    let platform = match Win32Platform::open("draw", app::WM_CLASS) {
+        Ok(platform) => platform,
+        Err(problem) => {
+            eprintln!("draw: Win32 window: {problem}");
+            diag::log(Level::Error, &format!("win32: {problem}"));
+            diag::finish("win32 window failed");
+            std::process::exit(1);
+        }
+    };
+    let gpu_options = D3d11Options {
+        warp: choice == draw::shell::preflight::GpuChoice::Warp,
+        debug: false,
+    };
+    let gpu = match D3d11Gpu::for_window(platform.handle(), platform.client_size(), gpu_options)
+    {
+        Ok(gpu) => gpu,
+        Err(problem) => {
+            eprintln!("draw: Direct3D 11: {problem}");
+            diag::log(Level::Error, &format!("d3d11: {problem}"));
+            diag::finish("d3d11 failed");
+            std::process::exit(1);
+        }
+    };
+    block_on(app::run(platform, gpu, options, Backend::Windows, tablet));
+    diag::finish("window closed");
 }
 
 /// No window backend on other systems: says so and fails (ADR-T187-6).

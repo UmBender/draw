@@ -142,8 +142,12 @@ pub enum Parsed {
 /// never the window.
 #[must_use]
 pub fn needs_console(parsed: &Parsed) -> bool {
-    let _ = parsed;
-    todo!("T192 behaviour")
+    match parsed {
+        Parsed::Help | Parsed::Version | Parsed::Refused(_) => true,
+        Parsed::Run(options) => {
+            options.from_md.is_some() || options.report.is_some() || options.trace_export.is_some()
+        }
+    }
 }
 
 /// Reads the arguments (without the program name). `--help` and
@@ -221,8 +225,8 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 let output = words.next_if(is_word).cloned().ok_or(missing)?;
                 options.trace_export = Some((PathBuf::from(dump), PathBuf::from(output)));
             }
-            "log" | "msaa" | "backend" | "tablet" | "renderer" | "from-md" | "snapshot"
-            | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
+            "log" | "msaa" | "backend" | "gpu" | "tablet" | "renderer" | "from-md"
+            | "snapshot" | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
                 let value = inline
                     .or_else(|| words.next().cloned())
                     .ok_or_else(|| format!("`--{name}` needs a value"))?;
@@ -264,6 +268,13 @@ fn apply(options: &mut Options, name: &str, value: &OsString) -> Result<(), Stri
         }
         "backend" => {
             options.backend = Some(Backend::from_name(&text).ok_or_else(|| bad("wayland or x11"))?);
+        }
+        "gpu" => {
+            options.gpu = match text.trim().to_ascii_lowercase().as_str() {
+                "auto" => GpuMode::Auto,
+                "warp" => GpuMode::Warp,
+                _ => return Err(bad("auto or warp")),
+            };
         }
         "tablet" => {
             options.tablet = match text.trim().to_ascii_lowercase().as_str() {
