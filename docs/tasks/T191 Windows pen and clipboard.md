@@ -275,3 +275,10 @@ paste it in Paint and in a browser; copy and paste text both ways.
   `trivially_copy_pass_by_ref`), no assertion changed. Owner: run the
   Windows CI job (the pen and clipboard tests run only there) and a manual
   Windows check with a real pen and copy/paste to another program.
+- 2026-12-03 — fix: after the T190 pointer fix was merged, the Windows CI
+  failed `win32_synthetic_pen_stroke_reports_pressure_and_history` (run
+  47117877038: no events; run 47124031497: a stray sample at x = 150
+  before the stroke). The two `win32_pen.rs` tests ran in parallel and
+  share the screen, so they now take turns through a static `Mutex`; no
+  assertion changed. The `Simulated::Pen` hook reports on stderr a frame
+  that fails to inject or whose point is not over its window.
