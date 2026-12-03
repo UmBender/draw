@@ -521,8 +521,13 @@ impl Win32Platform {
         let front = unsafe { GetForegroundWindow() };
         window::trace(format_args!(
             "inject pen {raw:#x} flags {:#x} pressure {pressure} at ({}, {}): {injected:?}, \
-             under {:?} ({class}), fg {:?}, ours {:#x}",
-            flags.0, point.x, point.y, under.0, front.0, self.hwnd
+             under {:?} ({class}), fg {}, ours {:#x}",
+            flags.0,
+            point.x,
+            point.y,
+            under.0,
+            window::describe_window(front),
+            self.hwnd
         ));
     }
 

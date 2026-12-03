@@ -706,6 +706,68 @@ pub(crate) fn trace(line: std::fmt::Arguments<'_>) {
     );
 }
 
+/// TEMPORARY (T191 diagnosis): `hwnd` with its class, title, thread and
+/// process image, and whether the process is this one.
+pub(crate) fn describe_window(hwnd: HWND) -> String {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowTextW, GetWindowThreadProcessId,
+    };
+    use windows::core::PWSTR;
+    if hwnd.0.is_null() {
+        return "null".to_owned();
+    }
+    let mut class = [0u16; 128];
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+    // SAFETY: `class` is a live, writable buffer; a stale handle only fails.
+    let length = unsafe { GetClassNameW(hwnd, &mut class) };
+    let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
+    let mut title = [0u16; 128];
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+    // SAFETY: `title` is a live, writable buffer; a stale handle only fails.
+    let length = unsafe { GetWindowTextW(hwnd, &mut title) };
+    let title = String::from_utf16_lossy(&title[..usize::try_from(length).unwrap_or(0)]);
+    let mut pid = 0u32;
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+    // SAFETY: `pid` is a live, writable u32.
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+    // SAFETY: no parameters.
+    let ours = pid == unsafe { GetCurrentProcessId() };
+    let mut image = String::new();
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+    // SAFETY: plain parameters; the handle is closed below.
+    if let Ok(process) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        let mut buffer = [0u16; 260];
+        let mut size = 260u32;
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `buffer` holds `size` writable units; `process` is live.
+        if unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &raw mut size,
+            )
+        }
+        .is_ok()
+        {
+            image = String::from_utf16_lossy(&buffer[..size as usize]);
+        }
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `process` is open and closed once.
+        let _ = unsafe { CloseHandle(process) };
+    }
+    format!(
+        "{:?} [{class}] \"{title}\" pid {pid} tid {tid} ours {ours} {image}",
+        hwnd.0
+    )
+}
+
 /// TEMPORARY (T191 diagnosis): traces activation, focus, capture, mouse,
 /// pointer and tablet messages, with what the pointer lookups return.
 #[allow(
@@ -739,6 +801,16 @@ fn trace_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) {
         "msg {message:#06x} hwnd {:?} wparam {wparam:#x} lparam ({x}, {y}) fg {:?}",
         hwnd.0, front.0
     );
+    if front != hwnd {
+        text += &format!(" fg is {}", describe_window(front));
+    }
+    match message {
+        0x0006 => text += &format!(" | other {}", describe_window(HWND(lparam as *mut c_void))),
+        0x0007 | 0x0008 => {
+            text += &format!(" | other {}", describe_window(HWND(wparam as *mut c_void)));
+        }
+        _ => {}
+    }
     if (0x0241..=0x0251).contains(&message) {
         let id = (wparam & 0xFFFF) as u32;
         let mut kind = POINTER_INPUT_TYPE::default();
