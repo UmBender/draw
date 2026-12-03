@@ -257,3 +257,10 @@ paste it in Paint and in a browser; copy and paste text both ways.
   do in behaviour: the synthetic pen device field of `Win32Platform`, the
   `WM_POINTER*` pen path of `window.rs`, `choose`/`detect` through
   `choose_named`, the `Platform` clipboard methods. Next: behaviour.
+- 2026-12-03 — behaviour (in progress, uncommitted): `decode.rs` bodies and
+  `choose_named`/`detect` done, pure and tablet tests green. Left:
+  `platform.rs` (pen device, clipboard) and `window.rs` pen path.
+  `window.rs` pen path done (not compiled). `platform.rs` written too (not
+  compiled: no Windows target). Left: `cargo build`/`scripts/check.sh` on
+  Linux (unused imports? `HWND` import may duplicate one in scope), then
+  commit `feat(T191): implement the Windows pen and clipboard`.

@@ -86,8 +86,17 @@ pub fn choose(mode: TabletMode, devices: Option<&str>) -> Choice {
             )),
         },
         TabletMode::Off => Choice::default(),
+        TabletMode::Auto => choose_named(mode, devices.and_then(find_pen)),
+    }
+}
+
+/// Pen mode for `mode` (`--tablet`) and the name of the `pen` found
+/// (`None` when there is none): [`choose`] without the device-list parsing.
+#[must_use]
+pub fn choose_named(mode: TabletMode, pen: Option<&str>) -> Choice {
+    match mode {
+        TabletMode::On | TabletMode::Off => choose(mode, None),
         TabletMode::Auto => {
-            let pen = devices.and_then(find_pen);
             Choice {
                 pen: pen.is_some(),
                 notice: pen.map(|name| {
@@ -101,19 +110,20 @@ pub fn choose(mode: TabletMode, devices: Option<&str>) -> Choice {
     }
 }
 
-/// Pen mode for `mode` (`--tablet`) and the name of the `pen` found
-/// (`None` when there is none): [`choose`] without the device-list parsing.
-#[must_use]
-pub fn choose_named(mode: TabletMode, pen: Option<&str>) -> Choice {
-    let _ = (mode, pen);
-    todo!("T191 behaviour")
-}
-
 /// [`choose`] applied to the real device list.
+#[cfg(not(windows))]
 #[must_use]
 pub fn detect(mode: TabletMode) -> Choice {
     let devices = std::fs::read_to_string(DEVICES_PATH).ok();
     choose(mode, devices.as_deref())
+}
+
+/// [`choose_named`] applied to the first Windows Ink pen device.
+#[cfg(windows)]
+#[must_use]
+pub fn detect(mode: TabletMode) -> Choice {
+    let pens = draw_sys::win32::Win32Platform::pen_devices();
+    choose_named(mode, pens.first().map(String::as_str))
 }
 
 #[cfg(test)]
