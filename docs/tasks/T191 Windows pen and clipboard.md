@@ -1,7 +1,7 @@
 ---
 id: T191
 title: Windows pen and clipboard
-status: review
+status: in-progress
 wave: 80
 branch: task/T191-windows-pen-and-clipboard
 depends_on: [T190]
@@ -282,3 +282,12 @@ paste it in Paint and in a browser; copy and paste text both ways.
   share the screen, so they now take turns through a static `Mutex`; no
   assertion changed. The `Simulated::Pen` hook reports on stderr a frame
   that fails to inject or whose point is not over its window.
+- 2026-12-03 — still red, status back to `in-progress`:
+  `win32_synthetic_pen_stroke_reports_pressure_and_history` fails on the
+  Windows CI. Run 47128962838 (tests in turns): no events, and frames in
+  contact had another window (not identified) under their point. Run
+  47130611083 (head `5d85ddc`, window raised before the first frame): no
+  such report, but only one hover sample at x = 60 arrived. Run
+  47124031497 (tests in parallel) delivered the whole stroke after a stray
+  sample, so the decoding path can work; why the contact frames are lost
+  is not known yet.
