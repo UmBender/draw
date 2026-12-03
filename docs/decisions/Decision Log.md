@@ -189,3 +189,15 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 178 | [[ADR-T171-1 Wayland platform hands out a shared GL handle]] | accepted | decision | T178-1, T145-1 | — |
 | 179 | [[ADR-T185-1 Server-side decorations through xdg-decoration]] | accepted | decision | T168-1 | — |
 | 180 | [[ADR-T199-1 Two-corner shapes need finite sides]] | accepted | decision | — | — |
+| 181 | [[ADR-T200-1 Frame context, marks and segments]] | accepted | decision | T24-5, T116-1 | amends T47-1 |
+| 182 | [[ADR-T201-1 Compact report beside each dump]] | accepted | decision | T200-1, T47-1 | — |
+| 183 | [[ADR-T187-1 Direct3D 11 as the Windows Gpu]] | accepted | decision | T140-1, T168-1 | amends T140-1 |
+| 184 | [[ADR-T187-2 The windows crate on the Windows target only]] | accepted | decision | T127-3, T132-1, T142-1 | amends T127-3, T132-1 |
+| 185 | [[ADR-T187-3 System DLLs linked and the DLL search path]] | accepted | decision | T142-1, T187-2 | — |
+| 186 | [[ADR-T187-4 A window thread on Windows]] | accepted | decision | T140-1 | — |
+| 187 | [[ADR-T187-5 One paths module with Known Folders on Windows]] | accepted | decision | T47-1, T94-1, T187-2 | amends T47-1, T94-1 |
+| 188 | [[ADR-T187-6 Linux-only scope of the Linux decisions]] | accepted | decision | T187-2, T187-3 | amends T142-1, T145-1, T48-1, T27-1, T27-2, T77-1 |
+| 189 | [[ADR-T187-7 Windows gates from Linux and on a Windows CI job]] | accepted | decision | T77-1, T187-6 | — |
+| 190 | [[ADR-T188-1 A bounded flush wait at session end]] | accepted | decision | T187-4 | amends T187-4 |
+| 191 | [[ADR-T189-1 The Direct3D 11 interpreter keeps the GL conventions]] | accepted | decision | T187-1, T159-1, T173-1, T187-4 | — |
+| 192 | [[ADR-T189-2 Device loss in the Gpu trait]] | accepted | decision | T187-1, T140-1 | amends T140-1 |

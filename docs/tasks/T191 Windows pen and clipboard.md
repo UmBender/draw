@@ -1,7 +1,7 @@
 ---
 id: T191
 title: Windows pen and clipboard
-status: review
+status: done
 wave: 80
 branch: task/T191-windows-pen-and-clipboard
 depends_on: [T190]

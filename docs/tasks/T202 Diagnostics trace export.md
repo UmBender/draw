@@ -1,7 +1,7 @@
 ---
 id: T202
 title: Diagnostics trace export
-status: review
+status: done
 wave: 86
 branch: task/T202-diagnostics-trace-export
 depends_on: [T201]

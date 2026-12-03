@@ -1,7 +1,7 @@
 ---
 id: T188
 title: Win32 window thread and message loop
-status: review
+status: done
 wave: 78
 branch: task/T188-win32-window-thread-and-message-loop
 depends_on: [T187]

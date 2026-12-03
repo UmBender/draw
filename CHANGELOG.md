@@ -6,6 +6,21 @@ All notable changes to draw are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The diagnostics log sums the session into segments (zoom band, tool,
+  page, document size) with frame time percentiles, and `Ctrl+Shift+M`
+  drops a numbered mark that starts a new segment.
+- Beside each dump draw writes a small `report-<time>-<reason>.txt`, the
+  first file to attach to a bug report; `draw --report A.txt [B.txt]`
+  prints a report or compares two of them, without opening a window.
+- `draw --trace-export dump.log out.json` turns a dump into a Chrome JSON
+  trace to open in Perfetto.
+- The first parts of a native Windows platform in `draw-sys`: the window
+  thread and message loop, a Direct3D 11 GPU, keyboard, pointer, pen with
+  pressure and the clipboard, tested on a Windows CI job. draw does not
+  run on Windows yet; T192 brings the platform into the app.
+
 ### Fixed
 
 - A grid dragged while panning extremely far no longer puts invalid

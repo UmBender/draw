@@ -1,7 +1,7 @@
 ---
 id: T192
 title: Windows platform in main and the e2e suite
-status: todo
+status: ready
 wave: 81
 branch: task/T192-windows-platform-in-main-and-the-e2e-suite
 depends_on: [T189, T191]

@@ -1,7 +1,7 @@
 ---
 id: T190
 title: Windows keyboard and pointer
-status: review
+status: done
 wave: 79
 branch: task/T190-windows-keyboard-and-pointer
 depends_on: [T188]

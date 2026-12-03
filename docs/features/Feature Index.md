@@ -30,10 +30,11 @@ One note per user-visible feature, created by the task that implements it
 | [[Linux packages]] | [[T27 Linux packaging]], [[T82 Raise the binary size limit]] | [[27 Shipping a binary to other Linux machines]] | done |
 | [[Native Wayland]] | [[T28 Experimental native Wayland backend]], [[T44 One keyboard per Wayland seat]], [[T46 Native Wayland by default and Xwayland deprecated]], [[T79 Wayland keyboard without a keymap]], [[T185 Wayland title bar and window size]] | [[28 Choosing a window backend at startup]] | done |
 | [[Pen tablets]] | [[T34 Pen tablet input]], [[T35 Pen pressure and native Wayland tablets]], [[T40 Pen pressure on native Wayland]], [[T42 Join pen tip bounces]] | [[34 Telling a tap from a drag]], [[35 Reading a pen through a patched window library]] | done |
-| [[Diagnostics log]] | [[T47 Always-on diagnostics log]] | [[47 A flight recorder for rare bugs]] | done |
+| [[Diagnostics log]] | [[T47 Always-on diagnostics log]], [[T200 Segments, marks and frame context]], [[T201 Compact diagnostics report]], [[T202 Diagnostics trace export]] | [[47 A flight recorder for rare bugs]] | done |
 | [[Clean exit on signals]] | [[T48 Clean exit on Ctrl-C]] | [[48 Signals, self-pipes and async-signal safety]] | done |
 | [[Editor snapshots]] | [[T74 Editor snapshots for tests]], [[T108 Save and load]] | — | done |
 | [[End-to-end tests]] | [[T75 End-to-end test suite]], [[T79 Wayland keyboard without a keymap]], [[T80 Mouse cursor in end-to-end screenshots]], [[T129 Release gate with end-to-end on X11 and Wayland]] | — | done |
 | [[Contest cheat sheet]] | [[T14 Performance and release validation]] | [[14 Profiling and shipping a release build]] | done |
 | [[Crash recovery]] | [[T94 Autosave and crash recovery]] | — | done |
 | [[PNG export]] | [[T92 Export the view to PNG]], [[T114 Export to SVG]] | — | done |
+| [[Windows]] | [[T187 Windows ADRs and portable seams]], [[T188 Win32 window thread and message loop]], [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]], [[T191 Windows pen and clipboard]] | — | in-progress |
