@@ -220,3 +220,17 @@ from Explorer and from a terminal without a console window.
   the Windows code is not compiled here (the Windows CI job checks it).
   Left for quality: `cargo fmt` (import order and one `match` line in
   `main.rs`), clippy.
+- 2026-12-03 — BLOCKED (batch): the `clippy-windows` gate of
+  `scripts/check.sh` (`cargo clippy --target x86_64-pc-windows-msvc
+  --workspace --all-targets -- -D warnings`) fails with E0432/E0433
+  "could not find `preflight` in `shell`" (`src/main.rs:188`, `:207`,
+  `tests/windows_main.rs:84`): `src/shell/mod.rs:19` declares
+  `pub mod preflight;` under `#[cfg(target_os = "linux")]`, so the Windows
+  `start` and the Windows test cannot reach `run_windows` / `GpuChoice`.
+  `src/shell/mod.rs` is not in *Files owned* and the plan forbids outside
+  files. `preflight.rs` itself only uses std (the Windows part is under
+  `#[cfg(windows)]`), and the lib compiles for Windows without it.
+  Recommended fix: allow `src/shell/mod.rs` for T192 and change that cfg to
+  `#[cfg(any(target_os = "linux", windows))]`. The `cargo fmt` output of
+  the quality step is in stash `batch-T192-2026-12-03 cargo fmt (quality
+  step, unfinished)`; re-running `cargo fmt --all` reproduces it.
