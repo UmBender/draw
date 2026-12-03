@@ -31,9 +31,10 @@ override anything that would make you wait for a person.
 
 ## Resume, never redo
 
-You may be a fresh session for a task that was already started (after a
-crash, a usage limit or a network loss), or a resumed one. Before doing
-anything:
+You are always a fresh session with an empty context (the runner never
+resumes a conversation). The task may be new or already started: earlier
+steps, a crash, a usage limit or a network loss all look the same, a
+repository with some commits. Before doing anything:
 
 1. `git status`, `git branch --show-current`, the task note's status and
    *Log*, and `git log --oneline <base>..<task branch>`.
@@ -44,6 +45,29 @@ anything:
    review them and finish the step. Changes you cannot explain: keep them
    with `git stash push -m "batch-<ID>-<date>"` (never discard work) and
    note the stash in the task *Log*.
+
+## One step per session
+
+Every tool call re-sends the whole context, so a session that does many
+steps gets more expensive with every turn. The runner therefore gives you
+**one workflow step** and an empty context.
+
+- Find the next step from git and the task note (*Resume, never redo*),
+  do that one step, commit it, and stop. Do not "just also" start the next
+  step: a fresh session does it, cheaper. Branch creation goes with the
+  spec step.
+- Your session has a spending cap (`--max-budget-usd`). If you reach it you
+  are cut off between two tool calls and replaced by a fresh session that
+  sees only the repository. So work in small, finished pieces: write each
+  decision, test and file to disk as soon as it is settled, keep a short
+  *what is left* list in the task *Log* when a step is long, and never
+  hold state only in your head. Uncommitted work is picked up by the next
+  session.
+- A step too big for one budget (it keeps hitting the cap) is a spec
+  problem: split the task in its note, with its own commits and ACs,
+  instead of pushing on.
+- When the step is done and committed, write the status file with
+  `step-done` (see the end of this file), then stop.
 
 ## Spend few tokens
 
@@ -60,6 +84,8 @@ Every tool call re-sends the whole context, so keep it small.
   not spawn subagents.
 - After an interruption, continue from the git state: do not re-derive
   what the last commit and the task note already say.
+- Never paste a whole log or `git diff` into the context: `git diff
+  --stat`, `git show --stat`, and ranges of files.
 
 ## Stay inside the lines
 
@@ -105,9 +131,28 @@ Partial work that is red stays committed as the workflow allows (the
 `test` step is red by design); do not commit broken code just to save it,
 stash it instead.
 
+## Split runs
+
+A task may be split in two phases on different models (the prompt says
+so and names yours); each phase is several one-step sessions.
+
+- **Phase 1 (spec):** steps 1-3 only (branch, spec, failing tests), one
+  commit each. You write the contract for another session: every AC names
+  its tests, the tests pin the behaviour (edge cases included), and the
+  task note names every file, type and signature to create. Settle every
+  open choice now (ADR or `UNATTENDED CHOICE:`). Then write the status
+  file with `spec-done`. Do not start the implementation.
+- **Phase 2 (impl):** the spec and the failing tests are committed.
+  Switch to the task branch and do the remaining steps. The committed spec
+  and tests are fixed: never change, weaken or skip a test, and never edit
+  the spec to match your code. A test that looks wrong, or a decision the
+  spec leaves open, blocks the task (with the reason, so the owner can fix
+  the spec).
+
 ## Status file: the last thing you do
 
-Write `.batch/out/<ID>.status` with the Write tool:
+Write `.batch/out/<ID>.status` with the Write tool. The first line is one
+bare word (`review`, `blocked`, `step-done` or `spec-done`), nothing after it:
 
 ```
 review
@@ -122,6 +167,24 @@ blocked
 <one line: the exact command, permission or decision that would unblock it>
 ```
 
-Write it only when the task really is in `review` (all steps committed,
-`scripts/check.sh` green, task note `status: review`) or really blocked.
-If you are interrupted before that, write nothing: the runner resumes you.
+or, after each workflow step that is not the last one (the step is
+committed; the runner starts a fresh session for the next):
+
+```
+step-done
+<one line: which step you finished>
+```
+
+or, at the end of phase 1 of a split run (spec and failing tests
+committed, tree clean):
+
+```
+spec-done
+<one line: the ACs and tests written, choices recorded>
+```
+
+Write `review` only when the task really is in `review` (all steps
+committed, `scripts/check.sh` green, task note `status: review`), `blocked`
+only when it really is, and `spec-done` only for phase 1. If you are
+interrupted before that, write nothing: the runner starts a fresh session
+that continues from the repository.
