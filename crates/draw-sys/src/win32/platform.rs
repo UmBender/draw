@@ -81,6 +81,33 @@ pub enum Simulated {
     EnterModalLoop,
     /// Leaves the loop of [`Simulated::EnterModalLoop`].
     LeaveModalLoop,
+    /// `WM_KEYDOWN`/`WM_KEYUP` of virtual key `vk`.
+    Key {
+        /// The virtual key.
+        vk: u16,
+        /// Pressed (`true`) or released.
+        down: bool,
+    },
+    /// `WM_CHAR` of one UTF-16 unit.
+    Char(u16),
+    /// A mouse `WM_POINTERUPDATE` at client pixel `(x, y)` with `buttons`
+    /// held (bits as [`pointer_buttons`](super::decode::pointer_buttons)).
+    Pointer {
+        /// Client x in physical pixels.
+        x: i32,
+        /// Client y in physical pixels.
+        y: i32,
+        /// Held buttons, bit 0 the first.
+        buttons: u8,
+    },
+    /// `WM_MOUSEWHEEL` (or `WM_MOUSEHWHEEL` when `horizontal`) of `delta`
+    /// wheel units.
+    Wheel {
+        /// Wheel units, 120 per notch.
+        delta: i16,
+        /// Tilt instead of the vertical wheel.
+        horizontal: bool,
+    },
 }
 
 /// Wakes the app thread's [`Platform::next_idle`] from any thread.
@@ -289,6 +316,10 @@ impl Win32Platform {
             Simulated::DpiChanged(dpi) => self.post(WM_APP_DPI, dpi as usize, 0),
             Simulated::EnterModalLoop => self.post(WM_APP_MODAL, 0, 0),
             Simulated::LeaveModalLoop => self.post(WM_APP_MODAL_END, 0, 0),
+            Simulated::Key { .. }
+            | Simulated::Char(_)
+            | Simulated::Pointer { .. }
+            | Simulated::Wheel { .. } => todo!("T190 behaviour"),
         }
     }
 

@@ -197,7 +197,7 @@ keyboard layout, including AltGr characters inside a text block.
 
 - [x] spec — `docs(T190): specify Windows keyboard and pointer`
 - [x] tests — `test(T190): add failing tests for Windows input`
-- [ ] models — `feat(T190): add the Windows input decoders`
+- [x] models — `feat(T190): add the Windows input decoders`
 - [ ] behaviour — `feat(T190): implement Windows keyboard and pointer`
 - [ ] quality — `chore(T190): pass clippy and rustfmt`
 
@@ -228,3 +228,11 @@ keyboard layout, including AltGr characters inside a text block.
   yet). UNATTENDED CHOICE: a key up never reports `repeat` (Windows sets
   bit 30 on every `WM_KEYUP`); `VK_*` are `u16`. Two extra AC-3 tests:
   `altgr_detection_needs_the_same_time_and_sides`, `reset_ends_altgr`.
+- 2026-12-03 — models: constants, `KeyMessage`, `Utf16Joiner`,
+  `KeyboardState`, `PointerState` and the decoder signatures in
+  `decode.rs` (bodies `todo!()`); the four `Simulated` variants with a
+  `todo!()` arm in `simulate`; `WINDOWS_WHEEL_UNITS_PER_NOTCH` in
+  `backend.rs`. Linux workspace builds; the Windows-only `platform.rs`
+  change is checked by the Windows CI job (no Windows target here).
+  Next: behaviour (decoder bodies, `simulate` posting, `window.rs`
+  wiring as in *Window-thread wiring*).
