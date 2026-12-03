@@ -50,6 +50,7 @@ fn adler32(bytes: &[u8]) -> u32 {
     (b << 16) | a
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // reads as `b"IHDR"` at the call sites
 fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     png.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
     let start = png.len();

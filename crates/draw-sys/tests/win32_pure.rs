@@ -914,9 +914,12 @@ fn pen(x: i32, y: i32, pressure: u32, contact: bool) -> PenSample {
 fn moves(events: &[RawEvent]) -> Vec<(f32, f32)> {
     events
         .iter()
-        .filter_map(|event| match *event {
-            RawEvent::PointerMove { x, y } => Some((x, y)),
-            _ => None,
+        .filter_map(|event| {
+            if let RawEvent::PointerMove { x, y } = *event {
+                Some((x, y))
+            } else {
+                None
+            }
         })
         .collect()
 }
@@ -1165,7 +1168,9 @@ const RGBA_2X2: [u8; 16] = [
 #[test]
 fn dibv5_from_rgba_keeps_alpha_and_row_order() {
     // Act
-    let dib = dibv5_from_rgba(2, 2, &RGBA_2X2).unwrap();
+    let Some(dib) = dibv5_from_rgba(2, 2, &RGBA_2X2) else {
+        panic!("a 2×2 RGBA image converts");
+    };
 
     // Assert: BGRA, straight alpha, the bottom row first.
     assert_eq!(dib.len(), 124 + 16);
@@ -1181,7 +1186,9 @@ fn dibv5_from_rgba_keeps_alpha_and_row_order() {
 #[test]
 fn dibv5_header_is_v5_bitfields_srgb() {
     // Act
-    let dib = dibv5_from_rgba(2, 2, &RGBA_2X2).unwrap();
+    let Some(dib) = dibv5_from_rgba(2, 2, &RGBA_2X2) else {
+        panic!("a 2×2 RGBA image converts");
+    };
 
     // Assert
     assert_eq!(le32(&dib, 0), 124, "bV5Size");

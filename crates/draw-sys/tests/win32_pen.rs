@@ -72,9 +72,12 @@ fn win32_synthetic_pen_stroke_reports_pressure_and_history() {
     );
     let tablets: Vec<(f32, f32)> = seen
         .iter()
-        .filter_map(|event| match *event {
-            RawEvent::Tablet { x, pressure, .. } => Some((x, pressure)),
-            _ => None,
+        .filter_map(|event| {
+            if let RawEvent::Tablet { x, pressure, .. } = *event {
+                Some((x, pressure))
+            } else {
+                None
+            }
         })
         .collect();
     assert!(

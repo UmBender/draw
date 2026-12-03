@@ -631,7 +631,10 @@ impl PenState {
 /// first NUL; `"Windows Ink pen"` when empty.
 #[must_use]
 pub fn pen_device_name(product: &[u16]) -> String {
-    let end = product.iter().position(|&c| c == 0).unwrap_or(product.len());
+    let end = product
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(product.len());
     let name = String::from_utf16_lossy(&product[..end]);
     if name.is_empty() {
         "Windows Ink pen".to_owned()
@@ -683,8 +686,8 @@ pub fn dibv5_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> 
     out.extend_from_slice(&[0; 12]); // profile data, size, reserved
     debug_assert_eq!(out.len(), HEADER);
     for line in rgba.chunks_exact(row).rev() {
-        for px in line.chunks_exact(4) {
-            out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+        for &[r, g, b, a] in line.as_chunks::<4>().0 {
+            out.extend_from_slice(&[b, g, r, a]);
         }
     }
     Some(out)

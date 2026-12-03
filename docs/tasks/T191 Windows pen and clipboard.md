@@ -1,7 +1,7 @@
 ---
 id: T191
 title: Windows pen and clipboard
-status: in-progress
+status: review
 wave: 80
 branch: task/T191-windows-pen-and-clipboard
 depends_on: [T190]
@@ -218,8 +218,8 @@ paste it in Paint and in a browser; copy and paste text both ways.
 - [x] spec — `docs(T191): specify the Windows pen and clipboard`
 - [x] tests — `test(T191): add failing tests for the Windows pen and clipboard`
 - [x] models — `feat(T191): add the Windows pen and clipboard types`
-- [ ] behaviour — `feat(T191): implement the Windows pen and clipboard`
-- [ ] quality — `chore(T191): pass clippy and rustfmt`
+- [x] behaviour — `feat(T191): implement the Windows pen and clipboard`
+- [x] quality — `chore(T191): pass clippy and rustfmt`
 
 ## Log
 
@@ -264,3 +264,14 @@ paste it in Paint and in a browser; copy and paste text both ways.
   compiled: no Windows target). Left: `cargo build`/`scripts/check.sh` on
   Linux (unused imports? `HWND` import may duplicate one in scope), then
   commit `feat(T191): implement the Windows pen and clipboard`.
+- 2026-12-03 — quality: `scripts/check.sh` green, including
+  `clippy-windows` (the Windows code is type-checked here, so the behaviour
+  commit's guesses were fixed): `GlobalFree` is in `Foundation`;
+  `GetPointerDevices`, `InjectSyntheticPointerInput` and the
+  `POINTER_FLAG*` items are in `UI::Input::Pointer`; `as_chunks` instead of
+  `chunks_exact`; `// TEST:` markers on the new `unsafe` blocks
+  (`unsafe_refs`). Test helpers only lint-fixed (`if let` instead of
+  wildcard arms, `let … else` instead of `unwrap`, `chunk` allows
+  `trivially_copy_pass_by_ref`), no assertion changed. Owner: run the
+  Windows CI job (the pen and clipboard tests run only there) and a manual
+  Windows check with a real pen and copy/paste to another program.

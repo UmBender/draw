@@ -32,25 +32,25 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::Pointer::{
     EnableMouseInPointer, GetPointerPenInfo, GetPointerPenInfoHistory, GetPointerType,
-    POINTER_PEN_INFO,
+    POINTER_FLAG_INCONTACT, POINTER_PEN_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GetClientRect, GetMessageTime, GetMessageW, GetWindowRect, IDC_ARROW,
-    LoadCursorW, MSG, PEN_FLAG_BARREL, PM_NOREMOVE, POINTER_FLAG_INCONTACT, POINTER_INPUT_TYPE,
-    PT_PEN, PT_TOUCH, PeekMessageW,
-    PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW,
+    LoadCursorW, MSG, PEN_FLAG_BARREL, PM_NOREMOVE, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH,
+    PeekMessageW, PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY,
+    WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::BOOL;
 use windows::core::PCWSTR;
 
 use super::decode::{
     BASE_DPI, KeyMessage, KeyboardState, LOGICAL_HEIGHT, LOGICAL_WIDTH, PenSample, PenState,
-    PointerState, SuggestedRect, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_POINTERDOWN,
-    WM_POINTERUP, WM_POINTERUPDATE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WindowMessage,
-    client_point, decode, logical_to_physical, pointer_buttons, suggested_rect, wheel,
+    PointerState, SuggestedRect, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WindowMessage, client_point, decode, logical_to_physical, pointer_buttons, suggested_rect,
+    wheel,
 };
 use super::event::{Event, wait_any};
 use super::platform::Win32Error;
@@ -559,14 +559,14 @@ fn pen_history(id: u32) -> Vec<PenSample> {
     if unsafe { GetPointerPenInfoHistory(id, &raw mut count, None) }.is_ok() && count > 0 {
         let mut infos = vec![POINTER_PEN_INFO::default(); count as usize];
         // SAFETY: `infos` holds `count` writable entries.
-        if unsafe { GetPointerPenInfoHistory(id, &raw mut count, Some(infos.as_mut_ptr())) }
-            .is_ok()
+        if unsafe { GetPointerPenInfoHistory(id, &raw mut count, Some(infos.as_mut_ptr())) }.is_ok()
         {
             infos.truncate(count as usize);
             return infos.iter().map(pen_sample).collect();
         }
     }
     let mut info = POINTER_PEN_INFO::default();
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
     // SAFETY: `info` is a live, writable POINTER_PEN_INFO.
     if unsafe { GetPointerPenInfo(id, &raw mut info) }.is_ok() {
         vec![pen_sample(&info)]

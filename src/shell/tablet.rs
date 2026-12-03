@@ -96,17 +96,15 @@ pub fn choose(mode: TabletMode, devices: Option<&str>) -> Choice {
 pub fn choose_named(mode: TabletMode, pen: Option<&str>) -> Choice {
     match mode {
         TabletMode::On | TabletMode::Off => choose(mode, None),
-        TabletMode::Auto => {
-            Choice {
-                pen: pen.is_some(),
-                notice: pen.map(|name| {
-                    format!(
-                        "draw: pen tablet {name:?} found: taps within {PEN_TAP_SLOP_PX} px \
+        TabletMode::Auto => Choice {
+            pen: pen.is_some(),
+            notice: pen.map(|name| {
+                format!(
+                    "draw: pen tablet {name:?} found: taps within {PEN_TAP_SLOP_PX} px \
                          are clicks; --tablet off turns this off"
-                    )
-                }),
-            }
-        }
+                )
+            }),
+        },
     }
 }
 
