@@ -15,14 +15,18 @@ use std::time::Duration;
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{
-    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, LPARAM, WPARAM,
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, LPARAM, POINT, WPARAM,
 };
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Threading::{GetCurrentProcess, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindowTextW, IsWindow, PostMessageW,
 };
 
-use super::decode::{WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION, window_metrics};
+use super::decode::{
+    WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_POINTERUPDATE, WM_QUERYENDSESSION, window_metrics,
+};
 use super::event::wait_any;
 use super::window::{
     self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_RESIZE,
@@ -316,10 +320,39 @@ impl Win32Platform {
             Simulated::DpiChanged(dpi) => self.post(WM_APP_DPI, dpi as usize, 0),
             Simulated::EnterModalLoop => self.post(WM_APP_MODAL, 0, 0),
             Simulated::LeaveModalLoop => self.post(WM_APP_MODAL_END, 0, 0),
-            Simulated::Key { .. }
-            | Simulated::Char(_)
-            | Simulated::Pointer { .. }
-            | Simulated::Wheel { .. } => todo!("T190 behaviour"),
+            Simulated::Key { vk, down } => {
+                // Repeat count 1; a key up also has the previous-state and
+                // transition bits (30 and 31), as Windows sets them.
+                let (message, lparam) = if down {
+                    (WM_KEYDOWN, 1)
+                } else {
+                    (WM_KEYUP, 1 | (0b11 << 30))
+                };
+                self.post(message, usize::from(vk), lparam);
+            }
+            Simulated::Char(unit) => self.post(WM_CHAR, usize::from(unit), 1),
+            Simulated::Pointer { x, y, buttons } => {
+                let mut point = POINT { x, y };
+                // TEST: win32_simulated_mouse_buttons_and_motion_reach_poll
+                // SAFETY: `point` is a live, writable POINT; a stale handle
+                // only fails.
+                let _ = unsafe { ClientToScreen(hwnd_from(self.hwnd), &raw mut point) };
+                let flags = (usize::from(buttons) & 0x1F) << 4;
+                let low = |v: i32| (v as u16) as isize;
+                self.post(
+                    WM_POINTERUPDATE,
+                    flags << 16,
+                    low(point.x) | (low(point.y) << 16),
+                );
+            }
+            Simulated::Wheel { delta, horizontal } => {
+                let message = if horizontal {
+                    WM_MOUSEHWHEEL
+                } else {
+                    WM_MOUSEWHEEL
+                };
+                self.post(message, usize::from(delta as u16) << 16, 0);
+            }
         }
     }
 
@@ -428,6 +461,7 @@ impl Platform for Win32Platform {
                     }
                 }
                 FromWindow::Quit => self.closing = Closing::SessionEnding,
+                FromWindow::Input(event) => out.push(event),
             }
         }
     }

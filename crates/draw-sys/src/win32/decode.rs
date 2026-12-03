@@ -2,7 +2,7 @@
 //! (T188). No Windows types: the numbers are the documented ones, so the
 //! tests run on every OS.
 
-use crate::platform::{RawEvent, RawKey, WindowMetrics};
+use crate::platform::{RawButton, RawEvent, RawKey, RawMods, WindowMetrics};
 
 /// The DPI at which one logical pixel is one physical pixel.
 pub const BASE_DPI: u32 = 96;
@@ -234,15 +234,65 @@ pub const VK_OEM_6: u16 = 0xDD;
 /// (bit 24) and the scan code (bits 16..24) that tell the modifier sides.
 #[must_use]
 pub fn raw_key(wparam: usize, lparam: isize) -> RawKey {
-    let _ = (wparam, lparam);
-    todo!("T190 behaviour")
+    let vk = (wparam & 0xFFFF) as u16;
+    let extended = is_extended(lparam);
+    match vk {
+        0x41..=0x5A => RawKey::Letter(char::from(vk as u8)),
+        0x30..=0x39 => RawKey::Digit(vk as u8 - 0x30),
+        VK_ESCAPE => RawKey::Escape,
+        VK_SPACE => RawKey::Space,
+        VK_TAB => RawKey::Tab,
+        VK_BACK => RawKey::Backspace,
+        VK_DELETE => RawKey::Delete,
+        VK_RETURN => RawKey::Enter,
+        VK_HOME => RawKey::Home,
+        VK_END => RawKey::End,
+        VK_LEFT => RawKey::ArrowLeft,
+        VK_UP => RawKey::ArrowUp,
+        VK_RIGHT => RawKey::ArrowRight,
+        VK_DOWN => RawKey::ArrowDown,
+        VK_OEM_4 => RawKey::BracketLeft,
+        VK_OEM_6 => RawKey::BracketRight,
+        VK_SHIFT if scan_code(lparam) == RIGHT_SHIFT_SCAN => RawKey::RightShift,
+        VK_SHIFT | VK_LSHIFT => RawKey::LeftShift,
+        VK_RSHIFT => RawKey::RightShift,
+        VK_CONTROL if extended => RawKey::RightControl,
+        VK_CONTROL | VK_LCONTROL => RawKey::LeftControl,
+        VK_RCONTROL => RawKey::RightControl,
+        VK_MENU if extended => RawKey::RightAlt,
+        VK_MENU | VK_LMENU => RawKey::LeftAlt,
+        VK_RMENU => RawKey::RightAlt,
+        _ => RawKey::Other(u32::from(vk)),
+    }
+}
+
+/// The scan code of the right Shift.
+const RIGHT_SHIFT_SCAN: u8 = 0x36;
+
+/// The scan code in bits 16..24 of a key message's `lParam`.
+fn scan_code(lparam: isize) -> u8 {
+    ((lparam >> 16) & 0xFF) as u8
+}
+
+/// The extended-key flag, bit 24 of a key message's `lParam`.
+fn is_extended(lparam: isize) -> bool {
+    (lparam >> 24) & 1 == 1
 }
 
 /// Whether the key message's `lParam` has the repeat flag (bit 30).
 #[must_use]
 pub fn repeat_from_lparam(lparam: isize) -> bool {
-    let _ = lparam;
-    todo!("T190 behaviour")
+    (lparam >> 30) & 1 == 1
+}
+
+/// Whether `message` is a key down (`WM_KEYDOWN` or `WM_SYSKEYDOWN`).
+fn is_key_down(message: u32) -> bool {
+    message == WM_KEYDOWN || message == WM_SYSKEYDOWN
+}
+
+/// Whether `message` is a key up (`WM_KEYUP` or `WM_SYSKEYUP`).
+fn is_key_up(message: u32) -> bool {
+    message == WM_KEYUP || message == WM_SYSKEYUP
 }
 
 /// A key message as the window thread receives it.
@@ -263,8 +313,16 @@ pub struct KeyMessage {
 /// time.
 #[must_use]
 pub fn is_altgr_ctrl(ctrl: &KeyMessage, next: Option<&KeyMessage>) -> bool {
-    let _ = (ctrl, next);
-    todo!("T190 behaviour")
+    let is_left_ctrl_down = is_key_down(ctrl.message)
+        && ctrl.wparam == usize::from(VK_CONTROL)
+        && !is_extended(ctrl.lparam);
+    next.is_some_and(|alt| {
+        is_left_ctrl_down
+            && is_key_down(alt.message)
+            && alt.wparam == usize::from(VK_MENU)
+            && is_extended(alt.lparam)
+            && alt.time == ctrl.time
+    })
 }
 
 /// Joins UTF-16 units of `WM_CHAR` into characters.
@@ -278,8 +336,20 @@ impl Utf16Joiner {
     /// The character `unit` completes, if any: a high surrogate waits, a
     /// low one after it joins, a lone low one is dropped.
     pub fn push(&mut self, unit: u16) -> Option<char> {
-        let _ = (unit, self.high);
-        todo!("T190 behaviour")
+        match unit {
+            0xD800..=0xDBFF => {
+                self.high = Some(unit);
+                None
+            }
+            0xDC00..=0xDFFF => {
+                let high = self.high.take()?;
+                char::decode_utf16([high, unit]).next()?.ok()
+            }
+            _ => {
+                self.high = None;
+                char::from_u32(u32::from(unit))
+            }
+        }
     }
 }
 
@@ -303,20 +373,77 @@ impl KeyboardState {
     /// The `RawEvent::Key` of `message`, with `next` the message after it
     /// (for AltGr); `None` for the AltGr Ctrl and other messages.
     pub fn key(&mut self, message: &KeyMessage, next: Option<&KeyMessage>) -> Option<RawEvent> {
-        let _ = (message, next, self.shift, self.ctrl, self.alt, self.altgr);
-        todo!("T190 behaviour")
+        let down = is_key_down(message.message);
+        if !down && !is_key_up(message.message) {
+            return None;
+        }
+        if is_altgr_ctrl(message, next) {
+            self.altgr = true;
+            return None;
+        }
+        let key = raw_key(message.wparam, message.lparam);
+        match key {
+            RawKey::LeftControl if self.altgr && !down => return None,
+            RawKey::RightAlt if self.altgr => {
+                if !down {
+                    self.altgr = false;
+                }
+            }
+            RawKey::LeftShift | RawKey::RightShift => self.shift = down,
+            RawKey::LeftControl | RawKey::RightControl => self.ctrl = down,
+            RawKey::LeftAlt | RawKey::RightAlt => self.alt = down,
+            RawKey::Letter(_)
+            | RawKey::Digit(_)
+            | RawKey::Escape
+            | RawKey::Space
+            | RawKey::Tab
+            | RawKey::Backspace
+            | RawKey::Delete
+            | RawKey::Enter
+            | RawKey::Home
+            | RawKey::End
+            | RawKey::ArrowLeft
+            | RawKey::ArrowRight
+            | RawKey::ArrowUp
+            | RawKey::ArrowDown
+            | RawKey::BracketLeft
+            | RawKey::BracketRight
+            | RawKey::Other(_) => {}
+        }
+        Some(RawEvent::Key {
+            key,
+            mods: self.mods(),
+            down,
+            repeat: down && repeat_from_lparam(message.lparam),
+        })
     }
 
     /// The `RawEvent::Char` of one UTF-16 unit of `WM_CHAR`/`WM_SYSCHAR`;
     /// `None` for half a pair, a lone surrogate or a control character.
     pub fn text(&mut self, wparam: usize, lparam: isize) -> Option<RawEvent> {
-        let _ = (wparam, lparam, &self.joiner);
-        todo!("T190 behaviour")
+        let ch = self.joiner.push((wparam & 0xFFFF) as u16)?;
+        if ch.is_control() {
+            return None;
+        }
+        Some(RawEvent::Char {
+            ch,
+            mods: self.mods(),
+            repeat: repeat_from_lparam(lparam),
+        })
     }
 
     /// Forgets held modifiers, AltGr and half a surrogate pair.
     pub fn reset(&mut self) {
-        todo!("T190 behaviour")
+        *self = Self::default();
+    }
+
+    /// The modifiers held now; AltGr reports neither Ctrl nor Alt.
+    fn mods(&self) -> RawMods {
+        RawMods {
+            shift: self.shift,
+            ctrl: self.ctrl,
+            alt: self.alt,
+        }
     }
 }
 
@@ -324,16 +451,21 @@ impl KeyboardState {
 /// in physical pixels.
 #[must_use]
 pub fn client_point(lparam: isize, origin: (i32, i32)) -> (f32, f32) {
-    let _ = (lparam, origin);
-    todo!("T190 behaviour")
+    let x = i32::from((lparam & 0xFFFF) as u16 as i16);
+    let y = i32::from(((lparam >> 16) & 0xFFFF) as u16 as i16);
+    ((x - origin.0) as f32, (y - origin.1) as f32)
+}
+
+/// The signed high word of `wparam` (`GET_WHEEL_DELTA_WPARAM`).
+fn high_word(wparam: usize) -> u16 {
+    ((wparam >> 16) & 0xFFFF) as u16
 }
 
 /// The pressed buttons of a `WM_POINTER*` `wparam` as bits 0..5 (first
 /// to fifth button).
 #[must_use]
 pub fn pointer_buttons(wparam: usize) -> u8 {
-    let _ = wparam;
-    todo!("T190 behaviour")
+    ((high_word(wparam) >> 4) & 0x1F) as u8
 }
 
 /// The last mouse point and buttons, to turn `WM_POINTER*` into moves
@@ -350,8 +482,32 @@ impl PointerState {
     /// Pushes to `out` a move when `(x, y)` changed, then one button event
     /// per changed bit of `buttons`.
     pub fn update(&mut self, buttons: u8, x: f32, y: f32, out: &mut Vec<RawEvent>) {
-        let _ = (buttons, x, y, out, self.last, self.buttons);
-        todo!("T190 behaviour")
+        let moved = self
+            .last
+            .is_none_or(|(lx, ly)| lx.to_bits() != x.to_bits() || ly.to_bits() != y.to_bits());
+        if moved {
+            out.push(RawEvent::PointerMove { x, y });
+            self.last = Some((x, y));
+        }
+        let changed = buttons ^ self.buttons;
+        for bit in 0..5u8 {
+            if changed & (1 << bit) == 0 {
+                continue;
+            }
+            let button = match bit {
+                0 => RawButton::Left,
+                1 => RawButton::Right,
+                2 => RawButton::Middle,
+                _ => RawButton::Other,
+            };
+            out.push(RawEvent::Button {
+                button,
+                x,
+                y,
+                down: buttons & (1 << bit) != 0,
+            });
+        }
+        self.buttons = buttons;
     }
 }
 
@@ -359,6 +515,20 @@ impl PointerState {
 /// unrounded notches; `None` for other messages or a zero delta.
 #[must_use]
 pub fn wheel(message: u32, wparam: usize) -> Option<RawEvent> {
-    let _ = (message, wparam);
-    todo!("T190 behaviour")
+    let delta = high_word(wparam) as i16;
+    if delta == 0 {
+        return None;
+    }
+    let notches = f32::from(delta) / WHEEL_DELTA;
+    match message {
+        WM_MOUSEWHEEL => Some(RawEvent::Wheel {
+            dx: 0.0,
+            dy: notches,
+        }),
+        WM_MOUSEHWHEEL => Some(RawEvent::Wheel {
+            dx: -notches,
+            dy: 0.0,
+        }),
+        _ => None,
+    }
 }

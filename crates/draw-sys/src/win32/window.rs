@@ -20,18 +20,21 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, TRUE, WPARAM,
+    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, TRUE,
+    WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::Pointer::EnableMouseInPointer;
+use windows::Win32::UI::Input::Pointer::{EnableMouseInPointer, GetPointerType};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, IDC_ARROW, LoadCursorW, MSG,
+    DispatchMessageW, GetClientRect, GetMessageTime, GetMessageW, GetWindowRect, IDC_ARROW,
+    LoadCursorW, MSG, PM_NOREMOVE, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, PeekMessageW,
     PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
     SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSEXW,
     WS_OVERLAPPEDWINDOW,
@@ -40,11 +43,14 @@ use windows::core::BOOL;
 use windows::core::PCWSTR;
 
 use super::decode::{
-    BASE_DPI, LOGICAL_HEIGHT, LOGICAL_WIDTH, SuggestedRect, WindowMessage, decode,
-    logical_to_physical, suggested_rect,
+    BASE_DPI, KeyMessage, KeyboardState, LOGICAL_HEIGHT, LOGICAL_WIDTH, PointerState,
+    SuggestedRect, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_POINTERDOWN,
+    WM_POINTERUP, WM_POINTERUPDATE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WindowMessage,
+    client_point, decode, logical_to_physical, pointer_buttons, suggested_rect, wheel,
 };
 use super::event::{Event, wait_any};
 use super::platform::Win32Error;
+use crate::platform::RawEvent;
 
 /// Private message: destroy the window and end the thread.
 pub(crate) const WM_APP_STOP: u32 = 0x8000 + 1;
@@ -81,6 +87,8 @@ pub(crate) enum FromWindow {
     Close,
     /// The session ends: flush and quit (ADR-T188-1).
     Quit,
+    /// A key, character, pointer or wheel event (T190).
+    Input(RawEvent),
 }
 
 /// State both threads hold.
@@ -124,6 +132,10 @@ struct Context {
     events: Sender<FromWindow>,
     shared: Arc<Shared>,
     dpi: Cell<u32>,
+    /// Held modifiers, AltGr and half a surrogate pair (T190).
+    keyboard: RefCell<KeyboardState>,
+    /// The last mouse point and buttons (T190).
+    pointer: RefCell<PointerState>,
 }
 
 thread_local! {
@@ -216,6 +228,8 @@ pub(crate) fn spawn(
                 events,
                 shared,
                 dpi: Cell::new(BASE_DPI),
+                keyboard: RefCell::new(KeyboardState::default()),
+                pointer: RefCell::new(PointerState::default()),
             }));
             match create(&title, &class) {
                 Ok(ready) => {
@@ -466,6 +480,135 @@ fn simulate_dpi(hwnd: HWND, dpi: u32) {
     change_dpi(hwnd, dpi, suggested_rect(edges));
 }
 
+/// `WM_KILLFOCUS`.
+const WM_KILLFOCUS: u32 = 0x0008;
+/// `WM_POINTERWHEEL`: the mouse wheel once `EnableMouseInPointer` is on.
+const WM_POINTERWHEEL: u32 = 0x024E;
+/// `WM_POINTERHWHEEL`: the tilt wheel once `EnableMouseInPointer` is on.
+const WM_POINTERHWHEEL: u32 = 0x024F;
+/// `VK_F4`: Alt+F4 still closes the window through `DefWindowProc`.
+const VK_F4: usize = 0x73;
+
+/// Sends `event` as input, if there is one.
+fn send_input(event: Option<RawEvent>) {
+    if let Some(event) = event {
+        send(FromWindow::Input(event));
+    }
+}
+
+/// The key message queued after the current one, without removing it.
+fn peek_key(hwnd: HWND) -> Option<KeyMessage> {
+    let mut next = MSG::default();
+    // TEST: win32_simulated_key_reaches_poll
+    // SAFETY: `next` is a live, writable MSG; `hwnd` is this thread's.
+    let found = unsafe {
+        PeekMessageW(
+            &raw mut next,
+            Some(hwnd),
+            WM_KEYDOWN,
+            WM_SYSKEYUP,
+            PM_NOREMOVE,
+        )
+    };
+    found.as_bool().then_some(KeyMessage {
+        message: next.message,
+        wparam: next.wParam.0,
+        lparam: next.lParam.0,
+        time: next.time,
+    })
+}
+
+/// Whether pointer `id` is a pen or a touch (T191 handles those); a
+/// failed lookup, as for a posted simulated message, is the mouse.
+fn is_pen_or_touch(id: u32) -> bool {
+    let mut kind = POINTER_INPUT_TYPE::default();
+    // TEST: win32_simulated_mouse_buttons_and_motion_reach_poll
+    // SAFETY: `kind` is a live, writable POINTER_INPUT_TYPE.
+    unsafe { GetPointerType(id, &raw mut kind) }.is_ok() && (kind == PT_PEN || kind == PT_TOUCH)
+}
+
+/// The screen point of the client area's top-left corner.
+fn client_origin(hwnd: HWND) -> (i32, i32) {
+    let mut origin = POINT::default();
+    // TEST: win32_simulated_mouse_buttons_and_motion_reach_poll
+    // SAFETY: `origin` is a live, writable POINT; `hwnd` is this thread's.
+    let _ = unsafe { ClientToScreen(hwnd, &raw mut origin) };
+    (origin.x, origin.y)
+}
+
+/// Keys, text, the mouse and the wheel (T190): `Some` result when the
+/// message is handled here, `None` when `DefWindowProc` should see it.
+fn input(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<LRESULT> {
+    match message {
+        WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
+            // TEST: win32_simulated_key_reaches_poll
+            // SAFETY: reads the current message's time; no parameters.
+            let time = unsafe { GetMessageTime() } as u32;
+            let key = KeyMessage {
+                message,
+                wparam,
+                lparam,
+                time,
+            };
+            let next = peek_key(hwnd);
+            let event = with_context(|c| {
+                c.keyboard
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut keyboard| keyboard.key(&key, next.as_ref()))
+            })
+            .flatten();
+            send_input(event);
+            let alt_f4 = (message == WM_SYSKEYDOWN || message == WM_SYSKEYUP) && wparam == VK_F4;
+            (!alt_f4).then_some(LRESULT(0))
+        }
+        WM_CHAR | WM_SYSCHAR => {
+            let event = with_context(|c| {
+                c.keyboard
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut keyboard| keyboard.text(wparam, lparam))
+            })
+            .flatten();
+            send_input(event);
+            Some(LRESULT(0))
+        }
+        WM_POINTERUPDATE | WM_POINTERDOWN | WM_POINTERUP => {
+            if is_pen_or_touch((wparam & 0xFFFF) as u32) {
+                return None;
+            }
+            let (x, y) = client_point(lparam, client_origin(hwnd));
+            let mut events = Vec::new();
+            with_context(|c| {
+                if let Ok(mut pointer) = c.pointer.try_borrow_mut() {
+                    pointer.update(pointer_buttons(wparam), x, y, &mut events);
+                }
+            });
+            for event in events {
+                send(FromWindow::Input(event));
+            }
+            Some(LRESULT(0))
+        }
+        WM_MOUSEWHEEL | WM_POINTERWHEEL => {
+            send_input(wheel(WM_MOUSEWHEEL, wparam));
+            Some(LRESULT(0))
+        }
+        WM_MOUSEHWHEEL | WM_POINTERHWHEEL => {
+            send_input(wheel(WM_MOUSEHWHEEL, wparam));
+            Some(LRESULT(0))
+        }
+        WM_KILLFOCUS => {
+            with_context(|c| {
+                if let Ok(mut keyboard) = c.keyboard.try_borrow_mut() {
+                    keyboard.reset();
+                }
+            });
+            None
+        }
+        _ => None,
+    }
+}
+
 /// The window procedure. It never panics: a panic here would abort.
 extern "system" fn window_proc(
     hwnd: HWND,
@@ -473,6 +616,9 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(result) = input(hwnd, message, wparam.0, lparam.0) {
+        return result;
+    }
     match message {
         WM_APP_STOP => {
             // TEST: win32_drop_joins_the_window_thread

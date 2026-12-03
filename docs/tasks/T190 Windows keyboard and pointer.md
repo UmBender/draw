@@ -198,7 +198,7 @@ keyboard layout, including AltGr characters inside a text block.
 - [x] spec — `docs(T190): specify Windows keyboard and pointer`
 - [x] tests — `test(T190): add failing tests for Windows input`
 - [x] models — `feat(T190): add the Windows input decoders`
-- [ ] behaviour — `feat(T190): implement Windows keyboard and pointer`
+- [x] behaviour — `feat(T190): implement Windows keyboard and pointer`
 - [ ] quality — `chore(T190): pass clippy and rustfmt`
 
 ## Log
@@ -236,3 +236,14 @@ keyboard layout, including AltGr characters inside a text block.
   change is checked by the Windows CI job (no Windows target here).
   Next: behaviour (decoder bodies, `simulate` posting, `window.rs`
   wiring as in *Window-thread wiring*).
+- 2026-12-03 — behaviour: decoder bodies (pure tests green on Linux),
+  `simulate` posts the four input messages, `window.rs` handles keys,
+  text, `WM_POINTER*`, the wheel and `WM_KILLFOCUS` through a new
+  `FromWindow::Input`. UNATTENDED CHOICE: `WM_POINTERWHEEL`/
+  `WM_POINTERHWHEEL` (0x024E/0x024F, what the wheel becomes once
+  `EnableMouseInPointer` is on) are decoded as `WM_MOUSEWHEEL`/
+  `WM_MOUSEHWHEEL` (same high-word delta). UNATTENDED CHOICE: only the
+  sys-key messages of F4 go on to `DefWindowProc`; other Alt keys and
+  `WM_SYSCHAR` return 0 (no menu mode, no beep). The Windows-only code
+  is not compiled here (no Windows target): the Windows CI job checks it.
+  Next: quality.
