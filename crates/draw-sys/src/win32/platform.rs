@@ -9,8 +9,8 @@ use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use std::ffi::c_void;
 
@@ -70,6 +70,16 @@ use crate::platform::{Platform, RawEvent, WindowMetrics};
 /// The longest `next_frame` waits for an event while there is no swap
 /// chain to pace it.
 const FRAME_WAIT: Duration = Duration::from_millis(16);
+
+/// How long the foreground must stay unchanged before a new synthetic pen
+/// takes it, and how long the window must then keep it (T191).
+const FOREGROUND_SETTLE: Duration = Duration::from_millis(150);
+
+/// The longest a new synthetic pen waits for the foreground (T191).
+const FOREGROUND_PATIENCE: Duration = Duration::from_secs(3);
+
+/// How often the foreground is looked at while it settles.
+const FOREGROUND_POLL: Duration = Duration::from_millis(5);
 
 /// The longest `next_frame` waits on the swap chain's frame-latency
 /// object (ADR-T189-1).
@@ -445,6 +455,46 @@ impl Win32Platform {
             .collect()
     }
 
+    /// Makes the window the foreground window once the foreground has
+    /// stopped changing, and waits until it has kept it for
+    /// [`FOREGROUND_SETTLE`]; `false` after [`FOREGROUND_PATIENCE`].
+    ///
+    /// Synthetic pen frames injected while another process takes the
+    /// foreground never reach the window (T191 log): closing the previous
+    /// window hands the foreground to the window behind it, and that
+    /// process finishes taking it some milliseconds later, possibly after
+    /// this window came to the front.
+    fn settle_foreground(&self) -> bool {
+        let ours = hwnd_from(self.hwnd);
+        let deadline = Instant::now() + FOREGROUND_PATIENCE;
+        let mut seen = None;
+        let mut since = Instant::now();
+        while Instant::now() < deadline {
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: no parameters.
+            let front = unsafe { GetForegroundWindow() };
+            if seen != Some(front) {
+                window::trace(format_args!(
+                    "settle: foreground now {}",
+                    window::describe_window(front)
+                ));
+                seen = Some(front);
+                since = Instant::now();
+            } else if since.elapsed() >= FOREGROUND_SETTLE {
+                if front == ours {
+                    return true;
+                }
+                // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+                // SAFETY: a stale handle only fails.
+                let raised = unsafe { SetForegroundWindow(ours) };
+                window::trace(format_args!("settle: SetForegroundWindow {raised:?}"));
+                since = Instant::now();
+            }
+            thread::sleep(FOREGROUND_POLL);
+        }
+        false
+    }
+
     /// Injects one synthetic pen frame at client `point`.
     fn inject_pen(&self, mut point: POINT, pressure: u32, contact: bool) {
         let mut raw = self.pen.load(Ordering::Relaxed);
@@ -475,9 +525,9 @@ impl Win32Platform {
                     SWP_NOMOVE | SWP_NOSIZE,
                 )
             };
-            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-            // SAFETY: a stale handle only fails.
-            let _ = unsafe { SetForegroundWindow(hwnd_from(self.hwnd)) };
+            if !self.settle_foreground() {
+                eprintln!("synthetic pen: the window did not keep the foreground");
+            }
         }
         // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
         // SAFETY: `point` is a live, writable POINT; a stale handle only fails.
