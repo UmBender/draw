@@ -86,26 +86,42 @@ pub fn choose(mode: TabletMode, devices: Option<&str>) -> Choice {
             )),
         },
         TabletMode::Off => Choice::default(),
-        TabletMode::Auto => {
-            let pen = devices.and_then(find_pen);
-            Choice {
-                pen: pen.is_some(),
-                notice: pen.map(|name| {
-                    format!(
-                        "draw: pen tablet {name:?} found: taps within {PEN_TAP_SLOP_PX} px \
+        TabletMode::Auto => choose_named(mode, devices.and_then(find_pen)),
+    }
+}
+
+/// Pen mode for `mode` (`--tablet`) and the name of the `pen` found
+/// (`None` when there is none): [`choose`] without the device-list parsing.
+#[must_use]
+pub fn choose_named(mode: TabletMode, pen: Option<&str>) -> Choice {
+    match mode {
+        TabletMode::On | TabletMode::Off => choose(mode, None),
+        TabletMode::Auto => Choice {
+            pen: pen.is_some(),
+            notice: pen.map(|name| {
+                format!(
+                    "draw: pen tablet {name:?} found: taps within {PEN_TAP_SLOP_PX} px \
                          are clicks; --tablet off turns this off"
-                    )
-                }),
-            }
-        }
+                )
+            }),
+        },
     }
 }
 
 /// [`choose`] applied to the real device list.
+#[cfg(not(windows))]
 #[must_use]
 pub fn detect(mode: TabletMode) -> Choice {
     let devices = std::fs::read_to_string(DEVICES_PATH).ok();
     choose(mode, devices.as_deref())
+}
+
+/// [`choose_named`] applied to the first Windows Ink pen device.
+#[cfg(windows)]
+#[must_use]
+pub fn detect(mode: TabletMode) -> Choice {
+    let pens = draw_sys::win32::Win32Platform::pen_devices();
+    choose_named(mode, pens.first().map(String::as_str))
 }
 
 #[cfg(test)]
@@ -264,5 +280,38 @@ B: MSC=10
     fn choose_on_gives_the_pen_tap_slop() {
         assert!((choose(TabletMode::On, None).tap_slop_px() - PEN_TAP_SLOP_PX).abs() < 1e-6);
         assert!(choose(TabletMode::Off, None).tap_slop_px().abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn choose_named_auto_with_a_pen_names_it() {
+        // Act
+        let found = choose_named(TabletMode::Auto, Some("Wacom Pen"));
+
+        // Assert
+        assert!(found.pen);
+        assert!(
+            found
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Wacom Pen") && n.contains("--tablet off")),
+            "{found:?}"
+        );
+        assert_eq!(
+            choose_named(TabletMode::Auto, Some("HUION 420 Pen")),
+            choose(TabletMode::Auto, Some(OWNER_DEVICES))
+        );
+    }
+
+    #[test]
+    fn choose_named_auto_without_a_pen_is_mouse_mode() {
+        // Act
+        let absent = choose_named(TabletMode::Auto, None);
+
+        // Assert
+        assert!(!absent.pen && absent.notice.is_none());
+        assert_eq!(
+            choose_named(TabletMode::On, None),
+            choose(TabletMode::On, None)
+        );
     }
 }

@@ -533,3 +533,162 @@ pub fn wheel(message: u32, wparam: usize) -> Option<RawEvent> {
         _ => None,
     }
 }
+
+/// The largest raw pen pressure of `POINTER_PEN_INFO`.
+pub const PEN_PRESSURE_MAX: u32 = 1024;
+
+/// The raw pen `pressure` as `RawEvent::Tablet` pressure: `raw / 1024`,
+/// clamped to `0..=1`.
+#[must_use]
+pub fn pen_pressure(raw: u32) -> f32 {
+    let raw = raw.min(PEN_PRESSURE_MAX);
+    // Both values are at most 1024, exact in f32.
+    #[expect(clippy::cast_precision_loss, reason = "values <= 1024 are exact")]
+    let p = raw as f32 / PEN_PRESSURE_MAX as f32;
+    p
+}
+
+/// One `POINTER_PEN_INFO` sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PenSample {
+    /// Screen x in physical pixels (`ptPixelLocation`).
+    pub x: i32,
+    /// Screen y in physical pixels (`ptPixelLocation`).
+    pub y: i32,
+    /// Raw pressure, `0..=PEN_PRESSURE_MAX`.
+    pub pressure: u32,
+    /// `POINTER_FLAG_INCONTACT`.
+    pub contact: bool,
+    /// `PEN_FLAG_BARREL`.
+    pub barrel: bool,
+}
+
+/// The pen contact and barrel button seen last, to turn pen samples into
+/// `Tablet`, move and button events.
+#[derive(Debug, Default)]
+pub struct PenState {
+    /// The pen touched the surface at the last sample.
+    contact: bool,
+    /// The barrel button was pressed at the last sample.
+    barrel: bool,
+}
+
+impl PenState {
+    /// Pushes to `out` the events of `newest_first` (the order of
+    /// `GetPointerPenInfoHistory`), oldest sample first, relative to the
+    /// client `origin`.
+    pub fn history(
+        &mut self,
+        newest_first: &[PenSample],
+        origin: (i32, i32),
+        out: &mut Vec<RawEvent>,
+    ) {
+        for sample in newest_first.iter().rev() {
+            #[expect(clippy::cast_precision_loss, reason = "pixel coordinates")]
+            let (x, y) = (
+                sample.x.saturating_sub(origin.0) as f32,
+                sample.y.saturating_sub(origin.1) as f32,
+            );
+            let pressure = if sample.contact {
+                pen_pressure(sample.pressure)
+            } else {
+                0.0
+            };
+            let tablet = RawEvent::Tablet { x, y, pressure };
+            out.push(tablet);
+            out.push(RawEvent::PointerMove { x, y });
+            if sample.contact != self.contact {
+                self.contact = sample.contact;
+                out.push(tablet);
+                out.push(RawEvent::Button {
+                    button: RawButton::Left,
+                    x,
+                    y,
+                    down: sample.contact,
+                });
+            }
+            if sample.barrel != self.barrel {
+                self.barrel = sample.barrel;
+                out.push(tablet);
+                out.push(RawEvent::Button {
+                    button: RawButton::Right,
+                    x,
+                    y,
+                    down: sample.barrel,
+                });
+            }
+        }
+    }
+
+    /// Forgets the contact and the barrel button (capture or focus lost).
+    pub fn reset(&mut self) {
+        self.contact = false;
+        self.barrel = false;
+    }
+}
+
+/// The name of a pen device from its UTF-16 `productString`, up to the
+/// first NUL; `"Windows Ink pen"` when empty.
+#[must_use]
+pub fn pen_device_name(product: &[u16]) -> String {
+    let end = product
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(product.len());
+    let name = String::from_utf16_lossy(&product[..end]);
+    if name.is_empty() {
+        "Windows Ink pen".to_owned()
+    } else {
+        name
+    }
+}
+
+/// How many times `OpenClipboard` is tried before the error is returned.
+pub const CLIPBOARD_ATTEMPTS: u32 = 20;
+
+/// The pause between two `OpenClipboard` attempts, in milliseconds.
+pub const CLIPBOARD_RETRY_MS: u64 = 25;
+
+/// A packed `CF_DIBV5` (`BITMAPV5HEADER` then bottom-up BGRA rows,
+/// straight alpha) of a `width` × `height` RGBA image; `None` when the size
+/// is zero, does not match `rgba` or overflows.
+#[must_use]
+pub fn dibv5_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    const HEADER: usize = 124;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let w = i32::try_from(width).ok()?;
+    let h = i32::try_from(height).ok()?;
+    let size = width.checked_mul(height)?.checked_mul(4)?;
+    i32::try_from(size).ok()?;
+    let row = usize::try_from(width).ok()?.checked_mul(4)?;
+    if rgba.len() != usize::try_from(size).ok()? {
+        return None;
+    }
+    let mut out = Vec::with_capacity(HEADER + rgba.len());
+    out.extend_from_slice(&124u32.to_le_bytes()); // bV5Size
+    out.extend_from_slice(&w.to_le_bytes()); // bV5Width
+    out.extend_from_slice(&h.to_le_bytes()); // bV5Height (bottom-up)
+    out.extend_from_slice(&1u16.to_le_bytes()); // bV5Planes
+    out.extend_from_slice(&32u16.to_le_bytes()); // bV5BitCount
+    out.extend_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+    out.extend_from_slice(&size.to_le_bytes()); // bV5SizeImage
+    out.extend_from_slice(&[0; 8]); // pels per meter
+    out.extend_from_slice(&[0; 8]); // colours used, important
+    for mask in [0x00FF_0000u32, 0x0000_FF00, 0x0000_00FF, 0xFF00_0000] {
+        out.extend_from_slice(&mask.to_le_bytes());
+    }
+    out.extend_from_slice(&0x7352_4742u32.to_le_bytes()); // LCS_sRGB
+    out.extend_from_slice(&[0; 36]); // endpoints
+    out.extend_from_slice(&[0; 12]); // gammas
+    out.extend_from_slice(&4u32.to_le_bytes()); // LCS_GM_IMAGES
+    out.extend_from_slice(&[0; 12]); // profile data, size, reserved
+    debug_assert_eq!(out.len(), HEADER);
+    for line in rgba.chunks_exact(row).rev() {
+        for &[r, g, b, a] in line.as_chunks::<4>().0 {
+            out.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+    Some(out)
+}

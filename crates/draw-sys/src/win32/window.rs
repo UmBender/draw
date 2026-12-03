@@ -30,23 +30,27 @@ use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::Pointer::{EnableMouseInPointer, GetPointerType};
+use windows::Win32::UI::Input::Pointer::{
+    EnableMouseInPointer, GetPointerPenInfo, GetPointerPenInfoHistory, GetPointerType,
+    POINTER_FLAG_INCONTACT, POINTER_PEN_INFO,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GetClientRect, GetMessageTime, GetMessageW, GetWindowRect, IDC_ARROW,
-    LoadCursorW, MSG, PM_NOREMOVE, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, PeekMessageW,
-    PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW,
+    LoadCursorW, MSG, PEN_FLAG_BARREL, PM_NOREMOVE, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH,
+    PeekMessageW, PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY,
+    WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::BOOL;
 use windows::core::PCWSTR;
 
 use super::decode::{
-    BASE_DPI, KeyMessage, KeyboardState, LOGICAL_HEIGHT, LOGICAL_WIDTH, PointerState,
-    SuggestedRect, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_POINTERDOWN,
-    WM_POINTERUP, WM_POINTERUPDATE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WindowMessage,
-    client_point, decode, logical_to_physical, pointer_buttons, suggested_rect, wheel,
+    BASE_DPI, KeyMessage, KeyboardState, LOGICAL_HEIGHT, LOGICAL_WIDTH, PenSample, PenState,
+    PointerState, SuggestedRect, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WindowMessage, client_point, decode, logical_to_physical, pointer_buttons, suggested_rect,
+    wheel,
 };
 use super::event::{Event, wait_any};
 use super::platform::Win32Error;
@@ -139,6 +143,8 @@ struct Context {
     keyboard: RefCell<KeyboardState>,
     /// The last mouse point and buttons (T190).
     pointer: RefCell<PointerState>,
+    /// The pen contact and barrel seen last (T191).
+    pen: RefCell<PenState>,
 }
 
 thread_local! {
@@ -233,6 +239,7 @@ pub(crate) fn spawn(
                 dpi: Cell::new(BASE_DPI),
                 keyboard: RefCell::new(KeyboardState::default()),
                 pointer: RefCell::new(PointerState::default()),
+                pen: RefCell::new(PenState::default()),
             }));
             match create(&title, &class) {
                 Ok(ready) => {
@@ -485,6 +492,8 @@ fn simulate_dpi(hwnd: HWND, dpi: u32) {
 
 /// `WM_KILLFOCUS`.
 const WM_KILLFOCUS: u32 = 0x0008;
+/// `WM_POINTERCAPTURECHANGED`: the window lost a pointer's capture.
+const WM_POINTERCAPTURECHANGED: u32 = 0x024C;
 /// `WM_POINTERWHEEL`: the mouse wheel once `EnableMouseInPointer` is on.
 const WM_POINTERWHEEL: u32 = 0x024E;
 /// `WM_POINTERHWHEEL`: the tilt wheel once `EnableMouseInPointer` is on.
@@ -521,13 +530,61 @@ fn peek_key(hwnd: HWND) -> Option<KeyMessage> {
     })
 }
 
-/// Whether pointer `id` is a pen or a touch (T191 handles those); a
-/// failed lookup, as for a posted simulated message, is the mouse.
-fn is_pen_or_touch(id: u32) -> bool {
+/// The kind of pointer `id`; `None` when the lookup fails, as for a posted
+/// simulated message (the mouse).
+fn pointer_kind(id: u32) -> Option<POINTER_INPUT_TYPE> {
     let mut kind = POINTER_INPUT_TYPE::default();
     // TEST: win32_simulated_mouse_buttons_and_motion_reach_poll
     // SAFETY: `kind` is a live, writable POINTER_INPUT_TYPE.
-    unsafe { GetPointerType(id, &raw mut kind) }.is_ok() && (kind == PT_PEN || kind == PT_TOUCH)
+    unsafe { GetPointerType(id, &raw mut kind) }
+        .is_ok()
+        .then_some(kind)
+}
+
+/// The `PenSample` of one `POINTER_PEN_INFO`.
+fn pen_sample(info: &POINTER_PEN_INFO) -> PenSample {
+    let pointer = &info.pointerInfo;
+    PenSample {
+        x: pointer.ptPixelLocation.x,
+        y: pointer.ptPixelLocation.y,
+        pressure: info.pressure,
+        contact: pointer.pointerFlags.0 & POINTER_FLAG_INCONTACT.0 != 0,
+        barrel: info.penFlags & PEN_FLAG_BARREL != 0,
+    }
+}
+
+/// The pen samples Windows coalesced for pointer `id`, newest first
+/// (`GetPointerPenInfoHistory`, else `GetPointerPenInfo`).
+fn pen_history(id: u32) -> Vec<PenSample> {
+    let mut count = 0u32;
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+    // SAFETY: `count` is a live u32; no buffer asks only for the count.
+    if unsafe { GetPointerPenInfoHistory(id, &raw mut count, None) }.is_ok() && count > 0 {
+        let mut infos = vec![POINTER_PEN_INFO::default(); count as usize];
+        // SAFETY: `infos` holds `count` writable entries.
+        if unsafe { GetPointerPenInfoHistory(id, &raw mut count, Some(infos.as_mut_ptr())) }.is_ok()
+        {
+            infos.truncate(count as usize);
+            return infos.iter().map(pen_sample).collect();
+        }
+    }
+    let mut info = POINTER_PEN_INFO::default();
+    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+    // SAFETY: `info` is a live, writable POINTER_PEN_INFO.
+    if unsafe { GetPointerPenInfo(id, &raw mut info) }.is_ok() {
+        vec![pen_sample(&info)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Forgets the pen contact and barrel (capture or focus lost).
+fn reset_pen() {
+    with_context(|c| {
+        if let Ok(mut pen) = c.pen.try_borrow_mut() {
+            pen.reset();
+        }
+    });
 }
 
 /// The screen point of the client area's top-left corner.
@@ -577,8 +634,24 @@ fn input(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<LRESU
             Some(LRESULT(0))
         }
         WM_POINTERUPDATE | WM_POINTERDOWN | WM_POINTERUP => {
-            if is_pen_or_touch((wparam & 0xFFFF) as u32) {
-                return None;
+            let id = (wparam & 0xFFFF) as u32;
+            match pointer_kind(id) {
+                Some(kind) if kind == PT_TOUCH => return None,
+                Some(kind) if kind == PT_PEN => {
+                    let samples = pen_history(id);
+                    let origin = client_origin(hwnd);
+                    let mut events = Vec::new();
+                    with_context(|c| {
+                        if let Ok(mut pen) = c.pen.try_borrow_mut() {
+                            pen.history(&samples, origin, &mut events);
+                        }
+                    });
+                    for event in events {
+                        send(FromWindow::Input(event));
+                    }
+                    return Some(LRESULT(0));
+                }
+                _ => {}
             }
             let (x, y) = client_point(lparam, client_origin(hwnd));
             let mut events = Vec::new();
@@ -600,7 +673,12 @@ fn input(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<LRESU
             send_input(wheel(WM_MOUSEHWHEEL, wparam));
             Some(LRESULT(0))
         }
+        WM_POINTERCAPTURECHANGED => {
+            reset_pen();
+            None
+        }
         WM_KILLFOCUS => {
+            reset_pen();
             with_context(|c| {
                 if let Ok(mut keyboard) = c.keyboard.try_borrow_mut() {
                     keyboard.reset();

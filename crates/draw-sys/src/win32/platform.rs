@@ -7,25 +7,58 @@
 use std::fmt;
 use std::future::{Future, ready};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, LPARAM, POINT, WPARAM,
 };
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::Threading::{GetCurrentProcess, WaitForSingleObject};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowTextW, IsWindow, PostMessageW,
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
+};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
+use windows::Win32::System::Threading::{GetCurrentProcess, WaitForSingleObject};
+use windows::Win32::UI::Controls::{
+    CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, HSYNTHETICPOINTERDEVICE,
+    POINTER_DEVICE_INFO, POINTER_DEVICE_TYPE_EXTERNAL_PEN, POINTER_DEVICE_TYPE_INTEGRATED_PEN,
+    POINTER_FEEDBACK_NONE, POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
+};
+use windows::Win32::UI::Input::Pointer::{
+    GetPointerDevices, InjectSyntheticPointerInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
+    POINTER_FLAG_INRANGE, POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_FLAGS, POINTER_INFO,
+    POINTER_PEN_INFO,
+};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, HWND_MESSAGE, PEN_MASK_PRESSURE, PT_PEN, WINDOW_EX_STYLE,
+    WINDOW_STYLE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetForegroundWindow, GetWindowTextW, HWND_TOPMOST, IsWindow, PostMessageW,
+    SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WindowFromPoint,
+};
+use windows::core::w;
 
 use super::decode::{
-    WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
-    WM_QUERYENDSESSION, window_metrics,
+    CLIPBOARD_ATTEMPTS, CLIPBOARD_RETRY_MS, WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP,
+    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUERYENDSESSION, dibv5_from_rgba, pen_device_name,
+    window_metrics,
 };
 use super::event::wait_any;
 use super::window::{
@@ -37,6 +70,16 @@ use crate::platform::{Platform, RawEvent, WindowMetrics};
 /// The longest `next_frame` waits for an event while there is no swap
 /// chain to pace it.
 const FRAME_WAIT: Duration = Duration::from_millis(16);
+
+/// How long the foreground must stay unchanged before a new synthetic pen
+/// takes it, and how long the window must then keep it (T191).
+const FOREGROUND_SETTLE: Duration = Duration::from_millis(150);
+
+/// The longest a new synthetic pen waits for the foreground (T191).
+const FOREGROUND_PATIENCE: Duration = Duration::from_secs(3);
+
+/// How often the foreground is looked at while it settles.
+const FOREGROUND_POLL: Duration = Duration::from_millis(5);
 
 /// The longest `next_frame` waits on the swap chain's frame-latency
 /// object (ADR-T189-1).
@@ -112,6 +155,18 @@ pub enum Simulated {
         /// Tilt instead of the vertical wheel.
         horizontal: bool,
     },
+    /// One frame of a synthetic pen (`InjectSyntheticPointerInput`) at
+    /// client pixel `(x, y)`.
+    Pen {
+        /// Client x in physical pixels.
+        x: i32,
+        /// Client y in physical pixels.
+        y: i32,
+        /// Raw pressure, `0..=1024`.
+        pressure: u32,
+        /// The pen touches the surface.
+        contact: bool,
+    },
 }
 
 /// Wakes the app thread's [`Platform::next_idle`] from any thread.
@@ -156,6 +211,11 @@ pub struct Win32Platform {
     /// waitable object, as its raw `HANDLE` value; closed on drop
     /// (ADR-T189-1).
     latency: Option<usize>,
+    /// The synthetic pen of [`Simulated::Pen`] as its raw handle, 0 until
+    /// the first frame; destroyed on drop.
+    pen: AtomicUsize,
+    /// The synthetic pen touched the surface at the last frame.
+    pen_contact: AtomicBool,
 }
 
 impl Win32Platform {
@@ -188,6 +248,8 @@ impl Win32Platform {
             minimized: false,
             update_scheduled: false,
             latency: None,
+            pen: AtomicUsize::new(0),
+            pen_contact: AtomicBool::new(false),
         })
     }
 
@@ -353,6 +415,301 @@ impl Win32Platform {
                 };
                 self.post(message, usize::from(delta as u16) << 16, 0);
             }
+            Simulated::Pen {
+                x,
+                y,
+                pressure,
+                contact,
+            } => {
+                self.inject_pen(POINT { x, y }, pressure, contact);
+            }
+        }
+    }
+
+    /// The names of the `PT_PEN` devices of `GetPointerDevices`; empty on
+    /// failure.
+    #[must_use]
+    pub fn pen_devices() -> Vec<String> {
+        let mut count = 0u32;
+        // TEST: win32_synthetic_pen_device_is_listed
+        // SAFETY: `count` is a live u32; no buffer asks only for the count.
+        if unsafe { GetPointerDevices(&raw mut count, None) }.is_err() || count == 0 {
+            return Vec::new();
+        }
+        // SAFETY: POINTER_DEVICE_INFO is plain data; all zeros is valid.
+        let zero: POINTER_DEVICE_INFO = unsafe { std::mem::zeroed() };
+        let mut devices = vec![zero; count as usize];
+        // TEST: win32_synthetic_pen_device_is_listed
+        // SAFETY: `devices` holds `count` writable entries.
+        if unsafe { GetPointerDevices(&raw mut count, Some(devices.as_mut_ptr())) }.is_err() {
+            return Vec::new();
+        }
+        devices.truncate(count as usize);
+        devices
+            .iter()
+            .filter(|d| {
+                d.pointerDeviceType == POINTER_DEVICE_TYPE_INTEGRATED_PEN
+                    || d.pointerDeviceType == POINTER_DEVICE_TYPE_EXTERNAL_PEN
+            })
+            .map(|d| pen_device_name(&d.productString))
+            .collect()
+    }
+
+    /// Makes the window the foreground window once the foreground has
+    /// stopped changing, and waits until it has kept it for
+    /// [`FOREGROUND_SETTLE`]; `false` after [`FOREGROUND_PATIENCE`].
+    ///
+    /// Synthetic pen frames injected while another process takes the
+    /// foreground never reach the window (T191 log): closing the previous
+    /// window hands the foreground to the window behind it, and that
+    /// process finishes taking it some milliseconds later, possibly after
+    /// this window came to the front.
+    fn settle_foreground(&self) -> bool {
+        let ours = hwnd_from(self.hwnd);
+        let deadline = Instant::now() + FOREGROUND_PATIENCE;
+        let mut seen = None;
+        let mut since = Instant::now();
+        while Instant::now() < deadline {
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: no parameters.
+            let front = unsafe { GetForegroundWindow() };
+            if seen != Some(front) {
+                seen = Some(front);
+                since = Instant::now();
+            } else if since.elapsed() >= FOREGROUND_SETTLE {
+                if front == ours {
+                    return true;
+                }
+                // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+                // SAFETY: a stale handle only fails.
+                let _ = unsafe { SetForegroundWindow(ours) };
+                since = Instant::now();
+            }
+            thread::sleep(FOREGROUND_POLL);
+        }
+        false
+    }
+
+    /// Injects one synthetic pen frame at client `point`.
+    fn inject_pen(&self, mut point: POINT, pressure: u32, contact: bool) {
+        let mut raw = self.pen.load(Ordering::Relaxed);
+        if raw == 0 {
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: plain parameters; the handle is destroyed on drop.
+            let Ok(device) =
+                (unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE) })
+            else {
+                eprintln!("synthetic pen: CreateSyntheticPointerDevice failed");
+                return;
+            };
+            raw = device.0.expose_provenance();
+            self.pen.store(raw, Ordering::Relaxed);
+            // A frame goes to the window under its point, and a window
+            // that is not the process's first may open behind another.
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: only the z-order of this platform's window changes.
+            let _ = unsafe {
+                SetWindowPos(
+                    hwnd_from(self.hwnd),
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE,
+                )
+            };
+            if !self.settle_foreground() {
+                eprintln!("synthetic pen: the window did not keep the foreground");
+            }
+        }
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `point` is a live, writable POINT; a stale handle only fails.
+        let _ = unsafe { ClientToScreen(hwnd_from(self.hwnd), &raw mut point) };
+        let was = self.pen_contact.swap(contact, Ordering::Relaxed);
+        let flags = match (was, contact) {
+            (false, true) => POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+            (true, true) => POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+            (true, false) => POINTER_FLAG_UP | POINTER_FLAG_INRANGE,
+            (false, false) => POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE,
+        };
+        let info = POINTER_TYPE_INFO {
+            r#type: PT_PEN,
+            Anonymous: POINTER_TYPE_INFO_0 {
+                penInfo: POINTER_PEN_INFO {
+                    pointerInfo: POINTER_INFO {
+                        pointerType: PT_PEN,
+                        pointerFlags: POINTER_FLAGS(flags.0),
+                        ptPixelLocation: point,
+                        ..Default::default()
+                    },
+                    penMask: PEN_MASK_PRESSURE,
+                    pressure,
+                    ..Default::default()
+                },
+            },
+        };
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `raw` is the live device; `info` is one initialised frame.
+        let injected = unsafe { InjectSyntheticPointerInput(pen_from(raw), &[info]) };
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `point` is a plain screen point.
+        let under = unsafe { WindowFromPoint(point) };
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: no parameters.
+        let front = unsafe { GetForegroundWindow() };
+        let ours = hwnd_from(self.hwnd);
+        if injected.is_err() || under != ours || front != ours {
+            let mut class = [0u16; 128];
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: `class` is a live, writable buffer.
+            let length = unsafe { GetClassNameW(under, &mut class) };
+            let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
+            eprintln!(
+                "synthetic pen at ({}, {}): {injected:?}, window under it {under:?} ({class}), \
+                 foreground {front:?}, ours {:?}",
+                point.x,
+                point.y,
+                hwnd_from(self.hwnd)
+            );
+        }
+    }
+
+    /// The `CF_UNICODETEXT` text of the clipboard, `None` when absent.
+    ///
+    /// # Errors
+    ///
+    /// The clipboard stays busy or the text cannot be read.
+    pub fn try_clipboard_text(&self) -> Result<Option<String>, Win32Error> {
+        let _open = open_clipboard(Some(hwnd_from(self.hwnd)))?;
+        Ok(clipboard_bytes(CF_UNICODETEXT).map(|bytes| {
+            let units: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| u16::from_le_bytes(pair))
+                .take_while(|&u| u != 0)
+                .collect();
+            String::from_utf16_lossy(&units)
+        }))
+    }
+
+    /// Puts `text` on the clipboard as `CF_UNICODETEXT`.
+    ///
+    /// # Errors
+    ///
+    /// The clipboard stays busy or the text cannot be stored.
+    pub fn try_set_clipboard_text(&self, text: &str) -> Result<(), Win32Error> {
+        let bytes: Vec<u8> = text
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let _open = open_clipboard(Some(hwnd_from(self.hwnd)))?;
+        empty_clipboard()?;
+        put_clipboard(CF_UNICODETEXT, &bytes)
+    }
+
+    /// Puts `png` on the clipboard as the registered `"PNG"` format and,
+    /// when WIC decodes it, as `CF_DIBV5`.
+    ///
+    /// # Errors
+    ///
+    /// The clipboard stays busy or the bytes cannot be stored.
+    pub fn try_set_clipboard_png(&self, png: &[u8]) -> Result<(), Win32Error> {
+        let dib = decode_png(png).and_then(|(w, h, rgba)| dibv5_from_rgba(w, h, &rgba));
+        let _open = open_clipboard(Some(hwnd_from(self.hwnd)))?;
+        empty_clipboard()?;
+        put_clipboard(png_format(), png)?;
+        match dib {
+            Some(dib) => put_clipboard(CF_DIBV5, &dib),
+            None => Ok(()),
+        }
+    }
+
+    /// The raw bytes of the clipboard's `"PNG"` format, if any.
+    #[must_use]
+    pub fn clipboard_png(&self) -> Option<Vec<u8>> {
+        let _open = open_clipboard(Some(hwnd_from(self.hwnd))).ok()?;
+        let mut bytes = clipboard_bytes(png_format())?;
+        // GlobalSize may round up: keep up to the IEND chunk's CRC.
+        if let Some(end) = bytes.windows(4).rposition(|w| w == b"IEND") {
+            bytes.truncate((end + 8).min(bytes.len()));
+        }
+        Some(bytes)
+    }
+
+    /// The raw bytes of the clipboard's `CF_DIBV5` format, if any.
+    #[must_use]
+    pub fn clipboard_dibv5(&self) -> Option<Vec<u8>> {
+        let _open = open_clipboard(Some(hwnd_from(self.hwnd))).ok()?;
+        let mut bytes = clipboard_bytes(CF_DIBV5)?;
+        // GlobalSize may round up: keep the header and `bV5SizeImage`.
+        let image = bytes
+            .get(20..24)
+            .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+        if let Some(image) = image {
+            bytes.truncate((124 + image as usize).min(bytes.len()));
+        }
+        Some(bytes)
+    }
+
+    /// Test hook playing "another program": a new thread opens the
+    /// clipboard, this returns once it is open, and the thread closes it
+    /// after `hold`.
+    ///
+    /// # Errors
+    ///
+    /// The thread cannot open the clipboard.
+    pub fn hold_clipboard(&self, hold: Duration) -> Result<JoinHandle<()>, Win32Error> {
+        let (opened, wait) = mpsc::channel::<Result<(), String>>();
+        let thread = std::thread::spawn(move || {
+            // TEST: win32_busy_clipboard_is_retried_then_reported
+            // SAFETY: a message-only STATIC window owned by this thread.
+            let window = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("draw clipboard holder"),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                )
+            };
+            let window = match window {
+                Ok(window) => window,
+                Err(e) => {
+                    let _ = opened.send(Err(e.to_string()));
+                    return;
+                }
+            };
+            match open_clipboard(Some(window)) {
+                Ok(open) => {
+                    let _ = opened.send(Ok(()));
+                    std::thread::sleep(hold);
+                    drop(open);
+                }
+                Err(e) => {
+                    let _ = opened.send(Err(e.to_string()));
+                }
+            }
+            // TEST: win32_busy_clipboard_is_retried_then_reported
+            // SAFETY: `window` is this thread's own window.
+            let _ = unsafe { DestroyWindow(window) };
+        });
+        match wait.recv() {
+            Ok(Ok(())) => Ok(thread),
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(Win32Error::new("hold_clipboard", &e))
+            }
+            Err(e) => Err(Win32Error::new("hold_clipboard", &e)),
         }
     }
 
@@ -384,6 +741,156 @@ impl Drop for Win32Platform {
         if let Some(latency) = self.latency.take() {
             close(latency);
         }
+        let pen = self.pen.swap(0, Ordering::Relaxed);
+        if pen != 0 {
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: `pen` came from CreateSyntheticPointerDevice and is
+            // destroyed once (swapped to 0).
+            unsafe { DestroySyntheticPointerDevice(pen_from(pen)) };
+        }
+    }
+}
+
+/// `CF_UNICODETEXT`.
+const CF_UNICODETEXT: u32 = 13;
+/// `CF_DIBV5`.
+const CF_DIBV5: u32 = 17;
+
+/// The synthetic pointer device of the raw value `raw`.
+fn pen_from(raw: usize) -> HSYNTHETICPOINTERDEVICE {
+    HSYNTHETICPOINTERDEVICE(std::ptr::with_exposed_provenance_mut::<c_void>(raw))
+}
+
+/// The open clipboard; closed on drop.
+struct OpenedClipboard;
+
+impl Drop for OpenedClipboard {
+    fn drop(&mut self) {
+        // TEST: win32_clipboard_text_round_trip
+        // SAFETY: this thread opened the clipboard.
+        let _ = unsafe { CloseClipboard() };
+    }
+}
+
+/// Opens the clipboard for `owner`, tried `CLIPBOARD_ATTEMPTS` times
+/// `CLIPBOARD_RETRY_MS` apart.
+fn open_clipboard(owner: Option<HWND>) -> Result<OpenedClipboard, Win32Error> {
+    let mut last = String::new();
+    for attempt in 0..CLIPBOARD_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(CLIPBOARD_RETRY_MS));
+        }
+        // TEST: win32_busy_clipboard_is_retried_then_reported
+        // SAFETY: plain parameter; closed by `OpenedClipboard`.
+        match unsafe { OpenClipboard(owner) } {
+            Ok(()) => return Ok(OpenedClipboard),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(Win32Error::new("OpenClipboard", &last))
+}
+
+/// Empties the open clipboard.
+fn empty_clipboard() -> Result<(), Win32Error> {
+    // TEST: win32_clipboard_text_round_trip
+    // SAFETY: the clipboard is open on this thread.
+    unsafe { EmptyClipboard() }.map_err(|e| Win32Error::new("EmptyClipboard", &e))
+}
+
+/// The registered `"PNG"` clipboard format.
+fn png_format() -> u32 {
+    // TEST: win32_clipboard_image_is_png_and_dib
+    // SAFETY: a static NUL-terminated name.
+    unsafe { RegisterClipboardFormatW(w!("PNG")) }
+}
+
+/// The bytes of `format` on the open clipboard, if any.
+fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
+    // TEST: win32_clipboard_text_round_trip
+    // SAFETY: the clipboard is open; the handle stays owned by it.
+    let handle = unsafe { GetClipboardData(format) }.ok()?;
+    let global = HGLOBAL(handle.0);
+    // SAFETY: `global` is the clipboard's memory, locked while read.
+    unsafe {
+        let size = GlobalSize(global);
+        let data = GlobalLock(global);
+        if data.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(data.cast::<u8>(), size).to_vec();
+        let _ = GlobalUnlock(global);
+        Some(bytes)
+    }
+}
+
+/// Puts `bytes` as `format` on the open, emptied clipboard.
+fn put_clipboard(format: u32, bytes: &[u8]) -> Result<(), Win32Error> {
+    // TEST: win32_clipboard_text_round_trip
+    // SAFETY: a fresh movable block of `bytes.len()` bytes, filled while
+    // locked; the clipboard owns it once set, else it is freed here.
+    unsafe {
+        let global = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))
+            .map_err(|e| Win32Error::new("GlobalAlloc", &e))?;
+        let data = GlobalLock(global);
+        if data.is_null() {
+            let _ = GlobalFree(Some(global));
+            return Err(Win32Error::new("GlobalLock", &"null"));
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len());
+        let _ = GlobalUnlock(global);
+        if let Err(e) = SetClipboardData(format, Some(HANDLE(global.0))) {
+            let _ = GlobalFree(Some(global));
+            return Err(Win32Error::new("SetClipboardData", &e));
+        }
+    }
+    Ok(())
+}
+
+/// `png` decoded by WIC as `(width, height, RGBA)`; `None` when WIC cannot.
+fn decode_png(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    // TEST: win32_clipboard_image_is_png_and_dib
+    // SAFETY: COM is initialised for this call and released after.
+    let init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let decoded = wic_decode(png);
+    if init.is_ok() {
+        // SAFETY: balances the successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    }
+    decoded
+}
+
+/// [`decode_png`] once COM is initialised.
+fn wic_decode(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    // TEST: win32_clipboard_image_is_png_and_dib
+    // SAFETY: WIC calls with live interfaces and a buffer of the stride
+    // times the height.
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = SHCreateMemStream(Some(png))?;
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter
+            .Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppRGBA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+            .ok()?;
+        let (mut width, mut height) = (0u32, 0u32);
+        converter.GetSize(&raw mut width, &raw mut height).ok()?;
+        let stride = width.checked_mul(4)?;
+        let mut rgba = vec![0u8; (stride as usize).checked_mul(height as usize)?];
+        converter
+            .CopyPixels(std::ptr::null(), stride, &mut rgba)
+            .ok()?;
+        Some((width, height, rgba))
     }
 }
 
@@ -471,16 +978,22 @@ impl Platform for Win32Platform {
     }
 
     fn clipboard_text(&mut self) -> Option<String> {
-        // The clipboard comes with T191.
-        None
+        self.try_clipboard_text().unwrap_or_else(|e| {
+            eprintln!("draw: clipboard: {e}");
+            None
+        })
     }
 
-    fn set_clipboard_text(&mut self, _text: &str) {
-        // The clipboard comes with T191.
+    fn set_clipboard_text(&mut self, text: &str) {
+        if let Err(e) = self.try_set_clipboard_text(text) {
+            eprintln!("draw: clipboard: {e}");
+        }
     }
 
-    fn set_clipboard_png(&mut self, _png: &[u8]) {
-        // The clipboard comes with T191.
+    fn set_clipboard_png(&mut self, png: &[u8]) {
+        if let Err(e) = self.try_set_clipboard_png(png) {
+            eprintln!("draw: clipboard: {e}");
+        }
     }
 
     fn schedule_update(&mut self) {
