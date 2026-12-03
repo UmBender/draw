@@ -50,7 +50,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowTextW, IsWindow, PostMessageW,
+    GetClassNameW, GetWindowTextW, IsWindow, PostMessageW, WindowFromPoint,
 };
 use windows::core::w;
 
@@ -453,6 +453,7 @@ impl Win32Platform {
             let Ok(device) =
                 (unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE) })
             else {
+                eprintln!("synthetic pen: CreateSyntheticPointerDevice failed");
                 return;
             };
             raw = device.0.expose_provenance();
@@ -486,7 +487,18 @@ impl Win32Platform {
         };
         // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
         // SAFETY: `raw` is the live device; `info` is one initialised frame.
-        let _ = unsafe { InjectSyntheticPointerInput(pen_from(raw), &[info]) };
+        let injected = unsafe { InjectSyntheticPointerInput(pen_from(raw), &[info]) };
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `point` is a plain screen point.
+        let under = unsafe { WindowFromPoint(point) };
+        if injected.is_err() || under != hwnd_from(self.hwnd) {
+            eprintln!(
+                "synthetic pen at ({}, {}): {injected:?}, window under it {under:?}, ours {:?}",
+                point.x,
+                point.y,
+                hwnd_from(self.hwnd)
+            );
+        }
     }
 
     /// The `CF_UNICODETEXT` text of the clipboard, `None` when absent.
