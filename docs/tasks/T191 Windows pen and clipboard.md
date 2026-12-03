@@ -216,7 +216,7 @@ paste it in Paint and in a browser; copy and paste text both ways.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T191): specify the Windows pen and clipboard`
-- [ ] tests — `test(T191): add failing tests for the Windows pen and clipboard`
+- [x] tests — `test(T191): add failing tests for the Windows pen and clipboard`
 - [ ] models — `feat(T191): add the Windows pen and clipboard types`
 - [ ] behaviour — `feat(T191): implement the Windows pen and clipboard`
 - [ ] quality — `chore(T191): pass clippy and rustfmt`
@@ -243,3 +243,8 @@ paste it in Paint and in a browser; copy and paste text both ways.
 - 2026-12-03 — UNATTENDED CHOICE: the pen barrel button is reported as
   `Right` and every coalesced sample gives a `Tablet` and a
   `PointerMove`, even unmoved (the AC keeps every sample).
+- 2026-12-03 — tests: the named tests are in `win32_pure.rs` (red: the
+  new `decode.rs` items are missing), `tablet.rs` (red: no
+  `choose_named`), `win32_pen.rs` and `win32_clipboard.rs` (Windows CI
+  only, not compiled on Linux). The clipboard tests take turns through
+  a static `Mutex` (one system clipboard). Next: models.

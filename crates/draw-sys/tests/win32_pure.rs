@@ -9,6 +9,9 @@ use draw_sys::win32::decode::{
     repeat_from_lparam, wheel,
 };
 use draw_sys::win32::decode::{
+    PEN_PRESSURE_MAX, PenSample, PenState, dibv5_from_rgba, pen_device_name, pen_pressure,
+};
+use draw_sys::win32::decode::{
     SIZE_MINIMIZED, SIZE_RESTORED, SuggestedRect, WM_CLOSE, WM_DPICHANGED, WM_ENDSESSION,
     WM_QUERYENDSESSION, WM_SIZE, WindowMessage, decode, dpi_from_wparam, logical_to_physical,
     scale_from_dpi, size_from_lparam, suggested_rect, window_metrics,
@@ -892,4 +895,322 @@ fn wheel_ignores_other_messages() {
     assert_eq!(wheel(WM_KEYDOWN, notch), None);
     assert_eq!(wheel(WM_MOUSEWHEEL, wparam(0x0008, 0)), None);
     assert_eq!(wheel(WM_MOUSEHWHEEL, 0), None);
+}
+
+// --- T191: pen and clipboard ---------------------------------------------
+
+/// One pen sample at screen `(x, y)`.
+fn pen(x: i32, y: i32, pressure: u32, contact: bool) -> PenSample {
+    PenSample {
+        x,
+        y,
+        pressure,
+        contact,
+        barrel: false,
+    }
+}
+
+/// The `PointerMove` positions of `events`, in order.
+fn moves(events: &[RawEvent]) -> Vec<(f32, f32)> {
+    events
+        .iter()
+        .filter_map(|event| match *event {
+            RawEvent::PointerMove { x, y } => Some((x, y)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tablet(x: f32, y: f32, pressure: f32) -> RawEvent {
+    RawEvent::Tablet { x, y, pressure }
+}
+
+fn button(button: RawButton, x: f32, y: f32, down: bool) -> RawEvent {
+    RawEvent::Button { button, x, y, down }
+}
+
+/// A little-endian `u32` of `bytes` at `at`.
+fn le32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+/// A little-endian `u16` of `bytes` at `at`.
+fn le16(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+#[test]
+fn pen_pressure_1024_maps_to_one() {
+    assert_eq!(PEN_PRESSURE_MAX, 1024);
+    assert!(close(pen_pressure(1024), 1.0));
+    assert!(close(pen_pressure(512), 0.5));
+    assert!(close(pen_pressure(256), 0.25));
+}
+
+#[test]
+fn pen_pressure_zero_is_zero() {
+    assert!(pen_pressure(0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn pen_pressure_above_1024_is_clamped() {
+    assert!(close(pen_pressure(1025), 1.0));
+    assert!(close(pen_pressure(u32::MAX), 1.0));
+}
+
+#[test]
+fn pen_history_is_reported_oldest_first() {
+    // Arrange: Windows returns the newest sample first.
+    let mut state = PenState::default();
+    let newest_first = [
+        pen(30, 0, 0, false),
+        pen(20, 0, 0, false),
+        pen(10, 0, 0, false),
+    ];
+    let mut out = Vec::new();
+
+    // Act
+    state.history(&newest_first, (0, 0), &mut out);
+
+    // Assert
+    assert_eq!(moves(&out), vec![(10.0, 0.0), (20.0, 0.0), (30.0, 0.0)]);
+    assert_eq!(
+        out,
+        vec![
+            tablet(10.0, 0.0, 0.0),
+            RawEvent::PointerMove { x: 10.0, y: 0.0 },
+            tablet(20.0, 0.0, 0.0),
+            RawEvent::PointerMove { x: 20.0, y: 0.0 },
+            tablet(30.0, 0.0, 0.0),
+            RawEvent::PointerMove { x: 30.0, y: 0.0 },
+        ]
+    );
+}
+
+#[test]
+fn pen_history_keeps_every_sample_even_unmoved() {
+    // Arrange: in contact already, so no button events.
+    let mut state = PenState::default();
+    let mut out = Vec::new();
+    state.history(&[pen(5, 5, 512, true)], (0, 0), &mut out);
+    out.clear();
+    let newest_first = [
+        pen(5, 5, 1024, true),
+        pen(5, 5, 768, true),
+        pen(5, 5, 512, true),
+    ];
+
+    // Act
+    state.history(&newest_first, (0, 0), &mut out);
+
+    // Assert
+    assert_eq!(
+        out,
+        vec![
+            tablet(5.0, 5.0, 0.5),
+            RawEvent::PointerMove { x: 5.0, y: 5.0 },
+            tablet(5.0, 5.0, 0.75),
+            RawEvent::PointerMove { x: 5.0, y: 5.0 },
+            tablet(5.0, 5.0, 1.0),
+            RawEvent::PointerMove { x: 5.0, y: 5.0 },
+        ]
+    );
+}
+
+#[test]
+fn pen_sample_is_relative_to_the_client_origin() {
+    // Arrange: the client area starts at screen (100, 200).
+    let mut state = PenState::default();
+    let mut out = Vec::new();
+
+    // Act
+    state.history(&[pen(130, 250, 0, false)], (100, 200), &mut out);
+
+    // Assert
+    assert_eq!(
+        out,
+        vec![
+            tablet(30.0, 50.0, 0.0),
+            RawEvent::PointerMove { x: 30.0, y: 50.0 },
+        ]
+    );
+}
+
+#[test]
+fn pen_contact_change_is_a_left_button_after_its_tablet() {
+    // Arrange
+    let mut state = PenState::default();
+    let mut down = Vec::new();
+    let mut up = Vec::new();
+
+    // Act
+    state.history(&[pen(5, 6, 512, true)], (0, 0), &mut down);
+    state.history(&[pen(7, 8, 0, false)], (0, 0), &mut up);
+
+    // Assert
+    assert_eq!(
+        down,
+        vec![
+            tablet(5.0, 6.0, 0.5),
+            RawEvent::PointerMove { x: 5.0, y: 6.0 },
+            tablet(5.0, 6.0, 0.5),
+            button(RawButton::Left, 5.0, 6.0, true),
+        ]
+    );
+    assert_eq!(
+        up,
+        vec![
+            tablet(7.0, 8.0, 0.0),
+            RawEvent::PointerMove { x: 7.0, y: 8.0 },
+            tablet(7.0, 8.0, 0.0),
+            button(RawButton::Left, 7.0, 8.0, false),
+        ]
+    );
+}
+
+#[test]
+fn pen_hover_reports_zero_pressure() {
+    // Arrange: a hovering pen may still report a pressure.
+    let mut state = PenState::default();
+    let mut out = Vec::new();
+
+    // Act
+    state.history(&[pen(1, 2, 700, false)], (0, 0), &mut out);
+
+    // Assert
+    assert_eq!(
+        out,
+        vec![
+            tablet(1.0, 2.0, 0.0),
+            RawEvent::PointerMove { x: 1.0, y: 2.0 }
+        ]
+    );
+}
+
+#[test]
+fn pen_barrel_change_is_a_right_button() {
+    // Arrange
+    let mut state = PenState::default();
+    let pressed = PenSample {
+        barrel: true,
+        ..pen(3, 4, 0, false)
+    };
+    let mut down = Vec::new();
+    let mut up = Vec::new();
+
+    // Act
+    state.history(&[pressed], (0, 0), &mut down);
+    state.history(&[pen(3, 4, 0, false)], (0, 0), &mut up);
+
+    // Assert
+    assert_eq!(
+        down,
+        vec![
+            tablet(3.0, 4.0, 0.0),
+            RawEvent::PointerMove { x: 3.0, y: 4.0 },
+            tablet(3.0, 4.0, 0.0),
+            button(RawButton::Right, 3.0, 4.0, true),
+        ]
+    );
+    assert_eq!(up.last(), Some(&button(RawButton::Right, 3.0, 4.0, false)));
+    assert!(!up.iter().any(|event| matches!(
+        event,
+        RawEvent::Button {
+            button: RawButton::Left,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn pen_state_reset_forgets_contact() {
+    // Arrange: the pen is down, then capture is lost.
+    let mut state = PenState::default();
+    let mut out = Vec::new();
+    state.history(&[pen(5, 6, 512, true)], (0, 0), &mut out);
+    state.reset();
+    out.clear();
+
+    // Act: the next contact sample is a new press.
+    state.history(&[pen(5, 6, 512, true)], (0, 0), &mut out);
+
+    // Assert
+    assert_eq!(out.last(), Some(&button(RawButton::Left, 5.0, 6.0, true)));
+}
+
+#[test]
+fn pen_device_name_stops_at_the_nul() {
+    // Arrange
+    let mut product: Vec<u16> = "Wacom Pen ∑".encode_utf16().collect();
+    product.push(0);
+    product.extend("garbage".encode_utf16());
+
+    // Act / Assert
+    assert_eq!(pen_device_name(&product), "Wacom Pen ∑");
+}
+
+#[test]
+fn pen_device_name_empty_is_windows_ink_pen() {
+    assert_eq!(pen_device_name(&[]), "Windows Ink pen");
+    assert_eq!(pen_device_name(&[0, 0x41]), "Windows Ink pen");
+}
+
+/// A 2×2 image: top row (10,20,30,0) (40,50,60,64), bottom row
+/// (70,80,90,128) (100,110,120,255).
+const RGBA_2X2: [u8; 16] = [
+    10, 20, 30, 0, 40, 50, 60, 64, //
+    70, 80, 90, 128, 100, 110, 120, 255,
+];
+
+#[test]
+fn dibv5_from_rgba_keeps_alpha_and_row_order() {
+    // Act
+    let dib = dibv5_from_rgba(2, 2, &RGBA_2X2).unwrap();
+
+    // Assert: BGRA, straight alpha, the bottom row first.
+    assert_eq!(dib.len(), 124 + 16);
+    assert_eq!(
+        &dib[124..],
+        &[
+            90, 80, 70, 128, 120, 110, 100, 255, //
+            30, 20, 10, 0, 60, 50, 40, 64,
+        ]
+    );
+}
+
+#[test]
+fn dibv5_header_is_v5_bitfields_srgb() {
+    // Act
+    let dib = dibv5_from_rgba(2, 2, &RGBA_2X2).unwrap();
+
+    // Assert
+    assert_eq!(le32(&dib, 0), 124, "bV5Size");
+    assert_eq!(le32(&dib, 4), 2, "bV5Width");
+    assert_eq!(le32(&dib, 8), 2, "bV5Height (positive: bottom-up)");
+    assert_eq!(le16(&dib, 12), 1, "bV5Planes");
+    assert_eq!(le16(&dib, 14), 32, "bV5BitCount");
+    assert_eq!(le32(&dib, 16), 3, "bV5Compression BI_BITFIELDS");
+    assert_eq!(le32(&dib, 20), 16, "bV5SizeImage");
+    assert_eq!(le32(&dib, 40), 0x00FF_0000, "red mask");
+    assert_eq!(le32(&dib, 44), 0x0000_FF00, "green mask");
+    assert_eq!(le32(&dib, 48), 0x0000_00FF, "blue mask");
+    assert_eq!(le32(&dib, 52), 0xFF00_0000, "alpha mask");
+    assert_eq!(le32(&dib, 56), 0x7352_4742, "LCS_sRGB");
+    assert_eq!(le32(&dib, 108), 4, "LCS_GM_IMAGES");
+    for at in (24..40).chain(60..108).chain(112..124) {
+        assert_eq!(dib[at], 0, "byte {at}");
+    }
+}
+
+#[test]
+fn dibv5_from_rgba_rejects_a_wrong_length() {
+    assert_eq!(dibv5_from_rgba(2, 2, &RGBA_2X2[..15]), None);
+    assert_eq!(dibv5_from_rgba(2, 2, &[0; 20]), None);
+    assert_eq!(dibv5_from_rgba(u32::MAX, u32::MAX, &RGBA_2X2), None);
+}
+
+#[test]
+fn dibv5_from_rgba_rejects_zero_size() {
+    assert_eq!(dibv5_from_rgba(0, 2, &[]), None);
+    assert_eq!(dibv5_from_rgba(2, 0, &[]), None);
 }

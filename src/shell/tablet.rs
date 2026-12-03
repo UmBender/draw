@@ -265,4 +265,37 @@ B: MSC=10
         assert!((choose(TabletMode::On, None).tap_slop_px() - PEN_TAP_SLOP_PX).abs() < 1e-6);
         assert!(choose(TabletMode::Off, None).tap_slop_px().abs() < f32::EPSILON);
     }
+
+    #[test]
+    fn choose_named_auto_with_a_pen_names_it() {
+        // Act
+        let found = choose_named(TabletMode::Auto, Some("Wacom Pen"));
+
+        // Assert
+        assert!(found.pen);
+        assert!(
+            found
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Wacom Pen") && n.contains("--tablet off")),
+            "{found:?}"
+        );
+        assert_eq!(
+            choose_named(TabletMode::Auto, Some("HUION 420 Pen")),
+            choose(TabletMode::Auto, Some(OWNER_DEVICES))
+        );
+    }
+
+    #[test]
+    fn choose_named_auto_without_a_pen_is_mouse_mode() {
+        // Act
+        let absent = choose_named(TabletMode::Auto, None);
+
+        // Assert
+        assert!(!absent.pen && absent.notice.is_none());
+        assert_eq!(
+            choose_named(TabletMode::On, None),
+            choose(TabletMode::On, None)
+        );
+    }
 }
