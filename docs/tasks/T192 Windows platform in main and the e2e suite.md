@@ -1,7 +1,7 @@
 ---
 id: T192
 title: Windows platform in main and the e2e suite
-status: todo
+status: in-progress
 wave: 81
 branch: task/T192-windows-platform-in-main-and-the-e2e-suite
 depends_on: [T189, T191]
@@ -48,20 +48,94 @@ and the end-to-end suite are [[T203 Windows clean exit and crash dump]] and
 
 ## Spec
 
-Draft; the spec step names the final tests.
+Final (spec step, 2026-12-03). "(Windows)" tests are `#[cfg(windows)]`
+and run only on the Windows CI job; every other test runs on Linux too.
 
 - **AC-1** — `main` runs the Windows arm; `--backend` on Windows warns
-  and is ignored. Tests: `main_runs_the_windows_arm` (source test),
-  `backend_flag_is_ignored_on_windows`.
-- **AC-2** — Console: only `--help`, `--version` and `--from-md` attach
-  to the parent console. Tests: `console_attach_only_for_cli_modes`
-  (pure), `draw_exe_prints_the_version_in_a_console` (Windows).
-- **AC-3** — The manifest is embedded: Per-Monitor V2 and the UTF-8
-  code page are active in `draw.exe`.
-  Test (Windows): `draw_exe_has_the_manifest`.
+  and is ignored.
+  - `src/main.rs` gains `#[cfg(windows)] fn start(options)` that calls
+    `block_on(app::run(platform, gpu, options, Backend::Windows, tablet))`
+    with a `Win32Platform` and a `D3d11Gpu::for_window(platform.handle(),
+    platform.client_size(), D3d11Options { warp, debug: false })`; the
+    `#[cfg(not(any(target_os = "linux", windows)))]` stub keeps the old
+    "not ready" message. No `dyn` (ADR-T131-1).
+  - `Backend` gains `Windows` (`name()` = `"windows"`;
+    `from_name("windows")` stays `None`: the flag only picks Linux
+    backends).
+  - `pub fn backend::ignored_on_windows(requested: Option<Backend>) ->
+    Option<String>`: `Some(warning)` naming `--backend` when a backend was
+    asked for, `None` otherwise. `start` prints it to stderr and logs it.
+  - Tests: `main_runs_the_windows_arm` (source test in `src/main.rs`:
+    the `cfg(windows)` `start` names `Win32Platform`, `D3d11Gpu`,
+    `Backend::Windows`, `app::run` and no `dyn`),
+    `backend_flag_is_ignored_on_windows`,
+    `no_backend_flag_gives_no_windows_warning`,
+    `windows_backend_is_not_a_flag_value` (all three in `backend.rs`).
+- **AC-2** — Console: only the command-line modes attach to the parent
+  console; the window mode never does.
+  - `#![cfg_attr(windows, windows_subsystem = "windows")]` in `main.rs`.
+  - `pub fn options::needs_console(parsed: &Parsed) -> bool`: `true` for
+    `Help`, `Version`, `Refused(_)` and `Run` with `from_md`, `report` or
+    `trace_export` set; `false` for a plain `Run` (window).
+  - `Win32Platform::attach_parent_console() -> bool` (associated fn,
+    `AttachConsole(ATTACH_PARENT_PROCESS)`), called by `main` only when
+    `needs_console` is true; a `false` result is ignored (no console, e.g.
+    started from Explorer).
+  - Tests: `console_attach_only_for_cli_modes`,
+    `console_attach_for_refused_arguments`,
+    `console_not_attached_for_the_window` (pure, `tests/options.rs`);
+    `draw_exe_prints_the_version_in_a_console` (Windows,
+    `tests/windows_main.rs`: `draw.exe --version` prints
+    `draw <CARGO_PKG_VERSION>` and exits 0).
+- **AC-3** — The manifest is embedded: Per-Monitor V2, `supportedOS`
+  (Windows 10/11), the UTF-8 active code page and long paths.
+  - `packaging/windows/draw.manifest` (new) holds the XML; `build.rs`
+    (new) prints `cargo:rerun-if-changed` and, only when
+    `CARGO_CFG_TARGET_OS == "windows"` and `CARGO_CFG_TARGET_ENV ==
+    "msvc"`, `cargo:rustc-link-arg-bins=/MANIFEST:EMBED` and
+    `/MANIFESTINPUT:<abs path>`; any other target: nothing.
+  - Tests: `manifest_declares_per_monitor_v2_utf8_and_long_paths`
+    (reads the file: `PerMonitorV2`, `<activeCodePage>UTF-8`,
+    `<longPathAware>true`, the Windows 10 `supportedOS` id),
+    `build_script_links_the_manifest_only_for_windows_msvc` (source test
+    of `build.rs`), both in `tests/windows_main.rs` and run on Linux;
+    `draw_exe_has_the_manifest` (Windows: the bytes of
+    `CARGO_BIN_EXE_draw` contain `PerMonitorV2` and `UTF-8`).
 - **AC-4** — Preflight refuses Windows older than 10 1809 and falls back
-  to WARP when no hardware device works. Tests:
-  `windows_preflight_needs_1809` (pure), `windows_preflight_falls_back_to_warp`.
+  to WARP when no hardware device works; `--gpu warp` forces WARP.
+  - In `src/shell/preflight.rs` (pure, every OS):
+    `pub struct WindowsVersion { pub major: u32, pub minor: u32, pub
+    build: u32 }`, `pub const MIN_WINDOWS_BUILD: u32 = 17763`,
+    `pub enum GpuChoice { Hardware, Warp }`,
+    `Problem` gains `WindowsTooOld(WindowsVersion)` and
+    `NoGpuDevice(String)` (with `Display` text),
+    `pub fn check_windows_version(version: WindowsVersion) -> Result<(),
+    Problem>` (major > 10, or 10 with build ≥ 17763),
+    `pub fn choose_gpu(force_warp: bool, try_device: impl FnMut(GpuChoice)
+    -> Result<(), String>) -> Result<GpuChoice, Problem>` (hardware first
+    unless forced, then WARP; the last error in `NoGpuDevice`).
+  - `#[cfg(windows)] pub fn preflight::run_windows(skip: bool, gpu:
+    GpuMode) -> Result<GpuChoice, Problem>` uses
+    `Win32Platform::os_version() -> (u32, u32, u32)` and probes with
+    `D3d11Gpu::new(D3d11Options { warp, debug: false })`; `skip` returns
+    the choice from the flag without probing.
+  - `options`: `pub enum GpuMode { Auto, Warp }` (default `Auto`),
+    `Options.gpu: GpuMode`, flag `--gpu auto|warp` (any case), hidden:
+    not in `--help`. Unknown value → `Refused`.
+  - `Win32Platform::restrict_dll_search() -> bool`
+    (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`) is the
+    first call of the Windows `main`.
+  - Tests: `windows_preflight_needs_1809`,
+    `windows_preflight_accepts_1809_and_later`,
+    `windows_preflight_falls_back_to_warp`,
+    `windows_preflight_forced_warp_skips_hardware`,
+    `windows_preflight_fails_when_no_device_works` (pure, `preflight.rs`);
+    `gpu_defaults_to_auto`, `gpu_flag_takes_warp_in_any_case`,
+    `gpu_flag_refuses_unknown_values` (`tests/options.rs`);
+    `help_does_not_list_the_gpu_flag` (`src/main.rs`);
+    `windows_preflight_passes_on_the_ci_runner` (Windows,
+    `tests/windows_main.rs`: `os_version()` ≥ 10.0.17763 and
+    `choose_gpu` over real `D3d11Gpu::new` succeeds).
 
 Manual check (the owner's friend): the CI build of the branch starts
 from Explorer and from a terminal without a console window.
@@ -86,7 +160,7 @@ from Explorer and from a terminal without a console window.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T192): specify the Windows main, console and preflight`
+- [x] spec — `docs(T192): specify the Windows main, console and preflight`
 - [ ] tests — `test(T192): add failing tests for the Windows main`
 - [ ] models — `feat(T192): add the Windows arm, console and preflight types`
 - [ ] behaviour — `feat(T192): run draw.exe on Windows`
@@ -98,3 +172,23 @@ from Explorer and from a terminal without a console window.
 - 2026-11-24 — written from the Windows port proposal.
 - 2026-12-02 — split (batch size gate): clean exit and the crash dump went
   to T203, the e2e suite and the release gate to T204.
+- 2026-12-03 — spec step (batch): branch from
+  `task/T191-windows-pen-and-clipboard` (T189 and T191 in `review`).
+- 2026-12-03 — UNATTENDED CHOICE: no `crates/draw-sys/src/win32/console.rs`.
+  Wiring a new module needs `crates/draw-sys/src/win32/mod.rs`, which is
+  not owned; the console, DLL-search and version calls are associated
+  functions of `Win32Platform` in `platform.rs` (already re-exported).
+- 2026-12-03 — UNATTENDED CHOICE: `AttachConsole` and `RtlGetVersion`
+  are looked up with `GetModuleHandleW` + `GetProcAddress`
+  (`Win32_System_LibraryLoader`, already enabled) instead of adding the
+  `Win32_System_Console` / `Win32_System_SystemInformation` features to
+  `crates/draw-sys/Cargo.toml`, which is not owned. `RtlGetVersion` is
+  used because `GetVersionExW` reports the manifest's view, not the real
+  build. Owner may prefer the features: a later task can swap them in.
+- 2026-12-03 — UNATTENDED CHOICE: `--report`, `--trace-export` and
+  refused arguments also attach to the parent console (they print, like
+  `--help`, `--version` and `--from-md`); only the window mode stays
+  detached.
+- 2026-12-03 — UNATTENDED CHOICE: a `Backend::Windows` variant instead of
+  passing a Linux backend to `app::run` on Windows; `--backend windows` is
+  not accepted (the flag only picks Linux backends).
