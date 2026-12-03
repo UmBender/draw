@@ -112,6 +112,18 @@ pub enum Simulated {
         /// Tilt instead of the vertical wheel.
         horizontal: bool,
     },
+    /// One frame of a synthetic pen (`InjectSyntheticPointerInput`) at
+    /// client pixel `(x, y)`.
+    Pen {
+        /// Client x in physical pixels.
+        x: i32,
+        /// Client y in physical pixels.
+        y: i32,
+        /// Raw pressure, `0..=1024`.
+        pressure: u32,
+        /// The pen touches the surface.
+        contact: bool,
+    },
 }
 
 /// Wakes the app thread's [`Platform::next_idle`] from any thread.
@@ -353,7 +365,77 @@ impl Win32Platform {
                 };
                 self.post(message, usize::from(delta as u16) << 16, 0);
             }
+            Simulated::Pen {
+                x,
+                y,
+                pressure,
+                contact,
+            } => {
+                let _ = (x, y, pressure, contact);
+                todo!("T191 behaviour")
+            }
         }
+    }
+
+    /// The names of the `PT_PEN` devices of `GetPointerDevices`; empty on
+    /// failure.
+    #[must_use]
+    pub fn pen_devices() -> Vec<String> {
+        todo!("T191 behaviour")
+    }
+
+    /// The `CF_UNICODETEXT` text of the clipboard, `None` when absent.
+    ///
+    /// # Errors
+    ///
+    /// The clipboard stays busy or the text cannot be read.
+    pub fn try_clipboard_text(&self) -> Result<Option<String>, Win32Error> {
+        todo!("T191 behaviour")
+    }
+
+    /// Puts `text` on the clipboard as `CF_UNICODETEXT`.
+    ///
+    /// # Errors
+    ///
+    /// The clipboard stays busy or the text cannot be stored.
+    pub fn try_set_clipboard_text(&self, text: &str) -> Result<(), Win32Error> {
+        let _ = text;
+        todo!("T191 behaviour")
+    }
+
+    /// Puts `png` on the clipboard as the registered `"PNG"` format and,
+    /// when WIC decodes it, as `CF_DIBV5`.
+    ///
+    /// # Errors
+    ///
+    /// The clipboard stays busy or the bytes cannot be stored.
+    pub fn try_set_clipboard_png(&self, png: &[u8]) -> Result<(), Win32Error> {
+        let _ = png;
+        todo!("T191 behaviour")
+    }
+
+    /// The raw bytes of the clipboard's `"PNG"` format, if any.
+    #[must_use]
+    pub fn clipboard_png(&self) -> Option<Vec<u8>> {
+        todo!("T191 behaviour")
+    }
+
+    /// The raw bytes of the clipboard's `CF_DIBV5` format, if any.
+    #[must_use]
+    pub fn clipboard_dibv5(&self) -> Option<Vec<u8>> {
+        todo!("T191 behaviour")
+    }
+
+    /// Test hook playing "another program": a new thread opens the
+    /// clipboard, this returns once it is open, and the thread closes it
+    /// after `hold`.
+    ///
+    /// # Errors
+    ///
+    /// The thread cannot open the clipboard.
+    pub fn hold_clipboard(&self, hold: Duration) -> Result<JoinHandle<()>, Win32Error> {
+        let _ = hold;
+        todo!("T191 behaviour")
     }
 
     /// Posts `message` to the window thread without waiting for it.

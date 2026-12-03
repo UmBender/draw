@@ -217,7 +217,7 @@ paste it in Paint and in a browser; copy and paste text both ways.
 
 - [x] spec — `docs(T191): specify the Windows pen and clipboard`
 - [x] tests — `test(T191): add failing tests for the Windows pen and clipboard`
-- [ ] models — `feat(T191): add the Windows pen and clipboard types`
+- [x] models — `feat(T191): add the Windows pen and clipboard types`
 - [ ] behaviour — `feat(T191): implement the Windows pen and clipboard`
 - [ ] quality — `chore(T191): pass clippy and rustfmt`
 
@@ -248,3 +248,12 @@ paste it in Paint and in a browser; copy and paste text both ways.
   `choose_named`), `win32_pen.rs` and `win32_clipboard.rs` (Windows CI
   only, not compiled on Linux). The clipboard tests take turns through
   a static `Mutex` (one system clipboard). Next: models.
+- 2026-12-03 — models: the `decode.rs` items, `choose_named`,
+  `Simulated::Pen` and the `Win32Platform` pen/clipboard methods exist
+  with `todo!()` bodies; the `windows` features are added (`Cargo.lock`
+  unchanged: features are not locked). Linux builds; the 16 pure tests and
+  the 2 `choose_named` tests are red. The Windows code was not compiled
+  here (no Windows target in the batch), the Windows CI checks it. Still to
+  do in behaviour: the synthetic pen device field of `Win32Platform`, the
+  `WM_POINTER*` pen path of `window.rs`, `choose`/`detect` through
+  `choose_named`, the `Platform` clipboard methods. Next: behaviour.

@@ -533,3 +533,82 @@ pub fn wheel(message: u32, wparam: usize) -> Option<RawEvent> {
         _ => None,
     }
 }
+
+/// The largest raw pen pressure of `POINTER_PEN_INFO`.
+pub const PEN_PRESSURE_MAX: u32 = 1024;
+
+/// The raw pen `pressure` as `RawEvent::Tablet` pressure: `raw / 1024`,
+/// clamped to `0..=1`.
+#[must_use]
+pub fn pen_pressure(raw: u32) -> f32 {
+    let _ = raw;
+    todo!("T191 behaviour")
+}
+
+/// One `POINTER_PEN_INFO` sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PenSample {
+    /// Screen x in physical pixels (`ptPixelLocation`).
+    pub x: i32,
+    /// Screen y in physical pixels (`ptPixelLocation`).
+    pub y: i32,
+    /// Raw pressure, `0..=PEN_PRESSURE_MAX`.
+    pub pressure: u32,
+    /// `POINTER_FLAG_INCONTACT`.
+    pub contact: bool,
+    /// `PEN_FLAG_BARREL`.
+    pub barrel: bool,
+}
+
+/// The pen contact and barrel button seen last, to turn pen samples into
+/// `Tablet`, move and button events.
+#[derive(Debug, Default)]
+pub struct PenState {
+    /// The pen touched the surface at the last sample.
+    contact: bool,
+    /// The barrel button was pressed at the last sample.
+    barrel: bool,
+}
+
+impl PenState {
+    /// Pushes to `out` the events of `newest_first` (the order of
+    /// `GetPointerPenInfoHistory`), oldest sample first, relative to the
+    /// client `origin`.
+    pub fn history(
+        &mut self,
+        newest_first: &[PenSample],
+        origin: (i32, i32),
+        out: &mut Vec<RawEvent>,
+    ) {
+        let _ = (newest_first, origin, out, self.contact, self.barrel);
+        todo!("T191 behaviour")
+    }
+
+    /// Forgets the contact and the barrel button (capture or focus lost).
+    pub fn reset(&mut self) {
+        todo!("T191 behaviour")
+    }
+}
+
+/// The name of a pen device from its UTF-16 `productString`, up to the
+/// first NUL; `"Windows Ink pen"` when empty.
+#[must_use]
+pub fn pen_device_name(product: &[u16]) -> String {
+    let _ = product;
+    todo!("T191 behaviour")
+}
+
+/// How many times `OpenClipboard` is tried before the error is returned.
+pub const CLIPBOARD_ATTEMPTS: u32 = 20;
+
+/// The pause between two `OpenClipboard` attempts, in milliseconds.
+pub const CLIPBOARD_RETRY_MS: u64 = 25;
+
+/// A packed `CF_DIBV5` (`BITMAPV5HEADER` then bottom-up BGRA rows,
+/// straight alpha) of a `width` × `height` RGBA image; `None` when the size
+/// is zero, does not match `rgba` or overflows.
+#[must_use]
+pub fn dibv5_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let _ = (width, height, rgba);
+    todo!("T191 behaviour")
+}

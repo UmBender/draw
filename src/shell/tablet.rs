@@ -101,6 +101,14 @@ pub fn choose(mode: TabletMode, devices: Option<&str>) -> Choice {
     }
 }
 
+/// Pen mode for `mode` (`--tablet`) and the name of the `pen` found
+/// (`None` when there is none): [`choose`] without the device-list parsing.
+#[must_use]
+pub fn choose_named(mode: TabletMode, pen: Option<&str>) -> Choice {
+    let _ = (mode, pen);
+    todo!("T191 behaviour")
+}
+
 /// [`choose`] applied to the real device list.
 #[must_use]
 pub fn detect(mode: TabletMode) -> Choice {
