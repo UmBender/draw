@@ -50,7 +50,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowTextW, IsWindow, PostMessageW, WindowFromPoint,
+    GetClassNameW, GetForegroundWindow, GetWindowTextW, HWND_TOPMOST, IsWindow, PostMessageW,
+    SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WindowFromPoint,
 };
 use windows::core::w;
 
@@ -458,6 +459,24 @@ impl Win32Platform {
             };
             raw = device.0.expose_provenance();
             self.pen.store(raw, Ordering::Relaxed);
+            // A frame goes to the window under its point, and a window
+            // that is not the process's first may open behind another.
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: only the z-order of this platform's window changes.
+            let _ = unsafe {
+                SetWindowPos(
+                    hwnd_from(self.hwnd),
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE,
+                )
+            };
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: a stale handle only fails.
+            let _ = unsafe { SetForegroundWindow(hwnd_from(self.hwnd)) };
         }
         // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
         // SAFETY: `point` is a live, writable POINT; a stale handle only fails.
@@ -492,8 +511,17 @@ impl Win32Platform {
         // SAFETY: `point` is a plain screen point.
         let under = unsafe { WindowFromPoint(point) };
         if injected.is_err() || under != hwnd_from(self.hwnd) {
+            let mut class = [0u16; 128];
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: `class` is a live, writable buffer.
+            let length = unsafe { GetClassNameW(under, &mut class) };
+            let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: no parameters.
+            let front = unsafe { GetForegroundWindow() };
             eprintln!(
-                "synthetic pen at ({}, {}): {injected:?}, window under it {under:?}, ours {:?}",
+                "synthetic pen at ({}, {}): {injected:?}, window under it {under:?} ({class}), \
+                 foreground {front:?}, ours {:?}",
                 point.x,
                 point.y,
                 hwnd_from(self.hwnd)
