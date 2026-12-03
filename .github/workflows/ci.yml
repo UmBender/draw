@@ -65,8 +65,34 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      # The D3D11 debug layer is the "Graphics Tools" optional feature; the
+      # tests run without it when it cannot be added (ADR-T189-1). The
+      # default shell of a Windows runner is pwsh.
+      - run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+        continue-on-error: true
+        timeout-minutes: 10
+      # The Direct3D 11 tests first, on their own (T189, ADR-T189-1): fxc
+      # compiles the HLSL and what it wrote is uploaded even when it differs
+      # from the checked-in DXBC, so a machine without fxc can check it in;
+      # the parity scenes D3D11 rendered are uploaded too. check.ps1 runs
+      # the same tests again and fails the job.
+      - run: cargo test -p draw-gfx --test d3d11_shaders --test d3d11_gpu --test d3d11_parity --no-fail-fast
+        continue-on-error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dxbc
+          path: target/tmp/dxbc
+          if-no-files-found: warn
       - run: ./scripts/check.ps1
         shell: pwsh
+      # What D3D11 rendered of the parity scenes, to compare by hand.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: parity
+          path: target/tmp/parity
+          if-no-files-found: ignore
 
   # Line coverage per module may not fall, and a rise must be recorded in
   # coverage-baseline.toml (T130, scripts/coverage.sh).

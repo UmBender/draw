@@ -7,3 +7,5 @@
 *.ppm binary
 *.ttf binary
 *.otf binary
+*.dxbc binary
+*.rgba binary

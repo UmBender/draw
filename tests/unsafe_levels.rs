@@ -24,8 +24,13 @@ const FORBID: [&str; 4] = [
 const DENY: [&str; 2] = ["crates/draw-gfx/src/lib.rs", "crates/draw-sys/src/lib.rs"];
 
 /// Where `#![allow(unsafe_code)]` may appear: a path ending in `/` lists
-/// every file under it (ADR-T132-1).
-const ALLOW_LIST: [&str; 2] = ["crates/draw-sys/src/", "crates/draw-gfx/src/gpu/gl.rs"];
+/// every file under it (ADR-T132-1); `gpu/d3d11.rs` is the Direct3D 11
+/// interpreter (ADR-T187-1, T189).
+const ALLOW_LIST: [&str; 3] = [
+    "crates/draw-sys/src/",
+    "crates/draw-gfx/src/gpu/gl.rs",
+    "crates/draw-gfx/src/gpu/d3d11.rs",
+];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

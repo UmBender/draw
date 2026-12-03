@@ -123,6 +123,12 @@ pub struct RecordingGpu {
     handles: Handles,
     /// Size of every texture and target, for `read_texture`.
     sizes: Sizes,
+    /// The 1-based number of the `submit` that loses the device.
+    lose_at: Option<usize>,
+    /// `submit` calls so far.
+    submits: usize,
+    /// A loss not yet taken by [`Gpu::take_device_lost`].
+    lost: bool,
 }
 
 /// Texel size of the textures an interpreter made, by handle.
@@ -162,6 +168,12 @@ impl RecordingGpu {
     #[must_use]
     pub fn calls_handle(&self) -> Rc<RefCell<Vec<GpuCall>>> {
         Rc::clone(&self.shared)
+    }
+
+    /// Makes the `n`-th `submit` (1-based) record its list, then return
+    /// [`GpuError::DeviceLost`] as a lost device would (ADR-T189-2).
+    pub fn lose_device_at_submit(&mut self, n: usize) {
+        self.lose_at = Some(n);
     }
 
     fn record(&mut self, call: GpuCall) {
@@ -249,7 +261,16 @@ impl Gpu for RecordingGpu {
         self.record(GpuCall::Submit {
             commands: list.commands().to_vec(),
         });
+        self.submits = self.submits.saturating_add(1);
+        if self.lose_at == Some(self.submits) {
+            self.lost = true;
+            return Err(GpuError::DeviceLost);
+        }
         Ok(())
+    }
+
+    fn take_device_lost(&mut self) -> bool {
+        std::mem::take(&mut self.lost)
     }
 }
 
@@ -475,5 +496,41 @@ mod tests {
             ]
         );
         assert_eq!(again, []);
+    }
+
+    #[test]
+    fn take_device_lost_defaults_to_false() {
+        let mut gpu = NullGpu::default();
+        let list = CommandList::<NullGpu>::new();
+
+        let submitted = gpu.submit(&list);
+
+        assert_eq!(submitted, Ok(()));
+        assert!(!gpu.take_device_lost());
+    }
+
+    #[test]
+    fn recording_gpu_loses_the_device_at_the_asked_submit() {
+        // Arrange: the second submit loses the device (ADR-T189-2).
+        let mut gpu = RecordingGpu::new();
+        gpu.lose_device_at_submit(2);
+        let list = CommandList::<RecordingGpu>::new();
+
+        // Act
+        let first = gpu.submit(&list);
+        let told_early = gpu.take_device_lost();
+        let second = gpu.submit(&list);
+        let told = gpu.take_device_lost();
+        let told_twice = gpu.take_device_lost();
+        let third = gpu.submit(&list);
+
+        // Assert
+        assert_eq!(first, Ok(()));
+        assert!(!told_early);
+        assert_eq!(second, Err(GpuError::DeviceLost));
+        assert!(told);
+        assert!(!told_twice);
+        assert_eq!(third, Ok(()));
+        assert_eq!(gpu.calls().len(), 3);
     }
 }

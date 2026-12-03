@@ -791,7 +791,39 @@ pub async fn run<P: Platform, G: Gpu>(
         )
         .await;
         let _ = presented;
+        if ctx.gpu_mut().take_device_lost() {
+            ctx = rebuild_after_device_loss(ctx, &mut frame);
+            platform.schedule_update();
+        }
     }
+}
+
+/// Drops every GPU resource kept from before a device loss (glyph pages,
+/// pipelines, menu glyphs, the document layer, the minimap overview and
+/// the retained buffers), keeping the settings, and makes the next frame
+/// draw in full from the document (ADR-T189-2).
+fn rebuild_after_device_loss<G: Gpu>(
+    ctx: RenderCtx<G>,
+    frame: &mut CachedFrame<G>,
+) -> RenderCtx<G> {
+    diag::log(
+        Level::Error,
+        "gpu device lost: rebuilding the layers from the document",
+    );
+    let (window, dpi) = (ctx.window(), ctx.dpi());
+    let RenderCtx { gpu, .. } = ctx;
+    let mut ctx = RenderCtx::new(gpu);
+    ctx.set_window(window, dpi);
+    load_fonts(&mut ctx);
+    let mut fresh = CachedFrame::new(frame.samples, frame.timed);
+    fresh.preview_aa = frame.preview_aa;
+    fresh.badge = std::mem::take(&mut frame.badge);
+    if frame.retained.is_some() {
+        fresh.retained = Some(RetainedScene::new());
+    }
+    fresh.rerender = true;
+    *frame = fresh;
+    ctx
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2222,6 +2254,74 @@ mod tests {
             .filter(|call| matches!(call, GpuCall::Submit { .. }))
             .count();
         assert_eq!(submits, 2);
+        assert_eq!(frames.get(), 5);
+    }
+
+    #[test]
+    fn device_lost_rebuilds_the_gpu_caches() {
+        use crate::shell::recording::{GpuCall, RecordingGpu, RecordingPlatform};
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        // Arrange: as `no_redraw_without_input`, but the first frame's
+        // second submit loses the device (ADR-T189-2).
+        let metrics = WindowMetrics {
+            width: 640.0,
+            height: 480.0,
+            scale: 1.0,
+        };
+        let frames = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut inner = RecordingPlatform::new(metrics);
+        inner.set_skips_idle_swap(true);
+        inner.queue(RawEvent::Key {
+            key: draw_sys::platform::RawKey::Tab,
+            mods: draw_sys::platform::RawMods::default(),
+            down: true,
+            repeat: false,
+        });
+        let mut gpu = RecordingGpu::default();
+        gpu.lose_device_at_submit(2);
+        let calls_gpu = gpu.calls_handle();
+        let platform = StopAfter {
+            inner,
+            left: 5,
+            frames: std::rc::Rc::clone(&frames),
+        };
+
+        // Act
+        let mut run = pin!(run(
+            platform,
+            gpu,
+            Options::default(),
+            Backend::X11,
+            tablet::detect(crate::shell::options::TabletMode::Off)
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(run.as_mut().poll(&mut cx), Poll::Pending);
+
+        // Assert: after the lost submit the layer target is made again and
+        // the next frame draws it and the window, with no input.
+        let calls = calls_gpu.borrow();
+        let lost_at = calls
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| matches!(call, GpuCall::Submit { .. }))
+            .nth(1)
+            .map_or(calls.len(), |(at, _)| at);
+        let (before, after) = calls.split_at((lost_at + 1).min(calls.len()));
+        let targets = |calls: &[GpuCall]| {
+            calls
+                .iter()
+                .filter(|call| matches!(call, GpuCall::CreateTarget { .. }))
+                .count()
+        };
+        let submits_after = after
+            .iter()
+            .filter(|call| matches!(call, GpuCall::Submit { .. }))
+            .count();
+        assert!(targets(before) > 0);
+        assert_eq!(targets(after), targets(before));
+        assert_eq!(submits_after, 2);
         assert_eq!(frames.get(), 5);
     }
 
