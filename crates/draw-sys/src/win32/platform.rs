@@ -459,6 +459,7 @@ impl Win32Platform {
             };
             raw = device.0.expose_provenance();
             self.pen.store(raw, Ordering::Relaxed);
+            window::trace(format_args!("synthetic pen {raw:#x} created"));
             // A frame goes to the window under its point, and a window
             // that is not the process's first may open behind another.
             // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
@@ -510,23 +511,19 @@ impl Win32Platform {
         // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
         // SAFETY: `point` is a plain screen point.
         let under = unsafe { WindowFromPoint(point) };
-        if injected.is_err() || under != hwnd_from(self.hwnd) {
-            let mut class = [0u16; 128];
-            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-            // SAFETY: `class` is a live, writable buffer.
-            let length = unsafe { GetClassNameW(under, &mut class) };
-            let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
-            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-            // SAFETY: no parameters.
-            let front = unsafe { GetForegroundWindow() };
-            eprintln!(
-                "synthetic pen at ({}, {}): {injected:?}, window under it {under:?} ({class}), \
-                 foreground {front:?}, ours {:?}",
-                point.x,
-                point.y,
-                hwnd_from(self.hwnd)
-            );
-        }
+        let mut class = [0u16; 128];
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `class` is a live, writable buffer.
+        let length = unsafe { GetClassNameW(under, &mut class) };
+        let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: no parameters.
+        let front = unsafe { GetForegroundWindow() };
+        window::trace(format_args!(
+            "inject pen {raw:#x} flags {:#x} pressure {pressure} at ({}, {}): {injected:?}, \
+             under {:?} ({class}), fg {:?}, ours {:#x}",
+            flags.0, point.x, point.y, under.0, front.0, self.hwnd
+        ));
     }
 
     /// The `CF_UNICODETEXT` text of the clipboard, `None` when absent.
@@ -701,6 +698,7 @@ impl Drop for Win32Platform {
             // SAFETY: `pen` came from CreateSyntheticPointerDevice and is
             // destroyed once (swapped to 0).
             unsafe { DestroySyntheticPointerDevice(pen_from(pen)) };
+            window::trace(format_args!("synthetic pen {pen:#x} destroyed"));
         }
     }
 }
