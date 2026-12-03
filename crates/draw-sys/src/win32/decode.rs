@@ -2,7 +2,7 @@
 //! (T188). No Windows types: the numbers are the documented ones, so the
 //! tests run on every OS.
 
-use crate::platform::WindowMetrics;
+use crate::platform::{RawButton, RawEvent, RawKey, RawMods, WindowMetrics};
 
 /// The DPI at which one logical pixel is one physical pixel.
 pub const BASE_DPI: u32 = 96;
@@ -153,5 +153,383 @@ pub fn decode(message: u32, wparam: usize, lparam: isize) -> WindowMessage {
             ending: wparam != 0,
         },
         _ => WindowMessage::Other,
+    }
+}
+
+// --- Keyboard and pointer (T190) ---
+
+/// `WM_KEYDOWN`.
+pub const WM_KEYDOWN: u32 = 0x0100;
+/// `WM_KEYUP`.
+pub const WM_KEYUP: u32 = 0x0101;
+/// `WM_CHAR`.
+pub const WM_CHAR: u32 = 0x0102;
+/// `WM_SYSKEYDOWN`: a key down with Alt held, or F10.
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+/// `WM_SYSKEYUP`.
+pub const WM_SYSKEYUP: u32 = 0x0105;
+/// `WM_SYSCHAR`.
+pub const WM_SYSCHAR: u32 = 0x0106;
+/// `WM_MOUSEWHEEL`.
+pub const WM_MOUSEWHEEL: u32 = 0x020A;
+/// `WM_MOUSEHWHEEL`.
+pub const WM_MOUSEHWHEEL: u32 = 0x020E;
+/// `WM_POINTERUPDATE`.
+pub const WM_POINTERUPDATE: u32 = 0x0245;
+/// `WM_POINTERDOWN`.
+pub const WM_POINTERDOWN: u32 = 0x0246;
+/// `WM_POINTERUP`.
+pub const WM_POINTERUP: u32 = 0x0247;
+/// Wheel units of one notch.
+pub const WHEEL_DELTA: f32 = 120.0;
+
+/// `VK_BACK`.
+pub const VK_BACK: u16 = 0x08;
+/// `VK_TAB`.
+pub const VK_TAB: u16 = 0x09;
+/// `VK_RETURN`.
+pub const VK_RETURN: u16 = 0x0D;
+/// `VK_SHIFT`: either Shift.
+pub const VK_SHIFT: u16 = 0x10;
+/// `VK_CONTROL`: either Ctrl.
+pub const VK_CONTROL: u16 = 0x11;
+/// `VK_MENU`: either Alt.
+pub const VK_MENU: u16 = 0x12;
+/// `VK_ESCAPE`.
+pub const VK_ESCAPE: u16 = 0x1B;
+/// `VK_SPACE`.
+pub const VK_SPACE: u16 = 0x20;
+/// `VK_END`.
+pub const VK_END: u16 = 0x23;
+/// `VK_HOME`.
+pub const VK_HOME: u16 = 0x24;
+/// `VK_LEFT`.
+pub const VK_LEFT: u16 = 0x25;
+/// `VK_UP`.
+pub const VK_UP: u16 = 0x26;
+/// `VK_RIGHT`.
+pub const VK_RIGHT: u16 = 0x27;
+/// `VK_DOWN`.
+pub const VK_DOWN: u16 = 0x28;
+/// `VK_DELETE`.
+pub const VK_DELETE: u16 = 0x2E;
+/// `VK_LSHIFT`.
+pub const VK_LSHIFT: u16 = 0xA0;
+/// `VK_RSHIFT`.
+pub const VK_RSHIFT: u16 = 0xA1;
+/// `VK_LCONTROL`.
+pub const VK_LCONTROL: u16 = 0xA2;
+/// `VK_RCONTROL`.
+pub const VK_RCONTROL: u16 = 0xA3;
+/// `VK_LMENU`.
+pub const VK_LMENU: u16 = 0xA4;
+/// `VK_RMENU`.
+pub const VK_RMENU: u16 = 0xA5;
+/// `VK_OEM_4`: `[` on US layouts.
+pub const VK_OEM_4: u16 = 0xDB;
+/// `VK_OEM_6`: `]` on US layouts.
+pub const VK_OEM_6: u16 = 0xDD;
+
+/// The `RawKey` of virtual key `wparam`; `lparam` gives the extended flag
+/// (bit 24) and the scan code (bits 16..24) that tell the modifier sides.
+#[must_use]
+pub fn raw_key(wparam: usize, lparam: isize) -> RawKey {
+    let vk = (wparam & 0xFFFF) as u16;
+    let extended = is_extended(lparam);
+    match vk {
+        0x41..=0x5A => RawKey::Letter(char::from(vk as u8)),
+        0x30..=0x39 => RawKey::Digit(vk as u8 - 0x30),
+        VK_ESCAPE => RawKey::Escape,
+        VK_SPACE => RawKey::Space,
+        VK_TAB => RawKey::Tab,
+        VK_BACK => RawKey::Backspace,
+        VK_DELETE => RawKey::Delete,
+        VK_RETURN => RawKey::Enter,
+        VK_HOME => RawKey::Home,
+        VK_END => RawKey::End,
+        VK_LEFT => RawKey::ArrowLeft,
+        VK_UP => RawKey::ArrowUp,
+        VK_RIGHT => RawKey::ArrowRight,
+        VK_DOWN => RawKey::ArrowDown,
+        VK_OEM_4 => RawKey::BracketLeft,
+        VK_OEM_6 => RawKey::BracketRight,
+        VK_SHIFT if scan_code(lparam) == RIGHT_SHIFT_SCAN => RawKey::RightShift,
+        VK_SHIFT | VK_LSHIFT => RawKey::LeftShift,
+        VK_RSHIFT => RawKey::RightShift,
+        VK_CONTROL if extended => RawKey::RightControl,
+        VK_CONTROL | VK_LCONTROL => RawKey::LeftControl,
+        VK_RCONTROL => RawKey::RightControl,
+        VK_MENU if extended => RawKey::RightAlt,
+        VK_MENU | VK_LMENU => RawKey::LeftAlt,
+        VK_RMENU => RawKey::RightAlt,
+        _ => RawKey::Other(u32::from(vk)),
+    }
+}
+
+/// The scan code of the right Shift.
+const RIGHT_SHIFT_SCAN: u8 = 0x36;
+
+/// The scan code in bits 16..24 of a key message's `lParam`.
+fn scan_code(lparam: isize) -> u8 {
+    ((lparam >> 16) & 0xFF) as u8
+}
+
+/// The extended-key flag, bit 24 of a key message's `lParam`.
+fn is_extended(lparam: isize) -> bool {
+    (lparam >> 24) & 1 == 1
+}
+
+/// Whether the key message's `lParam` has the repeat flag (bit 30).
+#[must_use]
+pub fn repeat_from_lparam(lparam: isize) -> bool {
+    (lparam >> 30) & 1 == 1
+}
+
+/// Whether `message` is a key down (`WM_KEYDOWN` or `WM_SYSKEYDOWN`).
+fn is_key_down(message: u32) -> bool {
+    message == WM_KEYDOWN || message == WM_SYSKEYDOWN
+}
+
+/// Whether `message` is a key up (`WM_KEYUP` or `WM_SYSKEYUP`).
+fn is_key_up(message: u32) -> bool {
+    message == WM_KEYUP || message == WM_SYSKEYUP
+}
+
+/// A key message as the window thread receives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyMessage {
+    /// `WM_KEYDOWN`, `WM_KEYUP`, `WM_SYSKEYDOWN` or `WM_SYSKEYUP`.
+    pub message: u32,
+    /// The virtual key.
+    pub wparam: usize,
+    /// Repeat count, scan code and flags.
+    pub lparam: isize,
+    /// The message time (`GetMessageTime`).
+    pub time: u32,
+}
+
+/// Whether `ctrl` is the synthetic left Ctrl down Windows sends before
+/// the right Alt of `AltGr`: `next` is an extended Alt down with the same
+/// time.
+#[must_use]
+pub fn is_altgr_ctrl(ctrl: &KeyMessage, next: Option<&KeyMessage>) -> bool {
+    let is_left_ctrl_down = is_key_down(ctrl.message)
+        && ctrl.wparam == usize::from(VK_CONTROL)
+        && !is_extended(ctrl.lparam);
+    next.is_some_and(|alt| {
+        is_left_ctrl_down
+            && is_key_down(alt.message)
+            && alt.wparam == usize::from(VK_MENU)
+            && is_extended(alt.lparam)
+            && alt.time == ctrl.time
+    })
+}
+
+/// Joins UTF-16 units of `WM_CHAR` into characters.
+#[derive(Debug, Default)]
+pub struct Utf16Joiner {
+    /// A high surrogate waiting for its low half.
+    high: Option<u16>,
+}
+
+impl Utf16Joiner {
+    /// The character `unit` completes, if any: a high surrogate waits, a
+    /// low one after it joins, a lone low one is dropped.
+    pub fn push(&mut self, unit: u16) -> Option<char> {
+        match unit {
+            0xD800..=0xDBFF => {
+                self.high = Some(unit);
+                None
+            }
+            0xDC00..=0xDFFF => {
+                let high = self.high.take()?;
+                char::decode_utf16([high, unit]).next()?.ok()
+            }
+            _ => {
+                self.high = None;
+                char::from_u32(u32::from(unit))
+            }
+        }
+    }
+}
+
+/// Held modifiers and `AltGr`, tracked from the key messages, and the text
+/// joiner.
+#[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct KeyboardState {
+    /// A Shift is held.
+    shift: bool,
+    /// A real Ctrl is held.
+    ctrl: bool,
+    /// A real Alt is held.
+    alt: bool,
+    /// `AltGr` is held (its synthetic Ctrl was swallowed).
+    altgr: bool,
+    /// Joins `WM_CHAR` surrogate pairs.
+    joiner: Utf16Joiner,
+}
+
+impl KeyboardState {
+    /// The `RawEvent::Key` of `message`, with `next` the message after it
+    /// (for `AltGr`); `None` for the `AltGr` Ctrl and other messages.
+    pub fn key(&mut self, message: &KeyMessage, next: Option<&KeyMessage>) -> Option<RawEvent> {
+        let down = is_key_down(message.message);
+        if !down && !is_key_up(message.message) {
+            return None;
+        }
+        if is_altgr_ctrl(message, next) {
+            self.altgr = true;
+            return None;
+        }
+        let key = raw_key(message.wparam, message.lparam);
+        match key {
+            RawKey::LeftControl if self.altgr && !down => return None,
+            RawKey::RightAlt if self.altgr => {
+                if !down {
+                    self.altgr = false;
+                }
+            }
+            RawKey::LeftShift | RawKey::RightShift => self.shift = down,
+            RawKey::LeftControl | RawKey::RightControl => self.ctrl = down,
+            RawKey::LeftAlt | RawKey::RightAlt => self.alt = down,
+            RawKey::Letter(_)
+            | RawKey::Digit(_)
+            | RawKey::Escape
+            | RawKey::Space
+            | RawKey::Tab
+            | RawKey::Backspace
+            | RawKey::Delete
+            | RawKey::Enter
+            | RawKey::Home
+            | RawKey::End
+            | RawKey::ArrowLeft
+            | RawKey::ArrowRight
+            | RawKey::ArrowUp
+            | RawKey::ArrowDown
+            | RawKey::BracketLeft
+            | RawKey::BracketRight
+            | RawKey::Other(_) => {}
+        }
+        Some(RawEvent::Key {
+            key,
+            mods: self.mods(),
+            down,
+            repeat: down && repeat_from_lparam(message.lparam),
+        })
+    }
+
+    /// The `RawEvent::Char` of one UTF-16 unit of `WM_CHAR`/`WM_SYSCHAR`;
+    /// `None` for half a pair, a lone surrogate or a control character.
+    pub fn text(&mut self, wparam: usize, lparam: isize) -> Option<RawEvent> {
+        let ch = self.joiner.push((wparam & 0xFFFF) as u16)?;
+        if ch.is_control() {
+            return None;
+        }
+        Some(RawEvent::Char {
+            ch,
+            mods: self.mods(),
+            repeat: repeat_from_lparam(lparam),
+        })
+    }
+
+    /// Forgets held modifiers, `AltGr` and half a surrogate pair.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The modifiers held now; `AltGr` reports neither Ctrl nor Alt.
+    fn mods(&self) -> RawMods {
+        RawMods {
+            shift: self.shift,
+            ctrl: self.ctrl,
+            alt: self.alt,
+        }
+    }
+}
+
+/// The `WM_POINTER*` screen point in `lparam` minus the client `origin`,
+/// in physical pixels.
+#[must_use]
+pub fn client_point(lparam: isize, origin: (i32, i32)) -> (f32, f32) {
+    let x = i32::from(((lparam & 0xFFFF) as u16).cast_signed());
+    let y = i32::from((((lparam >> 16) & 0xFFFF) as u16).cast_signed());
+    ((x - origin.0) as f32, (y - origin.1) as f32)
+}
+
+/// The signed high word of `wparam` (`GET_WHEEL_DELTA_WPARAM`).
+fn high_word(wparam: usize) -> u16 {
+    ((wparam >> 16) & 0xFFFF) as u16
+}
+
+/// The pressed buttons of a `WM_POINTER*` `wparam` as bits 0..5 (first
+/// to fifth button).
+#[must_use]
+pub fn pointer_buttons(wparam: usize) -> u8 {
+    ((high_word(wparam) >> 4) & 0x1F) as u8
+}
+
+/// The last mouse point and buttons, to turn `WM_POINTER*` into moves
+/// and button changes.
+#[derive(Debug, Default)]
+pub struct PointerState {
+    /// The last point, `None` before the first message.
+    last: Option<(f32, f32)>,
+    /// The last pressed buttons, bits as [`pointer_buttons`].
+    buttons: u8,
+}
+
+impl PointerState {
+    /// Pushes to `out` a move when `(x, y)` changed, then one button event
+    /// per changed bit of `buttons`.
+    pub fn update(&mut self, buttons: u8, x: f32, y: f32, out: &mut Vec<RawEvent>) {
+        let moved = self
+            .last
+            .is_none_or(|(lx, ly)| lx.to_bits() != x.to_bits() || ly.to_bits() != y.to_bits());
+        if moved {
+            out.push(RawEvent::PointerMove { x, y });
+            self.last = Some((x, y));
+        }
+        let changed = buttons ^ self.buttons;
+        for bit in 0..5u8 {
+            if changed & (1 << bit) == 0 {
+                continue;
+            }
+            let button = match bit {
+                0 => RawButton::Left,
+                1 => RawButton::Right,
+                2 => RawButton::Middle,
+                _ => RawButton::Other,
+            };
+            out.push(RawEvent::Button {
+                button,
+                x,
+                y,
+                down: buttons & (1 << bit) != 0,
+            });
+        }
+        self.buttons = buttons;
+    }
+}
+
+/// The `RawEvent::Wheel` of `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`, in
+/// unrounded notches; `None` for other messages or a zero delta.
+#[must_use]
+pub fn wheel(message: u32, wparam: usize) -> Option<RawEvent> {
+    let delta = high_word(wparam).cast_signed();
+    if delta == 0 {
+        return None;
+    }
+    let notches = f32::from(delta) / WHEEL_DELTA;
+    match message {
+        WM_MOUSEWHEEL => Some(RawEvent::Wheel {
+            dx: 0.0,
+            dy: notches,
+        }),
+        WM_MOUSEHWHEEL => Some(RawEvent::Wheel {
+            dx: -notches,
+            dy: 0.0,
+        }),
+        _ => None,
     }
 }

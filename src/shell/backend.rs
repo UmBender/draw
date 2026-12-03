@@ -65,6 +65,10 @@ fn is_wayland_session(wayland_display: Option<&OsStr>) -> bool {
 /// where X11 sends 1. Dividing by 15 makes one notch one zoom step.
 pub const WAYLAND_WHEEL_UNITS_PER_NOTCH: f32 = 15.0;
 
+/// Wheel units the Win32 platform reports per wheel notch: it already
+/// divides `WM_MOUSEWHEEL` by `WHEEL_DELTA`, so a notch is 1.
+pub const WINDOWS_WHEEL_UNITS_PER_NOTCH: f32 = 1.0;
+
 /// Wheel units per notch for `backend` in a session whose
 /// `WAYLAND_DISPLAY` is `wayland_display`: [`WAYLAND_WHEEL_UNITS_PER_NOTCH`]
 /// on native Wayland, `1` on X11 (including the fallback without a
@@ -194,6 +198,12 @@ mod tests {
         // Assert
         assert!((units - WAYLAND_WHEEL_UNITS_PER_NOTCH).abs() < f32::EPSILON);
         assert!((WAYLAND_WHEEL_UNITS_PER_NOTCH - 15.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn wheel_unit_for_windows() {
+        // Arrange / Act / Assert: the Win32 platform already reports notches.
+        assert!((WINDOWS_WHEEL_UNITS_PER_NOTCH - 1.0).abs() < f32::EPSILON);
     }
 
     proptest! {

@@ -15,18 +15,22 @@ use std::time::Duration;
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{
-    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, LPARAM, WPARAM,
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, LPARAM, POINT, WPARAM,
 };
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Threading::{GetCurrentProcess, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindowTextW, IsWindow, PostMessageW,
 };
 
-use super::decode::{WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION, window_metrics};
+use super::decode::{
+    WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_QUERYENDSESSION, window_metrics,
+};
 use super::event::wait_any;
 use super::window::{
-    self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_RESIZE,
-    WM_APP_STOP, client_size_of, hwnd_from,
+    self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_POINTER,
+    WM_APP_RESIZE, WM_APP_STOP, client_size_of, hwnd_from,
 };
 use crate::platform::{Platform, RawEvent, WindowMetrics};
 
@@ -81,6 +85,33 @@ pub enum Simulated {
     EnterModalLoop,
     /// Leaves the loop of [`Simulated::EnterModalLoop`].
     LeaveModalLoop,
+    /// `WM_KEYDOWN`/`WM_KEYUP` of virtual key `vk`.
+    Key {
+        /// The virtual key.
+        vk: u16,
+        /// Pressed (`true`) or released.
+        down: bool,
+    },
+    /// `WM_CHAR` of one UTF-16 unit.
+    Char(u16),
+    /// A mouse `WM_POINTERUPDATE` at client pixel `(x, y)` with `buttons`
+    /// held (bits as [`pointer_buttons`](super::decode::pointer_buttons)).
+    Pointer {
+        /// Client x in physical pixels.
+        x: i32,
+        /// Client y in physical pixels.
+        y: i32,
+        /// Held buttons, bit 0 the first.
+        buttons: u8,
+    },
+    /// `WM_MOUSEWHEEL` (or `WM_MOUSEHWHEEL` when `horizontal`) of `delta`
+    /// wheel units.
+    Wheel {
+        /// Wheel units, 120 per notch.
+        delta: i16,
+        /// Tilt instead of the vertical wheel.
+        horizontal: bool,
+    },
 }
 
 /// Wakes the app thread's [`Platform::next_idle`] from any thread.
@@ -289,6 +320,39 @@ impl Win32Platform {
             Simulated::DpiChanged(dpi) => self.post(WM_APP_DPI, dpi as usize, 0),
             Simulated::EnterModalLoop => self.post(WM_APP_MODAL, 0, 0),
             Simulated::LeaveModalLoop => self.post(WM_APP_MODAL_END, 0, 0),
+            Simulated::Key { vk, down } => {
+                // Repeat count 1; a key up also has the previous-state and
+                // transition bits (30 and 31), as Windows sets them.
+                let (message, lparam) = if down {
+                    (WM_KEYDOWN, 1)
+                } else {
+                    (WM_KEYUP, 1 | (0b11 << 30))
+                };
+                self.post(message, usize::from(vk), lparam);
+            }
+            Simulated::Char(unit) => self.post(WM_CHAR, usize::from(unit), 1),
+            Simulated::Pointer { x, y, buttons } => {
+                let mut point = POINT { x, y };
+                // TEST: win32_simulated_mouse_buttons_and_motion_reach_poll
+                // SAFETY: `point` is a live, writable POINT; a stale handle
+                // only fails.
+                let _ = unsafe { ClientToScreen(hwnd_from(self.hwnd), &raw mut point) };
+                let flags = (usize::from(buttons) & 0x1F) << 4;
+                let low = |v: i32| usize::from(v as u16).cast_signed();
+                self.post(
+                    WM_APP_POINTER,
+                    flags << 16,
+                    low(point.x) | (low(point.y) << 16),
+                );
+            }
+            Simulated::Wheel { delta, horizontal } => {
+                let message = if horizontal {
+                    WM_MOUSEHWHEEL
+                } else {
+                    WM_MOUSEWHEEL
+                };
+                self.post(message, usize::from(delta as u16) << 16, 0);
+            }
         }
     }
 
@@ -397,6 +461,7 @@ impl Platform for Win32Platform {
                     }
                 }
                 FromWindow::Quit => self.closing = Closing::SessionEnding,
+                FromWindow::Input(event) => out.push(event),
             }
         }
     }
