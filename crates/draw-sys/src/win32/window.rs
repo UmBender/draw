@@ -15,9 +15,9 @@ use std::ffi::c_void;
 use std::iter;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, Once};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{
     ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, TRUE,
@@ -31,16 +31,16 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::Pointer::{
-    EnableMouseInPointer, GetPointerInfo, GetPointerPenInfo, GetPointerPenInfoHistory,
-    GetPointerType, POINTER_FLAG_INCONTACT, POINTER_INFO, POINTER_PEN_INFO,
+    EnableMouseInPointer, GetPointerPenInfo, GetPointerPenInfoHistory, GetPointerType,
+    POINTER_FLAG_INCONTACT, POINTER_PEN_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetForegroundWindow, GetMessageTime, GetMessageW,
-    GetWindowRect, IDC_ARROW, LoadCursorW, MSG, PEN_FLAG_BARREL, PM_NOREMOVE, POINTER_INPUT_TYPE,
-    PT_PEN, PT_TOUCH, PeekMessageW, PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow, TranslateMessage,
-    WINDOW_EX_STYLE, WM_DESTROY, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    DispatchMessageW, GetClientRect, GetMessageTime, GetMessageW, GetWindowRect, IDC_ARROW,
+    LoadCursorW, MSG, PEN_FLAG_BARREL, PM_NOREMOVE, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH,
+    PeekMessageW, PostQuitMessage, RegisterClassExW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_DESTROY,
+    WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::BOOL;
 use windows::core::PCWSTR;
@@ -646,9 +646,6 @@ fn input(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<LRESU
                             pen.history(&samples, origin, &mut events);
                         }
                     });
-                    trace(format_args!(
-                        "pen path: origin {origin:?} samples {samples:?} events {events:?}"
-                    ));
                     for event in events {
                         send(FromWindow::Input(event));
                     }
@@ -693,165 +690,6 @@ fn input(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> Option<LRESU
     }
 }
 
-/// TEMPORARY (T191 diagnosis): one line on stderr, past the test
-/// harness's capture, with the milliseconds since the first line.
-pub(crate) fn trace(line: std::fmt::Arguments<'_>) {
-    use std::io::Write as _;
-    static START: OnceLock<Instant> = OnceLock::new();
-    let start = *START.get_or_init(Instant::now);
-    let _ = writeln!(
-        std::io::stderr(),
-        "pen-trace {:>9.3} ms {line}",
-        start.elapsed().as_secs_f64() * 1000.0
-    );
-}
-
-/// TEMPORARY (T191 diagnosis): `hwnd` with its class, title, thread and
-/// process image, and whether the process is this one.
-pub(crate) fn describe_window(hwnd: HWND) -> String {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetWindowTextW, GetWindowThreadProcessId,
-    };
-    use windows::core::PWSTR;
-    if hwnd.0.is_null() {
-        return "null".to_owned();
-    }
-    let mut class = [0u16; 128];
-    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-    // SAFETY: `class` is a live, writable buffer; a stale handle only fails.
-    let length = unsafe { GetClassNameW(hwnd, &mut class) };
-    let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
-    let mut title = [0u16; 128];
-    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-    // SAFETY: `title` is a live, writable buffer; a stale handle only fails.
-    let length = unsafe { GetWindowTextW(hwnd, &mut title) };
-    let title = String::from_utf16_lossy(&title[..usize::try_from(length).unwrap_or(0)]);
-    let mut pid = 0u32;
-    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-    // SAFETY: `pid` is a live, writable u32.
-    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
-    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-    // SAFETY: no parameters.
-    let ours = pid == unsafe { GetCurrentProcessId() };
-    let mut image = String::new();
-    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-    // SAFETY: plain parameters; the handle is closed below.
-    if let Ok(process) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
-        let mut buffer = [0u16; 260];
-        let mut size = 260u32;
-        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-        // SAFETY: `buffer` holds `size` writable units; `process` is live.
-        if unsafe {
-            QueryFullProcessImageNameW(
-                process,
-                PROCESS_NAME_WIN32,
-                PWSTR(buffer.as_mut_ptr()),
-                &raw mut size,
-            )
-        }
-        .is_ok()
-        {
-            image = String::from_utf16_lossy(&buffer[..size as usize]);
-        }
-        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-        // SAFETY: `process` is open and closed once.
-        let _ = unsafe { CloseHandle(process) };
-    }
-    format!(
-        "{:?} [{class}] \"{title}\" pid {pid} tid {tid} ours {ours} {image}",
-        hwnd.0
-    )
-}
-
-/// TEMPORARY (T191 diagnosis): traces activation, focus, capture, mouse,
-/// pointer and tablet messages, with what the pointer lookups return.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::format_push_string
-)]
-fn trace_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) {
-    let traced = matches!(
-        message,
-        0x0006..=0x0008
-            | 0x001C
-            | 0x0021
-            | 0x0119
-            | 0x011A
-            | 0x0200..=0x020E
-            | 0x0215
-            | 0x0238..=0x0251
-            | 0x02C0..=0x02DF
-    );
-    if !traced {
-        return;
-    }
-    let x = (lparam & 0xFFFF) as u16 as i16;
-    let y = ((lparam >> 16) & 0xFFFF) as u16 as i16;
-    // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-    // SAFETY: no parameters.
-    let front = unsafe { GetForegroundWindow() };
-    let mut text = format!(
-        "msg {message:#06x} hwnd {:?} wparam {wparam:#x} lparam ({x}, {y}) fg {:?}",
-        hwnd.0, front.0
-    );
-    if front != hwnd {
-        text += &format!(" fg is {}", describe_window(front));
-    }
-    match message {
-        0x0006 => text += &format!(" | other {}", describe_window(HWND(lparam as *mut c_void))),
-        0x0007 | 0x0008 => {
-            text += &format!(" | other {}", describe_window(HWND(wparam as *mut c_void)));
-        }
-        _ => {}
-    }
-    if (0x0241..=0x0251).contains(&message) {
-        let id = (wparam & 0xFFFF) as u32;
-        let mut kind = POINTER_INPUT_TYPE::default();
-        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-        // SAFETY: `kind` is a live, writable POINTER_INPUT_TYPE.
-        let got = unsafe { GetPointerType(id, &raw mut kind) };
-        text += &format!(" | id {id} type {got:?} {}", kind.0);
-        let mut info = POINTER_INFO::default();
-        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-        // SAFETY: `info` is a live, writable POINTER_INFO.
-        let got = unsafe { GetPointerInfo(id, &raw mut info) };
-        text += &format!(
-            " | info {got:?} flags {:#x} frame {} src {:?} target {:?} pt ({}, {}) history {}",
-            info.pointerFlags.0,
-            info.frameId,
-            info.sourceDevice.0,
-            info.hwndTarget.0,
-            info.ptPixelLocation.x,
-            info.ptPixelLocation.y,
-            info.historyCount
-        );
-        let mut count = 0u32;
-        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-        // SAFETY: `count` is a live u32; no buffer asks only for the count.
-        let got = unsafe { GetPointerPenInfoHistory(id, &raw mut count, None) };
-        text += &format!(" | penhistory {got:?} count {count}");
-        let mut pen = POINTER_PEN_INFO::default();
-        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
-        // SAFETY: `pen` is a live, writable POINTER_PEN_INFO.
-        let got = unsafe { GetPointerPenInfo(id, &raw mut pen) };
-        text += &format!(
-            " | peninfo {got:?} pressure {} flags {:#x} pt ({}, {})",
-            pen.pressure,
-            pen.pointerInfo.pointerFlags.0,
-            pen.pointerInfo.ptPixelLocation.x,
-            pen.pointerInfo.ptPixelLocation.y
-        );
-    }
-    trace(format_args!("{text}"));
-}
-
 /// The window procedure. It never panics: a panic here would abort.
 extern "system" fn window_proc(
     hwnd: HWND,
@@ -859,7 +697,6 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    trace_message(hwnd, message, wparam.0, lparam.0);
     if let Some(result) = input(hwnd, message, wparam.0, lparam.0) {
         return result;
     }
