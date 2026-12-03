@@ -227,15 +227,23 @@ pub enum Event {
         /// How many, saturated.
         count: u32,
     },
-    /// A frame re-rendered something.
+    /// A frame re-rendered something (ADR-T200-1).
     Frame {
         /// What it re-rendered.
         kind: FrameKind,
-        /// CPU time of the frame, saturated.
+        /// CPU time of the frame in microseconds, saturated: rendering,
+        /// overlay and command submission.
         micros: u32,
+        /// Time in the platform's present and wait for the next frame, in
+        /// microseconds, saturated.
+        present: u32,
         /// Shapes in the document.
         shapes: u32,
+        /// Zoom in thousandths: `1000` is 100 %.
+        zoom: u32,
     },
+    /// The user dropped a numbered mark (ADR-T200-1).
+    Mark(u32),
     /// The pointer tool changed.
     Tool(Tool),
     /// The document revision changed (an edit, undo or redo).
@@ -310,8 +318,26 @@ impl CharClass {
 }
 
 impl FrameKind {
+    /// Every kind, in [`FrameKind::index`] order.
+    pub const ALL: [Self; 4] = [Self::Overlay, Self::Append, Self::Moved, Self::Full];
+
+    /// Number of kinds.
+    pub const COUNT: usize = Self::ALL.len();
+
+    /// Position in [`FrameKind::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Overlay => 0,
+            Self::Append => 1,
+            Self::Moved => 2,
+            Self::Full => 3,
+        }
+    }
+
     /// The kind's name in a record.
-    const fn name(self) -> &'static str {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Overlay => "overlay",
             Self::Append => "append",
@@ -328,6 +354,22 @@ const fn device_name(device: Device) -> &'static str {
         Device::Pointer => "pointer",
         Device::Touch => "touch",
     }
+}
+
+/// Microseconds shown as milliseconds with three decimals: `1.234`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Millis(pub u32);
+
+impl fmt::Display for Millis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:03}", self.0 / 1000, self.0 % 1000)
+    }
+}
+
+/// A zoom in thousandths as a whole percent, rounded half up.
+#[must_use]
+pub const fn zoom_percent(zoom: u32) -> u32 {
+    zoom.saturating_add(5) / 10
 }
 
 /// `" repeat"` for a repeat, else nothing.
@@ -400,14 +442,18 @@ impl fmt::Display for Event {
             Self::Frame {
                 kind,
                 micros,
+                present,
                 shapes,
+                zoom,
             } => write!(
                 f,
-                "frame {} {}.{:03} ms {shapes} shapes",
+                "frame {} {}+{} ms {shapes} shapes zoom {}%",
                 kind.name(),
-                micros / 1000,
-                micros % 1000
+                Millis(micros),
+                Millis(present),
+                zoom_percent(zoom)
             ),
+            Self::Mark(number) => write!(f, "mark {number}"),
             Self::Tool(tool) => write!(f, "tool {tool:?}"),
             Self::Revision(revision) => write!(f, "revision {revision}"),
             Self::Idle { secs } => write!(f, "idle {secs} s"),
@@ -763,6 +809,36 @@ mod tests {
     }
 
     #[test]
+    fn frame_line_names_zoom_cpu_and_present() {
+        // Arrange
+        let frame = Event::Frame {
+            kind: FrameKind::Full,
+            micros: 1234,
+            present: 500,
+            shapes: 9,
+            zoom: 250,
+        };
+        let rounded = Event::Frame {
+            kind: FrameKind::Overlay,
+            micros: 16_000,
+            present: 0,
+            shapes: 0,
+            zoom: 1255,
+        };
+
+        // Act
+        let line = frame.to_string();
+
+        // Assert
+        assert_eq!(line, "frame full 1.234+0.500 ms 9 shapes zoom 25%");
+        assert_eq!(
+            rounded.to_string(),
+            "frame overlay 16.000+0.000 ms 0 shapes zoom 126%"
+        );
+        assert_eq!(Event::Mark(3).to_string(), "mark 3");
+    }
+
+    #[test]
     fn keymap_ignored_line_names_format_and_size() {
         // Arrange
         let event = Event::KeymapIgnored { format: 0, size: 0 };
@@ -830,15 +906,18 @@ mod tests {
             Event::Wheel,
             Event::PointerMoves { count: u32::MAX },
             Event::Frame {
-                kind: FrameKind::Moved,
+                kind: FrameKind::Overlay,
                 micros: u32::MAX,
+                present: u32::MAX,
                 shapes: u32::MAX,
+                zoom: u32::MAX,
             },
             Event::Tool(Tool::Bucket),
             Event::Revision(u32::MAX),
             Event::Idle { secs: u32::MAX },
             Event::Anomaly(Anomaly::HeldKeyPressedAgain),
             Event::DumpRequested,
+            Event::Mark(u32::MAX),
         ];
 
         for event in events {

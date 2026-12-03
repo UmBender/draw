@@ -1,9 +1,9 @@
 ---
 title: Diagnostics log
 task: "[[T47 Always-on diagnostics log]]"
-adrs: ["[[ADR-T47-1 Flight recorder and capped session log]]", "[[ADR-T27-3 Crash report from a panic hook and split debug symbols]]"]
+adrs: ["[[ADR-T47-1 Flight recorder and capped session log]]", "[[ADR-T27-3 Crash report from a panic hook and split debug symbols]]", "[[ADR-T200-1 Frame context, marks and segments]]"]
 tutorial: "[[47 A flight recorder for rare bugs]]"
-shortcuts: ["Ctrl+Shift+L"]
+shortcuts: ["Ctrl+Shift+L", "Ctrl+Shift+M"]
 tags: [feature]
 ---
 
@@ -19,11 +19,18 @@ the log. You can attach that file to a bug report instead of trying to
 make the bug happen again. Nothing is sent anywhere, and the record
 never contains what you typed.
 
+It also sums the whole session into *segments*: stretches at one zoom
+band, tool, page and document size, or between two marks you drop. Each
+keeps frame counts and frame time percentiles, so "it got slow when I
+zoomed out" shows up in the numbers, even after the in-memory record has
+forgotten it ([[T200 Segments, marks and frame context]]).
+
 ## How to use
 
 | Action | Shortcut / setting |
 |--------|--------------------|
 | Write a dump of the last moments right now (e.g. just after seeing a bug) | `Ctrl+Shift+L` (the path is printed on stderr and in `draw.log`) |
+| Drop a numbered mark ("it starts being slow here"), in any mode | `Ctrl+Shift+M` (shows `mark N` at the top for a moment and writes a `mark N:` line with zoom, shapes, tool and page) |
 | Say more or less in `draw.log` | `--log off\|error\|warn\|info\|debug\|trace` (default `info`) |
 
 **Where the files are:** `$XDG_STATE_HOME/draw/`, usually
@@ -31,8 +38,8 @@ never contains what you typed.
 
 | File | What it holds | Size |
 |------|---------------|------|
-| `draw.log` (and `draw.log.1`) | One line per session event: start-up (version, build id, backend, desktop, tablet), seat and device changes, key repeat settings, input after a long idle, slow frames, anomalies, dumps, exit | at most 512 KiB each |
-| `dump-<UTC time>-<reason>.log` | The flight recorder: one line per recent event, oldest first, then the anomaly counts | about 400 KiB at most; the 5 newest are kept |
+| `draw.log` (and `draw.log.1`) | One line per session event: start-up (version, build id, backend, desktop, tablet), seat and device changes, key repeat settings, input after a long idle, slow frames, anomalies, marks, dumps, exit. Tablet tool added/removed: the first of each, then one count before the exit line | at most 512 KiB each |
+| `dump-<UTC time>-<reason>.log` | The flight recorder: one line per recent event, oldest first, then the anomaly counts, then the `segments:` section of the whole session | about 450 KiB at most; the 5 newest are kept |
 | `crash.log` | The panic report of [[ADR-T27-3 Crash report from a panic hook and split debug symbols]] | one report per panic |
 
 **What to attach to a bug report:** `draw.log`, the newest `dump-*.log`
@@ -43,6 +50,28 @@ Levels: `info` is enough for most reports. `debug` adds keyboard focus
 changes and frames over the 16 ms budget. `trace` copies every record
 into `draw.log` too, which fills the 512 KiB quickly. `off` writes no log
 and no automatic dumps, but `Ctrl+Shift+L` still works.
+
+**Reading frames and segments.** A frame line reads
+`frame full 1.234+0.500 ms 9 shapes zoom 100%`: CPU time (rendering,
+overlay and command submission), then *present* time (the swap plus the
+platform's wait for the next frame, an upper bound), the shape count and
+the zoom. The dump ends with one `seg` line per segment and one `kind`
+line per redraw kind it saw:
+
+```text
+segments: 3 kept (oldest first), none merged
+seg 1 start 0.000 s length 41.020 s reason start zoom mid 100-100% shapes 0-120 size 100-999 tool Pen page 1
+  kind append frames 1830 cpu p50 1.152 p95 2.048 max 9.400 ms over16 0 present p50 8.192 p95 16.384 max 17.001 ms
+seg 2 start 41.020 s length 22.300 s reason zoom zoom far 25-30% shapes 120-120 size 100-999 tool Pen page 1
+```
+
+A segment starts at a mark (`reason mark 3`) or when the zoom band
+(`far` under 50 %, `mid` to 200 %, `near` above), the tool, the page or
+the size band (`<100`, `100-999`, `1k-9k`, `10k+`) changes and stays
+changed for 2 s; shorter passes stay in the segment and only widen its
+ranges. p50 and p95 are accurate to one histogram bucket (a quarter
+octave, at most 25 %). After 64 segments the oldest are merged into one
+`seg earlier … merged N` row.
 
 ## How it works
 
@@ -58,9 +87,15 @@ and no automatic dumps, but `Ctrl+Shift+L` still works.
   watch and the line limiter (10 lines per topic and session).
 - `file.rs`: UTC timestamps, the rotating `SessionLog`, and dump names
   and pruning.
+- `segment.rs` ([[ADR-T200-1 Frame context, marks and segments]]): the
+  zoom and size bands, the frame context, fixed-bucket histograms and
+  the bounded segment list. Recording a frame allocates nothing.
 - `mod.rs`: `Diag` and the global recorder. The app loop pushes one
-  frame's records under one lock (`shell::app::FrameRecorder`). The
-  panic hook (`shell::crash`) uses `try_lock`.
+  frame's input, tool and revision records under one lock
+  (`shell::app::FrameRecorder`) before the swap, and the frame record
+  with its context after it (`diag::frame`). `Ctrl+Shift+M` is caught
+  before the editor like the dump chord (`app::MARK_CHORD`). The panic
+  hook (`shell::crash`) uses `try_lock`.
 - `vendor/miniquad/src/diag.rs`: the Wayland backend queues seat,
   keyboard, repeat timer, tablet and protocol error events. draw drains
   them every frame.
@@ -75,3 +110,8 @@ and no automatic dumps, but `Ctrl+Shift+L` still works.
   moment. The crash report is still written.
 - The idle line and the anomalies use frame time, so events within one
   frame share a timestamp. Backend events carry their own time.
+- *Present* time cannot separate the swap from the wait for the next
+  frame: both backends do the two in one call. On X11 it also holds the
+  wait for the next event when nothing asked for another frame.
+- Marks are numbered only; say what each meant when you report.
+- The compact report and comparison are [[T201 Compact diagnostics report]].

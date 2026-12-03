@@ -42,6 +42,7 @@ use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::backend::{self, Backend};
 use crate::shell::command_palette;
 use crate::shell::diag::event::{Event, FrameKind};
+use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
 use crate::shell::export::{self, ExportError};
 use crate::shell::file::{self, Opened};
@@ -60,7 +61,7 @@ use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::toolbar::{self, Route};
-use crate::shell::ui_shapes;
+use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 
 /// Width of the text caret in pixels.
@@ -323,6 +324,52 @@ pub fn is_dump_chord(event: &InputEvent) -> bool {
     matches!(event, InputEvent::KeyDown { key, mods } if *key == DUMP_CHORD.key && *mods == DUMP_CHORD.mods)
 }
 
+/// The chord that drops a numbered diagnostics mark, caught before the
+/// editor like [`DUMP_CHORD`] so it works in every mode (ADR-T200-1).
+pub const MARK_CHORD: KeyChord = KeyChord::ctrl_shift(Key::M);
+
+/// Whether `event` is a press of [`MARK_CHORD`].
+#[must_use]
+pub fn is_mark_chord(event: &InputEvent) -> bool {
+    matches!(event, InputEvent::KeyDown { key, mods } if *key == MARK_CHORD.key && *mods == MARK_CHORD.mods)
+}
+
+/// How long a mark's badge stays at least; it goes at the first frame
+/// after, so it wakes no frame of its own (ADR-T200-1).
+pub const MARK_BADGE_TIME: Duration = Duration::from_millis(1500);
+
+/// The `mark N` badge at the top of the window.
+#[derive(Debug, Default)]
+struct MarkBadge {
+    /// The text and when it was shown.
+    shown: Option<(String, Instant)>,
+}
+
+impl MarkBadge {
+    /// Shows mark `number` from `now`.
+    fn show(&mut self, number: u32, now: Instant) {
+        self.shown = Some((format!("mark {number}"), now));
+    }
+
+    /// The text to draw, if the badge is shown.
+    fn label(&self) -> Option<&str> {
+        self.shown.as_ref().map(|(label, _)| label.as_str())
+    }
+
+    /// Hides the badge once [`MARK_BADGE_TIME`] has passed at `now`;
+    /// whether it just went, so the overlay is drawn again.
+    fn expire(&mut self, now: Instant) -> bool {
+        let over = self
+            .shown
+            .as_ref()
+            .is_some_and(|(_, since)| now.saturating_duration_since(*since) >= MARK_BADGE_TIME);
+        if over {
+            self.shown = None;
+        }
+        over
+    }
+}
+
 /// The chord that saves an editor snapshot, caught before the editor like
 /// [`DUMP_CHORD`] (ADR-T74-1).
 pub const SNAPSHOT_CHORD: KeyChord = KeyChord::ctrl_shift(Key::S);
@@ -528,6 +575,10 @@ fn input_collector(backend: Backend, tablet: &tablet::Choice) -> Collector {
 
 /// What one frame's input phase found.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one frame, each read once by the loop"
+)]
 struct Gathered {
     /// What the platform reported for the window.
     metrics: WindowMetrics,
@@ -539,6 +590,8 @@ struct Gathered {
     dirty: bool,
     /// The dump chord was pressed.
     dump_asked: bool,
+    /// The mark chord was pressed.
+    mark_asked: bool,
     /// Input reached the editor (the idle frames have none).
     had_input: bool,
     /// Effects queued by the control automaton during this frame's input.
@@ -595,6 +648,7 @@ fn gather_input<P: Platform>(
         platform.set_clipboard_text(&text);
     }
     let mut dump_asked = false;
+    let mut mark_asked = false;
     let mut had_input = false;
     for event in collector.drain() {
         if state
@@ -615,6 +669,8 @@ fn gather_input<P: Platform>(
             dirty |= paste_clipboard(platform, editor, paste_grid_event, &mut state.effects);
         } else if is_dump_chord(&event) {
             dump_asked = true;
+        } else if is_mark_chord(&event) {
+            mark_asked = true;
         } else if is_snapshot_chord(&event) {
             report_snapshot(editor);
         } else {
@@ -627,6 +683,7 @@ fn gather_input<P: Platform>(
         dpi,
         dirty,
         dump_asked,
+        mark_asked,
         had_input,
         effects: std::mem::take(&mut state.effects),
     }
@@ -683,6 +740,7 @@ pub async fn run<P: Platform, G: Gpu>(
             dpi,
             mut dirty,
             dump_asked,
+            mark_asked,
             had_input,
             effects,
         } = gather_input(
@@ -692,6 +750,12 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input,
             &mut laser,
         );
+        if mark_asked && let Some(number) = recorder.mark(&mut collector, &editor) {
+            frame.badge.show(number, Instant::now());
+            dirty = true;
+        }
+        // The badge goes at the first frame after its time; it wakes none.
+        dirty |= frame.badge.expire(Instant::now());
         export_pending = arm_export(export_pending, &effects, &editor, &mut frame);
         dirty |= laser.tick();
         if laser.fading() {
@@ -772,13 +836,16 @@ async fn present_turn<P: Platform, G: Gpu, T>(
         }
         presented
     };
-    recorder.end(collector, editor, presented, dump_asked);
+    recorder.end(collector, editor, dump_asked);
     // On input only, so idle stays at 0 % (ADR-T94-1).
     if had_input {
         autosaver.on_input(editor, Instant::now());
     }
     let idle = paused || (skip_idle && presented.is_none() && !frame.wake && !laser.fading());
+    let swap = Instant::now();
     finish_frame(platform, frame, presented, editor, hooks, idle).await;
+    // After the swap, so the record has its present time (ADR-T200-1).
+    record_frame(editor, presented, swap, swap.elapsed());
     presented
 }
 
@@ -1110,15 +1177,18 @@ impl FrameRecorder {
         }
     }
 
-    /// Adds the input, tool, revision and frame records, records them,
-    /// and writes the dump the user asked for.
-    fn end(
-        &mut self,
-        collector: &mut Collector,
-        editor: &Editor,
-        presented: Option<(Redraw, Duration)>,
-        dump_asked: bool,
-    ) {
+    /// Records the input so far, then drops the next diagnostics mark in
+    /// the editor's situation; its number, or `None` without a recorder.
+    fn mark(&mut self, collector: &mut Collector, editor: &Editor) -> Option<u32> {
+        collector.take_records(&mut self.records);
+        diag::record_all(&mut self.records);
+        diag::mark(Instant::now(), frame_context(editor))
+    }
+
+    /// Adds the input, tool and revision records, records them, and
+    /// writes the dump the user asked for. The frame's own record comes
+    /// after the swap, from [`record_frame`].
+    fn end(&mut self, collector: &mut Collector, editor: &Editor, dump_asked: bool) {
         collector.take_records(&mut self.records);
         let now = Instant::now();
         if editor.tool() != self.tool {
@@ -1130,14 +1200,6 @@ impl FrameRecorder {
             let revision = u32::try_from(self.revision).unwrap_or(u32::MAX);
             self.records.push((now, Event::Revision(revision)));
         }
-        if let Some((kind, time)) = presented.and_then(|(r, t)| frame_kind(r).zip(Some(t))) {
-            let event = Event::Frame {
-                kind,
-                micros: u32::try_from(time.as_micros()).unwrap_or(u32::MAX),
-                shapes: u32::try_from(editor.document().len()).unwrap_or(u32::MAX),
-            };
-            self.records.push((now, event));
-        }
         diag::record_all(&mut self.records);
         if dump_asked {
             match diag::dump("manual") {
@@ -1146,6 +1208,40 @@ impl FrameRecorder {
             }
         }
     }
+}
+
+/// Records the frame that `presented` something, as drawn at `swap` (the
+/// end of its CPU work) with `present` spent in the platform's present and
+/// wait, and adds it to the segments (ADR-T200-1).
+fn record_frame(
+    editor: &Editor,
+    presented: Option<(Redraw, Duration)>,
+    swap: Instant,
+    present: Duration,
+) {
+    let Some((kind, cpu)) = presented.and_then(|(r, t)| frame_kind(r).zip(Some(t))) else {
+        return;
+    };
+    let micros = |time: Duration| u32::try_from(time.as_micros()).unwrap_or(u32::MAX);
+    diag::frame(
+        swap,
+        FrameSample {
+            kind,
+            cpu_micros: micros(cpu),
+            present_micros: micros(present),
+            context: frame_context(editor),
+        },
+    );
+}
+
+/// The situation `editor` draws in, for the diagnostics (ADR-T200-1).
+fn frame_context(editor: &Editor) -> Context {
+    Context::new(
+        editor.camera().zoom(),
+        u32::try_from(editor.document().len()).unwrap_or(u32::MAX),
+        editor.tool(),
+        editor.page(),
+    )
 }
 
 /// Collects automaton `effects` into redraw flag, diagnostics, and shell queue.
@@ -1267,6 +1363,8 @@ struct CachedFrame<G: Gpu> {
     overview_key: Option<OverviewKey>,
     /// The retained scene, when `--renderer retained` is on (T172).
     retained: Option<RetainedScene<G::Buffer>>,
+    /// The badge of the last diagnostics mark (ADR-T200-1).
+    badge: MarkBadge,
 }
 
 impl<G: Gpu> CachedFrame<G> {
@@ -1290,6 +1388,7 @@ impl<G: Gpu> CachedFrame<G> {
             overview: None,
             overview_key: None,
             retained: None,
+            badge: MarkBadge::default(),
         }
     }
 
@@ -1389,6 +1488,7 @@ impl<G: Gpu> CachedFrame<G> {
         blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
         draw_laser(ctx, trail);
+        draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
         if rerender_after_overflow(render::text_overflowed(), cleared) {
             // Glyphs were dropped from the layer; draw it again next frame
@@ -1487,6 +1587,7 @@ impl<G: Gpu> CachedFrame<G> {
         draw_scene(ctx, &camera, viewport);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
         draw_laser(ctx, trail);
+        draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
         if rerender_after_overflow(render::text_overflowed(), cleared) {
             self.rerender = true;
@@ -1822,6 +1923,51 @@ fn draw_laser<G: Gpu>(ctx: &mut RenderCtx<G>, trail: &[Segment]) {
         batch.disc(to, radius, color);
     }
     batch.finish();
+}
+
+/// Text size of the mark badge, in logical pixels.
+const BADGE_TEXT_PX: u16 = 15;
+
+/// Padding around the badge's text, in logical pixels.
+const BADGE_PAD_PX: f32 = 8.0;
+
+/// Gap between the badge and the top of the window, in logical pixels.
+const BADGE_TOP_PX: f32 = 12.0;
+
+/// Draws the mark badge `label`, if any, centred at the top of a window
+/// of `viewport` logical pixels (ADR-T200-1).
+fn draw_mark_badge<G: Gpu>(ctx: &mut RenderCtx<G>, label: Option<&str>, viewport: Vec2) {
+    let Some(label) = label else {
+        return;
+    };
+    let size = ui_text::measure(label, BADGE_TEXT_PX);
+    let width = size.width + 2.0 * BADGE_PAD_PX;
+    let height = size.height + 2.0 * BADGE_PAD_PX;
+    let left = ((viewport.x - width) / 2.0).max(0.0);
+    let rect = Aabb::from_corners(
+        Vec2::new(left, BADGE_TOP_PX),
+        Vec2::new(left + width, BADGE_TOP_PX + height),
+    );
+    ui_shapes::fill(
+        ctx,
+        rect,
+        BADGE_PAD_PX,
+        hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA),
+    );
+    ui_shapes::ring(
+        ctx,
+        rect,
+        BADGE_PAD_PX,
+        1.0,
+        hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA),
+    );
+    ctx.draw_menu_label(
+        label,
+        left + BADGE_PAD_PX,
+        BADGE_TOP_PX + BADGE_PAD_PX + size.offset_y,
+        BADGE_TEXT_PX,
+        hex_color(theme::TOOLBAR_TEXT),
+    );
 }
 
 /// An opacity in `[0, 1]` as a byte; out-of-range or NaN values clamp.
@@ -2928,6 +3074,117 @@ mod tests {
             crate::core::keymap::resolve(DUMP_CHORD.key, DUMP_CHORD.mods),
             None
         );
+    }
+
+    #[test]
+    fn mark_chord_is_ctrl_shift_m() {
+        // Arrange
+        use crate::core::input::{Key, Modifiers};
+        use crate::core::keymap::KeyChord;
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        };
+        let press = |key, mods| InputEvent::KeyDown { key, mods };
+
+        // Act / Assert
+        assert_eq!(MARK_CHORD, KeyChord::ctrl_shift(Key::M));
+        assert!(is_mark_chord(&press(Key::M, ctrl_shift)));
+        assert!(!is_mark_chord(&press(Key::M, Modifiers::NONE)));
+        assert!(!is_mark_chord(&press(
+            Key::M,
+            Modifiers {
+                shift: false,
+                ..ctrl_shift
+            }
+        )));
+        assert!(!is_mark_chord(&press(Key::L, ctrl_shift)));
+        assert!(!is_mark_chord(&InputEvent::KeyUp {
+            key: Key::M,
+            mods: ctrl_shift
+        }));
+        for other in [DUMP_CHORD, SNAPSHOT_CHORD, e2e::SYNC_CHORD] {
+            assert_ne!(MARK_CHORD, other);
+        }
+    }
+
+    #[test]
+    fn mark_chord_is_not_an_editor_command() {
+        // Arrange / Act / Assert
+        assert_eq!(
+            crate::core::keymap::resolve(MARK_CHORD.key, MARK_CHORD.mods),
+            None
+        );
+    }
+
+    #[test]
+    fn mark_chord_is_caught_before_the_editor() {
+        use crate::shell::recording::RecordingPlatform;
+        use draw_sys::platform::{RawKey, RawMods, WindowMetrics};
+
+        // Arrange
+        let metrics = WindowMetrics {
+            width: 640.0,
+            height: 480.0,
+            scale: 1.0,
+        };
+        let mut platform = RecordingPlatform::new(metrics);
+        let mods = RawMods {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        };
+        for down in [true, false] {
+            platform.queue(RawEvent::Key {
+                key: RawKey::Letter('M'),
+                mods,
+                down,
+                repeat: false,
+            });
+        }
+        let mut editor = Editor::new();
+        let before = (editor.document_revision(), editor.tool(), editor.page());
+        let mut collector = Collector::new();
+        let mut laser = LaserLayer::new();
+        let mut state = InputState::default();
+
+        // Act
+        let gathered = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+
+        // Assert
+        assert!(gathered.mark_asked);
+        assert!(!gathered.dump_asked);
+        let after = (editor.document_revision(), editor.tool(), editor.page());
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn mark_badge_shows_number_then_expires() {
+        // Arrange
+        let start = Instant::now();
+        let mut badge = MarkBadge::default();
+        assert_eq!(badge.label(), None);
+
+        // Act
+        badge.show(3, start);
+        let early = badge.expire(start + Duration::from_millis(1000));
+        let shown = badge.label().map(str::to_owned);
+        let gone = badge.expire(start + MARK_BADGE_TIME);
+        let again = badge.expire(start + Duration::from_secs(5));
+
+        // Assert
+        assert!(!early);
+        assert_eq!(shown.as_deref(), Some("mark 3"));
+        assert!(gone);
+        assert_eq!(badge.label(), None);
+        assert!(!again);
     }
 
     #[test]

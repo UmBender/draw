@@ -12,6 +12,7 @@ pub mod e2e;
 pub mod event;
 pub mod file;
 pub mod ring;
+pub mod segment;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -24,6 +25,7 @@ use crate::shell::diag::file::{
     LOG_CAP, MAX_DUMPS, SessionLog, dump_name, log_line, prune_dumps, utc,
 };
 use crate::shell::diag::ring::Ring;
+use crate::shell::diag::segment::{Context, FrameSample, Segments};
 use crate::shell::{backend, crash};
 
 /// Name of the session log in the state directory.
@@ -169,6 +171,17 @@ fn uptime(duration: Duration) -> String {
     }
 }
 
+/// The `INFO` line of mark `number` dropped in `context`.
+fn mark_line(number: u32, context: &Context) -> String {
+    format!(
+        "mark {number}: zoom {}% shapes {} tool {:?} page {}",
+        event::zoom_percent(context.zoom_milli),
+        context.shapes,
+        context.tool,
+        u16::from(context.page) + 1
+    )
+}
+
 /// The flight recorder, the session log and the detectors of one session.
 #[derive(Debug)]
 pub struct Diag {
@@ -186,6 +199,12 @@ pub struct Diag {
     anomalies: [u32; Anomaly::COUNT],
     /// Automatic dumps written.
     auto_dumps: usize,
+    /// The session summed into segments (ADR-T200-1).
+    segments: Segments,
+    /// Marks dropped so far.
+    marks: u32,
+    /// Tablet tools added and removed, for the collapsed line.
+    tablet_tools: [u32; 2],
 }
 
 impl Diag {
@@ -216,7 +235,61 @@ impl Diag {
             idle: IdleWatch::new(),
             anomalies: [0; Anomaly::COUNT],
             auto_dumps: 0,
+            segments: Segments::new(),
+            marks: 0,
+            tablet_tools: [0; 2],
         }
+    }
+
+    /// Records a frame drawn at `at` and adds it to the segments.
+    pub fn frame(&mut self, at: Instant, sample: FrameSample) {
+        let event = Event::Frame {
+            kind: sample.kind,
+            micros: sample.cpu_micros,
+            present: sample.present_micros,
+            shapes: sample.context.shapes,
+            zoom: sample.context.zoom_milli,
+        };
+        self.record(at, event);
+        let micros = self.micros(at);
+        self.segments.frame(micros, &sample);
+    }
+
+    /// Drops the next numbered mark at `at` in `context`: records it,
+    /// writes its `INFO` line and ends the open segment. Returns its
+    /// number, from 1.
+    pub fn mark(&mut self, at: Instant, context: Context) -> u32 {
+        self.marks = self.marks.saturating_add(1);
+        let number = self.marks;
+        self.record(at, Event::Mark(number));
+        let micros = self.micros(at);
+        self.segments.mark(micros, number);
+        if self.enabled(Level::Info) {
+            self.log(Level::Info, &mark_line(number, &context));
+        }
+        number
+    }
+
+    /// The session's segments.
+    #[must_use]
+    pub fn segments(&self) -> &Segments {
+        &self.segments
+    }
+
+    /// Writes the collapsed tablet tool line, if any, then the exit line
+    /// for `reason` at `now`.
+    pub fn finish(&mut self, reason: &str, now: Instant) {
+        let [added, removed] = self.tablet_tools;
+        if added > 1 || removed > 1 {
+            self.log(
+                Level::Info,
+                &format!(
+                    "tablet tool added {added} times, removed {removed} times; repeated lines collapsed"
+                ),
+            );
+        }
+        let line = self.exit_line(reason, now);
+        self.log(Level::Info, &line);
     }
 
     /// When the recorder started.
@@ -259,16 +332,23 @@ impl Diag {
         match event {
             Event::Anomaly(anomaly) => self.anomaly(anomaly),
             Event::Frame { micros, .. } => {
-                self.frame(Duration::from_micros(u64::from(micros)), event);
+                self.frame_lines(Duration::from_micros(u64::from(micros)), event);
             }
             Event::Capabilities { .. }
             | Event::DeviceCreated(_)
             | Event::DeviceReleased(_)
             | Event::RepeatInfo { .. }
-            | Event::KeymapIgnored { .. }
-            | Event::ToolAdded
-            | Event::ToolRemoved => {
+            | Event::KeymapIgnored { .. } => {
                 if self.enabled(Level::Info) {
+                    self.log(Level::Info, &event.to_string());
+                }
+            }
+            Event::ToolAdded | Event::ToolRemoved => {
+                // The first of each is written; the rest are counted for
+                // the line `finish` writes (ADR-T200-1).
+                let count = &mut self.tablet_tools[usize::from(event == Event::ToolRemoved)];
+                *count = count.saturating_add(1);
+                if *count == 1 && self.enabled(Level::Info) {
                     self.log(Level::Info, &event.to_string());
                 }
             }
@@ -295,7 +375,8 @@ impl Diag {
             | Event::Tool(_)
             | Event::Revision(_)
             | Event::Idle { .. }
-            | Event::DumpRequested => {}
+            | Event::DumpRequested
+            | Event::Mark(_) => {}
         }
         if event.is_input()
             && let Some(gap) = self.idle.input(micros)
@@ -337,7 +418,7 @@ impl Diag {
     }
 
     /// Writes the slow-frame or over-budget line of a frame of `time`.
-    fn frame(&mut self, time: Duration, event: Event) {
+    fn frame_lines(&mut self, time: Duration, event: Event) {
         if time >= SLOW_FRAME && self.enabled(Level::Info) {
             match self.limiter.check(Topic::SlowFrame) {
                 Verdict::Write => self.log(Level::Info, &format!("slow {event}")),
@@ -398,6 +479,7 @@ impl Diag {
             text.push_str(" none");
         }
         text.push('\n');
+        self.segments.write(&mut text);
         text
     }
 
@@ -527,6 +609,18 @@ pub fn record_all(records: &mut Vec<(Instant, Event)>) {
     records.clear();
 }
 
+/// Records the frame `sample` drawn at `at` and adds it to the segments.
+pub fn frame(at: Instant, sample: FrameSample) {
+    with(|diag| diag.frame(at, sample));
+}
+
+/// Drops the next numbered mark at `at` in `context`; its number, or
+/// `None` without a recorder.
+#[must_use = "show the mark's number"]
+pub fn mark(at: Instant, context: Context) -> Option<u32> {
+    with(|diag| diag.mark(at, context))
+}
+
 /// Writes `message` to the session log at `level`.
 pub fn log(level: Level, message: &str) {
     with(|diag| diag.log(level, message));
@@ -553,16 +647,15 @@ pub fn on_panic(message: &str) {
 
 /// Writes the exit line for `reason`.
 pub fn finish(reason: &str) {
-    with(|diag| {
-        let line = diag.exit_line(reason, Instant::now());
-        diag.log(Level::Info, &line);
-    });
+    with(|diag| diag.finish(reason, Instant::now()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::command::Tool;
     use crate::shell::diag::event::{Anomaly, CharClass, Event, FrameKind, KeyTag};
+    use crate::shell::diag::segment::{Context, FrameSample};
     use crate::shell::input_map::Collector;
     use crate::shell::input_map::test_keys::{Drive, KeyCode};
     use draw_sys::platform::RawMods as KeyMods;
@@ -741,7 +834,9 @@ mod tests {
             Event::Frame {
                 kind: FrameKind::Full,
                 micros: 1234,
+                present: 0,
                 shapes: 9,
+                zoom: 1000,
             },
         );
 
@@ -981,7 +1076,9 @@ mod tests {
                 Event::Frame {
                     kind: FrameKind::Overlay,
                     micros: 150,
+                    present: 0,
                     shapes: 10,
+                    zoom: 1000,
                 },
             );
         }
@@ -990,6 +1087,189 @@ mod tests {
         let after = std::fs::metadata(dir.join(LOG_FILE)).map_or(0, |m| m.len());
         assert_eq!(after, before);
         assert_eq!(dumps(&dir)?, Vec::<PathBuf>::new());
+        Ok(())
+    }
+
+    fn context(zoom: f32, shapes: u32) -> Context {
+        Context::new(zoom, shapes, Tool::Pen, 0)
+    }
+
+    fn sample(kind: FrameKind, cpu: u32, present: u32) -> FrameSample {
+        FrameSample {
+            kind,
+            cpu_micros: cpu,
+            present_micros: present,
+            context: context(1.0, 10),
+        }
+    }
+
+    #[test]
+    fn mark_numbers_count_up_from_one() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("mark-numbers")?;
+        let mut diag = diag(&dir, Level::Info);
+
+        // Act
+        let numbers: Vec<u32> = (0..3)
+            .map(|n| {
+                let when = at(&diag, n);
+                diag.mark(when, context(1.0, 10))
+            })
+            .collect();
+
+        // Assert
+        assert_eq!(numbers, [1, 2, 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn mark_writes_log_line_with_context() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("mark-line")?;
+        let mut diag = diag(&dir, Level::Info);
+        let when = at(&diag, 5);
+
+        // Act
+        diag.mark(when, Context::new(0.25, 120, Tool::Pen, 0));
+
+        // Assert
+        let text = log_text(&dir);
+        assert!(
+            text.contains("INFO mark 1: zoom 25% shapes 120 tool Pen page 1"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mark_records_an_event() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("mark-event")?;
+        let mut diag = diag(&dir, Level::Info);
+        let when = at(&diag, 5);
+
+        // Act
+        diag.mark(when, context(1.0, 10));
+        let text = std::fs::read_to_string(diag.dump("manual").unwrap_or_default())?;
+
+        // Assert
+        assert!(text.lines().any(|l| l.ends_with(" mark 1")), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn diag_frame_feeds_both_histograms() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("frame-sample")?;
+        let mut diag = diag(&dir, Level::Info);
+        let when = at(&diag, 5);
+
+        // Act
+        diag.frame(when, sample(FrameKind::Full, 2000, 7000));
+
+        // Assert
+        let full = diag.segments().open().map(|s| *s.kind(FrameKind::Full));
+        assert_eq!(
+            full.map(|k| (k.cpu.max(), k.present.max())),
+            Some((2000, 7000))
+        );
+        let text = std::fs::read_to_string(diag.dump("manual").unwrap_or_default())?;
+        assert!(
+            text.contains("frame full 2.000+7.000 ms 10 shapes zoom 100%"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dump_ends_with_segments_and_earlier_row() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("dump-segments")?;
+        let mut diag = diag(&dir, Level::Info);
+        let marks = u64::try_from(segment::MAX_SEGMENTS).unwrap_or(u64::MAX) + 2;
+        for n in 0..marks {
+            let when = at(&diag, 2 * n);
+            diag.frame(when, sample(FrameKind::Overlay, 900, 300));
+            let when = at(&diag, 2 * n + 1);
+            diag.mark(when, context(1.0, 10));
+        }
+
+        // Act
+        let text = std::fs::read_to_string(diag.dump("manual").unwrap_or_default())?;
+
+        // Assert
+        let section = text.find("\nsegments:").unwrap_or(usize::MAX);
+        let anomalies = text.find("\nanomalies:").unwrap_or(0);
+        assert!(anomalies < section, "segments come last: {text}");
+        let tail = text.get(section..).unwrap_or_default();
+        assert!(
+            tail.contains("2 older merged into the earlier row"),
+            "{tail}"
+        );
+        let earlier = tail.lines().find(|l| l.starts_with("seg earlier"));
+        assert!(earlier.is_some_and(|l| l.contains("merged 2")), "{tail}");
+        assert!(tail.contains("kind overlay frames"), "{tail}");
+        Ok(())
+    }
+
+    #[test]
+    fn tablet_tool_lines_are_collapsed_into_a_count() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("tool-churn")?;
+        let mut diag = diag(&dir, Level::Info);
+        for n in 0..50 {
+            let when = at(&diag, 2 * n);
+            diag.record(when, Event::ToolAdded);
+            let when = at(&diag, 2 * n + 1);
+            diag.record(when, Event::ToolRemoved);
+        }
+        let end = diag.start() + Duration::from_secs(60);
+
+        // Act
+        diag.finish("window closed", end);
+
+        // Assert
+        let text = log_text(&dir);
+        let lines = |needle: &str| text.lines().filter(|l| l.contains(needle)).count();
+        assert_eq!(lines("INFO tablet tool added"), 2, "{text}");
+        assert_eq!(lines("INFO tablet tool removed"), 1, "{text}");
+        let churn = text.find("tablet tool added 50 times, removed 50 times");
+        let exit = text.find("exit: window closed");
+        assert!(churn.is_some() && churn < exit, "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn marks_and_segments_hold_no_typed_text() -> io::Result<()> {
+        // Arrange
+        let dir = temp_dir("mark-privacy")?;
+        let mut diag = diag(&dir, Level::Trace);
+        let mut collector = Collector::new();
+        for (code, ch) in [(KeyCode::S, 's'), (KeyCode::E, 'e'), (KeyCode::C, 'c')] {
+            collector.key_down_event(code, NO_MODS, false);
+            collector.char_event(ch, NO_MODS, false);
+            collector.key_up_event(code, NO_MODS);
+        }
+        let mut records = Vec::new();
+        collector.take_records(&mut records);
+        for (when, event) in records {
+            diag.record(when, event);
+        }
+
+        // Act
+        let when = at(&diag, 50);
+        diag.frame(when, sample(FrameKind::Append, 1200, 400));
+        let when = at(&diag, 60);
+        diag.mark(when, context(1.0, 10));
+        let text = std::fs::read_to_string(diag.dump("manual").unwrap_or_default())?;
+
+        // Assert
+        let section = text.find("\nsegments:").unwrap_or(0);
+        let tail = text.get(section..).unwrap_or_default().to_lowercase();
+        assert!(!tail.contains("sec") && !tail.contains("char"), "{tail}");
+        let log = log_text(&dir);
+        let mark = log.lines().find(|l| l.contains("INFO mark 1:"));
+        assert!(mark.is_some_and(|l| !l.contains("sec")), "{log}");
         Ok(())
     }
 

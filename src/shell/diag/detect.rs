@@ -159,7 +159,8 @@ impl BackendWatch {
             | Event::Revision(_)
             | Event::Idle { .. }
             | Event::Anomaly(_)
-            | Event::DumpRequested => None,
+            | Event::DumpRequested
+            | Event::Mark(_) => None,
         }
     }
 }
