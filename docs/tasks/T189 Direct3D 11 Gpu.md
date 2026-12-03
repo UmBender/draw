@@ -1,7 +1,7 @@
 ---
 id: T189
 title: Direct3D 11 Gpu
-status: in-progress
+status: review
 wave: 79
 branch: task/T189-direct3d-11-gpu
 depends_on: [T188]
@@ -174,3 +174,8 @@ file).
   `review`); also delete the two per-directory `.gitattributes`
   (`crates/draw-gfx/shaders/`, `crates/draw-gfx/tests/goldens/`), now
   redundant.
+- 2026-12-02 — unblocked by the owner: the root `.gitattributes` gained
+  `*.dxbc binary` and `*.rgba binary` and the two per-directory
+  `.gitattributes` were removed; `scripts/check.sh` is green, so
+  `gitattributes_keeps_lf_and_binary_goldens` passes. Status `review`.
+  The coverage baseline stays for the integrator, as in T188.
