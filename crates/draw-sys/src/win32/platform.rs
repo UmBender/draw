@@ -56,13 +56,13 @@ use windows::core::w;
 
 use super::decode::{
     CLIPBOARD_ATTEMPTS, CLIPBOARD_RETRY_MS, WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP,
-    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_POINTERUPDATE, WM_QUERYENDSESSION, dibv5_from_rgba,
-    pen_device_name, window_metrics,
+    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUERYENDSESSION, dibv5_from_rgba, pen_device_name,
+    window_metrics,
 };
 use super::event::wait_any;
 use super::window::{
-    self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_RESIZE,
-    WM_APP_STOP, client_size_of, hwnd_from,
+    self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_POINTER,
+    WM_APP_RESIZE, WM_APP_STOP, client_size_of, hwnd_from,
 };
 use crate::platform::{Platform, RawEvent, WindowMetrics};
 
@@ -391,7 +391,7 @@ impl Win32Platform {
                 let flags = (usize::from(buttons) & 0x1F) << 4;
                 let low = |v: i32| usize::from(v as u16).cast_signed();
                 self.post(
-                    WM_POINTERUPDATE,
+                    WM_APP_POINTER,
                     flags << 16,
                     low(point.x) | (low(point.y) << 16),
                 );

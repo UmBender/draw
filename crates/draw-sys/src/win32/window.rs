@@ -68,6 +68,9 @@ pub(crate) const WM_APP_DPI: u32 = 0x8000 + 3;
 pub(crate) const WM_APP_MODAL: u32 = 0x8000 + 4;
 /// Private message: leave the nested loop of [`WM_APP_MODAL`].
 pub(crate) const WM_APP_MODAL_END: u32 = 0x8000 + 5;
+/// Private message: act as if a mouse `WM_POINTERUPDATE` with these
+/// parameters arrived; a posted `WM_POINTER*` does not reach the window.
+pub(crate) const WM_APP_POINTER: u32 = 0x8000 + 6;
 
 /// How long the window thread waits for the app's flush when the session
 /// ends (ADR-T188-1).
@@ -728,6 +731,10 @@ extern "system" fn window_proc(
             return LRESULT(0);
         }
         WM_APP_MODAL_END => return LRESULT(0),
+        WM_APP_POINTER => {
+            let _ = input(hwnd, WM_POINTERUPDATE, wparam.0, lparam.0);
+            return LRESULT(0);
+        }
         WM_DESTROY => {
             // TEST: win32_drop_joins_the_window_thread
             // SAFETY: posts `WM_QUIT` to this thread's own queue.
