@@ -4,10 +4,13 @@
 # from CI run 45492184466, the first green-tests run since the workspace
 # split added the crates' modules; x11 raised by T198 from CI run
 # 45929163015, the first run with raw motion in the X11 tests. Refresh with
-# `scripts/coverage.sh --update` after raising coverage.
+# `scripts/coverage.sh --update` after raising coverage. gpu, machine and
+# shell raised and win32 added at the T200-T191 integration from CI run
+# 47160113342, the first coverage run with the Windows crate.
 core = 98.2
-gpu = 88.5
-machine = 96.2
-shell = 90.7
+gpu = 89.6
+machine = 96.4
+shell = 91.3
 wayland = 74.0
+win32 = 100.0
 x11 = 95.7
