@@ -77,6 +77,57 @@ pub enum Problem {
     NoXWayland,
     /// These libraries are missing (a whole `gl` group, or `required` ones).
     MissingLibs(Vec<RuntimeLib>),
+    /// Windows older than 10 1809 (build [`MIN_WINDOWS_BUILD`]).
+    WindowsTooOld(WindowsVersion),
+    /// Neither a hardware D3D11 device nor WARP could be created; the last
+    /// error.
+    NoGpuDevice(String),
+}
+
+/// The oldest supported Windows 10 build (1809).
+pub const MIN_WINDOWS_BUILD: u32 = 17763;
+
+/// The real Windows version (`RtlGetVersion`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowsVersion {
+    /// Major version (10 for Windows 10 and 11).
+    pub major: u32,
+    /// Minor version.
+    pub minor: u32,
+    /// Build number (17763 is 1809).
+    pub build: u32,
+}
+
+/// The D3D11 device the Windows preflight picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuChoice {
+    /// A hardware adapter.
+    Hardware,
+    /// The WARP software rasterizer.
+    Warp,
+}
+
+/// Refuses Windows older than 10 1809.
+///
+/// # Errors
+///
+/// [`Problem::WindowsTooOld`] for an older version.
+pub fn check_windows_version(version: WindowsVersion) -> Result<(), Problem> {
+    let _ = version;
+    todo!("T192 behaviour")
+}
+
+/// Picks the D3D11 device: hardware first (unless `force_warp`), then WARP.
+///
+/// # Errors
+///
+/// [`Problem::NoGpuDevice`] with the last error when no device works.
+pub fn choose_gpu(
+    force_warp: bool,
+    try_device: impl FnMut(GpuChoice) -> Result<(), String>,
+) -> Result<GpuChoice, Problem> {
+    let _ = (force_warp, try_device);
+    todo!("T192 behaviour")
 }
 
 /// Directories searched after `/etc/ld.so.cache` and `LD_LIBRARY_PATH`.
@@ -264,6 +315,22 @@ pub fn run(skip: bool, backend: Backend) -> Result<(), Problem> {
     })
 }
 
+/// Runs the Windows preflight: the version check, then [`choose_gpu`]
+/// over real D3D11 devices. `skip` returns the choice from the flag
+/// without probing.
+///
+/// # Errors
+///
+/// The [`Problem`] found by [`check_windows_version`] or [`choose_gpu`].
+#[cfg(windows)]
+pub fn run_windows(
+    skip: bool,
+    gpu: crate::shell::options::GpuMode,
+) -> Result<GpuChoice, Problem> {
+    let _ = (skip, gpu);
+    todo!("T192 behaviour")
+}
+
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}: {}", self.line, self.reason)
@@ -317,6 +384,17 @@ impl fmt::Display for Problem {
                     packages(|lib| &lib.debian),
                 )
             }
+            Self::WindowsTooOld(version) => write!(
+                f,
+                "Windows {}.{}.{} is too old: draw needs Windows 10 1809 \
+                 (build {MIN_WINDOWS_BUILD}) or later {hint}",
+                version.major, version.minor, version.build
+            ),
+            Self::NoGpuDevice(error) => write!(
+                f,
+                "no Direct3D 11 device: neither the graphics card nor WARP \
+                 works ({error}) {hint}"
+            ),
         }
     }
 }

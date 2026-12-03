@@ -153,13 +153,21 @@ fn start(options: options::Options) {
         Backend::Wayland => run_wayland(options, backend, tablet),
         // The own X11 backend and the OpenGL ES Gpu (T178, ADR-T178-1).
         Backend::X11 => run_x11(options, backend, tablet),
+        // `backend::choose` never picks it on Linux; X11 is the safe window.
+        Backend::Windows => run_x11(options, Backend::X11, tablet),
     }
     finish(signal::received());
 }
 
-/// No window backend off Linux yet: says so and fails (ADR-T187-6), until
-/// T192 brings the Windows window.
-#[cfg(not(target_os = "linux"))]
+/// The Win32 window and the Direct3D 11 Gpu (T192).
+#[cfg(windows)]
+fn start(options: options::Options) {
+    let _ = options;
+    todo!("T192 behaviour")
+}
+
+/// No window backend on other systems: says so and fails (ADR-T187-6).
+#[cfg(not(any(target_os = "linux", windows)))]
 fn start(_options: options::Options) {
     eprintln!(
         "draw: the Windows window is not ready yet; \

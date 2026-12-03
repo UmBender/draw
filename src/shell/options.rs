@@ -35,6 +35,17 @@ pub enum Renderer {
     Retained,
 }
 
+/// Which Direct3D 11 device Windows uses (`--gpu`, hidden from `--help`,
+/// T192).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpuMode {
+    /// A hardware adapter, WARP when none works (the default).
+    #[default]
+    Auto,
+    /// Always the WARP software rasterizer (debugging).
+    Warp,
+}
+
 /// The files the end-to-end harness gives the app (`--e2e-*`, hidden from
 /// `--help`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,6 +72,8 @@ pub struct Options {
     pub backend: Option<Backend>,
     /// Whether to skip the start-up check (`--skip-preflight`).
     pub skip_preflight: bool,
+    /// The Direct3D 11 device on Windows (`--gpu`, hidden).
+    pub gpu: GpuMode,
     /// Pen mode (`--tablet`).
     pub tablet: TabletMode,
     /// A snapshot file to start from (`--snapshot`, hidden).
@@ -92,6 +105,7 @@ impl Default for Options {
             frame_times: false,
             backend: None,
             skip_preflight: false,
+            gpu: GpuMode::Auto,
             tablet: TabletMode::Auto,
             snapshot: None,
             e2e: E2eFiles::default(),
@@ -120,6 +134,16 @@ pub enum Parsed {
     Version,
     /// A flag or value that is not valid; the message says which.
     Refused(String),
+}
+
+/// Whether `parsed` prints to the terminal, so that `main` attaches to the
+/// parent console on Windows: `--help`, `--version`, refused arguments and
+/// the command-line modes (`--from-md`, `--report`, `--trace-export`);
+/// never the window.
+#[must_use]
+pub fn needs_console(parsed: &Parsed) -> bool {
+    let _ = parsed;
+    todo!("T192 behaviour")
 }
 
 /// Reads the arguments (without the program name). `--help` and

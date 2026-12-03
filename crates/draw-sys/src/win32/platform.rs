@@ -208,6 +208,30 @@ pub struct Win32Platform {
 }
 
 impl Win32Platform {
+    /// Attaches the process to its parent's console
+    /// (`AttachConsole(ATTACH_PARENT_PROCESS)`, T192), so the command-line
+    /// modes of a `windows`-subsystem program can print. `false` when there
+    /// is no parent console (started from Explorer).
+    #[must_use]
+    pub fn attach_parent_console() -> bool {
+        todo!("T192 behaviour")
+    }
+
+    /// Restricts DLL loading to System32
+    /// (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, T192);
+    /// the first call of the Windows `main`. `false` when it fails.
+    #[must_use]
+    pub fn restrict_dll_search() -> bool {
+        todo!("T192 behaviour")
+    }
+
+    /// The real Windows version as `(major, minor, build)`
+    /// (`RtlGetVersion`, T192), not the manifest's view.
+    #[must_use]
+    pub fn os_version() -> (u32, u32, u32) {
+        todo!("T192 behaviour")
+    }
+
     /// Opens a window titled `title` of window class `class`, 1280×800
     /// logical pixels at its monitor's DPI, on a new window thread.
     ///

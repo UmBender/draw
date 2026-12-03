@@ -162,7 +162,7 @@ from Explorer and from a terminal without a console window.
 
 - [x] spec — `docs(T192): specify the Windows main, console and preflight`
 - [x] tests — `test(T192): add failing tests for the Windows main`
-- [ ] models — `feat(T192): add the Windows arm, console and preflight types`
+- [x] models — `feat(T192): add the Windows arm, console and preflight types`
 - [ ] behaviour — `feat(T192): run draw.exe on Windows`
 - [ ] quality — `chore(T192): pass clippy and rustfmt`
 - [ ] docs — `docs(T192): extend the Windows feature note`
@@ -202,3 +202,13 @@ from Explorer and from a terminal without a console window.
   in `main.rs`; `build.rs` reads the target from `CARGO_CFG_TARGET_*`,
   never `cfg!(windows)`. `Options` gains `gpu`, so the models step must
   update the struct literals that build `Options`.
+- 2026-12-03 — models step (batch): types and `todo!()` signatures in
+  `preflight.rs`, `options.rs`, `backend.rs`, `platform.rs` and a
+  `#[cfg(windows)] start` stub in `main.rs`; the manifest is final;
+  `build.rs` only has the `rerun-if-changed` lines (link arguments in the
+  behaviour step). The Linux `match` maps `Backend::Windows` to X11
+  (`choose` never returns it). Not compiled for Windows here (no Windows
+  target installed): the Windows CI job checks `platform.rs` and the
+  Windows `start`. Left for behaviour: the `todo!()` bodies, the
+  `windows_subsystem` attribute, the console / DLL-search calls in
+  `main`, the `--gpu` flag parsing, `build.rs` link args.

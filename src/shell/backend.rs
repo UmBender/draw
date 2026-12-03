@@ -18,6 +18,9 @@ pub enum Backend {
     X11,
     /// Native Wayland (the default on Wayland sessions).
     Wayland,
+    /// The Win32 window with Direct3D 11 (T192); never picked by
+    /// `--backend`, which only names the Linux backends.
+    Windows,
 }
 
 impl Backend {
@@ -36,8 +39,18 @@ impl Backend {
         match self {
             Self::X11 => "x11",
             Self::Wayland => "wayland",
+            Self::Windows => "windows",
         }
     }
+}
+
+/// The warning `main` prints on Windows when `--backend` was given
+/// (`requested`): the flag only picks Linux backends and is ignored.
+/// `None` when no backend was asked for.
+#[must_use]
+pub fn ignored_on_windows(requested: Option<Backend>) -> Option<String> {
+    let _ = requested;
+    todo!("T192 behaviour")
 }
 
 /// The backend for `requested` (`--backend`, `None` when not given) in a
