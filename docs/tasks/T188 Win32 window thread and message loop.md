@@ -1,11 +1,11 @@
 ---
 id: T188
 title: Win32 window thread and message loop
-status: todo
+status: review
 wave: 78
 branch: task/T188-win32-window-thread-and-message-loop
 depends_on: [T187]
-adrs: []
+adrs: [ADR-T188-1]
 feature: "[[Windows]]"
 tutorial: ""
 tags: [task, windows]
@@ -40,26 +40,51 @@ the window part of `Platform`. No GPU and no input yet.
 
 ## Spec
 
-Draft; the spec step names the final tests. Pure decoders live in
-`win32/decode.rs`, compiled on every OS and tested on Linux; the rest of
-`win32/` is `cfg(windows)`.
+Pure decoders live in `win32/decode.rs`, compiled on every OS and tested
+on Linux by `crates/draw-sys/tests/win32_pure.rs`; the rest of `win32/`
+is `cfg(windows)` and tested by `crates/draw-sys/tests/win32.rs` on the
+Windows CI job only. `lib.rs` now declares `pub mod win32` on every OS;
+`win32/mod.rs` gates everything but `decode` on `cfg(windows)`.
+
+Public API (`draw_sys::win32`, Windows only): `Win32Platform::open(title,
+class)`, `Platform` for it, `close_requested`, `session_ending`,
+`handle`, `title`, `class_name`, `dpi`, `client_size`, `requested_size`,
+`dark_title_bar`, `in_modal_loop`, `set_logical_size`, `waker` /
+`Win32Waker::wake`, `simulate(Simulated)` (the messages Windows would
+send: close, end of session, a DPI change, a modal loop; used by the tests
+and later the e2e harness) and the free function `is_window(handle)`.
 
 - **AC-1** — A window opens with title, class and 1280×800 logical
   size, scaled by the monitor's DPI, with the dark title bar.
   Tests: `win32_window_opens_with_title_and_logical_size`,
-  `win32_window_uses_the_dark_title_bar`.
+  `win32_window_uses_the_dark_title_bar`; pure
+  `logical_to_physical_scales_by_dpi_and_rounds`,
+  `scale_from_dpi_is_dpi_over_96`, `scale_from_dpi_zero_is_one`,
+  `window_metrics_divides_by_the_scale`.
 - **AC-2** — Resizes and DPI changes reach `window()` and `poll` as
   `Resize`; `WM_DPICHANGED` applies the suggested rectangle.
   Tests: `win32_resize_reaches_window_metrics`,
-  `win32_dpi_change_updates_the_scale`, and pure
-  `size_from_lparam`, `dpi_from_wparam`, `suggested_rect_from_lparam`.
-- **AC-3** — `WM_CLOSE` sets `close_requested`; `WM_QUERYENDSESSION` and
-  `WM_ENDSESSION` report a quit that the app flushes like `SIGTERM`.
+  `win32_dpi_change_updates_the_scale`; pure
+  `size_from_lparam_reads_the_low_and_high_words`,
+  `dpi_from_wparam_reads_the_low_word`,
+  `suggested_rect_turns_edges_into_position_and_size`,
+  `suggested_rect_with_inverted_edges_is_empty`,
+  `decode_size_restored_is_resize`, `decode_size_minimized_is_minimized`,
+  `decode_dpi_changed_reads_the_dpi`.
+- **AC-3** — `WM_CLOSE` sets `close_requested`; `WM_QUERYENDSESSION`
+  allows the end of session and `WM_ENDSESSION` (`wParam = TRUE`) reports
+  a quit (`session_ending`, `close_requested`) that the app flushes like
+  `SIGTERM`; the window thread waits at most 5 s for that flush
+  ([[ADR-T188-1 A bounded flush wait at session end]]).
   Tests: `win32_close_sets_close_requested`,
-  `win32_end_session_reports_quit`.
-- **AC-4** — `next_idle` sleeps at 0 % CPU until an event or
-  `schedule_update`; it wakes while the window thread is in a modal
-  loop. Tests: `win32_idle_wakes_on_schedule_update`,
+  `win32_end_session_reports_quit`; pure `decode_close_is_close`,
+  `decode_end_session_reads_whether_it_ends`,
+  `decode_query_end_session_is_query`, `decode_other_message_is_other`.
+- **AC-4** — `next_idle` sleeps (an infinite `WaitForMultipleObjects`, no
+  polling) until an event, a `Win32Waker::wake` or `schedule_update`; it
+  wakes while the window thread is in a modal loop. Tests:
+  `win32_idle_wakes_on_schedule_update`,
+  `win32_idle_sleeps_until_woken`,
   `win32_app_thread_wakes_during_a_modal_loop`.
 - **AC-5** — Dropping the platform stops and joins the window thread and
   destroys the window. Test: `win32_drop_joins_the_window_thread`.
@@ -86,12 +111,48 @@ it between monitors with different scales; the window follows.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T188): specify the Win32 window`
-- [ ] tests — `test(T188): add failing tests for the Win32 window`
-- [ ] models — `feat(T188): add the Win32 window types`
-- [ ] behaviour — `feat(T188): implement the Win32 window thread`
-- [ ] quality — `chore(T188): pass clippy and rustfmt`
+- [x] spec — `docs(T188): specify the Win32 window`
+- [x] tests — `test(T188): add failing tests for the Win32 window`
+- [x] models — `feat(T188): add the Win32 window types`
+- [x] behaviour — `feat(T188): implement the Win32 window thread`
+- [x] quality — `chore(T188): pass clippy and rustfmt`
+- [x] docs — `docs(T188): add the Windows feature note`
 
 ## Log
 
 - 2026-11-24 — written from the Windows port proposal.
+- 2026-12-02 — spec: final test names; ADR-T188-1 (bounded flush wait at
+  session end, amends ADR-T187-4).
+- 2026-12-02 — UNATTENDED CHOICE: no test can drive a real drag on the
+  CI runner, so `Simulated::EnterModalLoop` runs a nested message loop on
+  the window thread, as `DefWindowProc` does during a move or resize, and
+  `Simulated::DpiChanged` feeds `WM_DPICHANGED` the window's rectangle
+  scaled to the new DPI. The real modal loop and monitor change stay the
+  owner's friend's manual check.
+- 2026-12-02 — UNATTENDED CHOICE: the pure decoder of the suggested
+  rectangle is `suggested_rect([left, top, right, bottom])`; the window
+  procedure reads the `RECT` that `lParam` points to and passes its edges.
+- 2026-12-02 — tests pushed red: CI run 46837056720 (failure; the tests
+  do not compile without `win32::decode`).
+- 2026-12-02 — behaviour pushed: CI run 46839509819, windows job red on
+  rustfmt only (fixed in the quality step).
+- 2026-12-02 — quality pushed: CI run 46840428329, **windows job green**
+  with all 11 `win32_*` tests passing on the runner, gates and msrv green.
+  `scripts/check.sh` green locally, including the Windows-target clippy.
+- 2026-12-02 — owner to do at integration: the coverage job is red only
+  with `coverage.sh: win32: no baseline in coverage-baseline.toml`, because
+  `win32/decode.rs` is a new module measured on Linux (100.0 % in run
+  46840428329). Add `win32 = 100.0` to `coverage-baseline.toml`, which
+  this task does not own.
+- 2026-12-02 — owner to do at integration: `docs/architecture/
+  Architecture.md` (not owned) does not mention `draw-sys::win32` yet;
+  the module is described in [[Windows]].
+- 2026-12-02 — `Cargo.toml` of `draw-sys` gains the `windows` features
+  `Win32_Graphics_Dwm`, `Win32_Graphics_Gdi`, `Win32_Security` (needed by
+  `CreateEventW`), `Win32_System_LibraryLoader`, `Win32_System_Threading`,
+  `Win32_UI_HiDpi`, `Win32_UI_Input_Pointer`,
+  `Win32_UI_WindowsAndMessaging`; `Cargo.lock` is unchanged.
+- 2026-12-02 — the `Win32Platform` test hooks (`simulate`,
+  `set_logical_size`, `title`, `class_name`, `client_size`,
+  `requested_size`, `in_modal_loop`) are public so the T192 e2e harness
+  can use them.

@@ -16,7 +16,6 @@ pub mod platform;
 pub mod signal;
 #[cfg(target_os = "linux")]
 pub mod wayland;
-#[cfg(windows)]
 pub mod win32;
 #[cfg(target_os = "linux")]
 pub mod x11;
