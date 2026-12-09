@@ -100,6 +100,13 @@ Every tool call re-sends the whole context, so keep it small.
   with `sudo`.
 - Finish with `scripts/check.sh` green. The runner runs it again on your
   branch and blocks the task if it is red.
+- The owner uses the PC during the batch. `cargo` on your PATH is the
+  runner's wrapper. It caps each call at 1 GiB with no swap (`cargo doc`
+  at 1.5 GiB), one core, one build job and one test thread. Never
+  get around it: no cargo by absolute path, no `systemd-run`, no
+  `CARGO_BUILD_JOBS` or `RUST_TEST_THREADS` above 1, no `--jobs`. If a
+  step is killed for memory (`Killed`, exit 137 or `oom-kill`), do not
+  retry it with more. Block the task and name the step and the cap it hit.
 - Leave the working tree clean (everything committed, or stashed with a
   note) on every exit path, blocked or not. A dirty tree on another branch
   stops the whole batch.

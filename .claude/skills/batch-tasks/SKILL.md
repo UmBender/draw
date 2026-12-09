@@ -216,6 +216,14 @@ Close interactive Claude sessions on this repo first (one session at a
 time). Optional limits: `BATCH_STOP_AT=$(date -d 'tomorrow 07:30' +%s)`,
 `BATCH_TASK_TIMEOUT=10800`.
 
+Resource caps (on by default, the owner uses the PC meanwhile): every
+`cargo` call, in the sessions and in the runner's final `check.sh`, goes
+through `.batch/bin/cargo`. That wrapper gives each call its own systemd
+scope at `BATCH_CARGO_MEMORY` (1G), or `BATCH_DOC_MEMORY` (1536M) for
+`cargo doc`. Each scope has no swap, `BATCH_CPU_QUOTA` (100%, one core),
+one build job, one test thread and idle priority. A session whose step is
+killed at the cap blocks the task instead of raising it.
+
 After a crash or reboot: run the same command again. To resume
 automatically after a reboot, a user service can start it at boot
 (needs `loginctl enable-linger $USER`):
