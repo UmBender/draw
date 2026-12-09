@@ -1,7 +1,7 @@
 ---
 id: T206
 title: Warn when the files folder is not reachable
-status: review
+status: done
 wave: 88
 branch: task/T206-warn-when-the-files-folder-is-not-reachable
 depends_on: [T205]
@@ -83,3 +83,4 @@ Tests named per criterion: AC-1 `flatpak_filesystems_reads_the_context_key`,
   green; `cargo test --workspace` green except
   `generated_code_matches_the_checked_in_files`, already failing on `main`.
   The proptest lives in the unit tests, not `tests/fuzz.rs`.
+- 2026-12-09 — checked by the owner: the build run in the installed Flatpak warns with `--nofilesystem=home` and is silent with the grant. Merged into `main`.

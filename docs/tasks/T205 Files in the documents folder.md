@@ -1,7 +1,7 @@
 ---
 id: T205
 title: Files in the documents folder
-status: review
+status: done
 wave: 87
 branch: task/T205-files-in-the-documents-folder
 depends_on: []
@@ -82,3 +82,4 @@ AC-3 unchanged (`file::save_target` tests). AC-4 by review.
   `generated_code_matches_the_checked_in_files`, both draw-gfx/D3D11).
   `gl_renders_the_parity_goldens` failed once under load and passed on 3
   reruns. `docs/features/Linux packages.md` needed no change.
+- 2026-12-09 — checked by the owner on the desktop: `Ctrl+S`, `Ctrl+E` and `Ctrl+Shift+E` write to `~/Documentos/draw`. Merged into `main`.

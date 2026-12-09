@@ -201,3 +201,6 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 190 | [[ADR-T188-1 A bounded flush wait at session end]] | accepted | decision | T187-4 | amends T187-4 |
 | 191 | [[ADR-T189-1 The Direct3D 11 interpreter keeps the GL conventions]] | accepted | decision | T187-1, T159-1, T173-1, T187-4 | — |
 | 192 | [[ADR-T189-2 Device loss in the Gpu trait]] | accepted | decision | T187-1, T140-1 | amends T140-1 |
+| 193 | [[ADR-T205-1 Saves and exports in the documents folder]] | accepted | decision | T187-5 | amends T187-5 |
+| 194 | [[ADR-T206-1 Warn at startup when the Flatpak cannot keep files]] | accepted | decision | T27-2, T187-5, T205-1 | — |
+| 195 | [[ADR-T207-1 Copy the view through the Ctrl+E readback]] | accepted | decision | T92-2, T115-1, T137-1 | amends T115-1 |

@@ -366,6 +366,8 @@ flowchart TD
   T199[T199 Grids with overflowing sides]
   T200[T200 Segments + marks] --> T201[T201 Compact report]
   T201 --> T202[T202 Trace export]
+  T205[T205 Files in the documents folder] --> T206[T206 Files folder warning]
+  T207[T207 Copy the view as an image]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -459,6 +461,8 @@ flowchart TD
 | 84 | [[T200 Segments, marks and frame context]] · [[T193 Windows installer, signing and packages]] |
 | 85 | [[T201 Compact diagnostics report]] |
 | 86 | [[T202 Diagnostics trace export]] |
+| 87 | [[T205 Files in the documents folder]] · [[T207 Copy the view as an image]] |
+| 88 | [[T206 Warn when the files folder is not reachable]] |
 
 ## Status
 
@@ -666,3 +670,6 @@ flowchart TD
 | [[T200 Segments, marks and frame context]] | done | — | `task/T200-segments-marks-frame-context` |
 | [[T201 Compact diagnostics report]] | done | T200 | `task/T201-compact-diagnostics-report` |
 | [[T202 Diagnostics trace export]] | done | T201 | `task/T202-diagnostics-trace-export` |
+| [[T205 Files in the documents folder]] | done | — | `task/T205-files-in-the-documents-folder` |
+| [[T206 Warn when the files folder is not reachable]] | done | T205 | `task/T206-warn-when-the-files-folder-is-not-reachable` |
+| [[T207 Copy the view as an image]] | done | — | `task/T207-copy-the-view-as-an-image` |

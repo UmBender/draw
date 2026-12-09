@@ -1,7 +1,7 @@
 ---
 id: T207
 title: Copy the view as an image
-status: review
+status: done
 wave: 87
 branch: task/T207-copy-the-view-as-an-image
 depends_on: []
@@ -83,3 +83,4 @@ Replaces `copy_image_with_nothing_selected_does_nothing`.
   property (2000 cases) green; `cargo test --workspace` green except
   `generated_code_matches_the_checked_in_files`, already failing on `main`.
   AC-3 (paste into another app) not yet checked by hand.
+- 2026-12-09 — AC-3 checked by the owner on the desktop: the view pastes into another app. Merged into `main` (conflicts in README, PNG export note and an `app.rs` comment, from T205).
