@@ -150,6 +150,7 @@ from Explorer and from a terminal without a console window.
 ## Files owned
 
 - `src/main.rs`, `build.rs` (new), `packaging/windows/draw.manifest` (new)
+- `src/shell/mod.rs` (the `preflight` module's cfg; owner, 2026-12-09)
 - `src/shell/preflight.rs`, `src/shell/options.rs`, `src/shell/backend.rs`,
   `src/shell/gpu_native.rs`
 - `crates/draw-sys/src/win32/console.rs` (new), `crates/draw-sys/src/win32/platform.rs`
@@ -234,3 +235,7 @@ from Explorer and from a terminal without a console window.
   `#[cfg(any(target_os = "linux", windows))]`. The `cargo fmt` output of
   the quality step is in stash `batch-T192-2026-12-03 cargo fmt (quality
   step, unfinished)`; re-running `cargo fmt --all` reproduces it.
+- 2026-12-09 — owner: `src/shell/mod.rs` joins *Files owned* so `pub mod
+  preflight;` can compile on Windows (`#[cfg(any(target_os = "linux",
+  windows))]`); `main` merged into this branch (preflight.rs: kept both the
+  Windows preflight and T206's Flatpak check). Resume at the quality step.
