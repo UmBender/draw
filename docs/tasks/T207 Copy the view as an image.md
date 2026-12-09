@@ -65,7 +65,7 @@ Replaces `copy_image_with_nothing_selected_does_nothing`.
 
 - [x] spec — `docs(T207): specify copying the view acceptance criteria`
 - [x] tests — `test(T207): add failing tests for copying the view`
-- [ ] models
+- [x] models — `feat(T207): add the view copy effect and pending state`
 - [ ] behaviour
 - [ ] quality
 - [ ] docs

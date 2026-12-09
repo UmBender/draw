@@ -904,6 +904,30 @@ async fn finish_frame<P: Platform, G: Gpu>(
     }
 }
 
+/// What waits for a fresh view layer: a PNG file (`Ctrl+E`) and a copy
+/// to the clipboard (`Ctrl+Shift+C` without a selection), read back once
+/// (ADR-T92-2, ADR-T207-1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ViewWanted {
+    /// Write the view to a new PNG file.
+    file: bool,
+    /// Put the view on the clipboard as a PNG.
+    clipboard: bool,
+}
+
+impl ViewWanted {
+    /// Whether anything waits.
+    const fn any(self) -> bool {
+        self.file || self.clipboard
+    }
+}
+
+/// What waits for the view after this frame's `effects`: asked now or
+/// before, and kept only while the editor `may_export` (ADR-T207-1).
+fn view_wanted(previous: ViewWanted, effects: &[Effect], may_export: bool) -> ViewWanted {
+    todo!("{previous:?} {effects:?} {may_export}")
+}
+
 /// Whether a PNG export is waiting after this frame's `effects`: asked now
 /// or before, and still allowed. A waiting export forces a fresh layer, never
 /// one left from an older camera (ADR-T92-2).
@@ -1287,6 +1311,7 @@ fn drain_machine_effects(step_effects: Vec<Effect>, out: &mut Vec<Effect>) -> bo
             | Effect::ExportPng
             | Effect::ExportSvg
             | Effect::CopyImage(_)
+            | Effect::CopyView
             | Effect::Clipboard(_)
             | Effect::Schedule(_)) => {
                 out.push(other);

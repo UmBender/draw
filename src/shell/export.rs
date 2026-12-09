@@ -302,6 +302,13 @@ pub fn copy_log_line(
     }
 }
 
+/// The log line for a copy of the view: its size in pixels, or the error
+/// (ADR-T207-1).
+#[must_use]
+pub fn view_copy_log_line(result: &Result<(u32, u32), ExportError>) -> (Level, String) {
+    todo!("{result:?}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
