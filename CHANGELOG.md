@@ -18,8 +18,13 @@ All notable changes to draw are listed here. The format follows
   trace to open in Perfetto.
 - The first parts of a native Windows platform in `draw-sys`: the window
   thread and message loop, a Direct3D 11 GPU, keyboard, pointer, pen with
-  pressure and the clipboard, tested on a Windows CI job. draw does not
-  run on Windows yet; T192 brings the platform into the app.
+  pressure and the clipboard, tested on a Windows CI job.
+- `draw.exe` opens the Windows platform: no console window (the
+  command-line modes print to the terminal they were started from), an
+  embedded manifest (Per-Monitor V2, UTF-8, long paths) and a start-up
+  check that needs Windows 10 1809 or later and falls back to the WARP
+  software renderer when no GPU device works. There are no Windows
+  packages yet.
 - `Ctrl+Shift+C` with nothing selected copies the view (what `Ctrl+E`
   would write) to the clipboard as a PNG; `Ctrl+A` then `Ctrl+Shift+C`
   copies the whole drawing.

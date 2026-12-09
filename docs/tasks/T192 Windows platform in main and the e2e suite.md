@@ -1,7 +1,7 @@
 ---
 id: T192
 title: Windows platform in main and the e2e suite
-status: review
+status: done
 wave: 81
 branch: task/T192-windows-platform-in-main-and-the-e2e-suite
 depends_on: [T189, T191]
@@ -271,3 +271,4 @@ from Explorer and from a terminal without a console window.
   tutorial (`tutorial: ""`). Left for the owner: the manual check (start
   from Explorer and a terminal without a console window) and the file
   rename at integration.
+- 2026-12-09 — merged into `main`. The manual check (start the CI build from Explorer and a terminal without a console window) is still the owner's to do; the file rename the *Known facts* ask for is left, since many notes link the current name.

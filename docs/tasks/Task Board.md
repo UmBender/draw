@@ -368,6 +368,7 @@ flowchart TD
   T201 --> T202[T202 Trace export]
   T205[T205 Files in the documents folder] --> T206[T206 Files folder warning]
   T207[T207 Copy the view as an image]
+  T208[T208 Documentation site] --> T209[T209 Short README]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -463,6 +464,8 @@ flowchart TD
 | 86 | [[T202 Diagnostics trace export]] |
 | 87 | [[T205 Files in the documents folder]] · [[T207 Copy the view as an image]] |
 | 88 | [[T206 Warn when the files folder is not reachable]] |
+| 89 | [[T208 Documentation site]] |
+| 90 | [[T209 Shrink the README to point at the site]] |
 
 ## Status
 
@@ -618,7 +621,7 @@ flowchart TD
 | [[T147 Frame pacing by the compositor and idle at zero]] | done | T143, T144, T146 | `task/T147-frame-pacing-by-the-compositor-and-idle-` |
 | [[T148 Multithreaded tessellation, only with a measured gain]] | done | T146 | `task/T148-multithreaded-tessellation-only-with-a-m` |
 | [[T149 Cutover removing miniquad and macroquad]] | done | T127–T149, T152–T173, T175–T178 | `task/T149-cutover-remove-miniquad-and-macroquad` |
-| [[T150 Optional Vulkan backend for the Gpu trait]] | todo (optional) | T149 | `task/T150-optional-vulkan-backend-for-the-gpu-trai` |
+| [[T150 Optional Vulkan backend for the Gpu trait]] | done (not built, [[ADR-T150-1 Vulkan backend not built]]) | T149 | `task/T150-optional-vulkan-backend-for-the-gpu-trai` |
 | [[T151 Release 2.0.0]] | done | T127–T149, T152–T183 | `task/T151-release-2-0-0` |
 | [[T152 Command line and DRAW_* variables audit]] | done | T128, T127 | `task/T152-command-line-and-draw-variables-audit` |
 | [[T153 Text and select as sub-automata]] | done | T136, T138 | `task/T153-text-and-select-as-sub-automata` |
@@ -657,9 +660,9 @@ flowchart TD
 | [[T189 Direct3D 11 Gpu]] | done | T188 | `task/T189-direct3d-11-gpu` |
 | [[T190 Windows keyboard and pointer]] | done | T188 | `task/T190-windows-keyboard-and-pointer` |
 | [[T191 Windows pen and clipboard]] | done | T190 | `task/T191-windows-pen-and-clipboard` |
-| [[T192 Windows platform in main and the e2e suite]] | ready | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
+| [[T192 Windows platform in main and the e2e suite]] | done | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
 | [[T193 Windows installer, signing and packages]] | todo | T204 | `task/T193-windows-installer-signing-and-packages` |
-| [[T203 Windows clean exit and crash dump]] | todo | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
+| [[T203 Windows clean exit and crash dump]] | ready | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
 | [[T204 Windows e2e suite and release gate]] | todo | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
 | [[T194 Nightly Miri and X11 end-to-end jobs]] | done | — | `fix/nightly-miri-and-x11-e2e` |
 | [[T195 X11 GLX window is double-buffered]] | done | — | `fix/x11-glx-double-buffer` |
@@ -673,3 +676,5 @@ flowchart TD
 | [[T205 Files in the documents folder]] | done | — | `task/T205-files-in-the-documents-folder` |
 | [[T206 Warn when the files folder is not reachable]] | done | T205 | `task/T206-warn-when-the-files-folder-is-not-reachable` |
 | [[T207 Copy the view as an image]] | done | — | `task/T207-copy-the-view-as-an-image` |
+| [[T208 Documentation site]] | ready | — | `task/T208-documentation-site` |
+| [[T209 Shrink the README to point at the site]] | todo | T208 | `task/T209-shrink-the-readme-to-point-at-the-site` |

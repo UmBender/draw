@@ -2,7 +2,7 @@
 id: T209
 title: Shrink the README to point at the site
 status: todo
-wave: 0
+wave: 90
 branch: task/T209-shrink-the-readme-to-point-at-the-site
 depends_on: [T208]
 adrs: []

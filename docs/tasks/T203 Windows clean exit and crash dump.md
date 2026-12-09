@@ -1,7 +1,7 @@
 ---
 id: T203
 title: Windows clean exit and crash dump
-status: todo
+status: ready
 wave: 82
 branch: task/T203-windows-clean-exit-and-crash-dump
 depends_on: [T192]

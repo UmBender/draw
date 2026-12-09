@@ -90,6 +90,7 @@ by double click, uninstall; note what SmartScreen shows.
 - `.github/workflows/release-windows.yml` (new), `scripts/release.sh`
 - `tests/packaging.rs`
 - `README.md` (Windows install section)
+- `site/src/install.md` (Windows section of the documentation site, [[T208 Documentation site]]; owner, 2026-12-09)
 - `docs/features/Windows.md` (install section), `docs/features/Linux packages.md`
   (link to the Windows packages)
 - the ADRs this task writes
@@ -107,3 +108,4 @@ by double click, uninstall; note what SmartScreen shows.
 ## Log
 
 - 2026-11-24 — written from the Windows port proposal.
+- 2026-12-09 — `site/src/install.md` joins *Files owned*: the Windows install section goes on the documentation site too (owner decision in [[T208 Documentation site]]).

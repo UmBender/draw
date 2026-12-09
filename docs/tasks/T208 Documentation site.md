@@ -1,8 +1,8 @@
 ---
 id: T208
 title: Documentation site
-status: todo
-wave: 0
+status: ready
+wave: 89
 branch: task/T208-documentation-site
 depends_on: []
 adrs: []

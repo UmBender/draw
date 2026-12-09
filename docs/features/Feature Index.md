@@ -37,4 +37,4 @@ One note per user-visible feature, created by the task that implements it
 | [[Contest cheat sheet]] | [[T14 Performance and release validation]] | [[14 Profiling and shipping a release build]] | done |
 | [[Crash recovery]] | [[T94 Autosave and crash recovery]] | — | done |
 | [[PNG export]] | [[T92 Export the view to PNG]], [[T114 Export to SVG]], [[T205 Files in the documents folder]] | — | done |
-| [[Windows]] | [[T187 Windows ADRs and portable seams]], [[T188 Win32 window thread and message loop]], [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]], [[T191 Windows pen and clipboard]] | — | in-progress |
+| [[Windows]] | [[T187 Windows ADRs and portable seams]], [[T188 Win32 window thread and message loop]], [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]], [[T191 Windows pen and clipboard]], [[T192 Windows platform in main and the e2e suite]] | — | in-progress |
