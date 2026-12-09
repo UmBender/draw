@@ -1,11 +1,11 @@
 ---
 id: T206
 title: Warn when the files folder is not reachable
-status: todo
+status: in-progress
 wave: 88
 branch: task/T206-warn-when-the-files-folder-is-not-reachable
 depends_on: [T205]
-adrs: []
+adrs: ["ADR-T206-1"]
 feature: "[[Linux packages]]"
 tutorial: ""
 tags: [task]
@@ -42,6 +42,14 @@ ephemeral directory and vanish when the app closes, with no error.
   Outside a Flatpak, or with the grant, nothing is said.
 - **AC-3** — The warning never stops draw from starting.
 
+Settled in [[ADR-T206-1 Warn at startup when the Flatpak cannot keep files]].
+
+Tests named per criterion: AC-1 `flatpak_filesystems_reads_the_context_key`,
+`flatpak_grants_cover_the_files_folder`, `flatpak_grants_ignore_read_only_and_negations`,
+`flatpak_grants_fuzz`; AC-2 `files_warning_names_the_folder_and_the_fix`,
+`files_dir_warning_outside_a_flatpak_is_none`; AC-3 by construction
+(`files_dir_warning` returns an `Option`, `main` only logs it).
+
 ## Out of scope
 
 - Other sandboxes (Snap, MSIX); the document portal.
@@ -49,12 +57,14 @@ ephemeral directory and vanish when the app closes, with no error.
 ## Files owned
 
 - `src/shell/preflight.rs`, `src/main.rs`, `tests/fuzz.rs`
+- `src/shell/paths.rs` (owner, 2026-12-09: the home comes from there, the only
+  reader of `HOME`, ADR-T187-5)
 - `docs/features/Linux packages.md`
 - this note, and new `ADR-T206-<n>` notes
 
 ## Subtasks (one commit each)
 
-- [ ] spec
+- [x] spec — `docs(T206): specify the files folder warning acceptance criteria`
 - [ ] tests
 - [ ] models
 - [ ] behaviour
