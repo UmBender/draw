@@ -45,6 +45,15 @@
 #   BATCH_NET_WAIT       seconds between network checks     (default 120)
 #   BATCH_STOP_AT        epoch seconds: start nothing new after this
 #   BATCH_MIN_FREE_GB    free disk space required           (default 5)
+#   BATCH_CARGO_MEMORY   memory cap of every cargo command, sessions and
+#                        the final check alike             (default 1G)
+#   BATCH_DOC_MEMORY     memory cap of `cargo doc` only    (default 1536M)
+#   BATCH_CPU_QUOTA      CPU cap of every cargo command; 100% is one core
+#                                                           (default 100%)
+#                        A `cargo` wrapper in .batch/bin, first on PATH, runs
+#                        each cargo call in its own systemd scope at these
+#                        caps, with no swap, one build job, one test thread
+#                        and idle CPU and I/O priority.
 #   CLAUDE_BIN           claude executable                  (default claude)
 #   AGY_BIN              agy executable                     (default agy)
 set -uo pipefail
@@ -68,6 +77,9 @@ LIMIT_WAIT=${BATCH_LIMIT_WAIT:-900}
 NET_WAIT=${BATCH_NET_WAIT:-120}
 STOP_AT=${BATCH_STOP_AT:-}
 MIN_FREE_GB=${BATCH_MIN_FREE_GB:-5}
+CARGO_MEMORY=${BATCH_CARGO_MEMORY:-1G}
+DOC_MEMORY=${BATCH_DOC_MEMORY:-1536M}
+CPU_QUOTA=${BATCH_CPU_QUOTA:-100%}
 EFFORTS='low|medium|high|xhigh|max'
 
 # Agent, model and effort of the task being run (set by use_task).
@@ -684,6 +696,33 @@ skip_reason() { # skip_reason ID BASE: why ID cannot run now, if a queued
     return 1
 }
 
+install_limits() { # puts the capped cargo of .batch/bin first on PATH
+    local real
+    real=$(PATH=${PATH//"$B/bin:"/} command -v cargo) || die "cargo not found"
+    mkdir -p "$B/bin"
+    {
+        printf '%s\n' '#!/usr/bin/env bash' \
+            '# Written by batch.sh: every cargo call at the batch resource caps.' \
+            'export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1'
+        printf 'memory=%q doc_memory=%q cpu=%q real=%q\n' \
+            "$CARGO_MEMORY" "$DOC_MEMORY" "$CPU_QUOTA" "$real"
+        cat <<'WRAPPER'
+for arg in "$@"; do
+    case $arg in +* | -*) continue ;; doc | rustdoc) memory=$doc_memory ;; esac
+    break
+done
+if systemd-run --user --scope -q -p MemoryMax=64M -- true >/dev/null 2>&1; then
+    exec systemd-run --user --scope -q -p MemoryMax="$memory" -p MemorySwapMax=0 \
+        -p CPUQuota="$cpu" -p CPUWeight=1 -- nice -n 19 ionice -c 3 "$real" "$@"
+fi
+echo "cargo (batch): systemd-run --user unusable, memory and CPU caps not enforced" >&2
+exec nice -n 19 "$real" "$@"
+WRAPPER
+    } >"$B/bin/cargo.tmp"
+    chmod +x "$B/bin/cargo.tmp" && mv "$B/bin/cargo.tmp" "$B/bin/cargo"
+    case ":$PATH:" in *":$B/bin:"*) ;; *) export PATH="$B/bin:$PATH" ;; esac
+}
+
 cmd_run() {
     mkdir -p "$B"
     if [[ -z ${BATCH_INHIBITED:-} ]] && command -v systemd-inhibit >/dev/null; then
@@ -693,6 +732,8 @@ cmd_run() {
     fi
     exec 9>"$B/lock"
     flock -n 9 || die "another runner holds $B/lock"
+    install_limits
+    log "cargo capped at $CARGO_MEMORY (doc $DOC_MEMORY), CPU $CPU_QUOTA, one job"
     cmd_check >"$B/check.log" 2>&1 || die "pre-flight check failed (see $B/check.log)"
     log "batch started (pid $$)"
     local id base why
