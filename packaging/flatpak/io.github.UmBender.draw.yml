@@ -13,6 +13,9 @@ finish-args:
   - --socket=wayland
   - --share=ipc
   - --device=dri
+  # Saves, PNG and SVG exports go to $HOME (src/shell/paths.rs). Without
+  # this the sandbox's $HOME is ephemeral: writes succeed, files vanish.
+  - --filesystem=home
 modules:
   - name: draw
     buildsystem: simple
