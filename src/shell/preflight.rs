@@ -821,4 +821,20 @@ libc.so.6            linked    glibc           libc6
         assert!(args.contains(&"x11"), "{args:?}");
         assert!(!args.contains(&"fallback-x11"), "{args:?}");
     }
+
+    #[test]
+    fn flatpak_manifest_can_write_saves_and_exports_to_home() {
+        // Arrange: saves and exports go to `$HOME` (paths::files_dir); without
+        // this permission the sandbox's `$HOME` is ephemeral and files vanish.
+        let manifest = include_str!("../../packaging/flatpak/io.github.UmBender.draw.yml");
+
+        // Act
+        let args: Vec<&str> = manifest
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("- --filesystem="))
+            .collect();
+
+        // Assert
+        assert!(args.contains(&"home"), "{args:?}");
+    }
 }
