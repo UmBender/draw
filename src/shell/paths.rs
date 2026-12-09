@@ -40,6 +40,22 @@ pub fn state_dir() -> Option<PathBuf> {
     }
 }
 
+/// The home directory: `HOME` when set and not empty. `None` elsewhere,
+/// and off Linux (ADR-T206-1).
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// The directory of new saves and of PNG and SVG exports, created when
 /// missing. `None` when the system gives no place.
 #[must_use]

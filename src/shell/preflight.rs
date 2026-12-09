@@ -11,6 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use crate::shell::backend::Backend;
 
@@ -264,6 +265,92 @@ pub fn run(skip: bool, backend: Backend) -> Result<(), Problem> {
     })
 }
 
+/// The file that describes a Flatpak sandbox; it exists only inside one.
+pub const FLATPAK_INFO: &str = "/.flatpak-info";
+
+/// The Flatpak's app id, for the fix the warning names.
+const FLATPAK_APP_ID: &str = "io.github.UmBender.draw";
+
+/// The `filesystems=` value of the `[Context]` section of a
+/// `.flatpak-info` text, trimmed; empty when there is none.
+#[must_use]
+pub fn flatpak_filesystems(info: &str) -> &str {
+    let mut in_context = false;
+    for line in info.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_context = line == "[Context]";
+        } else if in_context
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "filesystems"
+        {
+            return value.trim();
+        }
+    }
+    ""
+}
+
+/// Whether `grants`, a `filesystems=` value, lets the sandbox write `dir`
+/// (ADR-T206-1): a writable `host`, `home`, `~/<rel>`, absolute path or
+/// `xdg-documents[/<rel>]` (with `documents` the documents folder) that
+/// covers it. `!x` removals and other names are not grants.
+#[must_use]
+pub fn flatpak_grants(grants: &str, home: &Path, documents: &Path, dir: &Path) -> bool {
+    grants
+        .split(';')
+        .map(str::trim)
+        .filter(|grant| !grant.is_empty() && !grant.starts_with('!'))
+        .filter_map(|grant| {
+            let (name, mode) = match grant.rsplit_once(':') {
+                Some((name, mode @ ("ro" | "rw" | "create"))) => (name, mode),
+                _ => (grant, "rw"),
+            };
+            (mode != "ro").then_some(name)
+        })
+        .filter_map(|name| grant_path(name, home, documents))
+        .any(|path| dir.starts_with(path))
+}
+
+/// The folder a writable grant `name` stands for, if it is one draw knows.
+fn grant_path(name: &str, home: &Path, documents: &Path) -> Option<PathBuf> {
+    let rest = |prefix: &str| {
+        name.strip_prefix(prefix)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            .map(|rest| rest.trim_start_matches('/'))
+    };
+    match name {
+        "host" => Some(PathBuf::from("/")),
+        "home" => Some(home.to_path_buf()),
+        _ if name.starts_with('/') => Some(PathBuf::from(name)),
+        _ => rest("~")
+            .map(|rel| home.join(rel))
+            .or_else(|| rest("xdg-documents").map(|rel| documents.join(rel))),
+    }
+}
+
+/// The startup warning for a files folder `dir` the sandbox cannot keep.
+#[must_use]
+pub fn files_warning(dir: &Path) -> String {
+    format!(
+        "saves and exports go to {}, which this Flatpak cannot write: they \
+         would vanish when draw closes. Fix: flatpak override --user \
+         --filesystem=home {FLATPAK_APP_ID}",
+        dir.display()
+    )
+}
+
+/// The warning to give at startup when draw runs in a Flatpak that cannot
+/// keep its files; `None` outside a Flatpak, with the grant, or when
+/// anything cannot be read. Never stops startup (ADR-T206-1).
+#[must_use]
+pub fn files_dir_warning() -> Option<String> {
+    let info = std::fs::read_to_string(FLATPAK_INFO).ok()?;
+    let dir = crate::shell::paths::files_dir()?;
+    let home = crate::shell::paths::home_dir()?;
+    let documents = dir.parent()?;
+    let granted = flatpak_grants(flatpak_filesystems(&info), &home, documents, &dir);
+    (!granted).then(|| files_warning(&dir))
+}
+
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}: {}", self.line, self.reason)
@@ -329,7 +416,6 @@ mod tests {
     use crate::shell::backend::Backend;
     use std::collections::BTreeSet;
     use std::ffi::OsString;
-    use std::path::Path;
 
     const LIBS: &str = "\
 # soname            role      fedora          debian
