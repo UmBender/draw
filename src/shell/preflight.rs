@@ -331,10 +331,7 @@ pub fn run(skip: bool, backend: Backend) -> Result<(), Problem> {
 ///
 /// The [`Problem`] found by [`check_windows_version`] or [`choose_gpu`].
 #[cfg(windows)]
-pub fn run_windows(
-    skip: bool,
-    gpu: crate::shell::options::GpuMode,
-) -> Result<GpuChoice, Problem> {
+pub fn run_windows(skip: bool, gpu: crate::shell::options::GpuMode) -> Result<GpuChoice, Problem> {
     use draw_gfx::gpu::d3d11::{D3d11Gpu, D3d11Options};
     use draw_sys::win32::Win32Platform;
 

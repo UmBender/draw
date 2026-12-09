@@ -165,7 +165,7 @@ from Explorer and from a terminal without a console window.
 - [x] tests — `test(T192): add failing tests for the Windows main`
 - [x] models — `feat(T192): add the Windows arm, console and preflight types`
 - [x] behaviour — `feat(T192): run draw.exe on Windows`
-- [ ] quality — `chore(T192): pass clippy and rustfmt`
+- [x] quality — `chore(T192): pass clippy and rustfmt`
 - [ ] docs — `docs(T192): extend the Windows feature note`
 
 ## Log
@@ -239,3 +239,8 @@ from Explorer and from a terminal without a console window.
   preflight;` can compile on Windows (`#[cfg(any(target_os = "linux",
   windows))]`); `main` merged into this branch (preflight.rs: kept both the
   Windows preflight and T206's Flatpak check). Resume at the quality step.
+- 2026-12-09 — quality step (batch): `pub mod preflight;` now compiles on
+  Windows; `cargo fmt --all` re-run (the old stash is stale, not applied);
+  `tests/windows_main.rs` gets `#![allow(clippy::expect_used)]` like the
+  other integration tests (no test changed). Windows clippy and
+  `scripts/check.sh` green locally. Left: push, Windows CI run, docs step.

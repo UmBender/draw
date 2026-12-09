@@ -28,10 +28,10 @@ use draw_gfx::gpu::d3d11::{D3d11Gpu, D3d11Options};
 use draw_sys::signal;
 #[cfg(target_os = "linux")]
 use draw_sys::wayland::WaylandPlatform;
-#[cfg(target_os = "linux")]
-use draw_sys::x11::{GlBackend, X11Platform};
 #[cfg(windows)]
 use draw_sys::win32::Win32Platform;
+#[cfg(target_os = "linux")]
+use draw_sys::x11::{GlBackend, X11Platform};
 
 /// The size of the window: pixels on X11, logical pixels on Wayland when
 /// the compositor lets the window choose (T185).
@@ -212,8 +212,7 @@ fn start(options: options::Options) {
         warp: choice == draw::shell::preflight::GpuChoice::Warp,
         debug: false,
     };
-    let gpu = match D3d11Gpu::for_window(platform.handle(), platform.client_size(), gpu_options)
-    {
+    let gpu = match D3d11Gpu::for_window(platform.handle(), platform.client_size(), gpu_options) {
         Ok(gpu) => gpu,
         Err(problem) => {
             eprintln!("draw: Direct3D 11: {problem}");

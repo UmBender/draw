@@ -3,6 +3,8 @@
 //! The manifest and build-script tests read files and run on every OS;
 //! the `#[cfg(windows)]` tests run only on the Windows CI job.
 
+#![allow(clippy::expect_used)]
+
 /// The application manifest embedded in `draw.exe`.
 const MANIFEST: &str = include_str!("../packaging/windows/draw.manifest");
 

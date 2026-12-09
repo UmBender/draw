@@ -225,8 +225,8 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 let output = words.next_if(is_word).cloned().ok_or(missing)?;
                 options.trace_export = Some((PathBuf::from(dump), PathBuf::from(output)));
             }
-            "log" | "msaa" | "backend" | "gpu" | "tablet" | "renderer" | "from-md"
-            | "snapshot" | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
+            "log" | "msaa" | "backend" | "gpu" | "tablet" | "renderer" | "from-md" | "snapshot"
+            | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
                 let value = inline
                     .or_else(|| words.next().cloned())
                     .ok_or_else(|| format!("`--{name}` needs a value"))?;
