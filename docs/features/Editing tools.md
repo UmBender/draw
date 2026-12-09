@@ -49,6 +49,8 @@ what the tools do with them.
 | Lock the selection (and deselect it) | `Ctrl+K` |
 | Unlock every shape | `Ctrl+Shift+K` |
 | Copy the selection to the system clipboard as a PNG | `Ctrl+Shift+C` |
+| Copy the view (what is on screen) as a PNG | `Ctrl+Shift+C` with nothing selected |
+| Copy the whole drawing as a PNG | `Ctrl+A`, then `Ctrl+Shift+C` |
 
 ## How it works
 
@@ -158,7 +160,9 @@ what the tools do with them.
   at least 1:1, and offers a PNG as `image/png` through the vendored
   miniquad (Wayland `wl_data_source`, X11 `CLIPBOARD` selection). Limits:
   at most 4096 × 4096 px (larger is scaled down and the log says so); it
-  does nothing with no selection or while a text block is open; the
+  does nothing while a text block is open; with no selection it copies the
+  view instead (T207, [[ADR-T207-1 Copy the view through the Ctrl+E readback]]):
+  the same pixels `Ctrl+E` writes, read back once, at the window's size; the
   underlay (grid dots) is not drawn; there is no text fallback, and the
   clipboard is served only while draw runs. Not covered by automated
   tests: check it by hand on Hyprland and on X11.
