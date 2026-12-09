@@ -366,6 +366,8 @@ flowchart TD
   T199[T199 Grids with overflowing sides]
   T200[T200 Segments + marks] --> T201[T201 Compact report]
   T201 --> T202[T202 Trace export]
+  T205[T205 Files in the documents folder] --> T206[T206 Files folder warning]
+  T207[T207 Copy the view as an image]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -459,6 +461,8 @@ flowchart TD
 | 84 | [[T200 Segments, marks and frame context]] · [[T193 Windows installer, signing and packages]] |
 | 85 | [[T201 Compact diagnostics report]] |
 | 86 | [[T202 Diagnostics trace export]] |
+| 87 | [[T205 Files in the documents folder]] · [[T207 Copy the view as an image]] |
+| 88 | [[T206 Warn when the files folder is not reachable]] |
 
 ## Status
 
@@ -648,12 +652,12 @@ flowchart TD
 | [[T184 Select click shows the selection]] | done | — | `fix/select-click-redraw` |
 | [[T185 Wayland title bar and window size]] | done | — | `fix/wayland-decorations-and-size` |
 | [[T186 CRLF line endings in draw files]] | done | — | `fix/draw-file-crlf` |
-| [[T187 Windows ADRs and portable seams]] | ready | — | `task/T187-windows-adrs-and-portable-seams` |
-| [[T188 Win32 window thread and message loop]] | todo | T187 | `task/T188-win32-window-thread-and-message-loop` |
-| [[T189 Direct3D 11 Gpu]] | todo | T188 | `task/T189-direct3d-11-gpu` |
-| [[T190 Windows keyboard and pointer]] | todo | T188 | `task/T190-windows-keyboard-and-pointer` |
-| [[T191 Windows pen and clipboard]] | todo | T190 | `task/T191-windows-pen-and-clipboard` |
-| [[T192 Windows platform in main and the e2e suite]] | todo | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
+| [[T187 Windows ADRs and portable seams]] | done | — | `task/T187-windows-adrs-and-portable-seams` |
+| [[T188 Win32 window thread and message loop]] | done | T187 | `task/T188-win32-window-thread-and-message-loop` |
+| [[T189 Direct3D 11 Gpu]] | done | T188 | `task/T189-direct3d-11-gpu` |
+| [[T190 Windows keyboard and pointer]] | done | T188 | `task/T190-windows-keyboard-and-pointer` |
+| [[T191 Windows pen and clipboard]] | done | T190 | `task/T191-windows-pen-and-clipboard` |
+| [[T192 Windows platform in main and the e2e suite]] | ready | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
 | [[T193 Windows installer, signing and packages]] | todo | T204 | `task/T193-windows-installer-signing-and-packages` |
 | [[T203 Windows clean exit and crash dump]] | todo | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
 | [[T204 Windows e2e suite and release gate]] | todo | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
@@ -663,6 +667,9 @@ flowchart TD
 | [[T197 Idle frame wait ends early on X11]] | done | — | `fix/x11-idle-frame-wait` |
 | [[T198 Raw motion in the X11 tests on the Ubuntu runners]] | done | — | `fix/x11-raw-motion-xdotool` |
 | [[T199 Grids with overflowing sides]] | done | — | `fix/grid-side-overflow` |
-| [[T200 Segments, marks and frame context]] | ready | — | `task/T200-segments-marks-frame-context` |
-| [[T201 Compact diagnostics report]] | todo | T200 | `task/T201-compact-diagnostics-report` |
-| [[T202 Diagnostics trace export]] | todo | T201 | `task/T202-diagnostics-trace-export` |
+| [[T200 Segments, marks and frame context]] | done | — | `task/T200-segments-marks-frame-context` |
+| [[T201 Compact diagnostics report]] | done | T200 | `task/T201-compact-diagnostics-report` |
+| [[T202 Diagnostics trace export]] | done | T201 | `task/T202-diagnostics-trace-export` |
+| [[T205 Files in the documents folder]] | done | — | `task/T205-files-in-the-documents-folder` |
+| [[T206 Warn when the files folder is not reachable]] | done | T205 | `task/T206-warn-when-the-files-folder-is-not-reachable` |
+| [[T207 Copy the view as an image]] | done | — | `task/T207-copy-the-view-as-an-image` |

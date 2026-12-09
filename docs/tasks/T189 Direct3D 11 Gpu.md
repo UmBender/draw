@@ -1,7 +1,7 @@
 ---
 id: T189
 title: Direct3D 11 Gpu
-status: review
+status: done
 wave: 79
 branch: task/T189-direct3d-11-gpu
 depends_on: [T188]

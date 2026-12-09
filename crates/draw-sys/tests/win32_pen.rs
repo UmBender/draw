@@ -4,6 +4,7 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used)]
 
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,16 @@ use draw_sys::win32::{Simulated, Win32Platform};
 
 /// How long a test waits for the window thread before it fails.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// One test at a time owns the screen: a synthetic pen frame goes to
+/// whatever window is under its point, the other test's included.
+static SCREEN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    SCREEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn open() -> Win32Platform {
     Win32Platform::open("draw pen test", "draw-pen-test").unwrap()
@@ -45,6 +56,7 @@ fn is_left(event: &RawEvent, pressed: bool) -> bool {
 #[test]
 fn win32_synthetic_pen_stroke_reports_pressure_and_history() {
     // Arrange
+    let _turn = turn();
     let mut platform = open();
     let pen = |x, pressure, contact| Simulated::Pen {
         x,
@@ -103,6 +115,7 @@ fn win32_synthetic_pen_stroke_reports_pressure_and_history() {
 #[test]
 fn win32_synthetic_pen_device_is_listed() {
     // Arrange
+    let _turn = turn();
     let mut platform = open();
 
     // Act: the first frame creates the synthetic pen.

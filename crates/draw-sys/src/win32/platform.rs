@@ -9,8 +9,8 @@ use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use std::ffi::c_void;
 
@@ -50,26 +50,37 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowTextW, IsWindow, PostMessageW,
+    GetClassNameW, GetForegroundWindow, GetWindowTextW, HWND_TOPMOST, IsWindow, PostMessageW,
+    SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WindowFromPoint,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::core::{PCSTR, PCWSTR, s, w};
 
 use super::decode::{
     CLIPBOARD_ATTEMPTS, CLIPBOARD_RETRY_MS, WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP,
-    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_POINTERUPDATE, WM_QUERYENDSESSION, dibv5_from_rgba,
-    pen_device_name, window_metrics,
+    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUERYENDSESSION, dibv5_from_rgba, pen_device_name,
+    window_metrics,
 };
 use super::event::wait_any;
 use super::window::{
-    self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_RESIZE,
-    WM_APP_STOP, client_size_of, hwnd_from,
+    self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_POINTER,
+    WM_APP_RESIZE, WM_APP_STOP, client_size_of, hwnd_from,
 };
 use crate::platform::{Platform, RawEvent, WindowMetrics};
 
 /// The longest `next_frame` waits for an event while there is no swap
 /// chain to pace it.
 const FRAME_WAIT: Duration = Duration::from_millis(16);
+
+/// How long the foreground must stay unchanged before a new synthetic pen
+/// takes it, and how long the window must then keep it (T191).
+const FOREGROUND_SETTLE: Duration = Duration::from_millis(150);
+
+/// The longest a new synthetic pen waits for the foreground (T191).
+const FOREGROUND_PATIENCE: Duration = Duration::from_secs(3);
+
+/// How often the foreground is looked at while it settles.
+const FOREGROUND_POLL: Duration = Duration::from_millis(5);
 
 /// The longest `next_frame` waits on the swap chain's frame-latency
 /// object (ADR-T189-1).
@@ -488,7 +499,7 @@ impl Win32Platform {
                 let flags = (usize::from(buttons) & 0x1F) << 4;
                 let low = |v: i32| usize::from(v as u16).cast_signed();
                 self.post(
-                    WM_POINTERUPDATE,
+                    WM_APP_POINTER,
                     flags << 16,
                     low(point.x) | (low(point.y) << 16),
                 );
@@ -541,6 +552,41 @@ impl Win32Platform {
             .collect()
     }
 
+    /// Makes the window the foreground window once the foreground has
+    /// stopped changing, and waits until it has kept it for
+    /// [`FOREGROUND_SETTLE`]; `false` after [`FOREGROUND_PATIENCE`].
+    ///
+    /// Synthetic pen frames injected while another process takes the
+    /// foreground never reach the window (T191 log): closing the previous
+    /// window hands the foreground to the window behind it, and that
+    /// process finishes taking it some milliseconds later, possibly after
+    /// this window came to the front.
+    fn settle_foreground(&self) -> bool {
+        let ours = hwnd_from(self.hwnd);
+        let deadline = Instant::now() + FOREGROUND_PATIENCE;
+        let mut seen = None;
+        let mut since = Instant::now();
+        while Instant::now() < deadline {
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: no parameters.
+            let front = unsafe { GetForegroundWindow() };
+            if seen != Some(front) {
+                seen = Some(front);
+                since = Instant::now();
+            } else if since.elapsed() >= FOREGROUND_SETTLE {
+                if front == ours {
+                    return true;
+                }
+                // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+                // SAFETY: a stale handle only fails.
+                let _ = unsafe { SetForegroundWindow(ours) };
+                since = Instant::now();
+            }
+            thread::sleep(FOREGROUND_POLL);
+        }
+        false
+    }
+
     /// Injects one synthetic pen frame at client `point`.
     fn inject_pen(&self, mut point: POINT, pressure: u32, contact: bool) {
         let mut raw = self.pen.load(Ordering::Relaxed);
@@ -550,10 +596,29 @@ impl Win32Platform {
             let Ok(device) =
                 (unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_NONE) })
             else {
+                eprintln!("synthetic pen: CreateSyntheticPointerDevice failed");
                 return;
             };
             raw = device.0.expose_provenance();
             self.pen.store(raw, Ordering::Relaxed);
+            // A frame goes to the window under its point, and a window
+            // that is not the process's first may open behind another.
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: only the z-order of this platform's window changes.
+            let _ = unsafe {
+                SetWindowPos(
+                    hwnd_from(self.hwnd),
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE,
+                )
+            };
+            if !self.settle_foreground() {
+                eprintln!("synthetic pen: the window did not keep the foreground");
+            }
         }
         // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
         // SAFETY: `point` is a live, writable POINT; a stale handle only fails.
@@ -583,7 +648,28 @@ impl Win32Platform {
         };
         // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
         // SAFETY: `raw` is the live device; `info` is one initialised frame.
-        let _ = unsafe { InjectSyntheticPointerInput(pen_from(raw), &[info]) };
+        let injected = unsafe { InjectSyntheticPointerInput(pen_from(raw), &[info]) };
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: `point` is a plain screen point.
+        let under = unsafe { WindowFromPoint(point) };
+        // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+        // SAFETY: no parameters.
+        let front = unsafe { GetForegroundWindow() };
+        let ours = hwnd_from(self.hwnd);
+        if injected.is_err() || under != ours || front != ours {
+            let mut class = [0u16; 128];
+            // TEST: win32_synthetic_pen_stroke_reports_pressure_and_history
+            // SAFETY: `class` is a live, writable buffer.
+            let length = unsafe { GetClassNameW(under, &mut class) };
+            let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
+            eprintln!(
+                "synthetic pen at ({}, {}): {injected:?}, window under it {under:?} ({class}), \
+                 foreground {front:?}, ours {:?}",
+                point.x,
+                point.y,
+                hwnd_from(self.hwnd)
+            );
+        }
     }
 
     /// The `CF_UNICODETEXT` text of the clipboard, `None` when absent.

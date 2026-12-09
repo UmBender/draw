@@ -28,6 +28,9 @@ pub enum Effect {
     ExportSvg,
     /// Copy this world box as an image (`Ctrl+Shift+C`).
     CopyImage(Aabb),
+    /// Copy the view as an image (`Ctrl+Shift+C` without a selection,
+    /// ADR-T207-1).
+    CopyView,
     /// A key refused to act: say why in the log.
     Notify(String),
     /// Send a `Tick` at this instant.

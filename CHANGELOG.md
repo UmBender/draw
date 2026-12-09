@@ -6,7 +6,38 @@ All notable changes to draw are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The diagnostics log sums the session into segments (zoom band, tool,
+  page, document size) with frame time percentiles, and `Ctrl+Shift+M`
+  drops a numbered mark that starts a new segment.
+- Beside each dump draw writes a small `report-<time>-<reason>.txt`, the
+  first file to attach to a bug report; `draw --report A.txt [B.txt]`
+  prints a report or compares two of them, without opening a window.
+- `draw --trace-export dump.log out.json` turns a dump into a Chrome JSON
+  trace to open in Perfetto.
+- The first parts of a native Windows platform in `draw-sys`: the window
+  thread and message loop, a Direct3D 11 GPU, keyboard, pointer, pen with
+  pressure and the clipboard, tested on a Windows CI job. draw does not
+  run on Windows yet; T192 brings the platform into the app.
+- `Ctrl+Shift+C` with nothing selected copies the view (what `Ctrl+E`
+  would write) to the clipboard as a PNG; `Ctrl+A` then `Ctrl+Shift+C`
+  copies the whole drawing.
+- Inside a Flatpak that cannot write the files folder, draw warns at
+  startup that saves and exports would vanish, and names the
+  `flatpak override` that fixes it.
+
+### Changed
+
+- New saves and PNG and SVG exports go to `~/Documents/draw` (the
+  documents folder of `xdg-user-dirs`, e.g. `~/Documentos/draw`), created
+  when missing, instead of straight into `~`. Files already in `~` stay.
+
 ### Fixed
+
+- The Flatpak can write to the home again: without a filesystem grant,
+  saves and exports were written inside the sandbox and vanished when draw
+  closed.
 
 - A grid dragged while panning extremely far no longer puts invalid
   numbers into the editor; a shape too large to represent is not created,

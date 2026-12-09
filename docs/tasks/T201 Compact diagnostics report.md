@@ -1,7 +1,7 @@
 ---
 id: T201
 title: Compact diagnostics report
-status: review
+status: done
 wave: 85
 branch: task/T201-compact-diagnostics-report
 depends_on: [T200]

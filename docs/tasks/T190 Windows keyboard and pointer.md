@@ -1,7 +1,7 @@
 ---
 id: T190
 title: Windows keyboard and pointer
-status: review
+status: done
 wave: 79
 branch: task/T190-windows-keyboard-and-pointer
 depends_on: [T188]
@@ -256,3 +256,11 @@ keyboard layout, including AltGr characters inside a text block.
   instead of wildcard arms, `unnecessary_wraps` allowed on
   `key_event`), no assertion changed. Owner: run the Windows CI job /
   a manual Windows check of keys, AltGr, touchpad wheel and pen.
+- 2026-12-03 — fix: the first Windows CI run of this branch (47111167424,
+  head `f1af8cd`) failed
+  `win32_simulated_mouse_buttons_and_motion_reach_poll` with no pointer
+  events. `Simulated::Pointer` now posts a private `WM_APP_POINTER` that
+  the window procedure handles as a `WM_POINTERUPDATE`; no assertion
+  changed. CI run 47113413961 (head `98fae12`): windows, gates and msrv
+  green; coverage red on the baseline, left to the integrator. A real
+  mouse on Windows stays a manual check.

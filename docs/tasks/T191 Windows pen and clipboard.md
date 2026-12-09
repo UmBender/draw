@@ -1,7 +1,7 @@
 ---
 id: T191
 title: Windows pen and clipboard
-status: review
+status: done
 wave: 80
 branch: task/T191-windows-pen-and-clipboard
 depends_on: [T190]
@@ -275,3 +275,50 @@ paste it in Paint and in a browser; copy and paste text both ways.
   `trivially_copy_pass_by_ref`), no assertion changed. Owner: run the
   Windows CI job (the pen and clipboard tests run only there) and a manual
   Windows check with a real pen and copy/paste to another program.
+- 2026-12-03 — fix: after the T190 pointer fix was merged, the Windows CI
+  failed `win32_synthetic_pen_stroke_reports_pressure_and_history` (run
+  47117877038: no events; run 47124031497: a stray sample at x = 150
+  before the stroke). The two `win32_pen.rs` tests ran in parallel and
+  share the screen, so they now take turns through a static `Mutex`; no
+  assertion changed. The `Simulated::Pen` hook reports on stderr a frame
+  that fails to inject or whose point is not over its window.
+- 2026-12-03 — still red, status back to `in-progress`:
+  `win32_synthetic_pen_stroke_reports_pressure_and_history` fails on the
+  Windows CI. Run 47128962838 (tests in turns): no events, and frames in
+  contact had another window (not identified) under their point. Run
+  47130611083 (head `5d85ddc`, window raised before the first frame): no
+  such report, but only one hover sample at x = 60 arrived. Run
+  47124031497 (tests in parallel) delivered the whole stroke after a stray
+  sample, so the decoding path can work; why the contact frames are lost
+  is not known yet.
+- 2026-12-03 — fixed. Cause, from a trace of every `WM_POINTER*`,
+  activation and focus message and of every injection (commits `5ab4b86`,
+  `2403b47`, removed in `74e70f7`): our decoding is right whenever the
+  frames arrive; the contact frames never reached the window. In the
+  failing run (job 144397709537, run 47145532569 attempt 2) the DOWN and
+  the first UPDATE were injected with our window in the foreground, then,
+  before they were delivered, the window lost the foreground to the
+  runner's Windows Terminal (`WindowsTerminal.exe`, window
+  "hosted-compute-agent"). Frames 3–8 never arrived; 550 ms later only a
+  frame Windows made itself (frame 9, out of range, at the last contact
+  point) came. Closing the previous test's window hands the foreground to
+  the terminal, and the terminal finishes taking it some milliseconds
+  later, after the next test's window came to the front. The "hover
+  sample at x = 60" of the earlier runs was that frame: Windows reports
+  an UP frame at the last contact point, not at the point injected.
+  In the runs that passed, the foreground did not change during the
+  stroke.
+- 2026-12-03 — fix: `Simulated::Pen`, when it creates its synthetic pen,
+  waits until the foreground has stopped changing for 150 ms, calls
+  `SetForegroundWindow`, and waits until the window has kept it for
+  150 ms (at most 3 s; reported on stderr otherwise). A frame injected
+  while another window is in the foreground is now reported on stderr
+  too. Production code is unchanged; no assertion changed. With the trace
+  on, run 47153490288 (`2a06a71`) hit the failing order (terminal in the
+  foreground when the stroke test started): the hook waited, took the
+  foreground back and the stroke arrived whole. Final commit `74e70f7`:
+  run 47156287180, "windows (stable)" green twice in a row (jobs
+  144431091967 and 144437735867), the two pen tests and every later test
+  binary ran; gates and msrv green; coverage red only for the baseline
+  (gpu 88.5 → 89.6, shell 90.7 → 91.3, win32 without a baseline: the
+  integrator's `coverage-baseline.toml`).

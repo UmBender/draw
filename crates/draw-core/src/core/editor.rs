@@ -1470,17 +1470,20 @@ impl Editor {
         false
     }
 
-    /// Records the selection's box for the shell to copy as an image, if
-    /// the view may be exported now and something is selected. Needs no
-    /// redraw, so this returns `false` (ADR-T115-1).
+    /// Records the selection's box for the shell to copy as an image, or
+    /// the view when nothing is selected, if the view may be exported now.
+    /// Needs no redraw, so this returns `false` (ADR-T115-1, ADR-T207-1).
     fn ask_copy_image(&mut self) -> bool {
-        if self.can_export()
-            && let Some(bounds) = self.selection_bounds()
-        {
+        if !self.can_export() {
+            return false;
+        }
+        if let Some(bounds) = self.selection_bounds() {
             // A newer box replaces an older request not yet collected.
             self.effects
                 .retain(|effect| !matches!(effect, Effect::CopyImage(_)));
             self.effects.push(Effect::CopyImage(bounds));
+        } else {
+            self.ask(Effect::CopyView);
         }
         false
     }
@@ -6079,18 +6082,37 @@ mod tests {
     }
 
     #[test]
-    fn copy_image_with_nothing_selected_does_nothing() {
+    fn copy_image_with_nothing_selected_asks_for_the_view() {
         // Arrange
         let mut ed = editor_with(vec![rect(0.0, 0.0, 10.0, 10.0)]);
         let before = ed.clone();
 
-        // Act
+        // Act: twice, still one request (ADR-T207-1).
         let redraw = ctrl_shift_c(&mut ed);
+        let _ = ctrl_shift_c(&mut ed);
 
         // Assert
-        assert!(!redraw);
-        assert_eq!(ed, before);
+        assert!(!redraw, "a copy needs no redraw");
+        assert_eq!(ed.take_effects(), vec![Effect::CopyView]);
         assert_eq!(ed.take_effects(), Vec::<Effect>::new());
+        assert_eq!(ed, before);
+    }
+
+    #[test]
+    fn copy_view_is_refused_during_text_edit() {
+        // Arrange
+        let mut ed = text_editor();
+        place(&mut ed, 100.0, 100.0, "hi");
+        assert!(!ed.can_export());
+
+        // Act
+        ed.apply(Command::CopyImage);
+
+        // Assert
+        assert!(
+            !ed.take_effects().contains(&Effect::CopyView),
+            "no copy while typing"
+        );
     }
 
     #[test]

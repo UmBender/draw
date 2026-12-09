@@ -1,7 +1,7 @@
 ---
 id: T187
 title: Windows ADRs and portable seams
-status: review
+status: done
 wave: 77
 branch: task/T187-windows-adrs-and-portable-seams
 depends_on: []

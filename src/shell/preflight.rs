@@ -11,6 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use crate::shell::backend::Backend;
 
@@ -359,6 +360,92 @@ pub fn run_windows(
         .map(drop)
         .map_err(|err| err.to_string())
     })
+}
+
+/// The file that describes a Flatpak sandbox; it exists only inside one.
+pub const FLATPAK_INFO: &str = "/.flatpak-info";
+
+/// The Flatpak's app id, for the fix the warning names.
+const FLATPAK_APP_ID: &str = "io.github.UmBender.draw";
+
+/// The `filesystems=` value of the `[Context]` section of a
+/// `.flatpak-info` text, trimmed; empty when there is none.
+#[must_use]
+pub fn flatpak_filesystems(info: &str) -> &str {
+    let mut in_context = false;
+    for line in info.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_context = line == "[Context]";
+        } else if in_context
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "filesystems"
+        {
+            return value.trim();
+        }
+    }
+    ""
+}
+
+/// Whether `grants`, a `filesystems=` value, lets the sandbox write `dir`
+/// (ADR-T206-1): a writable `host`, `home`, `~/<rel>`, absolute path or
+/// `xdg-documents[/<rel>]` (with `documents` the documents folder) that
+/// covers it. `!x` removals and other names are not grants.
+#[must_use]
+pub fn flatpak_grants(grants: &str, home: &Path, documents: &Path, dir: &Path) -> bool {
+    grants
+        .split(';')
+        .map(str::trim)
+        .filter(|grant| !grant.is_empty() && !grant.starts_with('!'))
+        .filter_map(|grant| {
+            let (name, mode) = match grant.rsplit_once(':') {
+                Some((name, mode @ ("ro" | "rw" | "create"))) => (name, mode),
+                _ => (grant, "rw"),
+            };
+            (mode != "ro").then_some(name)
+        })
+        .filter_map(|name| grant_path(name, home, documents))
+        .any(|path| dir.starts_with(path))
+}
+
+/// The folder a writable grant `name` stands for, if it is one draw knows.
+fn grant_path(name: &str, home: &Path, documents: &Path) -> Option<PathBuf> {
+    let rest = |prefix: &str| {
+        name.strip_prefix(prefix)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            .map(|rest| rest.trim_start_matches('/'))
+    };
+    match name {
+        "host" => Some(PathBuf::from("/")),
+        "home" => Some(home.to_path_buf()),
+        _ if name.starts_with('/') => Some(PathBuf::from(name)),
+        _ => rest("~")
+            .map(|rel| home.join(rel))
+            .or_else(|| rest("xdg-documents").map(|rel| documents.join(rel))),
+    }
+}
+
+/// The startup warning for a files folder `dir` the sandbox cannot keep.
+#[must_use]
+pub fn files_warning(dir: &Path) -> String {
+    format!(
+        "saves and exports go to {}, which this Flatpak cannot write: they \
+         would vanish when draw closes. Fix: flatpak override --user \
+         --filesystem=home {FLATPAK_APP_ID}",
+        dir.display()
+    )
+}
+
+/// The warning to give at startup when draw runs in a Flatpak that cannot
+/// keep its files; `None` outside a Flatpak, with the grant, or when
+/// anything cannot be read. Never stops startup (ADR-T206-1).
+#[must_use]
+pub fn files_dir_warning() -> Option<String> {
+    let info = std::fs::read_to_string(FLATPAK_INFO).ok()?;
+    let dir = crate::shell::paths::files_dir()?;
+    let home = crate::shell::paths::home_dir()?;
+    let documents = dir.parent()?;
+    let granted = flatpak_grants(flatpak_filesystems(&info), &home, documents, &dir);
+    (!granted).then(|| files_warning(&dir))
 }
 
 impl fmt::Display for ParseError {
@@ -1035,5 +1122,128 @@ libc.so.6            linked    glibc           libc6
         assert_eq!(forced, Err(Problem::NoGpuDevice("warp failed".to_owned())));
         let text = choice.err().map(|problem| problem.to_string());
         assert!(text.is_some_and(|text| text.contains("Warp failed")));
+    }
+
+    const FLATPAK_INFO_TEXT: &str = "[Application]\nname=io.github.UmBender.draw\n\n\
+        [Context]\nshared=ipc;\nsockets=wayland;x11;\nfilesystems=home;\n\n\
+        [Environment]\nfilesystems=/not/this;\n";
+
+    #[test]
+    fn flatpak_filesystems_reads_the_context_key() {
+        // Act, Assert
+        assert_eq!(flatpak_filesystems(FLATPAK_INFO_TEXT), "home;");
+        assert_eq!(
+            flatpak_filesystems("[Context]\nsockets=x11;\n[Instance]\n"),
+            ""
+        );
+        assert_eq!(flatpak_filesystems(""), "");
+        assert_eq!(
+            flatpak_filesystems("[Context]\n  filesystems = xdg-documents ; \n"),
+            "xdg-documents ;"
+        );
+    }
+
+    #[test]
+    fn flatpak_grants_cover_the_files_folder() {
+        // Arrange
+        let home = Path::new("/home/u");
+        let documents = Path::new("/home/u/Documentos");
+        let dir = Path::new("/home/u/Documentos/draw");
+
+        // Act, Assert
+        for grants in [
+            "home;",
+            "host;",
+            "home:rw;",
+            "xdg-documents;",
+            "xdg-documents/draw:create;",
+            "~/Documentos;",
+            "~/Documentos/draw;",
+            "/home/u;",
+            "!home;xdg-documents;",
+            "x11;home",
+        ] {
+            assert!(flatpak_grants(grants, home, documents, dir), "{grants}");
+        }
+    }
+
+    #[test]
+    fn flatpak_grants_ignore_read_only_and_negations() {
+        // Arrange
+        let home = Path::new("/home/u");
+        let documents = Path::new("/home/u/Documentos");
+        let dir = Path::new("/home/u/Documentos/draw");
+
+        // Act, Assert
+        for grants in [
+            "",
+            ";;",
+            "home:ro;",
+            "!home;",
+            "xdg-pictures;",
+            "xdg-documents/other;",
+            "~/Documentos/drawing;",
+            "~/other;",
+            "/home/u/Doc;",
+            "xdg-download;~/Downloads;",
+            "host-os;",
+        ] {
+            assert!(!flatpak_grants(grants, home, documents, dir), "{grants}");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn flatpak_grants_fuzz(grants in "(home|host|xdg-documents|~|/|!|:ro|:rw|:create|;|[a-z/])*") {
+            // Never panics; a grant that covers the folder keeps it covered.
+            let home = Path::new("/home/u");
+            let documents = Path::new("/home/u/Documents");
+            let dir = Path::new("/home/u/Documents/draw");
+            let alone = flatpak_grants(&grants, home, documents, dir);
+            let with_home = flatpak_grants(&format!("{grants};home"), home, documents, dir);
+            proptest::prop_assert!(with_home);
+            if alone {
+                let more = format!("{grants};xdg-pictures");
+                proptest::prop_assert!(flatpak_grants(&more, home, documents, dir));
+            }
+        }
+    }
+
+    #[test]
+    fn files_warning_names_the_folder_and_the_fix() {
+        // Act
+        let line = files_warning(Path::new("/home/u/Documentos/draw"));
+
+        // Assert
+        assert!(line.contains("/home/u/Documentos/draw"), "{line}");
+        assert!(
+            line.contains("flatpak override --user --filesystem=home io.github.UmBender.draw"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn files_dir_warning_outside_a_flatpak_is_none() {
+        // Arrange: the tests never run inside a Flatpak.
+        assert!(!Path::new(FLATPAK_INFO).exists());
+
+        // Act, Assert
+        assert_eq!(files_dir_warning(), None);
+    }
+
+    #[test]
+    fn flatpak_manifest_can_write_saves_and_exports_to_home() {
+        // Arrange: saves and exports go to `$HOME` (paths::files_dir); without
+        // this permission the sandbox's `$HOME` is ephemeral and files vanish.
+        let manifest = include_str!("../../packaging/flatpak/io.github.UmBender.draw.yml");
+
+        // Act
+        let args: Vec<&str> = manifest
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("- --filesystem="))
+            .collect();
+
+        // Assert
+        assert!(args.contains(&"home"), "{args:?}");
     }
 }

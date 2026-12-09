@@ -11,7 +11,9 @@ tags: [feature]
 
 ## What it does
 
-`Ctrl+E` writes what the canvas shows to a new PNG file in your home directory.
+`Ctrl+E` writes what the canvas shows to a new PNG file in the `draw` folder of your documents
+folder (`XDG_DOCUMENTS_DIR`, else `~/Documents`; `Documents\draw` on Windows),
+created when missing ([[ADR-T205-1 Saves and exports in the documents folder]]).
 The toolbar, the selection and any preview are left out. Nothing is ever
 overwritten, and the file's path goes to the diagnostics log.
 
@@ -23,8 +25,9 @@ Text and formulas are glyph outlines, so the file needs none of draw's fonts.
 
 | Action | Shortcut / gesture |
 |--------|--------------------|
-| Export the view to `~/draw-<UTC date>-<time>.png` | `Ctrl+E` |
-| Export the whole drawing to `~/draw-<UTC date>-<time>.svg` | `Ctrl+Shift+E` |
+| Export the view to `~/Documents/draw/draw-<UTC date>-<time>.png` | `Ctrl+E` |
+| Export the whole drawing to `~/Documents/draw/draw-<UTC date>-<time>.svg` | `Ctrl+Shift+E` |
+| Copy the view to the clipboard instead of a file | `Ctrl+Shift+C` with nothing selected (ADR-T207-1) |
 
 A second export in the same second gets `-1`, then `-2`. While a text block is
 open or a gesture is in progress, both do nothing: finish first. Holding
@@ -65,4 +68,5 @@ Goldens are in `tests/svg/`; rewrite them on purpose with
 - No selectable text in the SVG, no choice of file name, no PDF.
 - Without `HOME`, or on a read-only disk, nothing is written and the reason
   goes to the diagnostics log.
-- Under Flatpak the home directory may be sandboxed.
+- Under Flatpak the folder must be granted: the manifest grants the home
+  (`--filesystem=home`); without it the files land in the sandbox and vanish.
