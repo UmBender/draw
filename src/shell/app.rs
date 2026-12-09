@@ -977,7 +977,7 @@ fn open_file_argument(editor: &mut Editor, path: &Path) -> Option<PathBuf> {
     target
 }
 
-/// Writes the document to `target`, or to a new `~/draw-<date>-<time>.draw`
+/// Writes the document to `target`, or to a new `<files folder>/draw-<date>-<time>.draw`
 /// that later saves reuse. The text is built here, the write runs on its
 /// own thread so the frame never waits for the disk (ADR-T108-1).
 fn save_file(editor: &Editor, target: &mut Option<PathBuf>) {
@@ -1041,7 +1041,7 @@ fn paste_clipboard<P: Platform>(
     changed
 }
 
-/// Writes the view to a new PNG file in the home directory and logs the
+/// Writes the view to a new PNG file in the files folder and logs the
 /// outcome; a failure never panics (ADR-T92-2).
 fn export_view<G: Gpu>(ctx: &mut RenderCtx<G>, frame: &CachedFrame<G>) {
     let unix = std::time::SystemTime::now()
@@ -1058,7 +1058,7 @@ fn export_view<G: Gpu>(ctx: &mut RenderCtx<G>, frame: &CachedFrame<G>) {
 }
 
 /// Builds the SVG of the whole drawing now and writes it to a new file in
-/// the home directory on a thread, so the frame never waits for the disk
+/// the files folder on a thread, so the frame never waits for the disk
 /// (ADR-T114-2). The receiver gets the outcome.
 fn export_svg(editor: &Editor) -> mpsc::Receiver<Result<PathBuf, ExportError>> {
     let (sender, receiver) = mpsc::channel();

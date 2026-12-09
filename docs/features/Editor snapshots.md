@@ -88,7 +88,7 @@ page named. No history, selection, clipboard, tools or settings.
 
 | Action | How |
 |--------|-----|
-| Save | `Ctrl+S`: to the file named on the command line, else a new `~/draw-<date>-<time>.draw` that later presses reuse; written through a temporary file and a rename on a thread; the path is printed and logged |
+| Save | `Ctrl+S`: to the file named on the command line, else a new `~/Documents/draw/draw-<date>-<time>.draw` (ADR-T205-1) that later presses reuse; written through a temporary file and a rename on a thread; the path is printed and logged |
 | Open | `draw file.draw`; a missing file starts empty and the first save creates it |
 | Bad file | damaged, truncated or newer: printed and logged with the line, the canvas starts empty and the file is never overwritten (the next save goes to a new default file) |
 

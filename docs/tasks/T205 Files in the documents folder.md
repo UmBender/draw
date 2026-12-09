@@ -1,11 +1,11 @@
 ---
 id: T205
 title: Files in the documents folder
-status: ready
+status: review
 wave: 87
 branch: task/T205-files-in-the-documents-folder
 depends_on: []
-adrs: []
+adrs: ["ADR-T205-1"]
 feature: "[[PNG export]]"
 tutorial: ""
 tags: [task]
@@ -42,6 +42,14 @@ Owner decisions are marked (owner); the spec step settles the rest in an ADR.
   new files move.
 - **AC-4** — README and feature notes name the new folder.
 
+Settled in [[ADR-T205-1 Saves and exports in the documents folder]].
+
+Tests named per criterion: AC-1 `linux_files_dir_is_documents_draw`,
+`linux_files_dir_falls_back_to_home_documents`, `linux_dirs_read_the_environment`,
+`files_dir_is_created_when_missing`; AC-2 `user_dirs_documents_parses_the_key`,
+`user_dirs_documents_ignores_unusable_values`, `user_dirs_documents_fuzz`;
+AC-3 unchanged (`file::save_target` tests). AC-4 by review.
+
 ## Out of scope
 
 - Moving files already saved in `~`; a setting or flag to choose the folder.
@@ -55,14 +63,22 @@ Owner decisions are marked (owner); the spec step settles the rest in an ADR.
 
 ## Subtasks (one commit each)
 
-- [ ] spec
-- [ ] tests
-- [ ] models
-- [ ] behaviour
-- [ ] quality
-- [ ] docs
+- [x] spec — `docs(T205): specify the documents folder acceptance criteria`
+- [x] tests — `test(T205): add failing tests for the documents folder`
+- [x] models — `feat(T205): add the documents folder functions`
+- [x] behaviour — `feat(T205): save and export into the documents folder`
+- [x] quality — skipped: fmt and clippy were clean after the behaviour commit
+- [x] docs — `docs(T205): update the notes for the documents folder`
 
 ## Log
 
 - 2026-12-09 — note written with the owner after the Flatpak export bug
   (files written to the sandbox's ephemeral `$HOME`).
+- 2026-12-09 — implemented. `files_dir` reads `XDG_DOCUMENTS_DIR` from
+  `user-dirs.dirs` (`$XDG_CONFIG_HOME`, else `~/.config`) and answers
+  `<documents>/draw`, else `$HOME/Documents/draw`, creating it. fmt, clippy
+  (Linux and Windows) and docs green; `cargo test --workspace` green except
+  two failures already on `main` (`shader_table_names_every_hlsl_file`,
+  `generated_code_matches_the_checked_in_files`, both draw-gfx/D3D11).
+  `gl_renders_the_parity_goldens` failed once under load and passed on 3
+  reruns. `docs/features/Linux packages.md` needed no change.
