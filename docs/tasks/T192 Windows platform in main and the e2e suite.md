@@ -1,7 +1,7 @@
 ---
 id: T192
 title: Windows platform in main and the e2e suite
-status: in-progress
+status: review
 wave: 81
 branch: task/T192-windows-platform-in-main-and-the-e2e-suite
 depends_on: [T189, T191]
@@ -167,7 +167,7 @@ from Explorer and from a terminal without a console window.
 - [x] models — `feat(T192): add the Windows arm, console and preflight types`
 - [x] behaviour — `feat(T192): run draw.exe on Windows`
 - [x] quality — `chore(T192): pass clippy and rustfmt`
-- [ ] docs — `docs(T192): extend the Windows feature note`
+- [x] docs — `docs(T192): extend the Windows feature note`
 
 ## Log
 
@@ -264,3 +264,10 @@ from Explorer and from a terminal without a console window.
   "until T192") is deleted, since `draw.exe` now opens its window;
   `draw_exe_prints_the_version_in_a_console` still covers starting it. CI run
   48411585321 cancelled. Resume: push, wait for the Windows job, docs step.
+- 2026-12-09 — pushed `25f3494`; CI run 48421506574 green on every job
+  (gates, msrv, coverage, windows: the Windows tests of
+  `tests/windows_main.rs` ran there). Docs step: [[Windows]] extended
+  (what T192 adds, how to use, how it works, limits). No new ADR; no
+  tutorial (`tutorial: ""`). Left for the owner: the manual check (start
+  from Explorer and a terminal without a console window) and the file
+  rename at integration.
