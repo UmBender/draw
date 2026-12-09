@@ -1,0 +1,66 @@
+---
+id: T206
+title: Warn when the files folder is not reachable
+status: todo
+wave: 88
+branch: task/T206-warn-when-the-files-folder-is-not-reachable
+depends_on: [T205]
+adrs: []
+feature: "[[Linux packages]]"
+tutorial: ""
+tags: [task]
+---
+
+# T206 Warn when the files folder is not reachable
+
+## Goal
+
+At startup, draw warns when its saves and exports would be lost: inside a
+Flatpak sandbox that does not grant the files folder, writes succeed in an
+ephemeral directory and vanish when the app closes, with no error.
+
+## Known facts (2026-12-09)
+
+- The bug: the Flatpak manifest had no `--filesystem=` grant; `Ctrl+E`,
+  `Ctrl+Shift+E` and `Ctrl+S` logged success and left nothing in `~`.
+  Fixed by `--filesystem=home` (commit `5f1ef5d`).
+- A Flatpak sandbox has `/.flatpak-info`, an INI file whose `[Context]`
+  `filesystems=` lists the grants (`home`, `host`, `xdg-documents`,
+  `xdg-documents/draw`, `~/x`, `/abs`, with `:ro`/`:rw`/`:create`
+  suffixes and `!` negations).
+- The checks at startup live in `src/shell/preflight.rs`.
+
+## Spec
+
+- **AC-1** — Given the `filesystems=` value, the home and the files folder,
+  a pure function says whether the folder is granted writable (`host`,
+  `home`, `xdg-documents[/…]`, `~/…` or an absolute path that covers it;
+  `:ro` and `!x` do not count). Unit-tested and fuzzed.
+- **AC-2** — Inside a Flatpak without that grant, startup prints and logs
+  one warning naming the folder and the fix
+  (`flatpak override --user --filesystem=home io.github.UmBender.draw`).
+  Outside a Flatpak, or with the grant, nothing is said.
+- **AC-3** — The warning never stops draw from starting.
+
+## Out of scope
+
+- Other sandboxes (Snap, MSIX); the document portal.
+
+## Files owned
+
+- `src/shell/preflight.rs`, `src/main.rs`, `tests/fuzz.rs`
+- `docs/features/Linux packages.md`
+- this note, and new `ADR-T206-<n>` notes
+
+## Subtasks (one commit each)
+
+- [ ] spec
+- [ ] tests
+- [ ] models
+- [ ] behaviour
+- [ ] quality
+- [ ] docs
+
+## Log
+
+- 2026-12-09 — note written with the owner after the Flatpak export bug.
