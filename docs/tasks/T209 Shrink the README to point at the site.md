@@ -32,7 +32,7 @@ Contributing page. The detailed content lives only on the site
 
 ## Spec
 
-To refine in the spec step. Proposal (not yet decided by the owner): keep the CI badge
+To refine in the spec step. Approved by the owner (batch plan, 2026-12-09): keep the CI badge
 and the licence in the README and its badge test as is; `readme_has_nixos_install_section`,
 `readme_has_aur_copr_and_flatpak_sections` (`tests/packaging.rs`) and
 `readme_build_requirement_names_rust_version` (`tests/ci.rs`) read the site's install
@@ -59,3 +59,4 @@ or contributing page instead, renamed accordingly.
 ## Log
 
 - 2026-12-09 — written from the owner's grill session.
+- 2026-12-09 — owner (batch plan): the *Spec* proposal is approved (badge and licence stay; the three install / Rust-version tests read the site and are renamed).

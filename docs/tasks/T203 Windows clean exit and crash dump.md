@@ -53,6 +53,7 @@ again; the autosave is there.
 - `src/shell/crash.rs`, `src/shell/app.rs` (end of session)
 - `crates/draw-sys/src/win32/crash.rs` (new), `crates/draw-sys/src/win32/platform.rs`
 - `tests/windows_process.rs` (new)
+- `.github/workflows/ci.yml` (only `timeout-minutes: 60` on the `windows` job; owner, 2026-12-09)
 - `docs/features/Windows.md` (the crash dump and log-off)
 - the ADRs this task writes
 - this note
@@ -69,3 +70,4 @@ again; the autosave is there.
 ## Log
 
 - 2026-12-02 — split out of T192 (batch size gate): its clean exit and crash dump.
+- 2026-12-09 — owner (batch plan): the T192 run hung the Windows job for 50 min because a test waited on a `draw.exe` that never exited. This task puts `timeout-minutes: 60` on the `windows` job of `ci.yml` (that line only), and every test that starts `draw.exe` kills it after its own time limit and fails instead of waiting forever.

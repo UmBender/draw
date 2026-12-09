@@ -62,6 +62,14 @@ not changed here: [[T209 Shrink the README to point at the site]].
 - mdBook in CI: the prebuilt binary from the official mdBook release, version and
   sha256 fixed in the workflow; no third-party mdBook action. `actions/configure-pages`,
   `upload-pages-artifact` and `deploy-pages` are pinned by SHA like the other actions.
+  Resolved in the batch plan (2026-12-09), use these values:
+  - mdBook `v0.5.4`, asset `mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz` from
+    `https://github.com/rust-lang/mdBook/releases/download/v0.5.4/`, sha256
+    `3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7` (matches the
+    digest GitHub publishes);
+  - `actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0`;
+  - `actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0`;
+  - `actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1`.
 - Gates: the content checks (generated shortcut tables, install commands, relative links
   between site pages resolve) are ordinary cargo tests in `tests/site.rs`, so
   `scripts/check.sh` runs them; a separate `site` job in `ci.yml` runs `mdbook build`
