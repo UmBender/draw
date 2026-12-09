@@ -244,3 +244,17 @@ from Explorer and from a terminal without a console window.
   `tests/windows_main.rs` gets `#![allow(clippy::expect_used)]` like the
   other integration tests (no test changed). Windows clippy and
   `scripts/check.sh` green locally. Left: push, Windows CI run, docs step.
+- 2026-12-09 — BLOCKED (batch): pushed `72842e4`; CI run 48411585321:
+  msrv, gates and coverage green, but the `windows` job hangs in
+  `./scripts/check.ps1` (over 50 min; the job has no `timeout-minutes`, so
+  it runs until GitHub's 6 h limit; `gh run cancel` is not allowed in the
+  batch). Cause: `tests/ci.rs:1299-1316`
+  `windows_without_a_window_backend_exits_with_a_message` (T187 AC-7,
+  documented "until T192") runs `draw.exe` with no arguments and waits for
+  exit code 1; with T192 the Windows arm opens the window and never exits.
+  `tests/ci.rs` is not in *Files owned*. Recommended fix: allow
+  `tests/ci.rs` for T192 and delete that test (its contract ends with
+  T192; `draw_exe_prints_the_version_in_a_console` covers starting
+  `draw.exe`), cancel run 48411585321, and consider a `timeout-minutes` on
+  the `check.ps1` step in `.github/workflows/ci.yml`. Then push again and
+  wait for the Windows job before the docs step.
