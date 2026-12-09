@@ -1,11 +1,11 @@
 ---
 id: T207
 title: Copy the view as an image
-status: ready
+status: in-progress
 wave: 87
 branch: task/T207-copy-the-view-as-an-image
 depends_on: []
-adrs: []
+adrs: ["ADR-T207-1"]
 feature: "[[Editing tools]]"
 tutorial: ""
 tags: [task]
@@ -38,6 +38,15 @@ Owner decisions are marked (owner).
 - **AC-3** — Pasting into another app gives the image, on native Wayland and
   X11 (checked by hand).
 
+Settled in [[ADR-T207-1 Copy the view through the Ctrl+E readback]].
+
+Tests named per criterion: AC-1 `copy_image_with_nothing_selected_asks_for_the_view`,
+`copy_image_with_a_selection_asks_once_for_its_box` (kept),
+`copy_view_is_refused_during_text_edit`, `view_wanted_arms_on_copy_view`,
+`view_wanted_drops_requests_that_may_not_export`,
+`view_copy_log_line_names_the_size_or_the_error`; AC-2 the same keymap test
+(`resolve(Key::C, CTRL_SHIFT)`), no new binding. AC-3 checked by hand.
+
 Replaces `copy_image_with_nothing_selected_does_nothing`.
 
 ## Out of scope
@@ -54,7 +63,7 @@ Replaces `copy_image_with_nothing_selected_does_nothing`.
 
 ## Subtasks (one commit each)
 
-- [ ] spec
+- [x] spec — `docs(T207): specify copying the view acceptance criteria`
 - [ ] tests
 - [ ] models
 - [ ] behaviour
