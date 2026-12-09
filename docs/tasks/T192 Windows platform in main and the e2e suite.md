@@ -155,6 +155,7 @@ from Explorer and from a terminal without a console window.
   `src/shell/gpu_native.rs`
 - `crates/draw-sys/src/win32/console.rs` (new), `crates/draw-sys/src/win32/platform.rs`
 - `tests/options.rs`, `tests/windows_main.rs` (new)
+- `tests/ci.rs` (drop T187's "until T192" no-window test; owner, 2026-12-09)
 - `docs/features/Windows.md` (extend the note from T188)
 - the ADRs this task writes
 - this note
@@ -258,3 +259,8 @@ from Explorer and from a terminal without a console window.
   `draw.exe`), cancel run 48411585321, and consider a `timeout-minutes` on
   the `check.ps1` step in `.github/workflows/ci.yml`. Then push again and
   wait for the Windows job before the docs step.
+- 2026-12-09 — owner: `tests/ci.rs` joins *Files owned*;
+  `windows_without_a_window_backend_exits_with_a_message` (T187 AC-7, valid
+  "until T192") is deleted, since `draw.exe` now opens its window;
+  `draw_exe_prints_the_version_in_a_console` still covers starting it. CI run
+  48411585321 cancelled. Resume: push, wait for the Windows job, docs step.

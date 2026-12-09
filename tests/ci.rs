@@ -1295,22 +1295,3 @@ fn gitattributes_keeps_lf_and_binary_goldens() {
     }
     assert!(files > 100, "git listed {files} files");
 }
-
-/// T187 AC-7: until T192 there is no window on Windows; starting the app
-/// says so and fails, without opening anything.
-#[test]
-#[cfg(windows)]
-fn windows_without_a_window_backend_exits_with_a_message() {
-    // Arrange, Act
-    let output = Command::new(env!("CARGO_BIN_EXE_draw"))
-        .output()
-        .unwrap_or_else(|err| panic!("draw: {err}"));
-
-    // Assert
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.contains("Windows window is not ready yet"),
-        "{stderr}"
-    );
-}
