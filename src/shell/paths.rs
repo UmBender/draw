@@ -4,7 +4,7 @@
 //! | Folder | Linux | Windows |
 //! |--------|-------|---------|
 //! | [`state_dir`]: autosave, snapshots, diagnostics, crash log | `$XDG_STATE_HOME/draw`, else `$HOME/.local/state/draw` | `%LOCALAPPDATA%\draw` |
-//! | [`files_dir`]: saves, PNG and SVG exports | `$HOME` | `Documents\draw` |
+//! | [`files_dir`]: saves, PNG and SVG exports | `<XDG_DOCUMENTS_DIR>/draw`, else `$HOME/Documents/draw` (ADR-T205-1) | `Documents\draw` |
 
 #[cfg(target_os = "linux")]
 use std::ffi::OsStr;
@@ -40,13 +40,22 @@ pub fn state_dir() -> Option<PathBuf> {
     }
 }
 
-/// The directory of new saves and of PNG and SVG exports. On Windows it
-/// is created when missing. `None` when the system gives no place.
+/// The directory of new saves and of PNG and SVG exports, created when
+/// missing. `None` when the system gives no place.
 #[must_use]
 pub fn files_dir() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
-        linux_files_dir(std::env::var_os("HOME").as_deref())
+        let home = std::env::var_os("HOME");
+        let user_dirs = linux_user_dirs_file(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            home.as_deref(),
+        )
+        .and_then(|file| std::fs::read_to_string(file).ok());
+        let dir = linux_files_dir(home.as_deref(), user_dirs.as_deref())?;
+        // A failure shows later as the write's own I/O error (ADR-T205-1).
+        let _ = std::fs::create_dir_all(&dir);
+        Some(dir)
     }
     #[cfg(windows)]
     {
@@ -76,11 +85,35 @@ pub fn linux_state_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> 
         .map(|state| state.join("draw"))
 }
 
-/// The Linux files directory: `home` when it is set and not empty.
+/// The Linux files directory (ADR-T205-1): `<documents>/draw`, where
+/// `<documents>` is the documents folder `user_dirs` (the text of
+/// `user-dirs.dirs`) names, else `home/Documents`. `None` without a home.
+/// Nothing is created.
 #[cfg(target_os = "linux")]
 #[must_use]
-pub fn linux_files_dir(home: Option<&OsStr>) -> Option<PathBuf> {
-    home.filter(|home| !home.is_empty()).map(PathBuf::from)
+pub fn linux_files_dir(home: Option<&OsStr>, user_dirs: Option<&str>) -> Option<PathBuf> {
+    todo!("{home:?} {user_dirs:?}")
+}
+
+/// Where `user-dirs.dirs` is: in `xdg_config_home` when that is an absolute
+/// path, else in `home/.config`; `None` without an absolute home either.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn linux_user_dirs_file(
+    xdg_config_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> Option<PathBuf> {
+    todo!("{xdg_config_home:?} {home:?}")
+}
+
+/// The documents folder that `text`, a `user-dirs.dirs` file, names in its
+/// last `XDG_DOCUMENTS_DIR="…"` line: `"$HOME/<rel>"` joined to `home`, or
+/// an absolute path. `None` when there is none, or it is relative, empty or
+/// `$HOME` itself (xdg-user-dirs' way of disabling a folder).
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn user_dirs_documents(text: &str, home: &std::path::Path) -> Option<PathBuf> {
+    todo!("{text} {home:?}")
 }
 
 #[cfg(test)]
