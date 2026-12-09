@@ -1,11 +1,11 @@
 ---
 id: T150
 title: Optional Vulkan backend for the Gpu trait
-status: todo
+status: review
 wave: 74
 branch: task/T150-optional-vulkan-backend-for-the-gpu-trai
 depends_on: [T149]
-adrs: []
+adrs: [ADR-T150-1]
 feature: ""
 tutorial: ""
 tags: [task, 2.0, optional]
@@ -23,12 +23,12 @@ A Vulkan implementation of `Gpu`, chosen at start-up, built only if a measuremen
 
 ## Spec
 
-Draft: the spec step refines each criterion into named tests and ADRs.
+Decided: not built ([[ADR-T150-1 Vulkan backend not built]]). There is no code, so there are no tests.
 
-- **AC-1** — The condition is stated with the measurement that triggers it, in `ADR-T150-1`, before any code.
-- **AC-2** — If built: instance, device, swapchain with resize and suboptimal handling, synchronisation and an own memory allocator, each as an `unsafe` primitive with the full set of [[T142 draw-sys foundation with dlopen, safe wrappers and the unsafe test set]] and validation layers on in the tests.
+- **AC-1** — The condition is stated with the measurement that triggers it, in `ADR-T150-1`, before any code. Checked by reading the ADR.
+- **AC-2** (not applicable) — If built: instance, device, swapchain with resize and suboptimal handling, synchronisation and an own memory allocator, each as an `unsafe` primitive with the full set of [[T142 draw-sys foundation with dlopen, safe wrappers and the unsafe test set]] and validation layers on in the tests.
   `Gpu` conformance tests shared with the OpenGL backend.
-- **AC-3** — Selected by a `match` in `main`, monomorphised, still no `dyn`; the e2e suite passes with it.
+- **AC-3** (not applicable) — Selected by a `match` in `main`, monomorphised, still no `dyn`; the e2e suite passes with it.
 
 ## Out of scope
 
@@ -41,9 +41,11 @@ Draft: the spec step refines each criterion into named tests and ADRs.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T150): decide whether Vulkan is needed`
-- [ ] (only if built) tests, models, behaviour, quality and docs as in the workflow
+- [x] spec — `docs(T150): decide whether Vulkan is needed`
+- (not applicable: not built) tests, models, behaviour, quality and docs as in the workflow
 
 ## Log
 
 - 2026-11-12 — written from [[2.0 Architecture proposal]] and the owner's decisions. Optional: built only if its condition holds.
+- 2026-12-09 — closed as not needed (owner decision): no recorded measurement shows driver overhead or frame pacing as the ceiling, and no hardware was dropped ([[ADR-T150-1 Vulkan backend not built]]). No code, so no tests, feature note or tutorial. For the integrator: move to done/closed and update the indexes. Note that the T149 *Log* has no native frame times although its AC-3 asked for them.
+- 2026-12-09 — UNATTENDED CHOICE: the trigger thresholds in `ADR-T150-1` (more than half of an over-budget frame in the driver; more than 1 % of refreshes missed through GL presentation) are not from the owner. Review them.
