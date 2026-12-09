@@ -64,7 +64,7 @@ Replaces `copy_image_with_nothing_selected_does_nothing`.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T207): specify copying the view acceptance criteria`
-- [ ] tests
+- [x] tests — `test(T207): add failing tests for copying the view`
 - [ ] models
 - [ ] behaviour
 - [ ] quality

@@ -2010,6 +2010,37 @@ fn alpha_byte(alpha: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_wanted_arms_on_copy_view() {
+        // Arrange
+        let none = ViewWanted::default();
+
+        // Act
+        let copy = view_wanted(none, &[Effect::CopyView], true);
+        let both = view_wanted(copy, &[Effect::ExportPng], true);
+        let kept = view_wanted(both, &[], true);
+
+        // Assert: requests stay until served, and ExportPng still arms.
+        assert_eq!(copy, ViewWanted { file: false, clipboard: true });
+        assert_eq!(both, ViewWanted { file: true, clipboard: true });
+        assert_eq!(kept, both);
+        assert!(kept.any());
+        assert!(!none.any());
+        assert_eq!(view_wanted(none, &[Effect::Save], true), none);
+    }
+
+    #[test]
+    fn view_wanted_drops_requests_that_may_not_export() {
+        // Arrange
+        let both = ViewWanted { file: true, clipboard: true };
+
+        // Act
+        let dropped = view_wanted(both, &[Effect::CopyView, Effect::ExportPng], false);
+
+        // Assert
+        assert_eq!(dropped, ViewWanted::default());
+    }
     use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
     use crate::core::geom::approx_eq;
     #[cfg(target_os = "linux")]

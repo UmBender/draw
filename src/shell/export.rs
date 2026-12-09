@@ -308,6 +308,19 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn view_copy_log_line_names_the_size_or_the_error() {
+        // Act
+        let (level, ok) = view_copy_log_line(&Ok((640, 480)));
+        let (err_level, err) = view_copy_log_line(&Err(ExportError::Pixels));
+
+        // Assert
+        assert_eq!(level, Level::Info);
+        assert_eq!(ok, "view copied as a 640 x 480 image");
+        assert_eq!(err_level, Level::Error);
+        assert!(err.starts_with("view not copied: "), "{err}");
+    }
+
+    #[test]
     fn copy_log_line_mentions_the_size_limit_only_when_it_applied() {
         let (level, plain) = copy_log_line(&Ok(()), (10, 20), false);
         let (_, scaled) = copy_log_line(&Ok(()), (10, 20), true);
