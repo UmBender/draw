@@ -194,7 +194,7 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
 - [x] tests — `test(T208): add failing tests for the documentation site`
 - [x] models — skipped (see the log)
 - [x] behaviour — `feat(T208): build the documentation site`
-- [ ] quality — `chore(T208): pass clippy and rustfmt`
+- [x] quality — `chore(T208): pass clippy and rustfmt`
 - [ ] docs — `docs(T208): add the documentation site feature note`
 
 ## Log
@@ -214,3 +214,5 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
   repository URL (`…/draw/flatpak/draw.flatpakrepo`), but `site.yml` publishes
   only `site/book` and no script in this task puts `flatpak/` there. Check it
   before the first publish.
+- 2026-12-09 — quality done: `scripts/check.sh` green with no code changes. CI run
+  48434278987 of the behaviour commit passed every job, `site (mdbook)` included.
