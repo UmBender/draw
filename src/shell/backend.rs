@@ -18,6 +18,9 @@ pub enum Backend {
     X11,
     /// Native Wayland (the default on Wayland sessions).
     Wayland,
+    /// The Win32 window with Direct3D 11 (T192); never picked by
+    /// `--backend`, which only names the Linux backends.
+    Windows,
 }
 
 impl Backend {
@@ -36,8 +39,22 @@ impl Backend {
         match self {
             Self::X11 => "x11",
             Self::Wayland => "wayland",
+            Self::Windows => "windows",
         }
     }
+}
+
+/// The warning `main` prints on Windows when `--backend` was given
+/// (`requested`): the flag only picks Linux backends and is ignored.
+/// `None` when no backend was asked for.
+#[must_use]
+pub fn ignored_on_windows(requested: Option<Backend>) -> Option<String> {
+    requested.map(|backend| {
+        format!(
+            "--backend {} is ignored on Windows: the flag only picks a Linux backend",
+            backend.name()
+        )
+    })
 }
 
 /// The backend for `requested` (`--backend`, `None` when not given) in a
@@ -204,6 +221,38 @@ mod tests {
     fn wheel_unit_for_windows() {
         // Arrange / Act / Assert: the Win32 platform already reports notches.
         assert!((WINDOWS_WHEEL_UNITS_PER_NOTCH - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn backend_flag_is_ignored_on_windows() {
+        // Arrange / Act
+        let x11 = ignored_on_windows(Some(Backend::X11));
+        let wayland = ignored_on_windows(Some(Backend::Wayland));
+
+        // Assert: a warning that names the flag.
+        assert!(
+            x11.as_deref()
+                .is_some_and(|text| text.contains("--backend"))
+        );
+        assert!(
+            wayland
+                .as_deref()
+                .is_some_and(|text| text.contains("--backend"))
+        );
+    }
+
+    #[test]
+    fn no_backend_flag_gives_no_windows_warning() {
+        // Arrange / Act / Assert
+        assert_eq!(ignored_on_windows(None), None);
+    }
+
+    #[test]
+    fn windows_backend_is_not_a_flag_value() {
+        // Arrange / Act / Assert: the flag only picks Linux backends.
+        assert_eq!(Backend::Windows.name(), "windows");
+        assert_eq!(Backend::from_name("windows"), None);
+        assert_eq!(Backend::from_name(" WINDOWS "), None);
     }
 
     proptest! {

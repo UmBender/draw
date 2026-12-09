@@ -78,6 +78,64 @@ pub enum Problem {
     NoXWayland,
     /// These libraries are missing (a whole `gl` group, or `required` ones).
     MissingLibs(Vec<RuntimeLib>),
+    /// Windows older than 10 1809 (build [`MIN_WINDOWS_BUILD`]).
+    WindowsTooOld(WindowsVersion),
+    /// Neither a hardware D3D11 device nor WARP could be created; the last
+    /// error.
+    NoGpuDevice(String),
+}
+
+/// The oldest supported Windows 10 build (1809).
+pub const MIN_WINDOWS_BUILD: u32 = 17763;
+
+/// The real Windows version (`RtlGetVersion`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowsVersion {
+    /// Major version (10 for Windows 10 and 11).
+    pub major: u32,
+    /// Minor version.
+    pub minor: u32,
+    /// Build number (17763 is 1809).
+    pub build: u32,
+}
+
+/// The D3D11 device the Windows preflight picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuChoice {
+    /// A hardware adapter.
+    Hardware,
+    /// The WARP software rasterizer.
+    Warp,
+}
+
+/// Refuses Windows older than 10 1809.
+///
+/// # Errors
+///
+/// [`Problem::WindowsTooOld`] for an older version.
+pub fn check_windows_version(version: WindowsVersion) -> Result<(), Problem> {
+    if version.major > 10 || (version.major == 10 && version.build >= MIN_WINDOWS_BUILD) {
+        Ok(())
+    } else {
+        Err(Problem::WindowsTooOld(version))
+    }
+}
+
+/// Picks the D3D11 device: hardware first (unless `force_warp`), then WARP.
+///
+/// # Errors
+///
+/// [`Problem::NoGpuDevice`] with the last error when no device works.
+pub fn choose_gpu(
+    force_warp: bool,
+    mut try_device: impl FnMut(GpuChoice) -> Result<(), String>,
+) -> Result<GpuChoice, Problem> {
+    if !force_warp && try_device(GpuChoice::Hardware).is_ok() {
+        return Ok(GpuChoice::Hardware);
+    }
+    try_device(GpuChoice::Warp)
+        .map(|()| GpuChoice::Warp)
+        .map_err(Problem::NoGpuDevice)
 }
 
 /// Directories searched after `/etc/ld.so.cache` and `LD_LIBRARY_PATH`.
@@ -265,6 +323,42 @@ pub fn run(skip: bool, backend: Backend) -> Result<(), Problem> {
     })
 }
 
+/// Runs the Windows preflight: the version check, then [`choose_gpu`]
+/// over real D3D11 devices. `skip` returns the choice from the flag
+/// without probing.
+///
+/// # Errors
+///
+/// The [`Problem`] found by [`check_windows_version`] or [`choose_gpu`].
+#[cfg(windows)]
+pub fn run_windows(skip: bool, gpu: crate::shell::options::GpuMode) -> Result<GpuChoice, Problem> {
+    use draw_gfx::gpu::d3d11::{D3d11Gpu, D3d11Options};
+    use draw_sys::win32::Win32Platform;
+
+    let force_warp = gpu == crate::shell::options::GpuMode::Warp;
+    if skip {
+        return Ok(if force_warp {
+            GpuChoice::Warp
+        } else {
+            GpuChoice::Hardware
+        });
+    }
+    let (major, minor, build) = Win32Platform::os_version();
+    check_windows_version(WindowsVersion {
+        major,
+        minor,
+        build,
+    })?;
+    choose_gpu(force_warp, |choice| {
+        D3d11Gpu::new(D3d11Options {
+            warp: choice == GpuChoice::Warp,
+            debug: false,
+        })
+        .map(drop)
+        .map_err(|err| err.to_string())
+    })
+}
+
 /// The file that describes a Flatpak sandbox; it exists only inside one.
 pub const FLATPAK_INFO: &str = "/.flatpak-info";
 
@@ -404,6 +498,17 @@ impl fmt::Display for Problem {
                     packages(|lib| &lib.debian),
                 )
             }
+            Self::WindowsTooOld(version) => write!(
+                f,
+                "Windows {}.{}.{} is too old: draw needs Windows 10 1809 \
+                 (build {MIN_WINDOWS_BUILD}) or later {hint}",
+                version.major, version.minor, version.build
+            ),
+            Self::NoGpuDevice(error) => write!(
+                f,
+                "no Direct3D 11 device: neither the graphics card nor WARP \
+                 works ({error}) {hint}"
+            ),
         }
     }
 }
@@ -907,6 +1012,113 @@ libc.so.6            linked    glibc           libc6
         assert!(args.contains(&"wayland"), "{args:?}");
         assert!(args.contains(&"x11"), "{args:?}");
         assert!(!args.contains(&"fallback-x11"), "{args:?}");
+    }
+
+    fn windows(major: u32, minor: u32, build: u32) -> WindowsVersion {
+        WindowsVersion {
+            major,
+            minor,
+            build,
+        }
+    }
+
+    #[test]
+    fn windows_preflight_needs_1809() {
+        // Arrange
+        let old = [
+            windows(10, 0, 17134),
+            windows(10, 0, 0),
+            windows(6, 3, 9600),
+        ];
+
+        // Act / Assert
+        assert_eq!(MIN_WINDOWS_BUILD, 17763);
+        for version in old {
+            let problem = check_windows_version(version);
+            assert_eq!(problem, Err(Problem::WindowsTooOld(version)));
+            let text = problem.err().map(|problem| problem.to_string());
+            assert!(text.is_some_and(|text| !text.is_empty()));
+        }
+    }
+
+    #[test]
+    fn windows_preflight_accepts_1809_and_later() {
+        // Arrange
+        let supported = [
+            windows(10, 0, 17763),
+            windows(10, 0, 19045),
+            windows(10, 0, 22631),
+            windows(11, 0, 0),
+        ];
+
+        // Act / Assert
+        for version in supported {
+            assert_eq!(check_windows_version(version), Ok(()), "{version:?}");
+        }
+    }
+
+    #[test]
+    fn windows_preflight_falls_back_to_warp() {
+        // Arrange
+        let mut tried = Vec::new();
+
+        // Act
+        let choice = choose_gpu(false, |gpu| {
+            tried.push(gpu);
+            match gpu {
+                GpuChoice::Hardware => Err("no adapter".to_owned()),
+                GpuChoice::Warp => Ok(()),
+            }
+        });
+
+        // Assert
+        assert_eq!(choice, Ok(GpuChoice::Warp));
+        assert_eq!(tried, vec![GpuChoice::Hardware, GpuChoice::Warp]);
+    }
+
+    #[test]
+    fn windows_preflight_prefers_hardware() {
+        // Arrange
+        let mut tried = Vec::new();
+
+        // Act
+        let choice = choose_gpu(false, |gpu| {
+            tried.push(gpu);
+            Ok(())
+        });
+
+        // Assert
+        assert_eq!(choice, Ok(GpuChoice::Hardware));
+        assert_eq!(tried, vec![GpuChoice::Hardware]);
+    }
+
+    #[test]
+    fn windows_preflight_forced_warp_skips_hardware() {
+        // Arrange
+        let mut tried = Vec::new();
+
+        // Act
+        let choice = choose_gpu(true, |gpu| {
+            tried.push(gpu);
+            Ok(())
+        });
+
+        // Assert
+        assert_eq!(choice, Ok(GpuChoice::Warp));
+        assert_eq!(tried, vec![GpuChoice::Warp]);
+    }
+
+    #[test]
+    fn windows_preflight_fails_when_no_device_works() {
+        // Arrange / Act
+        let choice = choose_gpu(false, |gpu| Err(format!("{gpu:?} failed")));
+        let forced = choose_gpu(true, |_| Err("warp failed".to_owned()));
+
+        // Assert: the last error is kept, with a readable message.
+        assert_eq!(choice, Err(Problem::NoGpuDevice("Warp failed".to_owned())));
+        assert_eq!(forced, Err(Problem::NoGpuDevice("warp failed".to_owned())));
+        let text = choice.err().map(|problem| problem.to_string());
+        assert!(text.is_some_and(|text| text.contains("Warp failed")));
     }
 
     const FLATPAK_INFO_TEXT: &str = "[Application]\nname=io.github.UmBender.draw\n\n\

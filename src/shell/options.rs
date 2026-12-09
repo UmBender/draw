@@ -35,6 +35,17 @@ pub enum Renderer {
     Retained,
 }
 
+/// Which Direct3D 11 device Windows uses (`--gpu`, hidden from `--help`,
+/// T192).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpuMode {
+    /// A hardware adapter, WARP when none works (the default).
+    #[default]
+    Auto,
+    /// Always the WARP software rasterizer (debugging).
+    Warp,
+}
+
 /// The files the end-to-end harness gives the app (`--e2e-*`, hidden from
 /// `--help`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,6 +72,8 @@ pub struct Options {
     pub backend: Option<Backend>,
     /// Whether to skip the start-up check (`--skip-preflight`).
     pub skip_preflight: bool,
+    /// The Direct3D 11 device on Windows (`--gpu`, hidden).
+    pub gpu: GpuMode,
     /// Pen mode (`--tablet`).
     pub tablet: TabletMode,
     /// A snapshot file to start from (`--snapshot`, hidden).
@@ -92,6 +105,7 @@ impl Default for Options {
             frame_times: false,
             backend: None,
             skip_preflight: false,
+            gpu: GpuMode::Auto,
             tablet: TabletMode::Auto,
             snapshot: None,
             e2e: E2eFiles::default(),
@@ -120,6 +134,20 @@ pub enum Parsed {
     Version,
     /// A flag or value that is not valid; the message says which.
     Refused(String),
+}
+
+/// Whether `parsed` prints to the terminal, so that `main` attaches to the
+/// parent console on Windows: `--help`, `--version`, refused arguments and
+/// the command-line modes (`--from-md`, `--report`, `--trace-export`);
+/// never the window.
+#[must_use]
+pub fn needs_console(parsed: &Parsed) -> bool {
+    match parsed {
+        Parsed::Help | Parsed::Version | Parsed::Refused(_) => true,
+        Parsed::Run(options) => {
+            options.from_md.is_some() || options.report.is_some() || options.trace_export.is_some()
+        }
+    }
 }
 
 /// Reads the arguments (without the program name). `--help` and
@@ -197,7 +225,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 let output = words.next_if(is_word).cloned().ok_or(missing)?;
                 options.trace_export = Some((PathBuf::from(dump), PathBuf::from(output)));
             }
-            "log" | "msaa" | "backend" | "tablet" | "renderer" | "from-md" | "snapshot"
+            "log" | "msaa" | "backend" | "gpu" | "tablet" | "renderer" | "from-md" | "snapshot"
             | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
                 let value = inline
                     .or_else(|| words.next().cloned())
@@ -240,6 +268,13 @@ fn apply(options: &mut Options, name: &str, value: &OsString) -> Result<(), Stri
         }
         "backend" => {
             options.backend = Some(Backend::from_name(&text).ok_or_else(|| bad("wayland or x11"))?);
+        }
+        "gpu" => {
+            options.gpu = match text.trim().to_ascii_lowercase().as_str() {
+                "auto" => GpuMode::Auto,
+                "warp" => GpuMode::Warp,
+                _ => return Err(bad("auto or warp")),
+            };
         }
         "tablet" => {
             options.tablet = match text.trim().to_ascii_lowercase().as_str() {

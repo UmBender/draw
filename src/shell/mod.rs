@@ -16,7 +16,7 @@ pub mod input_map;
 pub mod minimap;
 pub mod options;
 pub mod paths;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod preflight;
 pub mod recording;
 pub mod render;

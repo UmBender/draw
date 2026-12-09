@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use draw::shell::autosave::{Launch, Which};
 use draw::shell::backend::Backend;
 use draw::shell::diag::Level;
-use draw::shell::options::{Options, Parsed, TabletMode, parse};
+use draw::shell::options::{GpuMode, Options, Parsed, TabletMode, needs_console, parse};
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -240,6 +240,71 @@ fn report_flag_refuses_no_file() {
 #[test]
 fn report_flag_refuses_three_files() {
     assert!(refused(&["--report", "a", "b", "c"]).contains("--report"));
+}
+
+#[test]
+fn console_attach_only_for_cli_modes() {
+    // Arrange
+    let cli = [
+        &["--help"][..],
+        &["--version"][..],
+        &["--from-md", "in.md"][..],
+        &["--report", "a.txt"][..],
+        &["--trace-export", "dump", "out.json"][..],
+    ];
+
+    // Act / Assert
+    for list in cli {
+        assert!(needs_console(&parse(args(list))), "{list:?}");
+    }
+}
+
+#[test]
+fn console_attach_for_refused_arguments() {
+    // Arrange
+    let parsed = parse(args(&["--no-such-flag"]));
+
+    // Act / Assert
+    assert!(matches!(parsed, Parsed::Refused(_)));
+    assert!(needs_console(&parsed));
+}
+
+#[test]
+fn console_not_attached_for_the_window() {
+    // Arrange
+    let window = [
+        &[][..],
+        &["notes.draw"][..],
+        &["--log", "debug", "--frame-times"][..],
+        &["--gpu", "warp"][..],
+    ];
+
+    // Act / Assert
+    for list in window {
+        assert!(!needs_console(&parse(args(list))), "{list:?}");
+    }
+}
+
+#[test]
+fn gpu_defaults_to_auto() {
+    assert_eq!(run(&[]).gpu, GpuMode::Auto);
+    assert_eq!(GpuMode::default(), GpuMode::Auto);
+}
+
+#[test]
+fn gpu_flag_takes_warp_in_any_case() {
+    assert_eq!(run(&["--gpu", "warp"]).gpu, GpuMode::Warp);
+    assert_eq!(run(&["--gpu", "WARP"]).gpu, GpuMode::Warp);
+    assert_eq!(run(&["--gpu=Warp"]).gpu, GpuMode::Warp);
+    assert_eq!(run(&["--gpu", "auto"]).gpu, GpuMode::Auto);
+    assert_eq!(run(&["--gpu", "AUTO"]).gpu, GpuMode::Auto);
+}
+
+#[test]
+fn gpu_flag_refuses_unknown_values() {
+    assert!(refused(&["--gpu", "vulkan"]).contains("--gpu"));
+    assert!(refused(&["--gpu", ""]).contains("--gpu"));
+    assert!(refused(&["--gpu"]).contains("--gpu"));
 }
 
 #[test]

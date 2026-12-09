@@ -19,13 +19,28 @@ grows with each of them.
   logical pixels scaled to the monitor's DPI (Per-Monitor V2), a dark title
   bar, resizes and DPI changes while the user drags it, close and end of
   session. No drawing and no input yet.
-- Next: [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]],
-  [[T191 Windows pen and clipboard]],
-  [[T192 Windows platform in main and the e2e suite]].
+- [[T192 Windows platform in main and the e2e suite]] — `draw.exe` opens
+  the Windows platform with the Direct3D 11 renderer, starts without a
+  console window, embeds its application manifest and checks the Windows
+  version and the GPU before the window opens (WARP when no hardware
+  device works).
+- Next: [[T203 Windows clean exit and crash dump]],
+  [[T204 Windows e2e suite and release gate]].
 
 ## How to use
 
-Nothing to use yet: `main` opens the Windows platform in T192.
+Start `draw.exe` from Explorer, the Start menu or a terminal: no console
+window opens. The command-line modes print to the terminal they were
+started from (`--help`, `--version`, `--from-md`, `--report`,
+`--trace-export` and refused arguments); started from Explorer they have
+nowhere to print.
+
+- `--backend` picks a Linux backend; on Windows it prints a warning and is
+  ignored.
+- `--gpu warp` (hidden, for debugging) forces the WARP software renderer;
+  `--gpu auto` (the default) tries the hardware device first.
+- `--skip-preflight` skips the version and GPU check; the GPU choice then
+  comes from `--gpu` alone.
 
 | Action | Shortcut / gesture |
 |--------|--------------------|
@@ -54,10 +69,38 @@ Nothing to use yet: `main` opens the Windows platform in T192.
 - `crates/draw-sys/src/win32/event.rs` — the auto-reset event.
 - Per-Monitor V2 awareness and `EnableMouseInPointer` are set once per
   process, before any window exists, so test binaries get them too.
+- `src/main.rs` — `#![cfg_attr(windows, windows_subsystem = "windows")]`
+  makes `draw.exe` a GUI program. The first call is
+  `Win32Platform::restrict_dll_search()`
+  (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`); then, only
+  when `options::needs_console` says the mode prints,
+  `Win32Platform::attach_parent_console()`
+  (`AttachConsole(ATTACH_PARENT_PROCESS)`, a `false` result is ignored).
+  The `#[cfg(windows)] start` runs the preflight, opens `Win32Platform`,
+  builds `D3d11Gpu::for_window` and calls
+  `app::run(platform, gpu, options, Backend::Windows, tablet)`: one arm, no
+  `dyn` ([[ADR-T131-1 No dyn outside an allow-list]]).
+- `src/shell/preflight.rs` — `check_windows_version` (10 build 17763, that
+  is 1809, or later) and `choose_gpu` (hardware, then WARP; the last error
+  in `NoGpuDevice`) are pure and tested on every OS; `run_windows` feeds
+  them `Win32Platform::os_version()` (`RtlGetVersion`, which reports the
+  real build, not the manifest's view) and real `D3d11Gpu::new` probes.
+- `packaging/windows/draw.manifest` — Per-Monitor V2, `supportedOS`
+  Windows 10/11, the UTF-8 active code page and long paths. `build.rs`
+  embeds it with `/MANIFEST:EMBED` and `/MANIFESTINPUT:` only when the
+  *target* is `windows`/`msvc` (read from `CARGO_CFG_TARGET_*`), so the
+  Linux clippy of the Windows target and Linux builds are unaffected.
+- `AttachConsole` and `RtlGetVersion` are looked up with
+  `GetModuleHandleW` + `GetProcAddress`, so `draw-sys` needs no new
+  `windows` crate features.
 
 ## Limits
 
-- Keyboard, pointer, pen and clipboard return nothing until T190 and T191.
+- Clean exit at log-off and the crash dump are
+  [[T203 Windows clean exit and crash dump]]; the end-to-end suite is
+  [[T204 Windows e2e suite and release gate]].
+- Starting from Explorer and from a terminal without a console window is a
+  manual check on the CI build.
 - The tests drive a modal loop and a DPI change with
   `Win32Platform::simulate`; a real drag across monitors with different
   scales is a manual check.
