@@ -306,7 +306,13 @@ pub fn copy_log_line(
 /// (ADR-T207-1).
 #[must_use]
 pub fn view_copy_log_line(result: &Result<(u32, u32), ExportError>) -> (Level, String) {
-    todo!("{result:?}")
+    match result {
+        Ok((width, height)) => (
+            Level::Info,
+            format!("view copied as a {width} x {height} image"),
+        ),
+        Err(err) => (Level::Error, format!("view not copied: {err}")),
+    }
 }
 
 #[cfg(test)]

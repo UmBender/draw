@@ -1470,17 +1470,20 @@ impl Editor {
         false
     }
 
-    /// Records the selection's box for the shell to copy as an image, if
-    /// the view may be exported now and something is selected. Needs no
-    /// redraw, so this returns `false` (ADR-T115-1).
+    /// Records the selection's box for the shell to copy as an image, or
+    /// the view when nothing is selected, if the view may be exported now.
+    /// Needs no redraw, so this returns `false` (ADR-T115-1, ADR-T207-1).
     fn ask_copy_image(&mut self) -> bool {
-        if self.can_export()
-            && let Some(bounds) = self.selection_bounds()
-        {
+        if !self.can_export() {
+            return false;
+        }
+        if let Some(bounds) = self.selection_bounds() {
             // A newer box replaces an older request not yet collected.
             self.effects
                 .retain(|effect| !matches!(effect, Effect::CopyImage(_)));
             self.effects.push(Effect::CopyImage(bounds));
+        } else {
+            self.ask(Effect::CopyView);
         }
         false
     }

@@ -2082,10 +2082,17 @@ proptest! {
         // Act
         let redraw = editor.apply(Command::CopyImage);
 
-        // Assert: only the pending request may differ, and it is a box.
+        // Assert: only the pending request may differ: the selection's box,
+        // or the view without a selection (ADR-T207-1).
         prop_assert!(!redraw, "a copy needs no redraw");
         let asked = editor.take_effects();
-        prop_assert!(asked.is_empty() || before.selection_bounds().is_some());
+        let fits = match asked.as_slice() {
+            [] => !before.can_export(),
+            [draw_core::machine::Effect::CopyImage(_)] => before.selection_bounds().is_some(),
+            [draw_core::machine::Effect::CopyView] => before.selection_bounds().is_none(),
+            _ => false,
+        };
+        prop_assert!(fits, "{asked:?}");
         prop_assert!(editor == before, "the copy changed the editor");
     }
 

@@ -59,6 +59,8 @@ Replaces `copy_image_with_nothing_selected_does_nothing`.
   `src/shell/app.rs`, `src/shell/export.rs`
 - `README.md`, `docs/features/Editing tools.md`, `docs/features/Contest cheat sheet.md`,
   `docs/features/PNG export.md`
+- `tests/fuzz.rs` (owner, 2026-12-09: `copy_image_requests_never_change_the_editor`
+  asserted the old empty answer)
 - this note, and new `ADR-T207-<n>` notes
 
 ## Subtasks (one commit each)
@@ -66,7 +68,7 @@ Replaces `copy_image_with_nothing_selected_does_nothing`.
 - [x] spec — `docs(T207): specify copying the view acceptance criteria`
 - [x] tests — `test(T207): add failing tests for copying the view`
 - [x] models — `feat(T207): add the view copy effect and pending state`
-- [ ] behaviour
+- [x] behaviour — `feat(T207): copy the view when nothing is selected`
 - [ ] quality
 - [ ] docs
 

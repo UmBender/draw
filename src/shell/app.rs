@@ -730,7 +730,7 @@ pub async fn run<P: Platform, G: Gpu>(
         effects: Vec::new(),
         hooks: e2e::Hooks::from_files(&e2e_files),
     };
-    let mut export_pending = false;
+    let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
     loop {
@@ -832,7 +832,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     ctx: &mut RenderCtx<G>,
     editor: &Editor,
     frame: &mut CachedFrame<G>,
-    export_pending: &mut bool,
+    export_pending: &mut ViewWanted,
     svg_writes: &[T],
     viewport: Vec2,
     dpi: f32,
@@ -845,8 +845,10 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     dump_asked: bool,
     hooks: Option<&mut e2e::Hooks>,
 ) -> Option<(Redraw, Duration)> {
-    let skip_idle =
-        platform.skips_idle_swap() && !*export_pending && hooks.is_none() && svg_writes.is_empty();
+    let skip_idle = platform.skips_idle_swap()
+        && !export_pending.any()
+        && hooks.is_none()
+        && svg_writes.is_empty();
     frame.idle = if skip_idle {
         IdlePolicy::Skip
     } else {
@@ -862,9 +864,9 @@ async fn present_turn<P: Platform, G: Gpu, T>(
             platform.schedule_update();
         }
         // A layer that lost glyphs is drawn again first (ADR-T92-2).
-        if *export_pending && !frame.rerender {
-            *export_pending = false;
-            export_view(ctx, frame);
+        if export_pending.any() && !frame.rerender {
+            let wanted = std::mem::take(export_pending);
+            serve_view(platform, ctx, frame, wanted);
         }
         presented
     };
@@ -925,20 +927,26 @@ impl ViewWanted {
 /// What waits for the view after this frame's `effects`: asked now or
 /// before, and kept only while the editor `may_export` (ADR-T207-1).
 fn view_wanted(previous: ViewWanted, effects: &[Effect], may_export: bool) -> ViewWanted {
-    todo!("{previous:?} {effects:?} {may_export}")
+    if !may_export {
+        return ViewWanted::default();
+    }
+    ViewWanted {
+        file: previous.file || effects.contains(&Effect::ExportPng),
+        clipboard: previous.clipboard || effects.contains(&Effect::CopyView),
+    }
 }
 
-/// Whether a PNG export is waiting after this frame's `effects`: asked now
-/// or before, and still allowed. A waiting export forces a fresh layer, never
-/// one left from an older camera (ADR-T92-2).
+/// What waits for the view after this frame's `effects` ([`view_wanted`]).
+/// A waiting request forces a fresh layer, never one left from an older
+/// camera (ADR-T92-2, ADR-T207-1).
 fn arm_export<G: Gpu>(
-    pending: bool,
+    pending: ViewWanted,
     effects: &[Effect],
     editor: &Editor,
     frame: &mut CachedFrame<G>,
-) -> bool {
-    let waiting = (pending || effects.contains(&Effect::ExportPng)) && editor.can_export();
-    if waiting {
+) -> ViewWanted {
+    let waiting = view_wanted(pending, effects, editor.can_export());
+    if waiting.any() {
         frame.rerender = true;
     }
     waiting
@@ -1065,20 +1073,43 @@ fn paste_clipboard<P: Platform>(
     changed
 }
 
-/// Writes the view to a new PNG file in the home directory and logs the
-/// outcome; a failure never panics (ADR-T92-2).
-fn export_view<G: Gpu>(ctx: &mut RenderCtx<G>, frame: &CachedFrame<G>) {
-    let unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let home = crate::shell::paths::files_dir();
-    let home = home.as_deref().map(std::path::Path::as_os_str);
-    let result = frame
-        .read_view(ctx)
-        .and_then(|(rgba, size)| export::save(&rgba, size, home, unix));
-    let (level, line) = export::log_line(&result);
-    eprintln!("draw: {line}");
-    diag::log(level, &line);
+/// Reads the view back once and serves what `wanted` asks: a new PNG file
+/// in the home directory, the PNG on the clipboard, or both. Each outcome
+/// is logged; a failure never panics (ADR-T92-2, ADR-T207-1).
+fn serve_view<P: Platform, G: Gpu>(
+    platform: &mut P,
+    ctx: &mut RenderCtx<G>,
+    frame: &CachedFrame<G>,
+    wanted: ViewWanted,
+) {
+    let view = frame.read_view(ctx);
+    if wanted.file {
+        let unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let home = crate::shell::paths::files_dir();
+        let home = home.as_deref().map(std::path::Path::as_os_str);
+        // A failed read is always `Pixels`, so each request can say it.
+        let result = match &view {
+            Ok((rgba, size)) => export::save(rgba, *size, home, unix),
+            Err(_) => Err(ExportError::Pixels),
+        };
+        let (level, line) = export::log_line(&result);
+        eprintln!("draw: {line}");
+        diag::log(level, &line);
+    }
+    if wanted.clipboard {
+        let result = match &view {
+            Ok((rgba, size)) => export::encode_png(size.0, size.1, rgba).map(|png| {
+                platform.set_clipboard_png(&png);
+                *size
+            }),
+            Err(_) => Err(ExportError::Pixels),
+        };
+        let (level, line) = export::view_copy_log_line(&result);
+        eprintln!("draw: {line}");
+        diag::log(level, &line);
+    }
 }
 
 /// Builds the SVG of the whole drawing now and writes it to a new file in
@@ -2047,8 +2078,20 @@ mod tests {
         let kept = view_wanted(both, &[], true);
 
         // Assert: requests stay until served, and ExportPng still arms.
-        assert_eq!(copy, ViewWanted { file: false, clipboard: true });
-        assert_eq!(both, ViewWanted { file: true, clipboard: true });
+        assert_eq!(
+            copy,
+            ViewWanted {
+                file: false,
+                clipboard: true
+            }
+        );
+        assert_eq!(
+            both,
+            ViewWanted {
+                file: true,
+                clipboard: true
+            }
+        );
         assert_eq!(kept, both);
         assert!(kept.any());
         assert!(!none.any());
@@ -2058,7 +2101,10 @@ mod tests {
     #[test]
     fn view_wanted_drops_requests_that_may_not_export() {
         // Arrange
-        let both = ViewWanted { file: true, clipboard: true };
+        let both = ViewWanted {
+            file: true,
+            clipboard: true,
+        };
 
         // Act
         let dropped = view_wanted(both, &[Effect::CopyView, Effect::ExportPng], false);
