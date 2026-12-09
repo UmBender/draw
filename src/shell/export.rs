@@ -1,4 +1,4 @@
-//! `Ctrl+E`: the view as a PNG file in the home directory (ADR-T92-1,
+//! `Ctrl+E`: the view as a PNG file in the files folder (ADR-T92-1,
 //! ADR-T92-2).
 //!
 //! Everything here is pure or plain file I/O, so it is tested without a
@@ -130,7 +130,7 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Expor
     Ok(bytes)
 }
 
-/// The home directory named by the value of `HOME`.
+/// The files folder ([`crate::shell::paths::files_dir`]) as given.
 ///
 /// # Errors
 ///
@@ -204,7 +204,7 @@ fn write_new_as(
 }
 
 /// Encodes `rgba` of `size` pixels and writes it to the directory named by
-/// `home`, the value of `HOME`. Returns the new file.
+/// `home`, the files folder. Returns the new file.
 ///
 /// # Errors
 ///
@@ -228,7 +228,7 @@ pub fn svg_path(home: &Path, unix_secs: u64, attempt: u32) -> PathBuf {
 }
 
 /// Writes `svg` to a new [`svg_path`] in the directory named by `home`, the
-/// value of `HOME`, never replacing a file: the text goes to a temporary
+/// files folder, never replacing a file: the text goes to a temporary
 /// file first, so the name never holds a partial file.
 ///
 /// # Errors

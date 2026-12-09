@@ -66,7 +66,7 @@ AC-3 unchanged (`file::save_target` tests). AC-4 by review.
 - [x] spec — `docs(T205): specify the documents folder acceptance criteria`
 - [x] tests — `test(T205): add failing tests for the documents folder`
 - [x] models — `feat(T205): add the documents folder functions`
-- [ ] behaviour
+- [x] behaviour — `feat(T205): save and export into the documents folder`
 - [ ] quality
 - [ ] docs
 

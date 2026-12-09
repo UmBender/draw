@@ -92,7 +92,11 @@ pub fn linux_state_dir(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> 
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn linux_files_dir(home: Option<&OsStr>, user_dirs: Option<&str>) -> Option<PathBuf> {
-    todo!("{home:?} {user_dirs:?}")
+    let home = std::path::Path::new(home.filter(|home| !home.is_empty())?);
+    let documents = user_dirs
+        .and_then(|text| user_dirs_documents(text, home))
+        .unwrap_or_else(|| home.join("Documents"));
+    Some(documents.join("draw"))
 }
 
 /// Where `user-dirs.dirs` is: in `xdg_config_home` when that is an absolute
@@ -103,7 +107,14 @@ pub fn linux_user_dirs_file(
     xdg_config_home: Option<&OsStr>,
     home: Option<&OsStr>,
 ) -> Option<PathBuf> {
-    todo!("{xdg_config_home:?} {home:?}")
+    fn absolute(dir: Option<&OsStr>) -> Option<&std::path::Path> {
+        dir.map(std::path::Path::new)
+            .filter(|dir| dir.is_absolute())
+    }
+    absolute(xdg_config_home)
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| absolute(home).map(|home| home.join(".config")))
+        .map(|config| config.join("user-dirs.dirs"))
 }
 
 /// The documents folder that `text`, a `user-dirs.dirs` file, names in its
@@ -113,7 +124,25 @@ pub fn linux_user_dirs_file(
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn user_dirs_documents(text: &str, home: &std::path::Path) -> Option<PathBuf> {
-    todo!("{text} {home:?}")
+    let value = text
+        .lines()
+        .filter_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "XDG_DOCUMENTS_DIR").then_some(value.trim())
+        })
+        .next_back()?;
+    let value = value.strip_prefix('"')?.strip_suffix('"')?;
+    let dir = match value.strip_prefix("$HOME") {
+        Some(rest) => {
+            let rest = rest.strip_prefix('/')?.trim_start_matches('/');
+            if rest.is_empty() {
+                return None;
+            }
+            home.join(rest)
+        }
+        None => PathBuf::from(value),
+    };
+    dir.is_absolute().then_some(dir).filter(|dir| dir != home)
 }
 
 #[cfg(test)]
