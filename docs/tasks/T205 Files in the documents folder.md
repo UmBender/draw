@@ -1,7 +1,7 @@
 ---
 id: T205
 title: Files in the documents folder
-status: in-progress
+status: review
 wave: 87
 branch: task/T205-files-in-the-documents-folder
 depends_on: []
@@ -67,10 +67,18 @@ AC-3 unchanged (`file::save_target` tests). AC-4 by review.
 - [x] tests — `test(T205): add failing tests for the documents folder`
 - [x] models — `feat(T205): add the documents folder functions`
 - [x] behaviour — `feat(T205): save and export into the documents folder`
-- [ ] quality
-- [ ] docs
+- [x] quality — skipped: fmt and clippy were clean after the behaviour commit
+- [x] docs — `docs(T205): update the notes for the documents folder`
 
 ## Log
 
 - 2026-12-09 — note written with the owner after the Flatpak export bug
   (files written to the sandbox's ephemeral `$HOME`).
+- 2026-12-09 — implemented. `files_dir` reads `XDG_DOCUMENTS_DIR` from
+  `user-dirs.dirs` (`$XDG_CONFIG_HOME`, else `~/.config`) and answers
+  `<documents>/draw`, else `$HOME/Documents/draw`, creating it. fmt, clippy
+  (Linux and Windows) and docs green; `cargo test --workspace` green except
+  two failures already on `main` (`shader_table_names_every_hlsl_file`,
+  `generated_code_matches_the_checked_in_files`, both draw-gfx/D3D11).
+  `gl_renders_the_parity_goldens` failed once under load and passed on 3
+  reruns. `docs/features/Linux packages.md` needed no change.
