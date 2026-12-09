@@ -1,0 +1,13 @@
+[book]
+title = "draw"
+language = "en"
+src = "src"
+
+[build]
+create-missing = false
+
+[output.html]
+default-theme = "coal"
+preferred-dark-theme = "coal"
+additional-css = ["theme/kanagawa.css"]
+git-repository-url = "https://github.com/UmBender/draw"

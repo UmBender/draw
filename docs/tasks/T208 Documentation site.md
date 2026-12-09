@@ -192,8 +192,8 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
 
 - [x] spec — `docs(T208): specify the documentation site`
 - [x] tests — `test(T208): add failing tests for the documentation site`
-- [ ] models — skipped unless the generator needs types (say why in the log)
-- [ ] behaviour — `feat(T208): build the documentation site`
+- [x] models — skipped (see the log)
+- [x] behaviour — `feat(T208): build the documentation site`
 - [ ] quality — `chore(T208): pass clippy and rustfmt`
 - [ ] docs — `docs(T208): add the documentation site feature note`
 
@@ -207,3 +207,10 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
   its deployment rules before a tag push can publish.
 - 2026-12-09 — tests done: 14 tests in `tests/site.rs`, all red. The workflows must
   write the mdBook download URL as one literal string (not built from variables).
+- 2026-12-09 — behaviour done: `tests/site.rs` and `tests/ci.rs` green. The
+  configuration page also lists `--report`, `--trace-export` and `--renderer`
+  from `draw --help`, which the README lacks.
+- 2026-12-09 — for the owner: the install page repeats the README's Flatpak
+  repository URL (`…/draw/flatpak/draw.flatpakrepo`), but `site.yml` publishes
+  only `site/book` and no script in this task puts `flatpak/` there. Check it
+  before the first publish.

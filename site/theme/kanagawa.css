@@ -1,0 +1,20 @@
+/* Kanagawa Dragon colours for mdBook's coal theme (ADR-0015,
+   docs/architecture/Theme.md). */
+html.coal,
+.coal {
+    --bg: #181616;
+    --fg: #c5c9c5;
+
+    --sidebar-bg: #0d0c0c;
+    --sidebar-fg: #c5c9c5;
+    --sidebar-non-existant: #a6a69c;
+    --sidebar-active: #7fa8bc;
+
+    --links: #7fa8bc;
+    --icons-hover: #7fa8bc;
+    --inline-code-color: #ceb680;
+
+    --quote-bg: #0d0c0c;
+    --table-header-bg: #2d4f67;
+    --table-alternate-bg: #0d0c0c;
+}

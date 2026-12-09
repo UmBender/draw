@@ -115,6 +115,24 @@ jobs:
       - run: cargo install cargo-llvm-cov --locked
       - run: bash scripts/coverage.sh
 
+  # The documentation site builds (T208, ADR-T208-1); only site.yml
+  # publishes it. mdBook is the official binary, checked by sha256.
+  site:
+    name: site (mdbook)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mdBook
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/mdbook.tar.gz" https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+          echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/mdbook"
+          tar xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP/mdbook"
+          echo "$RUNNER_TEMP/mdbook" >> "$GITHUB_PATH"
+      - run: mdbook build site
+
   msrv:
     name: msrv (rust-version)
     runs-on: ubuntu-latest
