@@ -1,11 +1,11 @@
 ---
 id: T205
 title: Files in the documents folder
-status: ready
+status: in-progress
 wave: 87
 branch: task/T205-files-in-the-documents-folder
 depends_on: []
-adrs: []
+adrs: ["ADR-T205-1"]
 feature: "[[PNG export]]"
 tutorial: ""
 tags: [task]
@@ -42,6 +42,14 @@ Owner decisions are marked (owner); the spec step settles the rest in an ADR.
   new files move.
 - **AC-4** — README and feature notes name the new folder.
 
+Settled in [[ADR-T205-1 Saves and exports in the documents folder]].
+
+Tests named per criterion: AC-1 `linux_files_dir_is_documents_draw`,
+`linux_files_dir_falls_back_to_home_documents`, `linux_dirs_read_the_environment`,
+`files_dir_is_created_when_missing`; AC-2 `user_dirs_documents_parses_the_key`,
+`user_dirs_documents_ignores_unusable_values`, `user_dirs_documents_fuzz`;
+AC-3 unchanged (`file::save_target` tests). AC-4 by review.
+
 ## Out of scope
 
 - Moving files already saved in `~`; a setting or flag to choose the folder.
@@ -55,7 +63,7 @@ Owner decisions are marked (owner); the spec step settles the rest in an ADR.
 
 ## Subtasks (one commit each)
 
-- [ ] spec
+- [x] spec — `docs(T205): specify the documents folder acceptance criteria`
 - [ ] tests
 - [ ] models
 - [ ] behaviour
