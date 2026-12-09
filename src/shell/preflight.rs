@@ -329,6 +329,7 @@ mod tests {
     use crate::shell::backend::Backend;
     use std::collections::BTreeSet;
     use std::ffi::OsString;
+    use std::path::Path;
 
     const LIBS: &str = "\
 # soname            role      fedora          debian
@@ -820,6 +821,113 @@ libc.so.6            linked    glibc           libc6
         assert!(args.contains(&"wayland"), "{args:?}");
         assert!(args.contains(&"x11"), "{args:?}");
         assert!(!args.contains(&"fallback-x11"), "{args:?}");
+    }
+
+    const FLATPAK_INFO_TEXT: &str = "[Application]\nname=io.github.UmBender.draw\n\n\
+        [Context]\nshared=ipc;\nsockets=wayland;x11;\nfilesystems=home;\n\n\
+        [Environment]\nfilesystems=/not/this;\n";
+
+    #[test]
+    fn flatpak_filesystems_reads_the_context_key() {
+        // Act, Assert
+        assert_eq!(flatpak_filesystems(FLATPAK_INFO_TEXT), "home;");
+        assert_eq!(
+            flatpak_filesystems("[Context]\nsockets=x11;\n[Instance]\n"),
+            ""
+        );
+        assert_eq!(flatpak_filesystems(""), "");
+        assert_eq!(
+            flatpak_filesystems("[Context]\n  filesystems = xdg-documents ; \n"),
+            "xdg-documents ;"
+        );
+    }
+
+    #[test]
+    fn flatpak_grants_cover_the_files_folder() {
+        // Arrange
+        let home = Path::new("/home/u");
+        let documents = Path::new("/home/u/Documentos");
+        let dir = Path::new("/home/u/Documentos/draw");
+
+        // Act, Assert
+        for grants in [
+            "home;",
+            "host;",
+            "home:rw;",
+            "xdg-documents;",
+            "xdg-documents/draw:create;",
+            "~/Documentos;",
+            "~/Documentos/draw;",
+            "/home/u;",
+            "!home;xdg-documents;",
+            "x11;home",
+        ] {
+            assert!(flatpak_grants(grants, home, documents, dir), "{grants}");
+        }
+    }
+
+    #[test]
+    fn flatpak_grants_ignore_read_only_and_negations() {
+        // Arrange
+        let home = Path::new("/home/u");
+        let documents = Path::new("/home/u/Documentos");
+        let dir = Path::new("/home/u/Documentos/draw");
+
+        // Act, Assert
+        for grants in [
+            "",
+            ";;",
+            "home:ro;",
+            "!home;",
+            "xdg-pictures;",
+            "xdg-documents/other;",
+            "~/Documentos/drawing;",
+            "~/other;",
+            "/home/u/Doc;",
+            "xdg-download;~/Downloads;",
+            "host-os;",
+        ] {
+            assert!(!flatpak_grants(grants, home, documents, dir), "{grants}");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn flatpak_grants_fuzz(grants in "(home|host|xdg-documents|~|/|!|:ro|:rw|:create|;|[a-z/])*") {
+            // Never panics; a grant that covers the folder keeps it covered.
+            let home = Path::new("/home/u");
+            let documents = Path::new("/home/u/Documents");
+            let dir = Path::new("/home/u/Documents/draw");
+            let alone = flatpak_grants(&grants, home, documents, dir);
+            let with_home = flatpak_grants(&format!("{grants};home"), home, documents, dir);
+            proptest::prop_assert!(with_home);
+            if alone {
+                let more = format!("{grants};xdg-pictures");
+                proptest::prop_assert!(flatpak_grants(&more, home, documents, dir));
+            }
+        }
+    }
+
+    #[test]
+    fn files_warning_names_the_folder_and_the_fix() {
+        // Act
+        let line = files_warning(Path::new("/home/u/Documentos/draw"));
+
+        // Assert
+        assert!(line.contains("/home/u/Documentos/draw"), "{line}");
+        assert!(
+            line.contains("flatpak override --user --filesystem=home io.github.UmBender.draw"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn files_dir_warning_outside_a_flatpak_is_none() {
+        // Arrange: the tests never run inside a Flatpak.
+        assert!(!Path::new(FLATPAK_INFO).exists());
+
+        // Act, Assert
+        assert_eq!(files_dir_warning(), None);
     }
 
     #[test]

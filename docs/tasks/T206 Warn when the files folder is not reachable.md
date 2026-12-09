@@ -65,7 +65,7 @@ Tests named per criterion: AC-1 `flatpak_filesystems_reads_the_context_key`,
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T206): specify the files folder warning acceptance criteria`
-- [ ] tests
+- [x] tests — `test(T206): add failing tests for the files folder warning`
 - [ ] models
 - [ ] behaviour
 - [ ] quality

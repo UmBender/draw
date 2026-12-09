@@ -320,6 +320,16 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
+    fn home_dir_is_home_when_set_and_not_empty() {
+        // Arrange
+        let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+
+        // Act, Assert
+        assert_eq!(home_dir(), home.map(PathBuf::from));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn linux_dirs_read_the_environment() {
         // Arrange
         let xdg = std::env::var_os("XDG_STATE_HOME");
