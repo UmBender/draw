@@ -191,7 +191,7 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T208): specify the documentation site`
-- [ ] tests — `test(T208): add failing tests for the documentation site`
+- [x] tests — `test(T208): add failing tests for the documentation site`
 - [ ] models — skipped unless the generator needs types (say why in the log)
 - [ ] behaviour — `feat(T208): build the documentation site`
 - [ ] quality — `chore(T208): pass clippy and rustfmt`
@@ -205,3 +205,5 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
   *Spec*); at least 3 image sources; the line "Windows support is coming".
 - 2026-12-09 — for the owner: the `github-pages` environment may need `v*` tags in
   its deployment rules before a tag push can publish.
+- 2026-12-09 — tests done: 14 tests in `tests/site.rs`, all red. The workflows must
+  write the mdBook download URL as one literal string (not built from variables).
