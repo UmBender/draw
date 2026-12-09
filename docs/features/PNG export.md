@@ -25,6 +25,7 @@ Text and formulas are glyph outlines, so the file needs none of draw's fonts.
 |--------|--------------------|
 | Export the view to `~/draw-<UTC date>-<time>.png` | `Ctrl+E` |
 | Export the whole drawing to `~/draw-<UTC date>-<time>.svg` | `Ctrl+Shift+E` |
+| Copy the view to the clipboard instead of a file | `Ctrl+Shift+C` with nothing selected (ADR-T207-1) |
 
 A second export in the same second gets `-1`, then `-2`. While a text block is
 open or a gesture is in progress, both do nothing: finish first. Holding

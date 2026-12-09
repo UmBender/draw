@@ -1,7 +1,7 @@
 ---
 id: T207
 title: Copy the view as an image
-status: in-progress
+status: review
 wave: 87
 branch: task/T207-copy-the-view-as-an-image
 depends_on: []
@@ -69,9 +69,17 @@ Replaces `copy_image_with_nothing_selected_does_nothing`.
 - [x] tests — `test(T207): add failing tests for copying the view`
 - [x] models — `feat(T207): add the view copy effect and pending state`
 - [x] behaviour — `feat(T207): copy the view when nothing is selected`
-- [ ] quality
-- [ ] docs
+- [x] quality — skipped: fmt, clippy (Linux and Windows) and docs were clean after the behaviour commit
+- [x] docs — `docs(T207): update the notes for copying the view`
 
 ## Log
 
 - 2026-12-09 — note written with the owner.
+- 2026-12-09 — implemented. `Effect::CopyView` from `ask_copy_image`
+  without a selection; `ViewWanted { file, clipboard }` replaces the
+  `export_pending` flag and `serve_view` reads the view back once for both.
+  `tests/fuzz.rs` added to *Files owned* (owner): its property asserted the
+  old empty answer. fmt, clippy (Linux and Windows), docs and the copy fuzz
+  property (2000 cases) green; `cargo test --workspace` green except
+  `generated_code_matches_the_checked_in_files`, already failing on `main`.
+  AC-3 (paste into another app) not yet checked by hand.
