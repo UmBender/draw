@@ -63,3 +63,9 @@ report that points at the source line.
   Flathub.
 - The startup check knows the usual library paths; on NixOS or with
   libraries in unusual places use `--skip-preflight`.
+- The Flatpak grants the home (`--filesystem=home`) so saves and exports
+  reach `~/Documents/draw` ([[ADR-T205-1 Saves and exports in the documents folder]]).
+  If an override or manifest loses that grant, draw warns at startup that
+  files would vanish and names the fix,
+  `flatpak override --user --filesystem=home io.github.UmBender.draw`
+  ([[ADR-T206-1 Warn at startup when the Flatpak cannot keep files]]).

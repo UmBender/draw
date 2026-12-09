@@ -145,6 +145,11 @@ fn start(options: options::Options) {
         diag::finish("preflight failed");
         std::process::exit(1);
     }
+    // A Flatpak that cannot keep the files says so; startup goes on.
+    if let Some(warning) = draw::shell::preflight::files_dir_warning() {
+        eprintln!("draw: {warning}");
+        diag::log(Level::Warn, &warning);
+    }
     if !signal::install_quit() {
         diag::log(Level::Warn, "signal: SIGINT/SIGTERM handler not installed");
     }
