@@ -64,7 +64,7 @@ AC-3 unchanged (`file::save_target` tests). AC-4 by review.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T205): specify the documents folder acceptance criteria`
-- [ ] tests
+- [x] tests — `test(T205): add failing tests for the documents folder`
 - [ ] models
 - [ ] behaviour
 - [ ] quality

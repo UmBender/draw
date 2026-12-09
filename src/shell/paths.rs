@@ -115,20 +115,145 @@ mod tests {
         );
     }
 
+    /// A `user-dirs.dirs` as xdg-user-dirs writes it, localized.
+    #[cfg(target_os = "linux")]
+    const USER_DIRS: &str = "# written by xdg-user-dirs-update\n\
+        XDG_DESKTOP_DIR=\"$HOME/Desktop\"\n\
+        XDG_DOCUMENTS_DIR=\"$HOME/Documentos\"\n";
+
     #[test]
     #[cfg(target_os = "linux")]
-    fn linux_files_dir_is_home() {
-        // Arrange, Act, Assert
+    fn user_dirs_documents_parses_the_key() {
+        // Arrange
+        let home = Path::new("/home/u");
+
+        // Act, Assert: `$HOME/…` is joined to the home.
         assert_eq!(
-            linux_files_dir(Some(OsStr::new("/home/me"))),
-            Some(PathBuf::from("/home/me"))
+            user_dirs_documents(USER_DIRS, home),
+            Some(PathBuf::from("/home/u/Documentos"))
         );
+        // Absolute values, surrounding blanks and other keys around it.
         assert_eq!(
-            linux_files_dir(Some(OsStr::new("rel"))),
-            Some(PathBuf::from("rel"))
+            user_dirs_documents(
+                "XDG_MUSIC_DIR=\"$HOME/M\"\n  XDG_DOCUMENTS_DIR = \"/data/docs\"  \n",
+                home
+            ),
+            Some(PathBuf::from("/data/docs"))
         );
-        assert_eq!(linux_files_dir(Some(OsStr::new(""))), None);
-        assert_eq!(linux_files_dir(None), None);
+        // The last line wins, as in a shell.
+        assert_eq!(
+            user_dirs_documents("XDG_DOCUMENTS_DIR=\"/a\"\nXDG_DOCUMENTS_DIR=\"/b\"\n", home),
+            Some(PathBuf::from("/b"))
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn user_dirs_documents_ignores_unusable_values() {
+        // Arrange
+        let home = Path::new("/home/u");
+        let texts = [
+            "",
+            "# XDG_DOCUMENTS_DIR=\"/commented\"\n",
+            "XDG_DOCUMENTS_DIR=\"$HOME\"\n",
+            "XDG_DOCUMENTS_DIR=\"$HOME/\"\n",
+            "XDG_DOCUMENTS_DIR=\"relative/docs\"\n",
+            "XDG_DOCUMENTS_DIR=\"\"\n",
+            "XDG_DOCUMENTS_DIR=\"/unterminated\n",
+            "XDG_DOCUMENTS_DIRX=\"/other\"\n",
+            "XDG_DESKTOP_DIR=\"/desk\"\n",
+        ];
+
+        // Act, Assert
+        for text in texts {
+            assert_eq!(user_dirs_documents(text, home), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_files_dir_is_documents_draw() {
+        // Arrange
+        let home = Some(OsStr::new("/home/u"));
+
+        // Act, Assert
+        assert_eq!(
+            linux_files_dir(home, Some(USER_DIRS)),
+            Some(PathBuf::from("/home/u/Documentos/draw"))
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_files_dir_falls_back_to_home_documents() {
+        // Arrange
+        let home = Some(OsStr::new("/home/u"));
+        let fallback = Some(PathBuf::from("/home/u/Documents/draw"));
+
+        // Act, Assert: no file, or no usable key.
+        assert_eq!(linux_files_dir(home, None), fallback);
+        assert_eq!(
+            linux_files_dir(home, Some("XDG_DOCUMENTS_DIR=\"$HOME\"\n")),
+            fallback
+        );
+        // No home: nowhere, even with an absolute documents folder.
+        for no_home in [None, Some(OsStr::new(""))] {
+            assert_eq!(linux_files_dir(no_home, Some(USER_DIRS)), None);
+            assert_eq!(
+                linux_files_dir(no_home, Some("XDG_DOCUMENTS_DIR=\"/docs\"\n")),
+                None
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_user_dirs_file_follows_xdg_config_home_then_home() {
+        // Arrange
+        let home = Some(OsStr::new("/home/u"));
+
+        // Act, Assert
+        assert_eq!(
+            linux_user_dirs_file(Some(OsStr::new("/cfg")), home),
+            Some(PathBuf::from("/cfg/user-dirs.dirs"))
+        );
+        for xdg in [None, Some(OsStr::new("")), Some(OsStr::new("rel"))] {
+            assert_eq!(
+                linux_user_dirs_file(xdg, home),
+                Some(PathBuf::from("/home/u/.config/user-dirs.dirs")),
+                "{xdg:?}"
+            );
+        }
+        assert_eq!(linux_user_dirs_file(None, None), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    proptest::proptest! {
+        #[test]
+        fn user_dirs_documents_fuzz(text in "(XDG_DOCUMENTS_DIR|\\$HOME|[ =\"/#a-z\n])*") {
+            // Never panics; any answer is absolute and not the home itself.
+            let home = Path::new("/home/u");
+            if let Some(dir) = user_dirs_documents(&text, home) {
+                proptest::prop_assert!(dir.is_absolute(), "{dir:?}");
+                proptest::prop_assert_ne!(dir.as_path(), home);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn files_dir_is_created_when_missing() {
+        // Arrange: files_dir reads the real environment; only check that
+        // its answer exists as a directory once asked for.
+
+        // Act
+        let dir = files_dir();
+
+        // Assert
+        if let Some(dir) = dir {
+            assert!(dir.ends_with("draw"), "{dir:?}");
+            assert!(dir.is_dir(), "{dir:?}");
+        }
     }
 
     #[test]
@@ -143,7 +268,15 @@ mod tests {
             state_dir(),
             linux_state_dir(xdg.as_deref(), home.as_deref())
         );
-        assert_eq!(files_dir(), linux_files_dir(home.as_deref()));
+        let user_dirs = linux_user_dirs_file(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            home.as_deref(),
+        )
+        .and_then(|file| std::fs::read_to_string(file).ok());
+        assert_eq!(
+            files_dir(),
+            linux_files_dir(home.as_deref(), user_dirs.as_deref())
+        );
     }
 
     #[test]
