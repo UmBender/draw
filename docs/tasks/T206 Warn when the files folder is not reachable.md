@@ -1,7 +1,7 @@
 ---
 id: T206
 title: Warn when the files folder is not reachable
-status: in-progress
+status: review
 wave: 88
 branch: task/T206-warn-when-the-files-folder-is-not-reachable
 depends_on: [T205]
@@ -68,9 +68,18 @@ Tests named per criterion: AC-1 `flatpak_filesystems_reads_the_context_key`,
 - [x] tests — `test(T206): add failing tests for the files folder warning`
 - [x] models — merged into the behaviour commit (small pure functions, written whole)
 - [x] behaviour — `feat(T206): warn at startup when the Flatpak cannot keep files`
-- [ ] quality
-- [ ] docs
+- [x] quality — skipped: fmt, clippy (Linux and Windows) and docs were clean after the behaviour commit
+- [x] docs — `docs(T206): update the Linux packages note`
 
 ## Log
 
 - 2026-12-09 — note written with the owner after the Flatpak export bug.
+- 2026-12-09 — implemented on top of the T205 branch. `src/shell/paths.rs`
+  added to *Files owned* (owner) for `paths::home_dir`. Models and behaviour
+  in one commit. Checked inside the installed Flatpak: `/.flatpak-info`
+  lists the user override (`filesystems=home;`) and `user-dirs.dirs` is
+  bound into `$XDG_CONFIG_HOME`, so the files folder resolves to
+  `~/Documentos/draw` there too. fmt, clippy (Linux and Windows), docs
+  green; `cargo test --workspace` green except
+  `generated_code_matches_the_checked_in_files`, already failing on `main`.
+  The proptest lives in the unit tests, not `tests/fuzz.rs`.
