@@ -144,7 +144,7 @@ Types and signatures (models step):
 - [x] tests — `test(T204): add failing tests for the Windows e2e suite`
 - [x] models — `feat(T204): add the Windows e2e harness types`
 - [x] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
-- [ ] quality — `chore(T204): pass clippy and rustfmt`
+- [x] quality — `chore(T204): pass clippy and rustfmt`
 - [ ] docs — `docs(T204): document the Windows harness`
 
 ## Log
@@ -220,3 +220,9 @@ Types and signatures (models step):
   (provided, `Err` by default, D3D11 overrides), the hooks take the reader
   from `answer_sync` in `app.rs`; *Files owned* widened. Stash popped.
   Next: tests for the new API, the read-back, then the quality step.
+- 2026-12-10 — read-back (owner): `Gpu::read_window_image` (D3D11 overrides
+  it; its private `WindowImage` kept, the public one imported as
+  `ReadImage`), `answer_sync` passes the reader. Quality: the stashed
+  fmt/clippy fixes plus `as_chunks` and an exhaustive `Directive` match in
+  the Windows-only harness. All gates green: fmt, clippy, clippy-windows,
+  tests (3107 passed), compile-fail, docs. Next: docs step.

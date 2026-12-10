@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
 
-use draw::shell::diag::e2e::{encode_ppm, Frame};
+use draw::shell::diag::e2e::{Frame, encode_ppm};
 
 /// Longest a case's `draw.exe` may run; it is then killed and the case fails.
 const CASE_LIMIT: Duration = Duration::from_secs(120);
@@ -174,9 +174,9 @@ fn parse_line(line: &str, case: &mut Case) -> Result<(), String> {
         ("text", _) if !rest.is_empty() => Some(Directive::Text(rest.to_owned())),
         ("clipboard", _) if !rest.is_empty() => Some(Directive::Clipboard(rest.to_owned())),
         ("key", [key]) => Some(Directive::Key((*key).to_owned())),
-        ("chord", words) if !words.is_empty() => {
-            Some(Directive::Chord(words.iter().map(|&w| w.to_owned()).collect()))
-        }
+        ("chord", words) if !words.is_empty() => Some(Directive::Chord(
+            words.iter().map(|&w| w.to_owned()).collect(),
+        )),
         ("hold", [key, ms]) => Some(Directive::Hold((*key).to_owned(), number(ms)?)),
         ("move", [x, y]) => Some(Directive::Move(number(x)?, number(y)?)),
         ("press", [] | [_]) => Some(Directive::Press(button(args.first().copied())?)),
@@ -208,10 +208,10 @@ fn parse_line(line: &str, case: &mut Case) -> Result<(), String> {
 /// The Windows virtual-key code of a case key name.
 fn vk_of(keysym: &str) -> Option<u16> {
     let mut chars = keysym.chars();
-    if let (Some(c), None) = (chars.next(), chars.next()) {
-        if c.is_ascii_alphanumeric() {
-            return Some(u16::from(c.to_ascii_uppercase() as u8));
-        }
+    if let (Some(c), None) = (chars.next(), chars.next())
+        && c.is_ascii_alphanumeric()
+    {
+        return Some(u16::from(c.to_ascii_uppercase() as u8));
     }
     if let Some(n) = keysym.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()) {
         return (1..=24).contains(&n).then(|| 0x6F + n);
@@ -288,10 +288,17 @@ fn translate(step: &Directive) -> Result<Vec<String>, String> {
         Directive::Press(b) => vec![format!("down {}", button_name(*b))],
         Directive::Release(b) => vec![format!("up {}", button_name(*b))],
         Directive::Click(x, y) => {
-            vec![format!("move {x} {y}"), "down left".to_owned(), "up left".to_owned()]
+            vec![
+                format!("move {x} {y}"),
+                "down left".to_owned(),
+                "up left".to_owned(),
+            ]
         }
         Directive::Drag { from, to, segments } => {
-            let mut out = vec![format!("move {} {}", from.0, from.1), "down left".to_owned()];
+            let mut out = vec![
+                format!("move {} {}", from.0, from.1),
+                "down left".to_owned(),
+            ];
             let n = i32::try_from((*segments).max(1)).unwrap_or(1);
             for i in 1..=n {
                 let x = from.0 + (to.0 - from.0) * i / n;
@@ -314,11 +321,7 @@ fn golden(source: &Path, name: &str) -> PathBuf {
         None => format!("{name}.d3d11"),
     };
     let own = source.join(own);
-    if own.exists() {
-        own
-    } else {
-        source.join(name)
-    }
+    if own.exists() { own } else { source.join(name) }
 }
 
 /// Reads a binary 8-bit PPM (`P6`, maxval 255).
@@ -384,7 +387,10 @@ fn require_script(value: Option<&str>) -> Result<(), String> {
     if value == Some("1") {
         Ok(())
     } else {
-        Err("the Windows e2e suite runs only through scripts/e2e.ps1 (DRAW_E2E_WINDOWS=1)".to_owned())
+        Err(
+            "the Windows e2e suite runs only through scripts/e2e.ps1 (DRAW_E2E_WINDOWS=1)"
+                .to_owned(),
+        )
     }
 }
 
@@ -488,12 +494,21 @@ fn compare_images(actual: &Image, expected: &Image, tolerance: Tolerance) -> Res
     }
     let differing = actual
         .rgb
-        .chunks_exact(3)
-        .zip(expected.rgb.chunks_exact(3))
-        .filter(|(a, e)| a.iter().zip(e.iter()).any(|(a, e)| a.abs_diff(*e) > tolerance.channel))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(expected.rgb.as_chunks::<3>().0)
+        .filter(|(a, e)| {
+            a.iter()
+                .zip(e.iter())
+                .any(|(a, e)| a.abs_diff(*e) > tolerance.channel)
+        })
         .count();
     if differing > tolerance.pixels {
-        Err(format!("{differing} pixels differ (at most {} allowed)", tolerance.pixels))
+        Err(format!(
+            "{differing} pixels differ (at most {} allowed)",
+            tolerance.pixels
+        ))
     } else {
         Ok(())
     }
@@ -515,8 +530,13 @@ const SYNC_LINES: [&str; 6] = [
 fn run_case(server: &mut Server, source: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(source.join("input")).map_err(|err| err.to_string())?;
     let case = parse_input(&text)?;
-    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let run = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/e2e").join(&name);
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let run = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/e2e")
+        .join(&name);
     let _ = std::fs::remove_dir_all(&run);
     std::fs::create_dir_all(&run).map_err(|err| err.to_string())?;
     let (dump, idle, clipboard) = (run.join("dump"), run.join("idle"), run.join("clipboard"));
@@ -534,7 +554,9 @@ fn run_case(server: &mut Server, source: &Path) -> Result<(), String> {
     if start.exists() {
         command.arg("--snapshot").arg(&start);
     }
-    let mut child = command.spawn().map_err(|err| format!("cannot start draw.exe: {err}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("cannot start draw.exe: {err}"))?;
     let result = drive(server, &case, source, &run, &mut child);
     let waited = wait_with_limit(&mut child, CASE_LIMIT);
     result?;
@@ -543,7 +565,13 @@ fn run_case(server: &mut Server, source: &Path) -> Result<(), String> {
 
 /// Sends the steps of `case` to the running `child` and compares results.
 #[cfg(windows)]
-fn drive(server: &mut Server, case: &Case, source: &Path, run: &Path, child: &mut Child) -> Result<(), String> {
+fn drive(
+    server: &mut Server,
+    case: &Case,
+    source: &Path,
+    run: &Path,
+    child: &mut Child,
+) -> Result<(), String> {
     let update = std::env::var("DRAW_UPDATE_SNAPSHOTS").as_deref() == Ok("1");
     let idle = run.join("idle");
     server.send(&format!("attach {}", child.id()))?;
@@ -563,10 +591,24 @@ fn drive(server: &mut Server, case: &Case, source: &Path, run: &Path, child: &mu
             }
             Directive::Checkpoint(checkpoint) => {
                 let dump = std::fs::read(run.join("dump")).map_err(|err| err.to_string())?;
-                compare_file(&dump, &golden(source, &format!("{checkpoint}.snap")), update)?;
+                compare_file(
+                    &dump,
+                    &golden(source, &format!("{checkpoint}.snap")),
+                    update,
+                )?;
                 continue;
             }
-            _ => {}
+            Directive::Key(_)
+            | Directive::Chord(_)
+            | Directive::Text(_)
+            | Directive::Hold(..)
+            | Directive::Move(..)
+            | Directive::Press(_)
+            | Directive::Release(_)
+            | Directive::Click(..)
+            | Directive::Drag { .. }
+            | Directive::Wheel(_)
+            | Directive::Resize(..) => {}
         }
         for line in translate(step)? {
             server.send(&line)?;
@@ -604,12 +646,17 @@ fn run_every_case() -> Result<(), String> {
         let mut failures = Vec::new();
         for source in &sources {
             let name = source.display();
-            let text = std::fs::read_to_string(source.join("input")).map_err(|err| err.to_string())?;
+            let text =
+                std::fs::read_to_string(source.join("input")).map_err(|err| err.to_string())?;
             let case = parse_input(&text).map_err(|err| format!("{name}: {err}"))?;
             let unsupported = case
                 .skip
                 .clone()
-                .or_else(|| case.scene.as_ref().map(|s| format!("scene `{s}` is Linux only")))
+                .or_else(|| {
+                    case.scene
+                        .as_ref()
+                        .map(|s| format!("scene `{s}` is Linux only"))
+                })
                 .or_else(|| case.recover.then(|| "`recover` is Linux only".to_owned()))
                 .or_else(|| case.export.then(|| "`export` is Linux only".to_owned()));
             if let Some(why) = unsupported {
@@ -904,6 +951,9 @@ fn wait_with_limit_returns_the_status_of_a_quick_child() -> std::io::Result<()> 
     let waited = wait_with_limit(&mut child, Duration::from_secs(20));
 
     // Assert
-    assert!(waited.as_ref().is_ok_and(|s| s.success()), "{waited:?}");
+    assert!(
+        waited.as_ref().is_ok_and(std::process::ExitStatus::success),
+        "{waited:?}"
+    );
     Ok(())
 }

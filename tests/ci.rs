@@ -309,9 +309,9 @@ fn programs_started_by_tests() -> Vec<String> {
 /// every runner has.
 fn package_of_test_program(program: &str) -> Option<&'static str> {
     match program {
-        "bash" | "sh" | "kill" | "sleep" | "true" | "git" => None,
-        // Started only on Windows, where every runner has them (T204).
-        "powershell" | "cmd" => None,
+        // `powershell` and `cmd` are started only on Windows, where every
+        // runner has them (T204).
+        "bash" | "sh" | "kill" | "sleep" | "true" | "git" | "powershell" | "cmd" => None,
         built if built.starts_with("CARGO_BIN_EXE_") => None,
         "sway" | "swaymsg" => Some("sway"),
         "wtype" => Some("wtype"),
@@ -1334,7 +1334,10 @@ fn ci_windows_job_runs_the_e2e_script() {
             .any(|u| u.starts_with("actions/upload-artifact@")),
         "{windows:?}"
     );
-    assert!(values(&windows, "path").contains(&"target/e2e"), "{windows:?}");
+    assert!(
+        values(&windows, "path").contains(&"target/e2e"),
+        "{windows:?}"
+    );
 }
 
 /// A fake `gh` answering `run list` with run 42 and `run view` with the
