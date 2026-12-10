@@ -124,7 +124,7 @@ again; the autosave is there.
 - [x] spec — `docs(T203): specify the Windows clean exit and crash dump`
 - [x] tests — `test(T203): add failing tests for the Windows process`
 - [x] models — `feat(T203): add the crash filter types`
-- [ ] behaviour — `feat(T203): exit cleanly and write a minidump on Windows`
+- [x] behaviour — `feat(T203): exit cleanly and write a minidump on Windows`
 - [ ] quality — `chore(T203): pass clippy and rustfmt`
 - [ ] docs — `docs(T203): document the Windows exit and crash dump`
 
@@ -153,3 +153,16 @@ again; the autosave is there.
   `todo!()` bodies; `draw-sys` tests and `windows_process` type-check for
   `x86_64-pc-windows-msvc`; the shell unit tests compile and fail on
   `todo!()`. Next: behaviour.
+- 2026-12-09 — behaviour: shell `crash_dump_path`/`exception_*` and the
+  filter install in `install_hook`; `win32/crash.rs` calls kernel32 and
+  `dbghelp` (loaded by its full System32 path) through `GetProcAddress`,
+  as `attach_parent_console` does, so `Cargo.toml` is unchanged; the
+  filter returns `EXCEPTION_EXECUTE_HANDLER` (exit code = exception code,
+  no WER dialog). `simulate` and `send_simulated` share one message table.
+  `timeout-minutes: 60` on the `windows` job. `app.rs` unchanged: a
+  session end already counts as a close request; the Windows CI job is
+  the judge (the Windows tests cannot run here). Linux tests green;
+  `cargo check --target x86_64-pc-windows-msvc --all-targets` clean.
+- 2026-12-09 — UNATTENDED CHOICE: `cargo fmt --all` also reformatted
+  `tests/windows_process.rs` (whitespace only, committed unformatted in
+  the tests step); kept, since restoring it was not allowed. Next: quality.

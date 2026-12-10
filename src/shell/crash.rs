@@ -58,23 +58,52 @@ pub const DUMP_FILE: &str = "crash.dmp";
 /// directory, next to the crash log.
 #[must_use]
 pub fn crash_dump_path(state_dir: Option<&Path>) -> Option<PathBuf> {
-    let _ = state_dir;
-    todo!("T203 behaviour")
+    state_dir.map(|dir| dir.join(DUMP_FILE))
 }
 
 /// The name of a Windows exception code, or `unknown exception`.
 #[must_use]
 pub fn exception_name(code: u32) -> &'static str {
-    let _ = code;
-    todo!("T203 behaviour")
+    match code {
+        0xC000_0005 => "access violation",
+        0xC000_00FD => "stack overflow",
+        0xC000_001D => "illegal instruction",
+        0xC000_0094 => "integer divide by zero",
+        _ => "unknown exception",
+    }
 }
 
 /// The diagnostics line of a native fault:
 /// `fatal exception: <name> (0x<code:08x>) at 0x<address:x>`.
 #[must_use]
 pub fn exception_line(code: u32, address: usize) -> String {
-    let _ = (code, address);
-    todo!("T203 behaviour")
+    format!(
+        "fatal exception: {} (0x{code:08x}) at 0x{address:x}",
+        exception_name(code)
+    )
+}
+
+/// What the Windows fault filter does first: the diagnostics line on
+/// stderr and in the crash log (ADR-T203-1). It must not panic.
+#[cfg(windows)]
+fn on_fault(fault: &draw_sys::win32::crash::FaultInfo) {
+    let line = exception_line(fault.code, fault.address);
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+    if let Some(path) = crash_log_path(crate::shell::paths::state_dir().as_deref()) {
+        let _ = append(&path, &line);
+    }
+}
+
+/// Installs the native fault filter: the line of [`on_fault`], then a
+/// minidump at [`crash_dump_path`]; nothing without a state directory.
+#[cfg(windows)]
+fn install_fault_filter() {
+    if let Some(path) = crash_dump_path(crate::shell::paths::state_dir().as_deref()) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = draw_sys::win32::crash::install_filter(path, on_fault);
+    }
 }
 
 /// The build id of the running binary, read from the first
@@ -197,8 +226,11 @@ pub fn build_id(elf: &[u8]) -> Option<String> {
     })
 }
 
-/// Installs the panic hook. Call first in `main`.
+/// Installs the panic hook, and on Windows the native fault filter
+/// (ADR-T203-1). Call first in `main`.
 pub fn install_hook() {
+    #[cfg(windows)]
+    install_fault_filter();
     std::panic::set_hook(Box::new(|info| {
         let location = info
             .location()
@@ -458,7 +490,13 @@ mod tests {
 
         // Assert
         assert_eq!(exception_name(0xE06D_7363), "unknown exception");
-        assert_eq!(line, "fatal exception: unknown exception (0xe06d7363) at 0x0");
-        assert_eq!(small, "fatal exception: unknown exception (0x00000005) at 0xff");
+        assert_eq!(
+            line,
+            "fatal exception: unknown exception (0xe06d7363) at 0x0"
+        );
+        assert_eq!(
+            small,
+            "fatal exception: unknown exception (0x00000005) at 0xff"
+        );
     }
 }

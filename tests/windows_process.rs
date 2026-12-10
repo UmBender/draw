@@ -37,7 +37,11 @@ fn windows_job_has_a_time_limit() {
 
     // Assert
     assert!(job.len() > 1, "no windows job in ci.yml");
-    assert_eq!(job_limits, ["    timeout-minutes: 60"], "the windows job needs a 60 min limit");
+    assert_eq!(
+        job_limits,
+        ["    timeout-minutes: 60"],
+        "the windows job needs a 60 min limit"
+    );
 }
 
 #[cfg(windows)]
@@ -85,7 +89,9 @@ mod process {
     }
 
     fn draw_dir() -> PathBuf {
-        local_app_data().expect("LOCALAPPDATA is known").join("draw")
+        local_app_data()
+            .expect("LOCALAPPDATA is known")
+            .join("draw")
     }
 
     /// Starts `draw.exe --skip-preflight` and waits for its window; kills
@@ -100,7 +106,11 @@ mod process {
             .stderr(Stdio::from(file))
             .spawn()
             .expect("draw.exe starts");
-        let mut draw = Draw { child, window: 0, stderr };
+        let mut draw = Draw {
+            child,
+            window: 0,
+            stderr,
+        };
         let started = Instant::now();
         while started.elapsed() < WINDOW_LIMIT {
             if let Some(window) = process_window(draw.child.id(), WM_CLASS) {
@@ -136,7 +146,10 @@ mod process {
             assert!(sent, "pointer message refused");
         }
         let (x, y) = points[points.len() - 1];
-        assert!(send_simulated(draw.window, Simulated::Pointer { x, y, buttons: 0 }));
+        assert!(send_simulated(
+            draw.window,
+            Simulated::Pointer { x, y, buttons: 0 }
+        ));
         std::thread::sleep(Duration::from_millis(500));
     }
 
@@ -148,7 +161,10 @@ mod process {
         draw_stroke(&draw);
 
         // Act
-        assert!(send_simulated(draw.window, Simulated::Close), "close refused");
+        assert!(
+            send_simulated(draw.window, Simulated::Close),
+            "close refused"
+        );
         let status = wait_exit(&mut draw);
 
         // Assert
@@ -164,7 +180,10 @@ mod process {
         draw_stroke(&draw);
 
         // Act
-        assert!(send_simulated(draw.window, Simulated::EndSession), "end session refused");
+        assert!(
+            send_simulated(draw.window, Simulated::EndSession),
+            "end session refused"
+        );
         let status = wait_exit(&mut draw);
 
         // Assert
@@ -189,8 +208,14 @@ mod process {
         let status = wait_exit(&mut draw);
 
         // Assert
-        let code = status.code().map(|code| u32::from_ne_bytes(code.to_ne_bytes()));
-        assert_eq!(code, Some(ACCESS_VIOLATION), "draw.exe exited with {status}");
+        let code = status
+            .code()
+            .map(|code| u32::from_ne_bytes(code.to_ne_bytes()));
+        assert_eq!(
+            code,
+            Some(ACCESS_VIOLATION),
+            "draw.exe exited with {status}"
+        );
         let stderr = std::fs::read_to_string(&draw.stderr).expect("stderr is readable");
         assert!(
             stderr.contains("fatal exception: access violation (0xc0000005)"),

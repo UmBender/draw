@@ -51,10 +51,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowTextW, HWND_TOPMOST, IsWindow, PostMessageW,
-    SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WindowFromPoint,
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    HWND_TOPMOST, IsWindow, PostMessageW, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+    SetWindowPos, WindowFromPoint,
 };
-use windows::core::{PCSTR, PCWSTR, s, w};
+use windows::core::{BOOL, PCSTR, PCWSTR, s, w};
 
 use super::decode::{
     CLIPBOARD_ATTEMPTS, CLIPBOARD_RETRY_MS, WM_CHAR, WM_CLOSE, WM_ENDSESSION, WM_KEYDOWN, WM_KEYUP,
@@ -221,7 +222,7 @@ pub struct Win32Platform {
 
 /// A procedure address as `GetProcAddress` returns it.
 // TEST: windows_preflight_passes_on_the_ci_runner
-type RawProc = unsafe extern "system" fn() -> isize;
+pub(super) type RawProc = unsafe extern "system" fn() -> isize;
 
 /// `RTL_OSVERSIONINFOW`.
 #[repr(C)]
@@ -236,7 +237,7 @@ struct OsVersionInfo {
 
 /// The address of `name` in the already loaded system `module` (kernel32,
 /// ntdll), or `None`.
-fn system_proc(module: PCWSTR, name: PCSTR) -> Option<RawProc> {
+pub(super) fn system_proc(module: PCWSTR, name: PCSTR) -> Option<RawProc> {
     // TEST: windows_preflight_passes_on_the_ci_runner
     // SAFETY: `module` is a static wide string; the handle is not freed.
     let handle = unsafe { GetModuleHandleW(module) }.ok()?;
@@ -471,47 +472,8 @@ impl Win32Platform {
     /// Sends the window `message` as Windows would.
     pub fn simulate(&self, message: Simulated) {
         match message {
-            Simulated::Close => self.post(WM_CLOSE, 0, 0),
-            Simulated::EndSession => {
-                self.post(WM_QUERYENDSESSION, 0, 0);
-                self.post(WM_ENDSESSION, 1, 0);
-            }
-            Simulated::DpiChanged(dpi) => self.post(WM_APP_DPI, dpi as usize, 0),
             Simulated::EnterModalLoop => self.post(WM_APP_MODAL, 0, 0),
             Simulated::LeaveModalLoop => self.post(WM_APP_MODAL_END, 0, 0),
-            Simulated::Key { vk, down } => {
-                // Repeat count 1; a key up also has the previous-state and
-                // transition bits (30 and 31), as Windows sets them.
-                let (message, lparam) = if down {
-                    (WM_KEYDOWN, 1)
-                } else {
-                    (WM_KEYUP, 1 | (0b11 << 30))
-                };
-                self.post(message, usize::from(vk), lparam);
-            }
-            Simulated::Char(unit) => self.post(WM_CHAR, usize::from(unit), 1),
-            Simulated::Pointer { x, y, buttons } => {
-                let mut point = POINT { x, y };
-                // TEST: win32_simulated_mouse_buttons_and_motion_reach_poll
-                // SAFETY: `point` is a live, writable POINT; a stale handle
-                // only fails.
-                let _ = unsafe { ClientToScreen(hwnd_from(self.hwnd), &raw mut point) };
-                let flags = (usize::from(buttons) & 0x1F) << 4;
-                let low = |v: i32| usize::from(v as u16).cast_signed();
-                self.post(
-                    WM_APP_POINTER,
-                    flags << 16,
-                    low(point.x) | (low(point.y) << 16),
-                );
-            }
-            Simulated::Wheel { delta, horizontal } => {
-                let message = if horizontal {
-                    WM_MOUSEHWHEEL
-                } else {
-                    WM_MOUSEWHEEL
-                };
-                self.post(message, usize::from(delta as u16) << 16, 0);
-            }
             Simulated::Pen {
                 x,
                 y,
@@ -519,6 +481,11 @@ impl Win32Platform {
                 contact,
             } => {
                 self.inject_pen(POINT { x, y }, pressure, contact);
+            }
+            other => {
+                for (message, wparam, lparam) in posted_messages(self.hwnd, other) {
+                    self.post(message, wparam, lparam);
+                }
             }
         }
     }
@@ -1048,8 +1015,90 @@ pub fn is_window(handle: usize) -> bool {
 /// handle for [`send_simulated`] and [`is_window`].
 #[must_use]
 pub fn process_window(pid: u32, class: &str) -> Option<usize> {
-    let _ = (pid, class);
-    todo!("T203 behaviour: enumerate the top-level windows of pid")
+    /// What the enumeration looks for, and what it found.
+    struct Search {
+        pid: u32,
+        class: Vec<u16>,
+        found: Option<usize>,
+    }
+
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the `Search` that `process_window` keeps
+        // alive and borrows only through this pointer during `EnumWindows`.
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        let mut pid = 0u32;
+        // SAFETY: `pid` is a live, writable u32; `hwnd` comes from Windows.
+        let _ = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+        if pid != search.pid {
+            return BOOL(1);
+        }
+        let mut buffer = [0u16; 256];
+        // SAFETY: `buffer` is a live, writable slice.
+        let length = unsafe { GetClassNameW(hwnd, &mut buffer) };
+        let name = buffer
+            .get(..usize::try_from(length).unwrap_or(0))
+            .unwrap_or(&[]);
+        if name == search.class.as_slice() {
+            search.found = Some(hwnd.0 as usize);
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+
+    let mut search = Search {
+        pid,
+        class: class.encode_utf16().collect(),
+        found: None,
+    };
+    // TEST: draw_exe_opens_and_closes_cleanly
+    // SAFETY: `visit` only runs during the call, while `search` lives; an
+    // early stop only makes the call report an error, which is ignored.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut search) as isize)) };
+    search.found
+}
+
+/// The messages that stand for `message` on window `hwnd`; empty for the
+/// ones that are not plain posts (`Pen`, the modal loop).
+fn posted_messages(hwnd: usize, message: Simulated) -> Vec<(u32, usize, isize)> {
+    match message {
+        Simulated::Close => vec![(WM_CLOSE, 0, 0)],
+        Simulated::EndSession => vec![(WM_QUERYENDSESSION, 0, 0), (WM_ENDSESSION, 1, 0)],
+        Simulated::DpiChanged(dpi) => vec![(WM_APP_DPI, dpi as usize, 0)],
+        Simulated::Key { vk, down } => {
+            // Repeat count 1; a key up also has the previous-state and
+            // transition bits (30 and 31), as Windows sets them.
+            let (message, lparam) = if down {
+                (WM_KEYDOWN, 1)
+            } else {
+                (WM_KEYUP, 1 | (0b11 << 30))
+            };
+            vec![(message, usize::from(vk), lparam)]
+        }
+        Simulated::Char(unit) => vec![(WM_CHAR, usize::from(unit), 1)],
+        Simulated::Pointer { x, y, buttons } => {
+            let mut point = POINT { x, y };
+            // TEST: win32_simulated_mouse_buttons_and_motion_reach_poll
+            // SAFETY: `point` is a live, writable POINT; a stale handle
+            // only fails.
+            let _ = unsafe { ClientToScreen(hwnd_from(hwnd), &raw mut point) };
+            let flags = (usize::from(buttons) & 0x1F) << 4;
+            let low = |v: i32| usize::from(v as u16).cast_signed();
+            vec![(
+                WM_APP_POINTER,
+                flags << 16,
+                low(point.x) | (low(point.y) << 16),
+            )]
+        }
+        Simulated::Wheel { delta, horizontal } => {
+            let message = if horizontal {
+                WM_MOUSEHWHEEL
+            } else {
+                WM_MOUSEWHEEL
+            };
+            vec![(message, usize::from(delta as u16) << 16, 0)]
+        }
+        Simulated::Pen { .. } | Simulated::EnterModalLoop | Simulated::LeaveModalLoop => Vec::new(),
+    }
 }
 
 /// Sends `message` to another process's window `handle`, as
@@ -1057,8 +1106,22 @@ pub fn process_window(pid: u32, class: &str) -> Option<usize> {
 /// cannot cross processes (`Pen`, the modal loop) or the send fails.
 #[must_use]
 pub fn send_simulated(handle: usize, message: Simulated) -> bool {
-    let _ = (handle, message);
-    todo!("T203 behaviour: post the simulated message to the window")
+    let posts = posted_messages(handle, message);
+    !posts.is_empty()
+        && posts.into_iter().all(|(message, wparam, lparam)| {
+            // TEST: draw_exe_opens_and_closes_cleanly
+            // SAFETY: posting copies the plain parameters into the window
+            // thread's queue; a stale handle only fails.
+            unsafe {
+                PostMessageW(
+                    Some(hwnd_from(handle)),
+                    message,
+                    WPARAM(wparam),
+                    LPARAM(lparam),
+                )
+            }
+            .is_ok()
+        })
 }
 
 impl Platform for Win32Platform {

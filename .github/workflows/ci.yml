@@ -48,6 +48,7 @@ jobs:
   windows:
     name: windows (stable)
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       # One task note has a `*` in its name, which Windows cannot write:
       # let Git read it into the index and leave it out of the checkout
