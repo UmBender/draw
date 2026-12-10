@@ -6,11 +6,172 @@
 //! limit) are tested on every platform; the suite itself runs only through
 //! `scripts/e2e.ps1` on the Windows CI job.
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 use draw::shell::diag::e2e::{encode_ppm, Frame};
+
+/// Longest a case's `draw.exe` may run; it is then killed and the case fails.
+const CASE_LIMIT: Duration = Duration::from_secs(120);
+
+/// Straight pieces of a `drag` without its own count.
+const DRAG_SEGMENTS: u32 = 4;
+
+/// A mouse button of `press` and `release`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+/// One input step of a case `input` file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Directive {
+    /// `key <keysym>`.
+    Key(String),
+    /// `chord <mod>... <keysym>`: pressed in order, released in reverse.
+    Chord(Vec<String>),
+    /// `text <text>`: typed literally.
+    Text(String),
+    /// `clipboard <text>`: left for the app's clipboard hook.
+    Clipboard(String),
+    /// `hold <keysym> <ms>`.
+    Hold(String, u32),
+    /// `move x y`.
+    Move(i32, i32),
+    /// `press [button]`.
+    Press(Button),
+    /// `release [button]`.
+    Release(Button),
+    /// `click x y`: left button.
+    Click(i32, i32),
+    /// `drag x1 y1 x2 y2 [segments]`: left button.
+    Drag {
+        from: (i32, i32),
+        to: (i32, i32),
+        segments: u32,
+    },
+    /// `wheel up/down`: notches, positive up.
+    Wheel(i32),
+    /// `resize w h`: the window's client size.
+    Resize(u32, u32),
+    /// `checkpoint <name>`: compare with `<name>.snap`.
+    Checkpoint(String),
+}
+
+/// How a case ends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Ending {
+    /// The window is closed.
+    #[default]
+    Close,
+}
+
+/// How strictly a screenshot is compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Tolerance {
+    /// Pixels allowed to differ.
+    pixels: usize,
+    /// Largest difference of one channel that still matches.
+    channel: u8,
+}
+
+/// One parsed case.
+#[derive(Debug, Default)]
+struct Case {
+    /// Generated start state.
+    scene: Option<String>,
+    /// Start from the state as an autosave, with `--recover`.
+    recover: bool,
+    /// Snapshot sections to compare; empty means the whole snapshot.
+    sections: Vec<String>,
+    /// Whether the case must leave one exported PNG.
+    export: bool,
+    /// The input.
+    steps: Vec<Directive>,
+    /// How the case ends.
+    ending: Ending,
+    /// Whether to compare a screenshot, and how strictly.
+    screenshot: Option<Tolerance>,
+    /// Why the case does not run on Windows, if it does not.
+    skip: Option<String>,
+}
+
+/// An 8-bit RGB image, top row first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Image {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+}
+
+/// Parses an `input` file (the directives of `tests/e2e.rs`). Blank lines
+/// and `#` lines are skipped; a bad line is reported with its number.
+/// `sigint` and `end-keyboard` mark the case skipped.
+fn parse_input(text: &str) -> Result<Case, String> {
+    let _ = text;
+    todo!("T204 behaviour step")
+}
+
+/// The Windows virtual-key code of a case key name.
+fn vk_of(keysym: &str) -> Option<u16> {
+    let _ = keysym;
+    todo!("T204 behaviour step")
+}
+
+/// The input-server lines of one step (key codes in decimal).
+fn translate(step: &Directive) -> Result<Vec<String>, String> {
+    let _ = step;
+    todo!("T204 behaviour step")
+}
+
+/// The golden `name` of the case in `source`: its `.d3d11.` variant if
+/// present, else the shared file.
+fn golden(source: &Path, name: &str) -> PathBuf {
+    let _ = (source, name);
+    todo!("T204 behaviour step")
+}
+
+/// Reads a binary 8-bit PPM (`P6`, maxval 255).
+fn decode_ppm(bytes: &[u8]) -> Result<Image, String> {
+    let _ = bytes;
+    todo!("T204 behaviour step")
+}
+
+/// Waits for `child` at most `limit`; past it the child is killed and
+/// reaped, and the error names the limit.
+fn wait_with_limit(child: &mut Child, limit: Duration) -> Result<ExitStatus, String> {
+    let _ = (child, limit);
+    todo!("T204 behaviour step")
+}
+
+/// Refuses to run the suite unless `DRAW_E2E_WINDOWS` is `1`, as
+/// `scripts/e2e.ps1` sets it.
+fn require_script(value: Option<&str>) -> Result<(), String> {
+    let _ = value;
+    todo!("T204 behaviour step")
+}
+
+/// The input server, `scripts/e2e.ps1 -Serve`, one line per input event.
+#[cfg(windows)]
+struct Server {
+    child: Child,
+    stdin: std::process::ChildStdin,
+}
+
+/// Runs the case in `source` against `draw.exe`.
+#[cfg(windows)]
+fn run_case(server: &mut Server, source: &Path) -> Result<(), String> {
+    let _ = (&server.child, &server.stdin, source);
+    todo!("T204 behaviour step")
+}
+
+/// Runs every case of `tests/e2e/` on Windows; elsewhere an error.
+fn run_every_case() -> Result<(), String> {
+    todo!("T204 behaviour step")
+}
 
 /// An empty directory of its own for one test.
 fn temp_dir(name: &str) -> std::io::Result<PathBuf> {

@@ -37,6 +37,37 @@ fn write_atomic(path: &Path, text: &str) {
     }
 }
 
+/// One frame read back from the back buffer (T204, ADR-T204-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height` RGBA pixels, row by row.
+    pub rgba: Vec<u8>,
+    /// Whether the first row is the bottom one (GL read-back order).
+    pub bottom_up: bool,
+}
+
+/// Reads the frame on screen; `None` when it cannot.
+pub type ReadBack = fn() -> Option<Frame>;
+
+/// The binary PPM (`P6`, 8-bit) of `frame`, top row first, alpha dropped;
+/// `None` when `rgba` is shorter than `width * height * 4`.
+#[must_use]
+pub fn encode_ppm(frame: &Frame) -> Option<Vec<u8>> {
+    let _ = frame;
+    todo!("T204 behaviour step")
+}
+
+/// The file the read-back frame goes to: the idle file with `.ppm`.
+#[must_use]
+pub fn frame_file(idle: &Path) -> PathBuf {
+    let _ = idle;
+    todo!("T204 behaviour step")
+}
+
 /// The hooks of one session.
 #[derive(Debug)]
 pub struct Hooks {
@@ -50,6 +81,8 @@ pub struct Hooks {
     armed: Option<u64>,
     /// File the harness leaves clipboard text in.
     clipboard: Option<PathBuf>,
+    /// Reads the frame back before the idle file is written (Windows).
+    read_back: Option<ReadBack>,
 }
 
 impl Hooks {
@@ -64,7 +97,16 @@ impl Hooks {
             answered: 0,
             armed: None,
             clipboard: files.clipboard.clone(),
+            read_back: None,
         })
+    }
+
+    /// These hooks, writing the frame `read` returns to [`frame_file`]
+    /// before each idle count.
+    #[must_use]
+    pub fn with_read_back(self, read: ReadBack) -> Self {
+        let _ = read;
+        todo!("T204 behaviour step")
     }
 
     /// The text the harness left for the clipboard, once.

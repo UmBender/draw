@@ -131,7 +131,7 @@ Types and signatures (models step):
 
 - [x] spec — `docs(T204): specify the Windows e2e suite and release gate`
 - [x] tests — `test(T204): add failing tests for the Windows e2e suite`
-- [ ] models — `feat(T204): add the Windows e2e harness types`
+- [x] models — `feat(T204): add the Windows e2e harness types`
 - [ ] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
 - [ ] quality — `chore(T204): pass clippy and rustfmt`
 - [ ] docs — `docs(T204): document the Windows harness`
@@ -168,3 +168,12 @@ Types and signatures (models step):
   call `gh run view 42 …` and name `windows (stable)` on stderr when it
   refuses. The `windows` job already has a job-level `timeout-minutes: 60`;
   the e2e step needs its own `timeout-minutes` (fit it inside the job's).
+- 2026-12-10 — models (batch): `Frame`, `ReadBack`, `encode_ppm`,
+  `frame_file`, `Hooks::with_read_back` (field `read_back`) in `e2e.rs`;
+  the harness types and signatures in `tests/e2e_windows.rs`, all bodies
+  `todo!()`. `Case` also keeps `scene`, `recover`, `sections`, `export`
+  (as in `tests/e2e.rs`); `Ending` has only `Close` (sigint cases are
+  skipped); `Directive` adds `Clipboard`, `Hold`, `Move`, `Press(Button)`,
+  `Release(Button)`, `Checkpoint`. Compiles; tests red. Dead-code warnings
+  go away with the behaviour step. Next: behaviour (`from_files` read-back
+  under `cfg(windows)`, `scripts/e2e.ps1`, `ci.yml`, `release.sh`).
