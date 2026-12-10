@@ -122,7 +122,7 @@ again; the autosave is there.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T203): specify the Windows clean exit and crash dump`
-- [ ] tests — `test(T203): add failing tests for the Windows process`
+- [x] tests — `test(T203): add failing tests for the Windows process`
 - [ ] models — `feat(T203): add the crash filter types`
 - [ ] behaviour — `feat(T203): exit cleanly and write a minidump on Windows`
 - [ ] quality — `chore(T203): pass clippy and rustfmt`
@@ -143,3 +143,9 @@ again; the autosave is there.
   edits the new `win32/crash.rs` cannot compile without:
   `pub mod crash;` in `crates/draw-sys/src/win32/mod.rs` and the `windows`
   crate features in `crates/draw-sys/Cargo.toml`. Owner to confirm.
+- 2026-12-09 — tests: red as planned (`windows_job_has_a_time_limit` fails
+  on Linux; the shell unit tests and the Windows tests do not compile yet).
+- 2026-12-09 — UNATTENDED CHOICE: `platform` is a private module, so the
+  `pub use platform::{…}` line of `win32/mod.rs` also re-exports
+  `process_window` and `send_simulated` (the tests import them as
+  `draw_sys::win32::{process_window, send_simulated}`). Owner to confirm.

@@ -387,4 +387,51 @@ mod tests {
             assert_eq!(build_id(bytes), None);
         }
     }
+
+    #[test]
+    fn crash_dump_path_is_in_state_dir() {
+        // Arrange / Act
+        let path = crash_dump_path(Some(Path::new("/state/draw")));
+
+        // Assert
+        assert_eq!(DUMP_FILE, "crash.dmp");
+        assert_eq!(path, Some(PathBuf::from("/state/draw/crash.dmp")));
+        assert_eq!(crash_dump_path(None), None);
+    }
+
+    #[test]
+    fn exception_line_names_known_codes() {
+        // Arrange
+        let cases = [
+            (0xC000_0005, "access violation"),
+            (0xC000_00FD, "stack overflow"),
+            (0xC000_001D, "illegal instruction"),
+            (0xC000_0094, "integer divide by zero"),
+        ];
+
+        for (code, name) in cases {
+            // Act / Assert
+            assert_eq!(exception_name(code), name);
+        }
+        assert_eq!(
+            exception_line(0xC000_0005, 0x7ff6_1234_abcd),
+            "fatal exception: access violation (0xc0000005) at 0x7ff61234abcd"
+        );
+        assert_eq!(
+            exception_line(0xC000_00FD, 0x10),
+            "fatal exception: stack overflow (0xc00000fd) at 0x10"
+        );
+    }
+
+    #[test]
+    fn exception_line_shows_unknown_codes_in_hex() {
+        // Arrange / Act
+        let line = exception_line(0xE06D_7363, 0);
+        let small = exception_line(0x5, 0xff);
+
+        // Assert
+        assert_eq!(exception_name(0xE06D_7363), "unknown exception");
+        assert_eq!(line, "fatal exception: unknown exception (0xe06d7363) at 0x0");
+        assert_eq!(small, "fatal exception: unknown exception (0x00000005) at 0xff");
+    }
 }
