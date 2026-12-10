@@ -1,7 +1,7 @@
 ---
 title: End-to-end tests
 task: "[[T75 End-to-end test suite]]"
-adrs: ["[[ADR-T75-1 Headless sway session for end-to-end tests]]", "[[ADR-T75-2 Wheel notches through the virtual pointer]]"]
+adrs: ["[[ADR-T75-1 Headless sway session for end-to-end tests]]", "[[ADR-T75-2 Wheel notches through the virtual pointer]]", "[[ADR-T204-1 Windows e2e through a PowerShell input server and a frame read-back]]", "[[ADR-T204-2 Frame read-back through the Gpu trait]]"]
 tutorial: ""
 shortcuts: []
 tags: [feature, testing]
@@ -81,6 +81,34 @@ The harness sends `Ctrl+Shift+9` after each input step and waits for the
 count, so it never sleeps for a fixed time. A hung app fails the case after
 the timeout with its log attached.
 
+On Windows the hooks also read the drawn frame back through
+`Gpu::read_window_image` before the swap and write it as a binary PPM
+beside the idle file (`<idle>.ppm`), before the count
+([[ADR-T204-2 Frame read-back through the Gpu trait]]).
+
+## On Windows
+
+The Windows CI job runs `scripts/e2e.ps1`, which builds and runs
+`cargo test --test e2e_windows -- --ignored` with `DRAW_E2E_WINDOWS=1`
+(the test refuses to start without it). `scripts/e2e.ps1 -Serve` is the
+input server the harness keeps for the whole run: it answers lines such as
+`move x y`, `key down <vk>`, `text <text>` and `resize w h` with
+`SendInput` and window messages
+([[ADR-T204-1 Windows e2e through a PowerShell input server and a frame read-back]]).
+
+- Same case folders and `input` format. Cases with `sigint` or
+  `end-keyboard` (no Windows meaning), and cases with `scene`, `recover`
+  or `export` (Linux-only start states and checks) are skipped and listed.
+- Screenshots compare the read-back PPM. A golden that differs on
+  Windows is `<stem>.d3d11.<ext>` beside the shared one; Linux ignores
+  it. Make those goldens in CI with `DRAW_UPDATE_SNAPSHOTS=1` and the
+  uploaded `target/e2e`.
+- Each `draw.exe` is killed after 120 s and the case fails.
+- `scripts/release.sh` starts with a `windows` step: it refuses a tag
+  unless the `windows (stable)` job of the commit's CI run passed
+  (needs `gh` logged in).
+
 ## Not covered
 
 Real pen tablet hardware, frame-time budgets, and X11-only behaviour.
+On Windows, the skipped cases above.

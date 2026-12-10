@@ -1,7 +1,7 @@
 ---
 id: T204
 title: Windows e2e suite and release gate
-status: in-progress
+status: review
 wave: 83
 branch: task/T204-windows-e2e-suite-and-release-gate
 depends_on: [T203]
@@ -145,7 +145,7 @@ Types and signatures (models step):
 - [x] models — `feat(T204): add the Windows e2e harness types`
 - [x] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
 - [x] quality — `chore(T204): pass clippy and rustfmt`
-- [ ] docs — `docs(T204): document the Windows harness`
+- [x] docs — `docs(T204): document the Windows harness`
 
 ## Log
 
@@ -226,3 +226,7 @@ Types and signatures (models step):
   fmt/clippy fixes plus `as_chunks` and an exhaustive `Directive` match in
   the Windows-only harness. All gates green: fmt, clippy, clippy-windows,
   tests (3107 passed), compile-fail, docs. Next: docs step.
+- 2026-12-10 — docs (owner): Windows section in [[End-to-end tests]].
+  Task at review. Owner checks: push and read the `windows (stable)` job
+  (first run of the suite and of `read_window_image` on a real device);
+  make the `.d3d11.` goldens from the uploaded `target/e2e`.
