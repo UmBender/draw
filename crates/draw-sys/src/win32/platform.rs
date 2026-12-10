@@ -482,7 +482,13 @@ impl Win32Platform {
             } => {
                 self.inject_pen(POINT { x, y }, pressure, contact);
             }
-            other => {
+            other @ (Simulated::Close
+            | Simulated::EndSession
+            | Simulated::DpiChanged(_)
+            | Simulated::Key { .. }
+            | Simulated::Char(_)
+            | Simulated::Pointer { .. }
+            | Simulated::Wheel { .. }) => {
                 for (message, wparam, lparam) in posted_messages(self.hwnd, other) {
                     self.post(message, wparam, lparam);
                 }
@@ -1022,6 +1028,7 @@ pub fn process_window(pid: u32, class: &str) -> Option<usize> {
         found: Option<usize>,
     }
 
+    // TEST: end_session_flushes_the_autosave
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
         // SAFETY: `lparam` is the `Search` that `process_window` keeps
         // alive and borrows only through this pointer during `EnumWindows`.
@@ -1033,6 +1040,7 @@ pub fn process_window(pid: u32, class: &str) -> Option<usize> {
             return BOOL(1);
         }
         let mut buffer = [0u16; 256];
+        // TEST: end_session_flushes_the_autosave
         // SAFETY: `buffer` is a live, writable slice.
         let length = unsafe { GetClassNameW(hwnd, &mut buffer) };
         let name = buffer

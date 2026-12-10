@@ -37,9 +37,11 @@ struct DumpException {
     client_pointers: i32,
 }
 
+// TEST: native_fault_writes_a_minidump
 /// `LPTOP_LEVEL_EXCEPTION_FILTER`.
 type Filter = unsafe extern "system" fn(*const ExceptionPointers) -> i32;
 
+// TEST: write_minidump_writes_an_mdmp_file
 /// `MiniDumpWriteDump`.
 type MiniDumpWriteDump = unsafe extern "system" fn(
     *mut c_void,
@@ -58,8 +60,11 @@ const EXECUTE_HANDLER: i32 = 1;
 /// `MiniDumpNormal` (ADR-T203-1).
 const MINIDUMP_NORMAL: u32 = 0;
 
+/// What the filter calls before it writes the dump.
+type OnFault = fn(&FaultInfo);
+
 /// Where the filter writes the dump, and what it calls first.
-static FILTER: OnceLock<(PathBuf, fn(&FaultInfo))> = OnceLock::new();
+static FILTER: OnceLock<(PathBuf, OnFault)> = OnceLock::new();
 
 /// The `dbghelp.dll` loaded from System32, as its module handle.
 static DBGHELP: OnceLock<Option<usize>> = OnceLock::new();
@@ -72,6 +77,7 @@ fn kernel32(name: PCSTR) -> Result<RawProc, Win32Error> {
 
 /// The System32 folder (`GetSystemDirectoryW`).
 fn system32() -> Option<PathBuf> {
+    // TEST: dbghelp_loads_from_system32
     type GetSystemDirectoryW = unsafe extern "system" fn(*mut u16, u32) -> u32;
     let proc = kernel32(s!("GetSystemDirectoryW")).ok()?;
     // SAFETY: `GetSystemDirectoryW` has this signature; the pointer comes
@@ -88,6 +94,7 @@ fn system32() -> Option<PathBuf> {
 /// Loads `dbghelp.dll` by its full System32 path, once.
 fn dbghelp() -> Option<usize> {
     *DBGHELP.get_or_init(|| {
+        // TEST: dbghelp_loads_from_system32
         type LoadLibraryW = unsafe extern "system" fn(*const u16) -> *mut c_void;
         let proc = kernel32(s!("LoadLibraryW")).ok()?;
         // SAFETY: `LoadLibraryW` has this signature; the pointer comes from
@@ -118,17 +125,19 @@ impl EncodeWideNul for std::ffi::OsStr {
 /// Writes the minidump of the current process, with `exception` when a
 /// fault is being handled.
 fn write_dump(path: &Path, exception: Option<&DumpException>) -> Result<(), Win32Error> {
+    // TEST: write_minidump_writes_an_mdmp_file
     type GetProcAddress = unsafe extern "system" fn(*mut c_void, *const u8) -> Option<RawProc>;
-    type Current = unsafe extern "system" fn() -> isize;
     type CurrentId = unsafe extern "system" fn() -> u32;
     let module = dbghelp().ok_or_else(|| {
         Win32Error::new("LoadLibraryW(dbghelp)", &std::io::Error::last_os_error())
     })?;
+    // `GetCurrentProcess` already has the `RawProc` signature (`fn() -> isize`).
+    let current = kernel32(s!("GetCurrentProcess"))?;
+    // TEST: write_minidump_writes_an_mdmp_file
     // SAFETY: each pointer comes from kernel32 and has the signature named.
-    let (get_proc, current, current_id) = unsafe {
+    let (get_proc, current_id) = unsafe {
         (
             std::mem::transmute::<RawProc, GetProcAddress>(kernel32(s!("GetProcAddress"))?),
-            std::mem::transmute::<RawProc, Current>(kernel32(s!("GetCurrentProcess"))?),
             std::mem::transmute::<RawProc, CurrentId>(kernel32(s!("GetCurrentProcessId"))?),
         )
     };
@@ -165,11 +174,13 @@ fn write_dump(path: &Path, exception: Option<&DumpException>) -> Result<(), Win3
 
 /// The unhandled-exception filter: the diagnostics line, then the dump,
 /// then the end of the process with the exception code.
+// TEST: native_fault_writes_a_minidump
 unsafe extern "system" fn filter(pointers: *const ExceptionPointers) -> i32 {
     type CurrentThreadId = unsafe extern "system" fn() -> u32;
     let Some((path, on_fault)) = FILTER.get() else {
         return 0;
     };
+    // TEST: native_fault_writes_a_minidump
     // SAFETY: Windows passes live exception pointers to the filter.
     let record = unsafe { pointers.as_ref() }.and_then(|p| unsafe { p.record.as_ref() });
     let info = FaultInfo {
@@ -177,6 +188,7 @@ unsafe extern "system" fn filter(pointers: *const ExceptionPointers) -> i32 {
         address: record.map_or(0, |r| r.address as usize),
     };
     on_fault(&info);
+    // TEST: native_fault_writes_a_minidump
     let thread_id = kernel32(s!("GetCurrentThreadId")).map_or(0, |proc| {
         // SAFETY: `GetCurrentThreadId` has this signature.
         let id = unsafe { std::mem::transmute::<RawProc, CurrentThreadId>(proc) };
@@ -204,7 +216,8 @@ pub struct FaultInfo {
 /// Installs the unhandled-exception filter: on a native fault it calls
 /// `on_fault` (the diagnostics line), then writes a minidump to
 /// `dump_path`. `false` when it was already installed.
-pub fn install_filter(dump_path: PathBuf, on_fault: fn(&FaultInfo)) -> bool {
+pub fn install_filter(dump_path: PathBuf, on_fault: OnFault) -> bool {
+    // TEST: native_fault_writes_a_minidump
     type SetUnhandledExceptionFilter = unsafe extern "system" fn(Option<Filter>) -> Option<Filter>;
     if FILTER.set((dump_path, on_fault)).is_err() {
         return false;
@@ -214,6 +227,7 @@ pub fn install_filter(dump_path: PathBuf, on_fault: fn(&FaultInfo)) -> bool {
     let Ok(proc) = kernel32(s!("SetUnhandledExceptionFilter")) else {
         return false;
     };
+    // TEST: native_fault_writes_a_minidump
     // SAFETY: `SetUnhandledExceptionFilter` has this signature.
     let set = unsafe { std::mem::transmute::<RawProc, SetUnhandledExceptionFilter>(proc) };
     // TEST: native_fault_writes_a_minidump
@@ -236,6 +250,7 @@ pub fn write_minidump(path: &Path) -> Result<(), Win32Error> {
 /// Where the loaded `dbghelp.dll` lives; `None` before it was loaded.
 #[must_use]
 pub fn dbghelp_path() -> Option<PathBuf> {
+    // TEST: dbghelp_loads_from_system32
     type GetModuleFileNameW = unsafe extern "system" fn(*mut c_void, *mut u16, u32) -> u32;
     let module = (*DBGHELP.get()?)?;
     let proc = kernel32(s!("GetModuleFileNameW")).ok()?;
@@ -265,6 +280,7 @@ pub fn fault_process(pid: u32) -> Result<(), Win32Error> {
     /// `PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
     /// PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ`.
     const ACCESS: u32 = 0x0002 | 0x0400 | 0x0008 | 0x0020 | 0x0010;
+    // TEST: native_fault_writes_a_minidump
     type OpenProcess = unsafe extern "system" fn(u32, i32, u32) -> *mut c_void;
     type CreateRemoteThread = unsafe extern "system" fn(
         *mut c_void,
@@ -275,8 +291,10 @@ pub fn fault_process(pid: u32) -> Result<(), Win32Error> {
         u32,
         *mut u32,
     ) -> *mut c_void;
+    // TEST: native_fault_writes_a_minidump
     type CloseHandle = unsafe extern "system" fn(*mut c_void) -> i32;
     let last = || std::io::Error::last_os_error();
+    // TEST: native_fault_writes_a_minidump
     // SAFETY: each pointer comes from kernel32 and has the signature named.
     let (open, create, close) = unsafe {
         (
@@ -306,6 +324,7 @@ pub fn fault_process(pid: u32) -> Result<(), Win32Error> {
         )
     };
     let error = last();
+    // TEST: native_fault_writes_a_minidump
     // SAFETY: both handles are open (or null, which only fails).
     unsafe {
         if !thread.is_null() {

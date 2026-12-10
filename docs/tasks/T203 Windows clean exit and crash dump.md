@@ -125,7 +125,7 @@ again; the autosave is there.
 - [x] tests — `test(T203): add failing tests for the Windows process`
 - [x] models — `feat(T203): add the crash filter types`
 - [x] behaviour — `feat(T203): exit cleanly and write a minidump on Windows`
-- [ ] quality — `chore(T203): pass clippy and rustfmt`
+- [x] quality — `chore(T203): pass clippy and rustfmt`
 - [ ] docs — `docs(T203): document the Windows exit and crash dump`
 
 ## Log
@@ -166,3 +166,8 @@ again; the autosave is there.
 - 2026-12-09 — UNATTENDED CHOICE: `cargo fmt --all` also reformatted
   `tests/windows_process.rs` (whitespace only, committed unformatted in
   the tests step); kept, since restoring it was not allowed. Next: quality.
+- 2026-12-10 — quality: Windows clippy fixes (an `OnFault` alias for the
+  filter callback, no self-transmute of `GetCurrentProcess`, the `simulate`
+  catch-all lists its variants) and `// TEST:` markers on every unsafe use
+  of `win32/crash.rs` and `process_window`; `scripts/check.sh` green.
+  Next: docs.
