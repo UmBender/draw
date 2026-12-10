@@ -335,4 +335,105 @@ mod tests {
         assert!(hooks.frame_presented(true, String::new));
         hooks.after_swap();
     }
+
+    /// T204 AC-2: a bottom-up RGBA frame is written top row first, RGB only.
+    #[test]
+    fn encode_ppm_flips_bottom_up_rows_and_drops_alpha() {
+        // Arrange: row 0 is the bottom row.
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            rgba: vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255],
+            bottom_up: true,
+        };
+        let mut expected = b"P6\n2 2\n255\n".to_vec();
+        expected.extend([7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6]);
+
+        // Act
+        let ppm = encode_ppm(&frame);
+        let top_down = encode_ppm(&Frame {
+            bottom_up: false,
+            ..frame
+        });
+
+        // Assert
+        assert_eq!(ppm, Some(expected));
+        let mut straight = b"P6\n2 2\n255\n".to_vec();
+        straight.extend([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(top_down, Some(straight));
+    }
+
+    /// T204 AC-2: a buffer shorter than `width * height * 4` is refused.
+    #[test]
+    fn encode_ppm_short_buffer_is_none() {
+        // Arrange
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 15],
+            bottom_up: true,
+        };
+
+        // Act / Assert
+        assert_eq!(encode_ppm(&frame), None);
+    }
+
+    /// T204 AC-2: the frame file is the idle path with the `ppm` extension.
+    #[test]
+    fn frame_file_is_the_idle_path_with_ppm() {
+        assert_eq!(
+            frame_file(Path::new("run/idle")),
+            PathBuf::from("run/idle.ppm")
+        );
+    }
+
+    fn fake_frame() -> Option<Frame> {
+        Some(Frame {
+            width: 1,
+            height: 1,
+            rgba: vec![10, 20, 30, 255],
+            bottom_up: true,
+        })
+    }
+
+    /// T204 AC-2: with a read-back, the frame is on disk once the idle
+    /// count is written.
+    #[test]
+    fn hooks_with_read_back_write_the_frame_before_idle() -> std::io::Result<()> {
+        // Arrange
+        let dir = temp_dir("read-back")?;
+        let mut hooks = hooks(&dir).with_read_back(fake_frame);
+        hooks.note_sync();
+
+        // Act
+        assert!(hooks.frame_presented(true, || "snapshot".to_owned()));
+        hooks.after_swap();
+
+        // Assert
+        let idle = dir.join("idle");
+        assert_eq!(std::fs::read_to_string(&idle)?, "1\n");
+        let expected = fake_frame().and_then(|f| encode_ppm(&f));
+        assert_eq!(Some(std::fs::read(frame_file(&idle))?), expected);
+        std::fs::remove_dir_all(&dir)
+    }
+
+    /// T204 AC-2: off Windows `from_files` reads no frame back.
+    #[cfg(not(windows))]
+    #[test]
+    fn hooks_without_read_back_write_no_frame() -> std::io::Result<()> {
+        // Arrange
+        let dir = temp_dir("no-read-back")?;
+        let mut hooks = hooks(&dir);
+        hooks.note_sync();
+
+        // Act
+        assert!(hooks.frame_presented(true, || "snapshot".to_owned()));
+        hooks.after_swap();
+
+        // Assert
+        let idle = dir.join("idle");
+        assert!(idle.exists());
+        assert!(!frame_file(&idle).exists());
+        std::fs::remove_dir_all(&dir)
+    }
 }

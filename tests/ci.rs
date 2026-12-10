@@ -1295,3 +1295,150 @@ fn gitattributes_keeps_lf_and_binary_goldens() {
     }
     assert!(files > 100, "git listed {files} files");
 }
+
+/// T204 AC-5: the Windows job runs the e2e suite under its own time limit
+/// and keeps the artifacts of a failure.
+#[test]
+fn ci_windows_job_runs_the_e2e_script() {
+    // Arrange
+    let ci = read(CI);
+
+    // Act
+    let windows = job(&ci, "windows");
+
+    // Assert
+    assert!(
+        values(&windows, "run").contains(&"./scripts/e2e.ps1"),
+        "{windows:?}"
+    );
+    let at = windows
+        .iter()
+        .position(|l| value(l, "run") == Some("./scripts/e2e.ps1"))
+        .unwrap_or_default();
+    let step_start = windows[..at]
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("- "))
+        .unwrap_or_default();
+    let step_end = windows[at..]
+        .iter()
+        .position(|l| l.trim_start().starts_with("- "))
+        .map_or(windows.len(), |p| at + p);
+    let step = &windows[step_start..step_end];
+    assert_eq!(values(step, "timeout-minutes").len(), 1, "{step:?}");
+    assert!(values(&windows, "if").contains(&"failure()"), "{windows:?}");
+    assert!(
+        values(&windows, "uses")
+            .iter()
+            .any(|u| u.starts_with("actions/upload-artifact@")),
+        "{windows:?}"
+    );
+    assert!(values(&windows, "path").contains(&"target/e2e"), "{windows:?}");
+}
+
+/// A fake `gh` answering `run list` with run 42 and `run view` with the
+/// conclusion in `FAKE_GH_CONCLUSION`, or nothing when `FAKE_GH_JOB=missing`.
+/// It logs its arguments to `FAKE_GH_LOG`.
+#[cfg(target_os = "linux")]
+const FAKE_GH: &str = r#"#!/usr/bin/env bash
+echo "$*" >>"$FAKE_GH_LOG"
+case "$1 $2" in
+"run list") echo 42 ;;
+"run view")
+    if [[ ${FAKE_GH_JOB:-} != missing ]]; then
+        echo "${FAKE_GH_CONCLUSION:-}"
+    fi
+    ;;
+*) exit 9 ;;
+esac
+"#;
+
+/// Runs `scripts/release.sh --windows-job abc123` with the fake `gh` first
+/// on `PATH`; returns (exit code, stderr, gh log).
+#[cfg(target_os = "linux")]
+fn windows_gate(name: &str, env: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let dir = std::env::temp_dir().join(format!("draw-ci-gh-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let gh = dir.join("gh");
+    std::fs::write(&gh, FAKE_GH).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let log = dir.join("gh.log");
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = Command::new("bash")
+        .args(["scripts/release.sh", "--windows-job", "abc123"])
+        .env("PATH", path)
+        .env("FAKE_GH_LOG", &log)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        calls,
+    )
+}
+
+/// T204 AC-6: anything but a green `windows (stable)` job stops the release.
+#[cfg(target_os = "linux")]
+#[test]
+fn release_requires_the_windows_job() {
+    for (name, env) in [
+        ("failure", [("FAKE_GH_CONCLUSION", "failure")]),
+        ("cancelled", [("FAKE_GH_CONCLUSION", "cancelled")]),
+        ("in-progress", [("FAKE_GH_CONCLUSION", "")]),
+        ("missing", [("FAKE_GH_JOB", "missing")]),
+    ] {
+        let (code, stderr, calls) = windows_gate(name, &env);
+        assert!(code.is_some_and(|c| c != 0), "{name}: {code:?}");
+        assert!(stderr.contains("windows (stable)"), "{name}: {stderr}");
+        assert!(
+            calls.contains("run list") && calls.contains("ci.yml") && calls.contains("abc123"),
+            "{name}: {calls}"
+        );
+        assert!(calls.contains("run view 42"), "{name}: {calls}");
+    }
+}
+
+/// T204 AC-6: a green Windows job lets the release go on.
+#[cfg(target_os = "linux")]
+#[test]
+fn release_accepts_a_green_windows_job() {
+    let (code, stderr, _) = windows_gate("success", &[("FAKE_GH_CONCLUSION", "success")]);
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+/// T204 AC-6: the Windows gate is the first release step.
+#[cfg(target_os = "linux")]
+#[test]
+fn release_lists_the_windows_step_first() {
+    // Arrange
+    let manifest = read("Cargo.toml");
+    let version = manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("version = \""))
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or_default();
+
+    // Act
+    let output = Command::new("bash")
+        .args(["scripts/release.sh", "--dry-run", version])
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    // Assert
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    let windows = stdout.find("==> windows");
+    let check = stdout.find("==> check");
+    assert!(
+        windows.is_some() && check.is_some() && windows < check,
+        "{stdout}"
+    );
+}

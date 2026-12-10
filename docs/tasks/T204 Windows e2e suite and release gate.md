@@ -130,7 +130,7 @@ Types and signatures (models step):
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T204): specify the Windows e2e suite and release gate`
-- [ ] tests — `test(T204): add failing tests for the Windows e2e suite`
+- [x] tests — `test(T204): add failing tests for the Windows e2e suite`
 - [ ] models — `feat(T204): add the Windows e2e harness types`
 - [ ] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
 - [ ] quality — `chore(T204): pass clippy and rustfmt`
@@ -148,3 +148,23 @@ Types and signatures (models step):
   left as it is (no Windows job there). Windows pixel goldens are made
   in CI from the uploaded `target/e2e`.
   Next: tests step (push after it and read the Windows job).
+- 2026-12-10 — tests (batch): red by design (`tests/e2e_windows.rs` and the
+  `e2e.rs` unit tests do not compile yet; the 4 new `tests/ci.rs` tests
+  fail). Names the models step must give, pinned by the tests:
+  `Directive::{Key(String), Chord(Vec<String>), Text(String), Click(i32, i32),
+  Drag { from: (i32, i32), to: (i32, i32), segments: u32 }, Wheel(i32),
+  Resize(u32, u32)}` (+ variants for the other `input` directives, `PartialEq`,
+  `Debug`); `struct Image { width: u32, height: u32, rgb: Vec<u8> }`
+  (`PartialEq`, `Debug`); `fn run_every_case() -> Result<(), String>`
+  (drives the suite on Windows, `Err` elsewhere); `Case: Debug`.
+  UNATTENDED CHOICE: server key lines use decimal codes (`key down 90`);
+  `require_script` errors name `DRAW_E2E_WINDOWS` and `scripts/e2e.ps1`;
+  `wait_with_limit` errors contain the limit as `{limit:?}` (`200ms`);
+  `decode_ppm` refuses `P3`, short data and a maxval other than 255;
+  added `wait_with_limit_returns_the_status_of_a_quick_child` (AC-4).
+  The release tests use a fake `gh` that ignores `--jq`/`--json`: it
+  prints `42` for `run list` and the conclusion line for `run view`, so
+  `release.sh` must read the run id and the conclusion as plain stdout,
+  call `gh run view 42 …` and name `windows (stable)` on stderr when it
+  refuses. The `windows` job already has a job-level `timeout-minutes: 60`;
+  the e2e step needs its own `timeout-minutes` (fit it inside the job's).
