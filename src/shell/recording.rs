@@ -509,6 +509,17 @@ mod tests {
         assert!(!gpu.take_device_lost());
     }
 
+    /// T204 AC-2: a backend without a window read-back says so
+    /// (ADR-T204-2).
+    #[test]
+    fn gpu_without_window_read_back_says_so() {
+        let mut gpu = NullGpu::default();
+
+        let image = gpu.read_window_image();
+
+        assert!(matches!(image, Err(GpuError::Backend(_))));
+    }
+
     #[test]
     fn recording_gpu_loses_the_device_at_the_asked_submit() {
         // Arrange: the second submit loses the device (ADR-T189-2).

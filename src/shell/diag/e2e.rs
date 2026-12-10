@@ -70,8 +70,8 @@ pub fn encode_ppm(frame: &Frame) -> Option<Vec<u8>> {
     let mut ppm = Vec::with_capacity(header.len() + width * height * 3);
     ppm.extend_from_slice(header.as_bytes());
     let mut push_row = |row: &[u8]| {
-        for pixel in row.chunks_exact(4) {
-            ppm.extend_from_slice(&pixel[..3]);
+        for [r, g, b, _] in row.as_chunks::<4>().0 {
+            ppm.extend_from_slice(&[*r, *g, *b]);
         }
     };
     if stride == 0 {
@@ -189,7 +189,10 @@ impl Hooks {
             write_atomic(dump, &snapshot());
         }
         // The back buffer still holds this frame: read it before the swap.
-        self.frame = self.read_back.and_then(|read| read()).and_then(|frame| encode_ppm(&frame));
+        self.frame = self
+            .read_back
+            .and_then(|read| read())
+            .and_then(|frame| encode_ppm(&frame));
         self.armed = Some(self.seen);
         true
     }
@@ -480,6 +483,10 @@ mod tests {
         );
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a reader returns an `Option`"
+    )]
     fn fake_frame() -> Option<Frame> {
         Some(Frame {
             width: 1,
@@ -495,11 +502,11 @@ mod tests {
     fn hooks_with_read_back_write_the_frame_before_idle() -> std::io::Result<()> {
         // Arrange
         let dir = temp_dir("read-back")?;
-        let mut hooks = hooks(&dir).with_read_back(fake_frame);
+        let mut hooks = hooks(&dir).with_read_back();
         hooks.note_sync();
 
         // Act
-        assert!(hooks.frame_presented(true, || "snapshot".to_owned()));
+        assert!(hooks.frame_presented_reading(true, || "snapshot".to_owned(), fake_frame));
         hooks.after_swap();
 
         // Assert
@@ -510,7 +517,7 @@ mod tests {
         std::fs::remove_dir_all(&dir)
     }
 
-    /// T204 AC-2: off Windows `from_files` reads no frame back.
+    /// T204 AC-2: off Windows `from_files` never calls the reader.
     #[cfg(not(windows))]
     #[test]
     fn hooks_without_read_back_write_no_frame() -> std::io::Result<()> {
@@ -520,7 +527,11 @@ mod tests {
         hooks.note_sync();
 
         // Act
-        assert!(hooks.frame_presented(true, || "snapshot".to_owned()));
+        assert!(hooks.frame_presented_reading(
+            true,
+            || "snapshot".to_owned(),
+            || panic!("the read-back is off"),
+        ));
         hooks.after_swap();
 
         // Assert
