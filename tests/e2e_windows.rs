@@ -532,8 +532,9 @@ fn run_case(server: &mut Server, source: &Path) -> Result<(), String> {
     let case = parse_input(&text)?;
     let name = source
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let run = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/e2e")
         .join(&name);
