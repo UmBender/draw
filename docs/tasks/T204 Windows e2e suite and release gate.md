@@ -1,11 +1,11 @@
 ---
 id: T204
 title: Windows e2e suite and release gate
-status: todo
+status: in-progress
 wave: 83
 branch: task/T204-windows-e2e-suite-and-release-gate
 depends_on: [T203]
-adrs: []
+adrs: [ADR-T204-1]
 feature: "[[Windows]]"
 tutorial: ""
 tags: [task, windows]
@@ -33,12 +33,81 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 
 ## Spec
 
-Draft; the spec step names the final tests.
+Design: [[ADR-T204-1 Windows e2e through a PowerShell input server and a frame read-back]].
+Tests marked *all* run on Linux too; *win* run only in the Windows CI job.
 
-- **AC-1** — The e2e cases pass on Windows. Test: `e2e_windows_every_case`
-  (ignored outside its script, like `e2e_every_case`).
-- **AC-2** — `scripts/release.sh` refuses a tag whose Windows job did
-  not pass. Test: `release_requires_the_windows_job` (`tests/ci.rs`).
+- **AC-1** — The e2e cases pass on Windows against `draw.exe`, each
+  `draw.exe` killed after `CASE_LIMIT` (the case then fails). Test (*win*):
+  `e2e_windows_every_case` in `tests/e2e_windows.rs`, `#[ignore]`d and
+  refusing to start unless `DRAW_E2E_WINDOWS=1` (set by
+  `scripts/e2e.ps1`); test (*all*): `e2e_windows_refuses_outside_its_script`
+  (the check function `require_script(value: Option<&str>) -> Result<(), String>`).
+- **AC-2** — The frame read-back hook (`src/shell/diag/e2e.rs`). Tests
+  (*all*, unit):
+  - `encode_ppm_flips_bottom_up_rows_and_drops_alpha` — a 2×2 bottom-up
+    RGBA frame gives `P6\n2 2\n255\n` and the top row first, RGB only;
+  - `encode_ppm_short_buffer_is_none` — fewer than `w*h*4` bytes → `None`;
+  - `frame_file_is_the_idle_path_with_ppm` — `run/idle` → `run/idle.ppm`;
+  - `hooks_with_read_back_write_the_frame_before_idle` — with a fake
+    read-back, the PPM exists when the idle count is written;
+  - `hooks_without_read_back_write_no_frame` — `from_files` off Windows
+    writes no PPM.
+- **AC-3** — The harness turns case `input` lines into input-server
+  lines (`tests/e2e_windows.rs`, *all*):
+  - `vk_of_letters_digits_and_named_keys` — `a`→`0x41`, `9`→`0x39`,
+    `Return`→`0x0D`, `Escape`→`0x1B`, `F2`→`0x71`, `ctrl`→`0x11`,
+    `shift`→`0x10`, `alt`→`0x12`, `Delete`→`0x2E`, unknown → `None`;
+  - `translate_chord_presses_in_order_and_releases_in_reverse`;
+  - `translate_click_is_move_down_up` and
+    `translate_drag_interpolates_the_moves` (`DRAG_SEGMENTS` moves);
+  - `translate_wheel_is_signed_notches` (`up` → `wheel 1`);
+  - `translate_text_and_resize_pass_through`;
+  - `parse_reports_an_unknown_directive_with_its_line`;
+  - `case_with_sigint_or_end_keyboard_is_skipped`;
+  - `golden_prefers_the_d3d11_file` — `expected.d3d11.ppm` if present,
+    else `expected.ppm`;
+  - `decode_ppm_reads_what_encode_ppm_writes` (P6, 8-bit).
+- **AC-4** — A hung `draw.exe` is killed, not waited for. Test (*all*):
+  `wait_with_limit_kills_a_hung_child` (a child sleeping 30 s, limit
+  200 ms → `Err` mentioning the limit, child reaped).
+- **AC-5** — CI runs the suite. Test (*all*, `tests/ci.rs`):
+  `ci_windows_job_runs_the_e2e_script` — the `windows` job runs
+  `scripts/e2e.ps1` with its own `timeout-minutes` and uploads
+  `target/e2e` with `if: failure()`.
+- **AC-6** — `scripts/release.sh` refuses a tag whose Windows job did not
+  pass. `release.sh --windows-job <commit>` asks `gh run list` for the
+  `ci.yml` run of the commit and `gh run view` for the conclusion of the
+  job named `windows (stable)`; only `success` passes. The release runs it
+  as its first step `windows`. Tests (`tests/ci.rs`, *unix*, a fake `gh`
+  first on `PATH`):
+  - `release_requires_the_windows_job` — `failure`, `cancelled`, an
+    empty conclusion (in progress) and a missing job all exit non-zero
+    and name the job;
+  - `release_accepts_a_green_windows_job` — `success` exits 0;
+  - `release_lists_the_windows_step_first` — the dry run prints
+    `==> windows` before `==> check`.
+
+Types and signatures (models step):
+
+- `src/shell/diag/e2e.rs`: `pub struct Frame { pub width: u32, pub height: u32, pub rgba: Vec<u8>, pub bottom_up: bool }`;
+  `pub fn encode_ppm(frame: &Frame) -> Option<Vec<u8>>`;
+  `pub fn frame_file(idle: &Path) -> PathBuf`;
+  `pub type ReadBack = fn() -> Option<Frame>`;
+  `Hooks::with_read_back(self, read: ReadBack) -> Self`; `from_files`
+  sets the macroquad read-back only under `cfg(windows)`.
+- `tests/e2e_windows.rs`: `enum Directive`, `struct Case { steps, ending, screenshot, skip: Option<String> }`,
+  `fn parse_input(text: &str) -> Result<Case, String>`,
+  `fn vk_of(keysym: &str) -> Option<u16>`,
+  `fn translate(step: &Directive) -> Result<Vec<String>, String>`,
+  `fn golden(source: &Path, name: &str) -> PathBuf`,
+  `fn decode_ppm(bytes: &[u8]) -> Result<Image, String>`,
+  `fn wait_with_limit(child: &mut Child, limit: Duration) -> Result<ExitStatus, String>`,
+  `fn require_script(value: Option<&str>) -> Result<(), String>`,
+  `const CASE_LIMIT: Duration` (120 s), `const DRAG_SEGMENTS: u32 = 4`.
+  The Windows-only driver (`Server`, `run_case`) is `#[cfg(windows)]`.
+- `scripts/e2e.ps1`: no argument builds and runs
+  `cargo test --test e2e_windows -- --ignored` with `DRAW_E2E_WINDOWS=1`;
+  `-Serve` is the input server of the ADR.
 
 
 ## Out of scope
@@ -60,7 +129,7 @@ Draft; the spec step names the final tests.
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T204): specify the Windows e2e suite and release gate`
+- [x] spec — `docs(T204): specify the Windows e2e suite and release gate`
 - [ ] tests — `test(T204): add failing tests for the Windows e2e suite`
 - [ ] models — `feat(T204): add the Windows e2e harness types`
 - [ ] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
@@ -70,3 +139,12 @@ Draft; the spec step names the final tests.
 ## Log
 
 - 2026-12-02 — split out of T192 (batch size gate): its e2e suite and release gate.
+- 2026-12-10 — spec (batch): branch from `task/T203-windows-clean-exit-and-crash-dump`;
+  design in ADR-T204-1 (PowerShell input server, frame read-back derived
+  from `--e2e-idle` so `options.rs`/`app.rs` stay untouched, `.d3d11.`
+  goldens, skipped `sigint`/`end-keyboard` cases, `gh` release gate).
+  UNATTENDED CHOICE: the release tests go in `tests/ci.rs` (owned), not
+  beside the T129 ones in `tests/e2e.rs` (not owned); `nightly.yml` is
+  left as it is (no Windows job there). Windows pixel goldens are made
+  in CI from the uploaded `target/e2e`.
+  Next: tests step (push after it and read the Windows job).
