@@ -877,7 +877,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     }
     let idle = paused || (skip_idle && presented.is_none() && !frame.wake && !laser.fading());
     let swap = Instant::now();
-    finish_frame(platform, frame, presented, editor, hooks, idle).await;
+    finish_frame(platform, ctx, frame, presented, editor, hooks, idle).await;
     // After the swap, so the record has its present time (ADR-T200-1).
     record_frame(editor, presented, swap, swap.elapsed());
     presented
@@ -885,6 +885,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
 
 async fn finish_frame<P: Platform, G: Gpu>(
     platform: &mut P,
+    ctx: &mut RenderCtx<G>,
     frame: &CachedFrame<G>,
     presented: Option<(Redraw, Duration)>,
     editor: &Editor,
@@ -892,7 +893,7 @@ async fn finish_frame<P: Platform, G: Gpu>(
     idle: bool,
 ) {
     if let Some(hooks) = hooks {
-        if answer_sync(hooks, frame, presented, editor) {
+        if answer_sync(hooks, ctx, frame, presented, editor) {
             platform.schedule_update();
         }
         platform.next_frame().await;
@@ -1232,16 +1233,30 @@ fn render_selection<G: Gpu>(
 
 /// Lets the end-to-end hooks answer a pending sync once the frame is
 /// settled. Returns whether the loop must wake again, so the answer comes
-/// after the swap (ADR-T75-1).
+/// after the swap (ADR-T75-1). The frame is read back through the Gpu
+/// when the hooks ask for it (ADR-T204-2).
 fn answer_sync<G: Gpu>(
     hooks: &mut e2e::Hooks,
+    ctx: &mut RenderCtx<G>,
     frame: &CachedFrame<G>,
     presented: Option<(Redraw, Duration)>,
     editor: &Editor,
 ) -> bool {
     let moved = matches!(presented, Some((Redraw::Moved, _)));
     let settled = !moved && !frame.rerender;
-    hooks.frame_presented(settled, || editor.snapshot().to_text())
+    hooks.frame_presented_reading(
+        settled,
+        || editor.snapshot().to_text(),
+        || {
+            let image = ctx.gpu_mut().read_window_image().ok()?;
+            Some(e2e::Frame {
+                width: image.width,
+                height: image.height,
+                rgba: image.rgba,
+                bottom_up: false,
+            })
+        },
+    )
 }
 
 /// Collects one frame's flight recorder records and hands them to

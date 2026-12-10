@@ -162,7 +162,7 @@ mod imp {
     };
     use crate::gpu::{
         Blend, Camera, Color, Command, CommandList, Filter, Geometry, Gpu, GpuError, PipelineDesc,
-        TargetDesc, TextureDesc, Vertex, View,
+        TargetDesc, TextureDesc, Vertex, View, WindowImage as ReadImage,
     };
 
     /// The format of every texture, target and back buffer.
@@ -1690,6 +1690,16 @@ mod imp {
 
         fn take_device_lost(&mut self) -> bool {
             std::mem::take(&mut self.lost)
+        }
+
+        fn read_window_image(&mut self) -> Result<ReadImage, GpuError> {
+            let (width, height) = self.window_size();
+            let rgba = D3d11Gpu::read_window(self)?;
+            Ok(ReadImage {
+                width,
+                height,
+                rgba,
+            })
         }
     }
 }

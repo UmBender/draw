@@ -55,9 +55,6 @@ pub struct Frame {
     pub bottom_up: bool,
 }
 
-/// Reads the frame on screen; `None` when it cannot.
-pub type ReadBack = fn() -> Option<Frame>;
-
 /// The binary PPM (`P6`, 8-bit) of `frame`, top row first, alpha dropped;
 /// `None` when `rgba` is shorter than `width * height * 4`.
 #[must_use]
@@ -93,18 +90,6 @@ pub fn frame_file(idle: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Reads the drawn back buffer through macroquad (GL order, bottom up).
-#[cfg(windows)]
-fn read_screen() -> Option<Frame> {
-    let image = macroquad::texture::get_screen_data();
-    Some(Frame {
-        width: u32::from(image.width),
-        height: u32::from(image.height),
-        rgba: image.bytes,
-        bottom_up: true,
-    })
-}
-
 /// The hooks of one session.
 #[derive(Debug)]
 pub struct Hooks {
@@ -118,8 +103,9 @@ pub struct Hooks {
     armed: Option<u64>,
     /// File the harness leaves clipboard text in.
     clipboard: Option<PathBuf>,
-    /// Reads the frame back before the idle file is written (Windows).
-    read_back: Option<ReadBack>,
+    /// Whether the frame is read back before the idle file is written
+    /// (Windows, ADR-T204-2).
+    read_back: bool,
     /// The PPM read back for the armed sync, written before its idle count.
     frame: Option<Vec<u8>>,
 }
@@ -136,20 +122,21 @@ impl Hooks {
             answered: 0,
             armed: None,
             clipboard: files.clipboard.clone(),
-            read_back: None,
+            read_back: false,
             frame: None,
         });
         #[cfg(windows)]
-        let hooks = hooks.map(|hooks| hooks.with_read_back(read_screen));
+        let hooks = hooks.map(Self::with_read_back);
         hooks
     }
 
-    /// These hooks, writing the frame `read` returns to [`frame_file`]
-    /// before each idle count.
+    /// These hooks, writing the frame the reader of
+    /// [`Self::frame_presented_reading`] returns to [`frame_file`] before
+    /// each idle count (ADR-T204-2).
     #[must_use]
-    pub fn with_read_back(self, read: ReadBack) -> Self {
+    pub fn with_read_back(self) -> Self {
         Self {
-            read_back: Some(read),
+            read_back: true,
             ..self
         }
     }
@@ -182,17 +169,29 @@ impl Hooks {
     /// the frame is `settled`; returns whether the loop must wake once more
     /// so [`Self::after_swap`] runs after this frame is on screen.
     pub fn frame_presented(&mut self, settled: bool, snapshot: impl FnOnce() -> String) -> bool {
+        self.frame_presented_reading(settled, snapshot, || None)
+    }
+
+    /// [`Self::frame_presented`] that also reads the frame with `read`
+    /// when the read-back is on and a sync is answered; `read` runs before
+    /// the swap, while the back buffer holds this frame (ADR-T204-2).
+    pub fn frame_presented_reading(
+        &mut self,
+        settled: bool,
+        snapshot: impl FnOnce() -> String,
+        read: impl FnOnce() -> Option<Frame>,
+    ) -> bool {
         if self.armed.is_some() || self.seen == self.answered || !settled {
             return false;
         }
         if let Some(dump) = &self.dump {
             write_atomic(dump, &snapshot());
         }
-        // The back buffer still holds this frame: read it before the swap.
-        self.frame = self
-            .read_back
-            .and_then(|read| read())
-            .and_then(|frame| encode_ppm(&frame));
+        self.frame = if self.read_back {
+            read().and_then(|frame| encode_ppm(&frame))
+        } else {
+            None
+        };
         self.armed = Some(self.seen);
         true
     }
@@ -483,10 +482,7 @@ mod tests {
         );
     }
 
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "a reader returns an `Option`"
-    )]
+    #[expect(clippy::unnecessary_wraps, reason = "a reader returns an `Option`")]
     fn fake_frame() -> Option<Frame> {
         Some(Frame {
             width: 1,

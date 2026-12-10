@@ -425,6 +425,29 @@ pub trait Gpu {
     fn take_device_lost(&mut self) -> bool {
         false
     }
+
+    /// Reads back the window's image as it is drawn, before the swap
+    /// (ADR-T204-2). An interpreter without a window read-back keeps the
+    /// default, an error.
+    ///
+    /// # Errors
+    /// [`GpuError::Backend`] if the backend cannot read its window;
+    /// [`GpuError::DeviceLost`] if the device was lost.
+    fn read_window_image(&mut self) -> Result<WindowImage, GpuError> {
+        Err(GpuError::Backend("no window read-back".to_owned()))
+    }
+}
+
+/// The window's image read back by [`Gpu::read_window_image`]: RGBA8,
+/// rows from the top, size in physical pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes.
+    pub rgba: Vec<u8>,
 }
 
 #[cfg(test)]
