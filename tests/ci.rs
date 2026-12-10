@@ -171,15 +171,18 @@ fn containerfile_rust_is_at_least_rust_version() {
 }
 
 #[test]
-fn readme_build_requirement_names_rust_version() {
+fn install_page_build_requirement_names_rust_version() {
     // Arrange
     let expected = format!("Rust **{}** or newer", rust_version());
 
     // Act
-    let readme = read("README.md");
+    let page = read("site/src/install.md");
 
     // Assert
-    assert!(readme.contains(&expected), "README should say {expected}");
+    assert!(
+        page.contains(&expected),
+        "install page should say {expected}"
+    );
 }
 
 #[test]
@@ -503,6 +506,26 @@ fn readme_has_ci_badge() {
 
     // Assert
     assert!(readme.contains(badge), "README has no CI badge");
+}
+
+#[test]
+fn readme_is_short_and_links_to_the_site() {
+    // Arrange / Act
+    let readme = read("README.md");
+
+    // Assert
+    let lines = readme.lines().count();
+    assert!(lines <= 70, "README has {lines} lines, more than 70");
+    // The closing delimiters keep a deeper page's URL from counting as the front page.
+    let front = "https://umbender.github.io/draw/";
+    assert!(
+        [")", ">", " ", "\n"]
+            .iter()
+            .any(|end| readme.contains(&format!("{front}{end}"))),
+        "README does not link to the site's front page"
+    );
+    let contributing = "https://umbender.github.io/draw/contributing.html";
+    assert!(readme.contains(contributing), "README lacks {contributing}");
 }
 
 /// Records one line per step: its arguments and what it runs under.

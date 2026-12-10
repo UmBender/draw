@@ -364,16 +364,34 @@ fn flake_toolchain_matches_rust_version() {
 }
 
 #[test]
-fn readme_has_nixos_install_section() {
+fn install_page_has_nixos_install_section() {
+    // Arrange
+    let page = read("site/src/install.md");
+
+    // Act / Assert
+    for needle in [
+        "## Install on NixOS",
+        "nix run github:UmBender/draw",
+        "nix profile install",
+        "environment.systemPackages",
+    ] {
+        assert!(page.contains(needle), "install page lacks {needle}");
+    }
+}
+
+#[test]
+fn readme_gives_the_tarball_install_command() {
     // Arrange
     let readme = read("README.md");
 
     // Act / Assert
-    assert!(readme.contains("### Install on NixOS"));
+    assert!(
+        readme.lines().count() <= 70,
+        "README is not short: the install command belongs to the short README"
+    );
     for needle in [
-        "nix run github:UmBender/draw",
-        "nix profile install",
-        "environment.systemPackages",
+        "tar xzf draw-*.tar.gz && draw-*/install.sh",
+        "https://umbender.github.io/draw/install.html",
     ] {
         assert!(readme.contains(needle), "README lacks {needle}");
     }
@@ -442,17 +460,17 @@ fn flatpak_repo_descriptor_matches_app_id() {
 }
 
 #[test]
-fn readme_has_aur_copr_and_flatpak_sections() {
-    let readme = read("README.md");
+fn install_page_has_aur_copr_and_flatpak_sections() {
+    let page = read("site/src/install.md");
     for needle in [
-        "### Install on Arch Linux (AUR)",
+        "## Install on Arch Linux (AUR)",
         "yay -S draw",
-        "### Install on Fedora (COPR)",
+        "## Install on Fedora (COPR)",
         "dnf copr enable",
-        "### Install via Flatpak",
+        "## Install via Flatpak",
         "flatpak remote-add",
         "draw.flatpakrepo",
     ] {
-        assert!(readme.contains(needle), "README lacks {needle}");
+        assert!(page.contains(needle), "install page lacks {needle}");
     }
 }

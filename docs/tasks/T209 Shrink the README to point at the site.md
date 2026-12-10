@@ -89,7 +89,7 @@ the redirected tests (AC-4, AC-5) pass at once, because T208 already wrote the p
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T209): specify the short README`
-- [ ] tests — `test(T209): point the README tests at the site`
+- [x] tests — `test(T209): point the README tests at the site`
 - [ ] behaviour — `docs(T209): shrink the README to point at the site`
 - [ ] quality — `chore(T209): pass clippy and rustfmt`
 - [ ] docs — `docs(T209): update the documentation site note`
