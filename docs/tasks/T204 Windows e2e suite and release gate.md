@@ -187,3 +187,21 @@ Types and signatures (models step):
   and listed on Windows (Linux-only start states/export check); `hold`
   sends a server `sleep <ms>` line. Left: `ci.yml` e2e step, `release.sh
   --windows-job` + first step `windows`, run the tests, commit.
+- 2026-12-10 — BLOCKED (batch): quality step. `scripts/check.sh` is red at
+  the `clippy-windows` gate: `read_screen` in `src/shell/diag/e2e.rs:99`
+  calls `macroquad::texture::get_screen_data()`, but the project has no
+  `macroquad` (it renders through `draw-gfx`). The real read-back is
+  `D3d11…::read_window(&mut self)` (`crates/draw-gfx/src/gpu/d3d11.rs:1080`,
+  rows from the top), which needs the live device; the spec'd
+  `ReadBack = fn() -> Option<Frame>` cannot reach it without a global, and
+  passing a reader in means changing the renderer/`src/shell/app.rs` call of
+  the hooks, outside *Files owned* (and against ADR-T204-1's "app.rs stays
+  untouched"). The fmt and Linux clippy fixes are done and kept in
+  `git stash` `batch-T204-2026-12-10 quality: fmt + clippy fixes` (`as_chunks`
+  in `encode_ppm`, merged `package_of_test_program` arms, collapsed `if let`
+  in `vk_of`, method path in a test, `#[expect(unnecessary_wraps)]` on the
+  `fake_frame` test helper). Recommended fix (owner): a new ADR letting
+  `ReadBack` take the frame from the renderer (e.g. `frame_presented` gets a
+  `read: impl FnOnce() -> Option<Frame>` from the caller, which calls
+  `read_window` on Windows) and adding the renderer/`app.rs` call site to
+  *Files owned*; then `git stash pop` and finish the quality step.
