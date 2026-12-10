@@ -123,7 +123,7 @@ again; the autosave is there.
 
 - [x] spec — `docs(T203): specify the Windows clean exit and crash dump`
 - [x] tests — `test(T203): add failing tests for the Windows process`
-- [ ] models — `feat(T203): add the crash filter types`
+- [x] models — `feat(T203): add the crash filter types`
 - [ ] behaviour — `feat(T203): exit cleanly and write a minidump on Windows`
 - [ ] quality — `chore(T203): pass clippy and rustfmt`
 - [ ] docs — `docs(T203): document the Windows exit and crash dump`
@@ -149,3 +149,7 @@ again; the autosave is there.
   `pub use platform::{…}` line of `win32/mod.rs` also re-exports
   `process_window` and `send_simulated` (the tests import them as
   `draw_sys::win32::{process_window, send_simulated}`). Owner to confirm.
+- 2026-12-09 — models: the signatures of *Types and signatures* with
+  `todo!()` bodies; `draw-sys` tests and `windows_process` type-check for
+  `x86_64-pc-windows-msvc`; the shell unit tests compile and fail on
+  `todo!()`. Next: behaviour.

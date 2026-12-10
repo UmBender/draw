@@ -1044,6 +1044,23 @@ pub fn is_window(handle: usize) -> bool {
     unsafe { IsWindow(Some(hwnd_from(handle))) }.as_bool()
 }
 
+/// The top-level window of process `pid` whose class is `class`, as a
+/// handle for [`send_simulated`] and [`is_window`].
+#[must_use]
+pub fn process_window(pid: u32, class: &str) -> Option<usize> {
+    let _ = (pid, class);
+    todo!("T203 behaviour: enumerate the top-level windows of pid")
+}
+
+/// Sends `message` to another process's window `handle`, as
+/// [`Win32Platform::simulate`] does to its own. `false` when the message
+/// cannot cross processes (`Pen`, the modal loop) or the send fails.
+#[must_use]
+pub fn send_simulated(handle: usize, message: Simulated) -> bool {
+    let _ = (handle, message);
+    todo!("T203 behaviour: post the simulated message to the window")
+}
+
 impl Platform for Win32Platform {
     fn poll(&mut self, out: &mut Vec<RawEvent>) {
         while let Ok(event) = self.events.try_recv() {

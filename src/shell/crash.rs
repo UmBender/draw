@@ -50,6 +50,33 @@ pub fn crash_log_path(state_dir: Option<&Path>) -> Option<PathBuf> {
     state_dir.map(|dir| dir.join("crash.log"))
 }
 
+/// File name of the Windows minidump in draw's state directory
+/// (ADR-T203-1).
+pub const DUMP_FILE: &str = "crash.dmp";
+
+/// Where the Windows minidump goes: [`DUMP_FILE`] in draw's state
+/// directory, next to the crash log.
+#[must_use]
+pub fn crash_dump_path(state_dir: Option<&Path>) -> Option<PathBuf> {
+    let _ = state_dir;
+    todo!("T203 behaviour")
+}
+
+/// The name of a Windows exception code, or `unknown exception`.
+#[must_use]
+pub fn exception_name(code: u32) -> &'static str {
+    let _ = code;
+    todo!("T203 behaviour")
+}
+
+/// The diagnostics line of a native fault:
+/// `fatal exception: <name> (0x<code:08x>) at 0x<address:x>`.
+#[must_use]
+pub fn exception_line(code: u32, address: usize) -> String {
+    let _ = (code, address);
+    todo!("T203 behaviour")
+}
+
 /// The build id of the running binary, read from the first
 /// [`BUILD_ID_PREFIX`] bytes of `/proc/self/exe`.
 #[must_use]
