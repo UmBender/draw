@@ -1,7 +1,7 @@
 ---
 id: T208
 title: Documentation site
-status: in-progress
+status: review
 wave: 89
 branch: task/T208-documentation-site
 depends_on: []
@@ -195,7 +195,7 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
 - [x] models — skipped (see the log)
 - [x] behaviour — `feat(T208): build the documentation site`
 - [x] quality — `chore(T208): pass clippy and rustfmt`
-- [ ] docs — `docs(T208): add the documentation site feature note`
+- [x] docs — `docs(T208): add the documentation site feature note`
 
 ## Log
 
@@ -216,3 +216,6 @@ All tests are in `tests/site.rs`. Decision: [[ADR-T208-1 User documentation site
   before the first publish.
 - 2026-12-09 — quality done: `scripts/check.sh` green with no code changes. CI run
   48434278987 of the behaviour commit passed every job, `site (mdbook)` included.
+- 2026-12-09 — docs done, status `review`. No tutorial note: the task adds no
+  Rust concept to teach and *Files owned* lists none. Owner, after merging:
+  enable Pages, add the SVGs from `site/examples/`, run `site.yml` once.

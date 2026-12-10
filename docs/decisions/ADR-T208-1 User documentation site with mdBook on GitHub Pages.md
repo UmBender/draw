@@ -1,7 +1,7 @@
 ---
 id: ADR-T208-1
 title: User documentation site with mdBook on GitHub Pages
-status: proposed
+status: accepted
 kind: decision
 date: 2026-12-09
 task: T208
