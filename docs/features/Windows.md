@@ -1,7 +1,7 @@
 ---
 title: Windows
 task: "[[T188 Win32 window thread and message loop]]"
-adrs: [ADR-T187-1, ADR-T187-2, ADR-T187-3, ADR-T187-4, ADR-T187-5, ADR-T187-6, ADR-T187-7, ADR-T188-1]
+adrs: [ADR-T187-1, ADR-T187-2, ADR-T187-3, ADR-T187-4, ADR-T187-5, ADR-T187-6, ADR-T187-7, ADR-T188-1, ADR-T203-1]
 tutorial: ""
 shortcuts: []
 tags: [feature, windows]
@@ -24,8 +24,11 @@ grows with each of them.
   console window, embeds its application manifest and checks the Windows
   version and the GPU before the window opens (WARP when no hardware
   device works).
-- Next: [[T203 Windows clean exit and crash dump]],
-  [[T204 Windows e2e suite and release gate]].
+- [[T203 Windows clean exit and crash dump]] — `draw.exe` closes with exit
+  code 0; logging off flushes the autosave first; a native fault (an access
+  violation, a stack overflow…) prints a `fatal exception:` line and writes
+  a minidump to `%LOCALAPPDATA%\draw\crash.dmp`.
+- Next: [[T204 Windows e2e suite and release gate]].
 
 ## How to use
 
@@ -45,6 +48,12 @@ nowhere to print.
 | Action | Shortcut / gesture |
 |--------|--------------------|
 | Close the window | the title bar's close button, `Alt+F4` |
+
+Logging off or shutting down with unsaved work is safe: the autosave is
+flushed before the session ends, and the next start recovers it. After a
+native crash, attach `%LOCALAPPDATA%\draw\crash.dmp` and the
+`fatal exception:` line of the diagnostics log to the bug report; the dump
+opens in Visual Studio or WinDbg.
 
 ## How it works
 
@@ -93,12 +102,38 @@ nowhere to print.
 - `AttachConsole` and `RtlGetVersion` are looked up with
   `GetModuleHandleW` + `GetProcAddress`, so `draw-sys` needs no new
   `windows` crate features.
+- End of session: `WM_QUERYENDSESSION` + `WM_ENDSESSION` reach the app as
+  `session_ending`, which counts as a close request: the app flushes the
+  autosave, drops the platform (releasing the bounded flush wait of
+  ADR-T188-1) and returns exit code 0.
+- `crates/draw-sys/src/win32/crash.rs` — the **native fault filter**
+  ([[ADR-T203-1 A native fault filter and a minidump on Windows]]).
+  `install_filter` sets `SetUnhandledExceptionFilter` once; on a fault the
+  filter calls back with a `FaultInfo` (code and address), writes a
+  `MiniDumpNormal` dump with `MiniDumpWriteDump` and returns
+  `EXCEPTION_EXECUTE_HANDLER`, so the exit code is the exception code and
+  no Windows Error Reporting dialog appears. `dbghelp.dll` is loaded by
+  its full System32 path, never from the search path; its functions are
+  looked up with `GetProcAddress`. `fault_process` (a test aid) makes
+  another process fault through a remote thread.
+- `src/shell/crash.rs` — `install_hook` keeps the panic hook
+  ([[ADR-T27-3 Crash report from a panic hook and split debug symbols]])
+  and, on Windows, also installs the filter with the dump path
+  `crash_dump_path(state_dir)`; `exception_line` formats
+  `fatal exception: <name> (0x<code>) at 0x<address>` for the
+  diagnostics log. `main.rs` is unchanged.
+- `process_window` and `send_simulated` (in `platform.rs`) find another
+  process's window and send it the same simulated messages as
+  `Win32Platform::simulate`; `tests/windows_process.rs` uses them to draw,
+  close, end the session and fault a real `draw.exe`. Every test there
+  kills `draw.exe` after its own limit (window 30 s, exit 20 s), and the
+  `windows` CI job stops after 60 minutes.
 
 ## Limits
 
-- Clean exit at log-off and the crash dump are
-  [[T203 Windows clean exit and crash dump]]; the end-to-end suite is
-  [[T204 Windows e2e suite and release gate]].
+- The end-to-end suite is [[T204 Windows e2e suite and release gate]].
+- The process tests run only in the Windows CI job; logging off with
+  unsaved work and signing in again is a manual check.
 - Starting from Explorer and from a terminal without a console window is a
   manual check on the CI build.
 - The tests drive a modal loop and a DPI change with

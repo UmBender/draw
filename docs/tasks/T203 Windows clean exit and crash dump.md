@@ -1,7 +1,7 @@
 ---
 id: T203
 title: Windows clean exit and crash dump
-status: in-progress
+status: review
 wave: 82
 branch: task/T203-windows-clean-exit-and-crash-dump
 depends_on: [T192]
@@ -126,7 +126,7 @@ again; the autosave is there.
 - [x] models — `feat(T203): add the crash filter types`
 - [x] behaviour — `feat(T203): exit cleanly and write a minidump on Windows`
 - [x] quality — `chore(T203): pass clippy and rustfmt`
-- [ ] docs — `docs(T203): document the Windows exit and crash dump`
+- [x] docs — `docs(T203): document the Windows exit and crash dump`
 
 ## Log
 
@@ -171,3 +171,8 @@ again; the autosave is there.
   catch-all lists its variants) and `// TEST:` markers on every unsafe use
   of `win32/crash.rs` and `process_window`; `scripts/check.sh` green.
   Next: docs.
+- 2026-12-10 — docs: [[Windows]] feature note (log-off, crash dump, the
+  filter, the process tests and their limits); ADR-T203-1 accepted; status
+  `review`. Owner to check: the Windows CI job runs the process tests (they
+  cannot run here) and the log-off manual check; confirm the
+  UNATTENDED CHOICE lines above.

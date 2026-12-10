@@ -1,7 +1,7 @@
 ---
 id: ADR-T203-1
 title: A native fault filter and a minidump on Windows
-status: proposed
+status: accepted
 kind: decision
 date: 2026-12-09
 task: T203
