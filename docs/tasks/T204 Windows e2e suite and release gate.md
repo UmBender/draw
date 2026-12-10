@@ -5,7 +5,7 @@ status: in-progress
 wave: 83
 branch: task/T204-windows-e2e-suite-and-release-gate
 depends_on: [T203]
-adrs: [ADR-T204-1]
+adrs: [ADR-T204-1, ADR-T204-2]
 feature: "[[Windows]]"
 tutorial: ""
 tags: [task, windows]
@@ -33,7 +33,8 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 
 ## Spec
 
-Design: [[ADR-T204-1 Windows e2e through a PowerShell input server and a frame read-back]].
+Design: [[ADR-T204-1 Windows e2e through a PowerShell input server and a frame read-back]],
+with the read-back of [[ADR-T204-2 Frame read-back through the Gpu trait]].
 Tests marked *all* run on Linux too; *win* run only in the Windows CI job.
 
 - **AC-1** — The e2e cases pass on Windows against `draw.exe`, each
@@ -48,10 +49,13 @@ Tests marked *all* run on Linux too; *win* run only in the Windows CI job.
     RGBA frame gives `P6\n2 2\n255\n` and the top row first, RGB only;
   - `encode_ppm_short_buffer_is_none` — fewer than `w*h*4` bytes → `None`;
   - `frame_file_is_the_idle_path_with_ppm` — `run/idle` → `run/idle.ppm`;
-  - `hooks_with_read_back_write_the_frame_before_idle` — with a fake
-    read-back, the PPM exists when the idle count is written;
+  - `hooks_with_read_back_write_the_frame_before_idle` — with the
+    read-back on and a fake reader, the PPM exists when the idle count is
+    written;
   - `hooks_without_read_back_write_no_frame` — `from_files` off Windows
-    writes no PPM.
+    never calls the reader and writes no PPM;
+  - `gpu_without_window_read_back_says_so` (`src/shell/recording.rs`) —
+    the provided `Gpu::read_window_image` is an `Err` (ADR-T204-2).
 - **AC-3** — The harness turns case `input` lines into input-server
   lines (`tests/e2e_windows.rs`, *all*):
   - `vk_of_letters_digits_and_named_keys` — `a`→`0x41`, `9`→`0x39`,
@@ -92,9 +96,13 @@ Types and signatures (models step):
 - `src/shell/diag/e2e.rs`: `pub struct Frame { pub width: u32, pub height: u32, pub rgba: Vec<u8>, pub bottom_up: bool }`;
   `pub fn encode_ppm(frame: &Frame) -> Option<Vec<u8>>`;
   `pub fn frame_file(idle: &Path) -> PathBuf`;
-  `pub type ReadBack = fn() -> Option<Frame>`;
-  `Hooks::with_read_back(self, read: ReadBack) -> Self`; `from_files`
-  sets the macroquad read-back only under `cfg(windows)`.
+  `Hooks::with_read_back(self) -> Self` (turns it on; `from_files` does
+  it only under `cfg(windows)`);
+  `Hooks::frame_presented_reading(&mut self, settled: bool, snapshot: impl FnOnce() -> String, read: impl FnOnce() -> Option<Frame>) -> bool`
+  (ADR-T204-2; replaces the `ReadBack` of the first models step).
+- `crates/draw-gfx/src/gpu.rs`: `pub struct WindowImage { pub width: u32, pub height: u32, pub rgba: Vec<u8> }`;
+  provided `Gpu::read_window_image(&mut self) -> Result<WindowImage, GpuError>`
+  (default `Err`), overridden by `D3d11Gpu`.
 - `tests/e2e_windows.rs`: `enum Directive`, `struct Case { steps, ending, screenshot, skip: Option<String> }`,
   `fn parse_input(text: &str) -> Result<Case, String>`,
   `fn vk_of(keysym: &str) -> Option<u16>`,
@@ -119,6 +127,9 @@ Types and signatures (models step):
 ## Files owned
 
 - `src/shell/diag/e2e.rs` (the frame read-back hook)
+- `crates/draw-gfx/src/gpu.rs`, `crates/draw-gfx/src/gpu/d3d11.rs`
+  (`Gpu::read_window_image`, ADR-T204-2), `src/shell/recording.rs` (its test)
+- `src/shell/app.rs` (only the reader `answer_sync` passes, ADR-T204-2)
 - `tests/e2e_windows.rs` (new), `tests/common/**`, `tests/e2e/**`
   (per-backend goldens), `tests/ci.rs`
 - `scripts/e2e.ps1` (new), `scripts/release.sh`,
@@ -205,3 +216,7 @@ Types and signatures (models step):
   `read: impl FnOnce() -> Option<Frame>` from the caller, which calls
   `read_window` on Windows) and adding the renderer/`app.rs` call site to
   *Files owned*; then `git stash pop` and finish the quality step.
+- 2026-12-10 — unblocked (owner): ADR-T204-2 — `Gpu::read_window_image`
+  (provided, `Err` by default, D3D11 overrides), the hooks take the reader
+  from `answer_sync` in `app.rs`; *Files owned* widened. Stash popped.
+  Next: tests for the new API, the read-back, then the quality step.
