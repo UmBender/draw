@@ -310,6 +310,8 @@ fn programs_started_by_tests() -> Vec<String> {
 fn package_of_test_program(program: &str) -> Option<&'static str> {
     match program {
         "bash" | "sh" | "kill" | "sleep" | "true" | "git" => None,
+        // Started only on Windows, where every runner has them (T204).
+        "powershell" | "cmd" => None,
         built if built.starts_with("CARGO_BIN_EXE_") => None,
         "sway" | "swaymsg" => Some("sway"),
         "wtype" => Some("wtype"),

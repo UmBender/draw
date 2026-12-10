@@ -31,8 +31,13 @@ pub fn is_sync_char(event: &InputEvent) -> bool {
 /// Replaces `path` in one step, so a reader never sees half a file. A
 /// failed write only loses the signal, and the harness then times out.
 fn write_atomic(path: &Path, text: &str) {
+    write_bytes_atomic(path, text.as_bytes());
+}
+
+/// [`write_atomic`] for bytes.
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) {
     let temporary = path.with_extension("tmp");
-    if std::fs::write(&temporary, text).is_ok() {
+    if std::fs::write(&temporary, bytes).is_ok() {
         let _ = std::fs::rename(&temporary, path);
     }
 }
@@ -57,15 +62,47 @@ pub type ReadBack = fn() -> Option<Frame>;
 /// `None` when `rgba` is shorter than `width * height * 4`.
 #[must_use]
 pub fn encode_ppm(frame: &Frame) -> Option<Vec<u8>> {
-    let _ = frame;
-    todo!("T204 behaviour step")
+    let width = usize::try_from(frame.width).ok()?;
+    let height = usize::try_from(frame.height).ok()?;
+    let stride = width.checked_mul(4)?;
+    let pixels = frame.rgba.get(..stride.checked_mul(height)?)?;
+    let header = format!("P6\n{} {}\n255\n", frame.width, frame.height);
+    let mut ppm = Vec::with_capacity(header.len() + width * height * 3);
+    ppm.extend_from_slice(header.as_bytes());
+    let mut push_row = |row: &[u8]| {
+        for pixel in row.chunks_exact(4) {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+    };
+    if stride == 0 {
+        return Some(ppm);
+    }
+    if frame.bottom_up {
+        pixels.chunks_exact(stride).rev().for_each(&mut push_row);
+    } else {
+        pixels.chunks_exact(stride).for_each(&mut push_row);
+    }
+    Some(ppm)
 }
 
 /// The file the read-back frame goes to: the idle file with `.ppm`.
 #[must_use]
 pub fn frame_file(idle: &Path) -> PathBuf {
-    let _ = idle;
-    todo!("T204 behaviour step")
+    let mut name = idle.as_os_str().to_owned();
+    name.push(".ppm");
+    PathBuf::from(name)
+}
+
+/// Reads the drawn back buffer through macroquad (GL order, bottom up).
+#[cfg(windows)]
+fn read_screen() -> Option<Frame> {
+    let image = macroquad::texture::get_screen_data();
+    Some(Frame {
+        width: u32::from(image.width),
+        height: u32::from(image.height),
+        rgba: image.bytes,
+        bottom_up: true,
+    })
 }
 
 /// The hooks of one session.
@@ -83,6 +120,8 @@ pub struct Hooks {
     clipboard: Option<PathBuf>,
     /// Reads the frame back before the idle file is written (Windows).
     read_back: Option<ReadBack>,
+    /// The PPM read back for the armed sync, written before its idle count.
+    frame: Option<Vec<u8>>,
 }
 
 impl Hooks {
@@ -90,7 +129,7 @@ impl Hooks {
     /// the idle file is given, which leaves the app as it is without them.
     #[must_use]
     pub fn from_files(files: &E2eFiles) -> Option<Self> {
-        (files.dump.is_some() || files.idle.is_some()).then(|| Self {
+        let hooks = (files.dump.is_some() || files.idle.is_some()).then(|| Self {
             dump: files.dump.clone(),
             idle: files.idle.clone(),
             seen: 0,
@@ -98,15 +137,21 @@ impl Hooks {
             armed: None,
             clipboard: files.clipboard.clone(),
             read_back: None,
-        })
+            frame: None,
+        });
+        #[cfg(windows)]
+        let hooks = hooks.map(|hooks| hooks.with_read_back(read_screen));
+        hooks
     }
 
     /// These hooks, writing the frame `read` returns to [`frame_file`]
     /// before each idle count.
     #[must_use]
     pub fn with_read_back(self, read: ReadBack) -> Self {
-        let _ = read;
-        todo!("T204 behaviour step")
+        Self {
+            read_back: Some(read),
+            ..self
+        }
     }
 
     /// The text the harness left for the clipboard, once.
@@ -143,6 +188,8 @@ impl Hooks {
         if let Some(dump) = &self.dump {
             write_atomic(dump, &snapshot());
         }
+        // The back buffer still holds this frame: read it before the swap.
+        self.frame = self.read_back.and_then(|read| read()).and_then(|frame| encode_ppm(&frame));
         self.armed = Some(self.seen);
         true
     }
@@ -153,7 +200,11 @@ impl Hooks {
             return;
         };
         self.answered = count;
+        let frame = self.frame.take();
         if let Some(idle) = &self.idle {
+            if let Some(ppm) = frame {
+                write_bytes_atomic(&frame_file(idle), &ppm);
+            }
             write_atomic(idle, &format!("{count}\n"));
         }
     }

@@ -6,8 +6,28 @@
 #   X.Y.Z must be the version in Cargo.toml.
 #   --dry-run prints the steps without running them; with
 #   DRAW_RELEASE_FAIL=<step> that step fails, to test the stop.
+#   --windows-job <commit> only checks that the `windows (stable)` job of
+#   the ci.yml run of <commit> passed (T204); the release runs it first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+windows_job_name='windows (stable)'
+if [[ ${1:-} == --windows-job ]]; then
+    commit=${2:?--windows-job needs a commit}
+    run=$(gh run list --workflow ci.yml --commit "$commit" --limit 1 \
+        --json databaseId --jq '.[0].databaseId' || true)
+    if [[ -z $run ]]; then
+        echo "release: no ci.yml run for $commit, so no '$windows_job_name' job" >&2
+        exit 1
+    fi
+    conclusion=$(gh run view "$run" --json jobs \
+        --jq ".jobs[] | select(.name == \"$windows_job_name\") | .conclusion" || true)
+    if [[ $conclusion != success ]]; then
+        echo "release: the '$windows_job_name' job of run $run for $commit is '${conclusion:-not finished or missing}', not success" >&2
+        exit 1
+    fi
+    exit 0
+fi
 
 dry=0
 if [[ ${1:-} == --dry-run ]]; then
@@ -44,6 +64,7 @@ step() {
     fi
 }
 
+step windows scripts/release.sh --windows-job "$(git rev-parse HEAD)"
 step check scripts/check.sh --fuzz
 step e2e-wayland scripts/e2e.sh --backend wayland
 step e2e-x11 scripts/e2e.sh --backend x11

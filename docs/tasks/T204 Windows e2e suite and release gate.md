@@ -132,7 +132,7 @@ Types and signatures (models step):
 - [x] spec — `docs(T204): specify the Windows e2e suite and release gate`
 - [x] tests — `test(T204): add failing tests for the Windows e2e suite`
 - [x] models — `feat(T204): add the Windows e2e harness types`
-- [ ] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
+- [x] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
 - [ ] quality — `chore(T204): pass clippy and rustfmt`
 - [ ] docs — `docs(T204): document the Windows harness`
 
@@ -177,3 +177,13 @@ Types and signatures (models step):
   `Release(Button)`, `Checkpoint`. Compiles; tests red. Dead-code warnings
   go away with the behaviour step. Next: behaviour (`from_files` read-back
   under `cfg(windows)`, `scripts/e2e.ps1`, `ci.yml`, `release.sh`).
+- 2026-12-10 — behaviour (batch): done, AC tests green on Linux; also
+  `ci.yml` e2e step and `release.sh --windows-job`; `tests/ci.rs` lists
+  `powershell`/`cmd` as runner programs. Next: quality (dead-code
+  warnings off Windows in `tests/e2e_windows.rs`). Earlier notes —
+  `e2e.rs` read-back (read in `frame_presented`, written in `after_swap`),
+  `tests/e2e_windows.rs` bodies and Windows driver, `scripts/e2e.ps1`.
+  UNATTENDED CHOICE: cases with `scene`, `recover` or `export` are skipped
+  and listed on Windows (Linux-only start states/export check); `hold`
+  sends a server `sleep <ms>` line. Left: `ci.yml` e2e step, `release.sh
+  --windows-job` + first step `windows`, run the tests, commit.

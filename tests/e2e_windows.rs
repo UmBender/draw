@@ -111,47 +111,281 @@ struct Image {
 /// and `#` lines are skipped; a bad line is reported with its number.
 /// `sigint` and `end-keyboard` mark the case skipped.
 fn parse_input(text: &str) -> Result<Case, String> {
-    let _ = text;
-    todo!("T204 behaviour step")
+    let mut case = Case::default();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        parse_line(line, &mut case).map_err(|err| format!("line {}: {err}", index + 1))?;
+    }
+    Ok(case)
+}
+
+fn number<T: std::str::FromStr>(word: &str) -> Result<T, String> {
+    word.parse()
+        .map_err(|_| format!("`{word}` is not a number"))
+}
+
+fn button(word: Option<&str>) -> Result<Button, String> {
+    match word {
+        None | Some("left") => Ok(Button::Left),
+        Some("middle") => Ok(Button::Middle),
+        Some("right") => Ok(Button::Right),
+        Some(other) => Err(format!("unknown button `{other}`")),
+    }
+}
+
+/// Parses one directive into `case`, as `tests/e2e.rs` does.
+fn parse_line(line: &str, case: &mut Case) -> Result<(), String> {
+    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    let step = match (word, args.as_slice()) {
+        ("scene", [name]) => {
+            case.scene = Some((*name).to_owned());
+            None
+        }
+        ("recover", []) => {
+            case.recover = true;
+            None
+        }
+        ("sections", names) if !names.is_empty() => {
+            case.sections = names.iter().map(|&n| n.to_owned()).collect();
+            None
+        }
+        ("screenshot", []) => {
+            case.screenshot = Some(Tolerance {
+                pixels: 64,
+                channel: 8,
+            });
+            None
+        }
+        ("screenshot", [pixels, channel]) => {
+            case.screenshot = Some(Tolerance {
+                pixels: number(pixels)?,
+                channel: number(channel)?,
+            });
+            None
+        }
+        ("export", []) => {
+            case.export = true;
+            None
+        }
+        ("text", _) if !rest.is_empty() => Some(Directive::Text(rest.to_owned())),
+        ("clipboard", _) if !rest.is_empty() => Some(Directive::Clipboard(rest.to_owned())),
+        ("key", [key]) => Some(Directive::Key((*key).to_owned())),
+        ("chord", words) if !words.is_empty() => {
+            Some(Directive::Chord(words.iter().map(|&w| w.to_owned()).collect()))
+        }
+        ("hold", [key, ms]) => Some(Directive::Hold((*key).to_owned(), number(ms)?)),
+        ("move", [x, y]) => Some(Directive::Move(number(x)?, number(y)?)),
+        ("press", [] | [_]) => Some(Directive::Press(button(args.first().copied())?)),
+        ("release", [] | [_]) => Some(Directive::Release(button(args.first().copied())?)),
+        ("click", [x, y]) => Some(Directive::Click(number(x)?, number(y)?)),
+        ("drag", [x1, y1, x2, y2] | [x1, y1, x2, y2, _]) => Some(Directive::Drag {
+            from: (number(x1)?, number(y1)?),
+            to: (number(x2)?, number(y2)?),
+            segments: args.get(4).map_or(Ok(DRAG_SEGMENTS), |s| number(s))?,
+        }),
+        ("wheel", ["up"]) => Some(Directive::Wheel(1)),
+        ("wheel", ["down"]) => Some(Directive::Wheel(-1)),
+        ("resize", [w, h]) => Some(Directive::Resize(number(w)?, number(h)?)),
+        ("checkpoint", [name]) => Some(Directive::Checkpoint((*name).to_owned())),
+        ("close", []) => {
+            case.ending = Ending::Close;
+            None
+        }
+        ("sigint" | "end-keyboard", []) => {
+            case.skip = Some(format!("`{word}` has no Windows meaning"));
+            None
+        }
+        _ => return Err(format!("unknown directive: {line}")),
+    };
+    case.steps.extend(step);
+    Ok(())
 }
 
 /// The Windows virtual-key code of a case key name.
 fn vk_of(keysym: &str) -> Option<u16> {
-    let _ = keysym;
-    todo!("T204 behaviour step")
+    let mut chars = keysym.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        if c.is_ascii_alphanumeric() {
+            return Some(u16::from(c.to_ascii_uppercase() as u8));
+        }
+    }
+    if let Some(n) = keysym.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()) {
+        return (1..=24).contains(&n).then(|| 0x6F + n);
+    }
+    Some(match keysym {
+        "BackSpace" => 0x08,
+        "Tab" => 0x09,
+        "Return" => 0x0D,
+        "shift" | "Shift_L" => 0x10,
+        "ctrl" | "Control_L" => 0x11,
+        "alt" | "Alt_L" => 0x12,
+        "Escape" => 0x1B,
+        "space" => 0x20,
+        "Prior" | "Page_Up" => 0x21,
+        "Next" | "Page_Down" => 0x22,
+        "End" => 0x23,
+        "Home" => 0x24,
+        "Left" => 0x25,
+        "Up" => 0x26,
+        "Right" => 0x27,
+        "Down" => 0x28,
+        "Insert" => 0x2D,
+        "Delete" => 0x2E,
+        "logo" | "Super_L" => 0x5B,
+        "plus" | "equal" => 0xBB,
+        "comma" => 0xBC,
+        "minus" => 0xBD,
+        "period" => 0xBE,
+        "slash" => 0xBF,
+        "bracketleft" => 0xDB,
+        "backslash" => 0xDC,
+        "bracketright" => 0xDD,
+        _ => return None,
+    })
+}
+
+fn vk(keysym: &str) -> Result<u16, String> {
+    vk_of(keysym).ok_or_else(|| format!("no Windows key for `{keysym}`"))
+}
+
+fn button_name(button: Button) -> &'static str {
+    match button {
+        Button::Left => "left",
+        Button::Middle => "middle",
+        Button::Right => "right",
+    }
 }
 
 /// The input-server lines of one step (key codes in decimal).
 fn translate(step: &Directive) -> Result<Vec<String>, String> {
-    let _ = step;
-    todo!("T204 behaviour step")
+    Ok(match step {
+        Directive::Key(key) => {
+            let code = vk(key)?;
+            vec![format!("key down {code}"), format!("key up {code}")]
+        }
+        Directive::Chord(keys) => {
+            let codes = keys.iter().map(|k| vk(k)).collect::<Result<Vec<_>, _>>()?;
+            let downs = codes.iter().map(|c| format!("key down {c}"));
+            let ups = codes.iter().rev().map(|c| format!("key up {c}"));
+            downs.chain(ups).collect()
+        }
+        Directive::Text(text) => vec![format!("text {text}")],
+        // Left in a file by the driver, not sent to the server.
+        Directive::Clipboard(_) | Directive::Checkpoint(_) => Vec::new(),
+        Directive::Hold(key, ms) => {
+            let code = vk(key)?;
+            vec![
+                format!("key down {code}"),
+                format!("sleep {ms}"),
+                format!("key up {code}"),
+            ]
+        }
+        Directive::Move(x, y) => vec![format!("move {x} {y}")],
+        Directive::Press(b) => vec![format!("down {}", button_name(*b))],
+        Directive::Release(b) => vec![format!("up {}", button_name(*b))],
+        Directive::Click(x, y) => {
+            vec![format!("move {x} {y}"), "down left".to_owned(), "up left".to_owned()]
+        }
+        Directive::Drag { from, to, segments } => {
+            let mut out = vec![format!("move {} {}", from.0, from.1), "down left".to_owned()];
+            let n = i32::try_from((*segments).max(1)).unwrap_or(1);
+            for i in 1..=n {
+                let x = from.0 + (to.0 - from.0) * i / n;
+                let y = from.1 + (to.1 - from.1) * i / n;
+                out.push(format!("move {x} {y}"));
+            }
+            out.push("up left".to_owned());
+            out
+        }
+        Directive::Wheel(notches) => vec![format!("wheel {notches}")],
+        Directive::Resize(w, h) => vec![format!("resize {w} {h}")],
+    })
 }
 
 /// The golden `name` of the case in `source`: its `.d3d11.` variant if
 /// present, else the shared file.
 fn golden(source: &Path, name: &str) -> PathBuf {
-    let _ = (source, name);
-    todo!("T204 behaviour step")
+    let own = match name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}.d3d11.{ext}"),
+        None => format!("{name}.d3d11"),
+    };
+    let own = source.join(own);
+    if own.exists() {
+        own
+    } else {
+        source.join(name)
+    }
 }
 
 /// Reads a binary 8-bit PPM (`P6`, maxval 255).
 fn decode_ppm(bytes: &[u8]) -> Result<Image, String> {
-    let _ = bytes;
-    todo!("T204 behaviour step")
+    let mut fields = Vec::with_capacity(4);
+    let mut at = 0;
+    while fields.len() < 4 {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let start = at;
+        while bytes.get(at).is_some_and(|b| !b.is_ascii_whitespace()) {
+            at += 1;
+        }
+        if start == at {
+            return Err("PPM header is cut short".to_owned());
+        }
+        fields.push(String::from_utf8_lossy(&bytes[start..at]).into_owned());
+    }
+    // One whitespace byte ends the header.
+    at += 1;
+    if fields[0] != "P6" {
+        return Err(format!("not a binary PPM: `{}`", fields[0]));
+    }
+    if fields[3] != "255" {
+        return Err(format!("maxval {} is not 255", fields[3]));
+    }
+    let width: u32 = number(&fields[1])?;
+    let height: u32 = number(&fields[2])?;
+    let size = usize::try_from(u64::from(width) * u64::from(height) * 3)
+        .map_err(|_| "PPM is too large".to_owned())?;
+    let rgb = bytes
+        .get(at..)
+        .and_then(|data| data.get(..size))
+        .ok_or_else(|| format!("PPM data is shorter than {width}x{height}"))?;
+    Ok(Image {
+        width,
+        height,
+        rgb: rgb.to_vec(),
+    })
 }
 
 /// Waits for `child` at most `limit`; past it the child is killed and
 /// reaped, and the error names the limit.
 fn wait_with_limit(child: &mut Child, limit: Duration) -> Result<ExitStatus, String> {
-    let _ = (child, limit);
-    todo!("T204 behaviour step")
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
+            return Ok(status);
+        }
+        if started.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("killed after the limit of {limit:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Refuses to run the suite unless `DRAW_E2E_WINDOWS` is `1`, as
 /// `scripts/e2e.ps1` sets it.
 fn require_script(value: Option<&str>) -> Result<(), String> {
-    let _ = value;
-    todo!("T204 behaviour step")
+    if value == Some("1") {
+        Ok(())
+    } else {
+        Err("the Windows e2e suite runs only through scripts/e2e.ps1 (DRAW_E2E_WINDOWS=1)".to_owned())
+    }
 }
 
 /// The input server, `scripts/e2e.ps1 -Serve`, one line per input event.
@@ -159,18 +393,245 @@ fn require_script(value: Option<&str>) -> Result<(), String> {
 struct Server {
     child: Child,
     stdin: std::process::ChildStdin,
+    stdout: std::io::BufReader<std::process::ChildStdout>,
 }
+
+#[cfg(windows)]
+impl Server {
+    fn start() -> Result<Self, String> {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e.ps1");
+        let mut child = Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .arg("-Serve")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("cannot start the input server: {err}"))?;
+        let stdin = child.stdin.take().ok_or("no server stdin")?;
+        let stdout = child.stdout.take().ok_or("no server stdout")?;
+        Ok(Self {
+            child,
+            stdin,
+            stdout: std::io::BufReader::new(stdout),
+        })
+    }
+
+    /// Sends one line and reads its `ok` or `error <why>`.
+    fn send(&mut self, line: &str) -> Result<(), String> {
+        use std::io::{BufRead, Write};
+        writeln!(self.stdin, "{line}").map_err(|err| format!("{line}: {err}"))?;
+        self.stdin.flush().map_err(|err| format!("{line}: {err}"))?;
+        let mut answer = String::new();
+        self.stdout
+            .read_line(&mut answer)
+            .map_err(|err| format!("{line}: {err}"))?;
+        match answer.trim() {
+            "ok" => Ok(()),
+            other => Err(format!("{line}: {other}")),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Waits until the idle file of `run` counts `count` syncs.
+#[cfg(windows)]
+fn wait_for_sync(idle: &Path, count: u64, child: &mut Child) -> Result<(), String> {
+    let started = Instant::now();
+    loop {
+        let seen = std::fs::read_to_string(idle)
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok());
+        if seen >= Some(count) {
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
+            return Err(format!("draw.exe exited early: {status}"));
+        }
+        if started.elapsed() >= CASE_LIMIT {
+            return Err(format!("no sync {count} within {CASE_LIMIT:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Compares `actual` with the golden file `expected`, or writes it under
+/// `DRAW_UPDATE_SNAPSHOTS=1`.
+#[cfg(windows)]
+fn compare_file(actual: &[u8], expected: &Path, update: bool) -> Result<(), String> {
+    if update {
+        return std::fs::write(expected, actual).map_err(|err| err.to_string());
+    }
+    let golden = std::fs::read(expected).map_err(|err| format!("{}: {err}", expected.display()))?;
+    if golden == actual {
+        Ok(())
+    } else {
+        Err(format!("differs from {}", expected.display()))
+    }
+}
+
+/// Compares two images within `tolerance`.
+#[cfg(windows)]
+fn compare_images(actual: &Image, expected: &Image, tolerance: Tolerance) -> Result<(), String> {
+    if (actual.width, actual.height) != (expected.width, expected.height) {
+        return Err(format!(
+            "frame is {}x{}, golden is {}x{}",
+            actual.width, actual.height, expected.width, expected.height
+        ));
+    }
+    let differing = actual
+        .rgb
+        .chunks_exact(3)
+        .zip(expected.rgb.chunks_exact(3))
+        .filter(|(a, e)| a.iter().zip(e.iter()).any(|(a, e)| a.abs_diff(*e) > tolerance.channel))
+        .count();
+    if differing > tolerance.pixels {
+        Err(format!("{differing} pixels differ (at most {} allowed)", tolerance.pixels))
+    } else {
+        Ok(())
+    }
+}
+
+/// The sync chord of `draw::shell::diag::e2e::SYNC_CHORD`.
+#[cfg(windows)]
+const SYNC_LINES: [&str; 6] = [
+    "key down 17",
+    "key down 16",
+    "key down 57",
+    "key up 57",
+    "key up 16",
+    "key up 17",
+];
 
 /// Runs the case in `source` against `draw.exe`.
 #[cfg(windows)]
 fn run_case(server: &mut Server, source: &Path) -> Result<(), String> {
-    let _ = (&server.child, &server.stdin, source);
-    todo!("T204 behaviour step")
+    let text = std::fs::read_to_string(source.join("input")).map_err(|err| err.to_string())?;
+    let case = parse_input(&text)?;
+    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let run = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/e2e").join(&name);
+    let _ = std::fs::remove_dir_all(&run);
+    std::fs::create_dir_all(&run).map_err(|err| err.to_string())?;
+    let (dump, idle, clipboard) = (run.join("dump"), run.join("idle"), run.join("clipboard"));
+    let log = std::fs::File::create(run.join("draw.log")).map_err(|err| err.to_string())?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_draw"));
+    command
+        .args(["--log", "info", "--tablet", "off", "--e2e-dump"])
+        .arg(&dump)
+        .arg("--e2e-idle")
+        .arg(&idle)
+        .arg("--e2e-clipboard")
+        .arg(&clipboard)
+        .stderr(log);
+    let start = source.join("start.snap");
+    if start.exists() {
+        command.arg("--snapshot").arg(&start);
+    }
+    let mut child = command.spawn().map_err(|err| format!("cannot start draw.exe: {err}"))?;
+    let result = drive(server, &case, source, &run, &mut child);
+    let waited = wait_with_limit(&mut child, CASE_LIMIT);
+    result?;
+    waited.map(|_| ())
+}
+
+/// Sends the steps of `case` to the running `child` and compares results.
+#[cfg(windows)]
+fn drive(server: &mut Server, case: &Case, source: &Path, run: &Path, child: &mut Child) -> Result<(), String> {
+    let update = std::env::var("DRAW_UPDATE_SNAPSHOTS").as_deref() == Ok("1");
+    let idle = run.join("idle");
+    server.send(&format!("attach {}", child.id()))?;
+    let mut syncs = 0;
+    let mut sync = |server: &mut Server, child: &mut Child| -> Result<(), String> {
+        for line in SYNC_LINES {
+            server.send(line)?;
+        }
+        syncs += 1;
+        wait_for_sync(&idle, syncs, child)
+    };
+    sync(server, child)?;
+    for step in &case.steps {
+        match step {
+            Directive::Clipboard(text) => {
+                std::fs::write(run.join("clipboard"), text).map_err(|err| err.to_string())?;
+            }
+            Directive::Checkpoint(checkpoint) => {
+                let dump = std::fs::read(run.join("dump")).map_err(|err| err.to_string())?;
+                compare_file(&dump, &golden(source, &format!("{checkpoint}.snap")), update)?;
+                continue;
+            }
+            _ => {}
+        }
+        for line in translate(step)? {
+            server.send(&line)?;
+        }
+        sync(server, child)?;
+    }
+    let dump = std::fs::read(run.join("dump")).map_err(|err| err.to_string())?;
+    compare_file(&dump, &golden(source, "expected.snap"), update)?;
+    if let Some(tolerance) = case.screenshot {
+        let frame = std::fs::read(draw::shell::diag::e2e::frame_file(&idle))
+            .map_err(|err| format!("no frame read back: {err}"))?;
+        let expected = golden(source, "expected.ppm");
+        if update {
+            compare_file(&frame, &source.join("expected.d3d11.ppm"), true)?;
+        } else {
+            let golden_bytes = std::fs::read(&expected).map_err(|err| err.to_string())?;
+            compare_images(&decode_ppm(&frame)?, &decode_ppm(&golden_bytes)?, tolerance)?;
+        }
+    }
+    server.send("close")
 }
 
 /// Runs every case of `tests/e2e/` on Windows; elsewhere an error.
 fn run_every_case() -> Result<(), String> {
-    todo!("T204 behaviour step")
+    #[cfg(windows)]
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/e2e");
+        let mut sources: Vec<PathBuf> = std::fs::read_dir(&root)
+            .map_err(|err| err.to_string())?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| path.join("input").is_file())
+            .collect();
+        sources.sort();
+        let mut server = Server::start()?;
+        let mut failures = Vec::new();
+        for source in &sources {
+            let name = source.display();
+            let text = std::fs::read_to_string(source.join("input")).map_err(|err| err.to_string())?;
+            let case = parse_input(&text).map_err(|err| format!("{name}: {err}"))?;
+            let unsupported = case
+                .skip
+                .clone()
+                .or_else(|| case.scene.as_ref().map(|s| format!("scene `{s}` is Linux only")))
+                .or_else(|| case.recover.then(|| "`recover` is Linux only".to_owned()))
+                .or_else(|| case.export.then(|| "`export` is Linux only".to_owned()));
+            if let Some(why) = unsupported {
+                eprintln!("skip {name}: {why}");
+                continue;
+            }
+            if !case.sections.is_empty() {
+                eprintln!("note {name}: sections are compared whole on Windows");
+            }
+            match run_case(&mut server, source) {
+                Ok(()) => eprintln!("ok   {name}"),
+                Err(err) => failures.push(format!("{name}: {err}")),
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n"))
+        }
+    }
+    #[cfg(not(windows))]
+    Err("the Windows e2e suite runs only on Windows".to_owned())
 }
 
 /// An empty directory of its own for one test.
