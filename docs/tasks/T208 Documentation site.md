@@ -1,11 +1,11 @@
 ---
 id: T208
 title: Documentation site
-status: ready
+status: review
 wave: 89
 branch: task/T208-documentation-site
 depends_on: []
-adrs: []
+adrs: [ADR-T208-1]
 feature: "[[Documentation site]]"
 tutorial: ""
 tags: [task, docs, site]
@@ -100,23 +100,47 @@ not changed here: [[T209 Shrink the README to point at the site]].
 
 ## Spec
 
-To refine in the spec step. Expected ACs:
+Decision: [[ADR-T208-1 A user documentation site with mdBook on GitHub Pages]].
+All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
+`index.md`, `install.md`, `quick-start.md`, `shortcuts.md`, `text-and-formulas.md`,
+`recipes.md`, `configuration.md`, `limitations.md`, `contributing.md`, plus
+`generated/shortcuts.md`; content is taken from `README.md` (not edited here).
 
-- **AC-1** — The book builds: `site/book.toml`, `site/src/SUMMARY.md` and the pages
-  (index, install, quick start, shortcuts, text and formulas, recipes, configuration,
-  limitations and FAQ, contributing), content taken from `README.md`.
-- **AC-2** — The shortcut tables are generated from `core::sheet` and the committed
-  `site/src/generated/shortcuts.md` matches them (`tests/site.rs`).
-- **AC-3** — Every flag of `draw --help` is documented on the configuration page
-  (`tests/site.rs`).
-- **AC-4** — Relative links between site pages resolve; the install page has the
-  install commands the README tests check today (`tests/site.rs`).
-- **AC-5** — CI: a `site` job in `ci.yml` builds the book on every push;
-  `.github/workflows/site.yml` deploys it on `v*` tags and `workflow_dispatch`; mdBook
-  is the pinned release binary checked with sha256; actions pinned by SHA (a source
-  test of the two workflows).
-- **AC-6** — `site/examples/*.md` sources for the images convert with
-  `draw --from-md` (test).
+- **AC-1** — The book is well formed: `site/book.toml` (title, `src`, `coal` default
+  theme, `additional-css = ["theme/kanagawa.css"]`, `git-repository-url`,
+  `site-url = "/draw/"`), `site/src/SUMMARY.md` lists the nine pages above, every
+  listed file exists and every page under `site/src` (except `generated/`) is listed;
+  `site/theme/kanagawa.css` exists. Tests: `book_toml_has_title_theme_and_css`,
+  `summary_lists_every_page_and_each_exists`.
+- **AC-2** — The shortcut tables are generated from `draw_core::core::sheet`: one
+  `### <topic name>` heading per `Topic` in `Topic::ALL` order, then a
+  `| Keys | Action |` table with all rows of the topic's pages (`sheet::pages()`),
+  `|` escaped as `\|`. The committed `site/src/generated/shortcuts.md` equals the
+  rendering and `site/src/shortcuts.md` includes it with
+  `{{#include generated/shortcuts.md}}`. Tests: `render_shortcuts_has_every_topic`,
+  `generated_shortcuts_match_committed_file` (prints the expected content on failure),
+  `shortcuts_page_includes_generated_file`.
+- **AC-3** — Every `--flag` that `draw --help` lists appears in
+  `site/src/configuration.md`. Test: `configuration_page_documents_every_help_flag`
+  (runs the built binary via `env!("CARGO_BIN_EXE_draw")`); `help_flags_are_found`
+  guards the flag extraction.
+- **AC-4** — Relative `.md` links between site pages resolve to existing files
+  (anchors ignored, external links skipped), and the install page holds the install
+  needles the README tests check today (the Rust version in the build
+  requirement, a NixOS section, AUR, COPR and Flatpak sections). Tests:
+  `relative_links_resolve`, `install_page_names_rust_version`,
+  `install_page_has_nixos_section`, `install_page_has_aur_copr_and_flatpak_sections`,
+  `link_check_flags_a_broken_link` (unit test of the checker on a fixture string).
+- **AC-5** — CI: `ci.yml` has a `site` job that runs `mdbook build site` and does not
+  deploy; `site.yml` triggers on `push: tags: ["v*"]` and `workflow_dispatch`, grants
+  `pages: write` and `id-token: write`, downloads mdBook `v0.5.4` and checks the
+  sha256 with `sha256sum -c`, and uses `configure-pages`, `upload-pages-artifact`
+  and `deploy-pages` at the pinned SHAs; every `uses:` in both files is pinned by a
+  40-hex SHA. Tests: `site_workflow_triggers_on_tags_and_dispatch`,
+  `site_workflow_pins_mdbook_with_sha256`, `site_workflow_pins_pages_actions`,
+  `workflows_pin_every_action_by_sha`, `ci_has_site_job_without_deploy`.
+- **AC-6** — `site/examples/*.md` (at least one) convert with `draw --from-md` to a
+  non-empty `.draw` file. Test: `examples_convert_with_from_md`.
 
 ## Out of scope
 
@@ -137,13 +161,24 @@ To refine in the spec step. Expected ACs:
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T208): specify the documentation site`
-- [ ] tests — `test(T208): add failing tests for the documentation site`
-- [ ] models — skipped unless the generator needs types (say why in the log)
-- [ ] behaviour — `feat(T208): build the documentation site`
-- [ ] quality — `chore(T208): pass clippy and rustfmt`
-- [ ] docs — `docs(T208): add the documentation site feature note`
+- [x] spec — `docs(T208): specify the documentation site`
+- [x] tests — `test(T208): add failing tests for the documentation site`
+- [x] models — skipped (no new types needed; rendering lives in `tests/site.rs`)
+- [x] behaviour — `feat(T208): build the documentation site`
+- [x] quality — `chore(T208): pass clippy and rustfmt`
+- [x] docs — `docs(T208): add the documentation site feature note`
 
 ## Log
 
 - 2026-12-09 — written from the owner's grill session.
+- 2026-12-14 — batch: branch created, spec refined (ACs name their tests), status
+  `in-progress`, ADR-T208-1 written.
+- 2026-12-14 — batch: skipped `models` (no new types needed; shortcut rendering is
+  self-contained in `tests/site.rs`); built `site/`, `site/examples/`,
+  `.github/workflows/site.yml`, and the `site` job in `.github/workflows/ci.yml`.
+- 2026-12-14 — batch: quality step (`tests/site.rs` clippy + rustfmt); `cargo fmt`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --test site`
+  (18/18) pass (`scripts/check.sh` stops at `draw-gfx` `glx_gpu_draws_triangle` due to
+  missing `Xvfb` on this host).
+- 2026-12-14 — batch: added `docs/features/Documentation site.md`, ticked docs subtask,
+  set status to `review`.

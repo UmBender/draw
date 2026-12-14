@@ -1,0 +1,42 @@
+/* Kanagawa Dragon overrides for mdBook's default dark theme (coal).
+ * Light themes in mdBook's picker remain untouched.
+ */
+.coal {
+    --bg: #181616;
+    --fg: #c5c9c5;
+
+    --sidebar-bg: #0d0c0c;
+    --sidebar-fg: #c5c9c5;
+    --sidebar-non-existant: #a6a69c;
+    --sidebar-active: #7fa8bc;
+    --sidebar-spacer: #2d4f67;
+
+    --scrollbar: #2d4f67;
+
+    --icons: #a6a69c;
+    --icons-hover: #c5c9c5;
+
+    --links: #7fa8bc;
+
+    --inline-code-color: #ceb680;
+
+    --theme-popup-bg: #0d0c0c;
+    --theme-popup-border: #a6a69c;
+    --theme-hover: #2d4f67;
+
+    --quote-bg: #0d0c0c;
+    --quote-border: #2d4f67;
+
+    --table-border-color: #2d4f67;
+    --table-header-bg: #0d0c0c;
+    --table-alternate-bg: #1f1d1d;
+
+    --searchbar-border-color: #a6a69c;
+    --searchbar-bg: #0d0c0c;
+    --searchbar-fg: #c5c9c5;
+    --searchbar-shadow-color: #0d0c0c;
+    --searchresults-header-fg: #a6a69c;
+    --searchresults-border-color: #2d4f67;
+    --searchresults-li-bg: #0d0c0c;
+    --search-mark-bg: #2d4f67;
+}
