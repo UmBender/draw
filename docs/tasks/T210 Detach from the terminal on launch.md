@@ -58,7 +58,7 @@ Acceptance criteria:
 - [x] tests — `test(T210): add option and detach launch tests`
 - [x] models — `feat(T210): add detach field to Options`
 - [x] behaviour — `feat(T210): detach process on launch when --detach is passed`
-- [ ] quality — `chore(T210): pass clippy and rustfmt`
+- [x] quality — `chore(T210): pass clippy and rustfmt`
 - [ ] docs — `docs(T210): document --detach in help and docs`
 
 ## Learning path
@@ -66,3 +66,5 @@ Acceptance criteria:
 Not a user-facing drawing tool; no tutorial needed.
 
 ## Log
+
+- 2026-12-14 — quality: clippy `-D warnings` flagged `tests/detach_cli.rs` (`expect_used`, `assert_is_empty`); fixed with `#![allow(clippy::expect_used)]` (as other test files) and an equivalent `assert_ne!` on the length. fmt and clippy are green; `detach_cli` tests pass. `scripts/check.sh` still fails in this environment on `draw-gfx` `gl_glx` (Xvfb is not installed), unrelated to T210.

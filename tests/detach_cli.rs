@@ -1,6 +1,8 @@
 //! `--detach` with commands that never open a window (T210): they are
 //! handled in the foreground, before any detaching.
 
+#![allow(clippy::expect_used)]
+
 use std::process::Command;
 
 fn draw() -> Command {
@@ -17,7 +19,7 @@ fn detach_with_version_prints_in_the_foreground() {
 
     // Assert
     assert!(output.status.success());
-    assert!(!output.stdout.is_empty());
+    assert_ne!(output.stdout.len(), 0);
 }
 
 #[test]
