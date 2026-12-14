@@ -7,7 +7,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::shell::app::DEFAULT_MSAA_SAMPLES;
 use crate::shell::autosave::Launch;
@@ -127,8 +127,7 @@ impl Default for Options {
 /// `args` without every `--detach`: what the detached copy is started with.
 #[must_use]
 pub fn without_detach(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
-    let _ = args;
-    todo!("T210: drop every --detach")
+    args.into_iter().filter(|arg| arg != "--detach").collect()
 }
 
 /// The command that starts the detached copy of `exe` with `args`: on Unix
@@ -136,8 +135,27 @@ pub fn without_detach(args: impl IntoIterator<Item = OsString>) -> Vec<OsString>
 /// CREATE_NEW_PROCESS_GROUP`; stdin, stdout and stderr are null.
 #[must_use]
 pub fn detach_command(exe: &Path, args: &[OsString]) -> Command {
-    let _ = (exe, args);
-    todo!("T210: build the detach command")
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        let mut command = Command::new(exe);
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = Command::new("setsid");
+        command.arg("--fork").arg(exe);
+        command
+    };
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
 }
 
 /// Starts the detached copy of this program with `args` (minus
@@ -147,8 +165,26 @@ pub fn detach_command(exe: &Path, args: &[OsString]) -> Command {
 ///
 /// When the executable path is unknown or the process cannot be started.
 pub fn detach(args: impl IntoIterator<Item = OsString>) -> std::io::Result<()> {
-    let _ = args;
-    todo!("T210: spawn the detached copy")
+    let exe = std::env::current_exe()?;
+    let rest = without_detach(args);
+    let mut command = detach_command(&exe, &rest);
+    match command.spawn() {
+        Ok(_child) => Ok(()),
+        #[cfg(unix)]
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // No `setsid` program: run the executable in its own process group.
+            use std::os::unix::process::CommandExt;
+            Command::new(&exe)
+                .args(&rest)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .map(|_child| ())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// What [`parse`] found.
@@ -230,6 +266,12 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 } else {
                     options.skip_preflight = true;
                 }
+            }
+            "detach" => {
+                if inline.is_some() {
+                    return Err("`--detach` takes no value".to_owned());
+                }
+                options.detach = true;
             }
             "recover" => {
                 rest.push(OsString::from("--recover"));
