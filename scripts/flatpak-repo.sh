@@ -33,6 +33,6 @@ mkdir -p "$repo"
 
 flatpak build-update-repo "$repo"
 cp packaging/flatpak/draw.flatpakrepo "$repo/draw.flatpakrepo"
-cp "packaging/icons/$app_id.svg" "$repo/$app_id.svg"
+cp packaging/icons/draw.svg "$repo/$app_id.svg"
 
 echo "flatpak-repo: exported static OSTree repo to $repo"

@@ -456,3 +456,22 @@ fn readme_has_aur_copr_and_flatpak_sections() {
         assert!(readme.contains(needle), "README lacks {needle}");
     }
 }
+
+#[test]
+fn packaging_scripts_read_icons_by_package_name() {
+    for path in [
+        "packaging/aur/PKGBUILD",
+        "packaging/rpm/draw.spec",
+        "packaging/build.sh",
+        "scripts/flatpak-repo.sh",
+    ] {
+        let content = read(path);
+        assert!(
+            !content.contains("packaging/icons/$app_id")
+                && !content.contains("packaging/icons/${app_id}")
+                && !content.contains("packaging/icons/%{app_id}")
+                && !content.contains(&format!("packaging/icons/{APP_ID}")),
+            "{path} reads icons by app_id instead of draw/pkgname"
+        );
+    }
+}

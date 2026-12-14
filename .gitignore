@@ -18,3 +18,9 @@ perf.data.old
 # Unattended batch runs (skill batch-tasks): plan, state, logs
 /.batch/
 /.batch-*/
+
+# makepkg build artifacts
+/packaging/aur/src/
+/packaging/aur/pkg/
+/packaging/aur/*.tar.gz
+/packaging/aur/*.pkg.tar.zst

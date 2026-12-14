@@ -46,10 +46,10 @@ install -Dm644 packaging/%{app_id}.desktop \
     %{buildroot}%{_datadir}/applications/%{app_id}.desktop
 install -Dm644 packaging/%{app_id}.metainfo.xml \
     %{buildroot}%{_datadir}/metainfo/%{app_id}.metainfo.xml
-install -Dm644 packaging/icons/%{app_id}.svg \
+install -Dm644 packaging/icons/draw.svg \
     %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 for size in 48 128 256; do
-    install -Dm644 packaging/icons/%{app_id}-${size}.png \
+    install -Dm644 packaging/icons/draw-${size}.png \
         %{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/%{app_id}.png
 done
 
