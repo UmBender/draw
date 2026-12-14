@@ -71,3 +71,4 @@ Not a user-facing drawing tool; no tutorial needed.
 - 2026-12-14 — docs: `--detach` row added to the README flag table (`--help` already lists it). No feature or tutorial note (none in the task frontmatter).
 - 2026-12-14 — BLOCKED (batch): `scripts/check.sh` is red only on `draw-gfx` test `gl_glx::glx_gpu_draws_triangle` (Xvfb is not installed here); format, clippy and every other test pass. Recommended fix: install `xvfb` (or accept this environment failure) and re-run `scripts/check.sh`.
 - 2026-12-14 — BLOCKED (batch): `gl_glx` now passes, but `scripts/check.sh` is red on `draw-sys` `wayland_clipboard` tests (`wtype is required for the Wayland input tests: NotFound`); all `draw`, `draw-core`, `draw-gfx`, and other `draw-sys` tests pass. Recommended fix: install `wtype` and re-run `scripts/check.sh`.
+- 2026-12-14 — review: re-ran `scripts/check.sh`; all checks passed (`fmt`, `clippy`, tests, `compile-fail`, `docs`).
