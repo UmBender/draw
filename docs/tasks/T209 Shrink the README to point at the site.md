@@ -1,7 +1,7 @@
 ---
 id: T209
 title: Shrink the README to point at the site
-status: todo
+status: in-progress
 wave: 90
 branch: task/T209-shrink-the-readme-to-point-at-the-site
 depends_on: [T208]
@@ -32,11 +32,31 @@ Contributing page. The detailed content lives only on the site
 
 ## Spec
 
-To refine in the spec step. Approved by the owner (batch plan, 2026-12-09): keep the CI badge
-and the licence in the README and its badge test as is; `readme_has_nixos_install_section`,
+Approved by the owner (batch plan, 2026-12-09): keep the CI badge and the licence in
+the README and its badge test as is; `readme_has_nixos_install_section`,
 `readme_has_aur_copr_and_flatpak_sections` (`tests/packaging.rs`) and
-`readme_build_requirement_names_rust_version` (`tests/ci.rs`) read the site's install
-or contributing page instead, renamed accordingly.
+`readme_build_requirement_names_rust_version` (`tests/ci.rs`) read `site/src/install.md`
+instead, renamed accordingly.
+
+- **AC-1** (`readme_has_ci_badge` in `tests/ci.rs`, existing; `readme_is_short_and_links_to_site` in `tests/ci.rs`):
+  `README.md` retains the CI badge
+  (`https://github.com/UmBender/draw/actions/workflows/ci.yml/badge.svg`) and the MIT
+  licence (`[MIT](LICENSE)`).
+- **AC-2** (`readme_is_short_and_links_to_site` in `tests/ci.rs`): `README.md` is at
+  most 70 lines (target ~60 lines), includes the short pitch, a screenshot section/link
+  (owner-supplied screenshot), the most common install command, a link to
+  `https://umbender.github.io/draw/`, and a link to
+  `https://umbender.github.io/draw/contributing.html`.
+- **AC-3** (`site_install_build_requirement_names_rust_version` in `tests/ci.rs`,
+  renamed from `readme_build_requirement_names_rust_version`): reads
+  `site/src/install.md` and asserts it contains `Rust **<rust_version>** or newer`.
+- **AC-4** (`site_install_has_nixos_section` in `tests/packaging.rs`, renamed from
+  `readme_has_nixos_install_section`): reads `site/src/install.md` and asserts it
+  contains `### Install on NixOS`, `nix run github:UmBender/draw`,
+  `nix profile install`, and `environment.systemPackages`.
+- **AC-5** (`site_install_has_aur_copr_and_flatpak_sections` in `tests/packaging.rs`,
+  renamed from `readme_has_aur_copr_and_flatpak_sections`): reads `site/src/install.md`
+  and asserts it contains the AUR, COPR, and Flatpak headings and commands.
 
 ## Out of scope
 
@@ -60,3 +80,4 @@ or contributing page instead, renamed accordingly.
 
 - 2026-12-09 — written from the owner's grill session.
 - 2026-12-09 — owner (batch plan): the *Spec* proposal is approved (badge and licence stay; the three install / Rust-version tests read the site and are renamed).
+- 2026-12-14 — spec: branched from `task/T208-documentation-site`, set `status: in-progress`, and specified AC-1..AC-5.
