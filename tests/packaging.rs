@@ -364,18 +364,21 @@ fn flake_toolchain_matches_rust_version() {
 }
 
 #[test]
-fn readme_has_nixos_install_section() {
+fn site_install_has_nixos_section() {
     // Arrange
-    let readme = read("README.md");
+    let install = read("site/src/install.md");
 
     // Act / Assert
-    assert!(readme.contains("### Install on NixOS"));
+    assert!(install.contains("### Install on NixOS"));
     for needle in [
         "nix run github:UmBender/draw",
         "nix profile install",
         "environment.systemPackages",
     ] {
-        assert!(readme.contains(needle), "README lacks {needle}");
+        assert!(
+            install.contains(needle),
+            "site/src/install.md lacks {needle}"
+        );
     }
 }
 
@@ -442,8 +445,8 @@ fn flatpak_repo_descriptor_matches_app_id() {
 }
 
 #[test]
-fn readme_has_aur_copr_and_flatpak_sections() {
-    let readme = read("README.md");
+fn site_install_has_aur_copr_and_flatpak_sections() {
+    let install = read("site/src/install.md");
     for needle in [
         "### Install on Arch Linux (AUR)",
         "yay -S draw",
@@ -453,7 +456,10 @@ fn readme_has_aur_copr_and_flatpak_sections() {
         "flatpak remote-add",
         "draw.flatpakrepo",
     ] {
-        assert!(readme.contains(needle), "README lacks {needle}");
+        assert!(
+            install.contains(needle),
+            "site/src/install.md lacks {needle}"
+        );
     }
 }
 
