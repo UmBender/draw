@@ -70,3 +70,4 @@ Draft; the spec step names the final tests.
 ## Log
 
 - 2026-12-02 — split out of T192 (batch size gate): its e2e suite and release gate.
+- 2026-12-14 — BLOCKED (batch): implementing the frame read-back hook requires editing files outside *Files owned*: `src/shell/options.rs` (add `frame` to `E2eFiles` and parse `--e2e-frame`), `src/shell/app.rs` (read back the rendered frame and pass it to `e2e::Hooks` in `answer_sync`), and `src/main.rs` (add `--e2e-frame` to `help_hides_the_test_flags`). Recommended fix: add `src/shell/options.rs`, `src/shell/app.rs`, and `src/main.rs` to *Files owned* in `docs/tasks/T204 Windows e2e suite and release gate.md` (or widen *Policies* in `.batch/plan.md`).
