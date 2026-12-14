@@ -678,3 +678,4 @@ flowchart TD
 | [[T207 Copy the view as an image]] | done | — | `task/T207-copy-the-view-as-an-image` |
 | [[T208 Documentation site]] | ready | — | `task/T208-documentation-site` |
 | [[T209 Shrink the README to point at the site]] | todo | T208 | `task/T209-shrink-the-readme-to-point-at-the-site` |
+| [[T210 Detach from the terminal on launch]] | todo | — | `task/T210-detach-from-terminal` |
