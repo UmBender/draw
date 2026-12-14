@@ -6,7 +6,8 @@
 //! guessed.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use crate::shell::app::DEFAULT_MSAA_SAMPLES;
 use crate::shell::autosave::Launch;
@@ -95,6 +96,9 @@ pub struct Options {
     pub trace_export: Option<(PathBuf, PathBuf)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
+    /// Whether to start the window in a detached background process and
+    /// return to the shell at once (`--detach`).
+    pub detach: bool,
 }
 
 impl Default for Options {
@@ -115,8 +119,36 @@ impl Default for Options {
             report: None,
             trace_export: None,
             file: None,
+            detach: false,
         }
     }
+}
+
+/// `args` without every `--detach`: what the detached copy is started with.
+#[must_use]
+pub fn without_detach(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    let _ = args;
+    todo!("T210: drop every --detach")
+}
+
+/// The command that starts the detached copy of `exe` with `args`: on Unix
+/// `setsid --fork`, on Windows the executable with `DETACHED_PROCESS |
+/// CREATE_NEW_PROCESS_GROUP`; stdin, stdout and stderr are null.
+#[must_use]
+pub fn detach_command(exe: &Path, args: &[OsString]) -> Command {
+    let _ = (exe, args);
+    todo!("T210: build the detach command")
+}
+
+/// Starts the detached copy of this program with `args` (minus
+/// `--detach`) and returns without waiting for it.
+///
+/// # Errors
+///
+/// When the executable path is unknown or the process cannot be started.
+pub fn detach(args: impl IntoIterator<Item = OsString>) -> std::io::Result<()> {
+    let _ = args;
+    todo!("T210: spawn the detached copy")
 }
 
 /// What [`parse`] found.
