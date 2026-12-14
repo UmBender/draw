@@ -162,7 +162,7 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T208): specify the documentation site`
-- [ ] tests — `test(T208): add failing tests for the documentation site`
+- [x] tests — `test(T208): add failing tests for the documentation site`
 - [ ] models — skipped unless the generator needs types (say why in the log)
 - [ ] behaviour — `feat(T208): build the documentation site`
 - [ ] quality — `chore(T208): pass clippy and rustfmt`
