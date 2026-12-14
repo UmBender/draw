@@ -163,8 +163,8 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
 
 - [x] spec — `docs(T208): specify the documentation site`
 - [x] tests — `test(T208): add failing tests for the documentation site`
-- [ ] models — skipped unless the generator needs types (say why in the log)
-- [ ] behaviour — `feat(T208): build the documentation site`
+- [x] models — skipped (no new types needed; rendering lives in `tests/site.rs`)
+- [x] behaviour — `feat(T208): build the documentation site`
 - [ ] quality — `chore(T208): pass clippy and rustfmt`
 - [ ] docs — `docs(T208): add the documentation site feature note`
 
@@ -173,3 +173,6 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
 - 2026-12-09 — written from the owner's grill session.
 - 2026-12-14 — batch: branch created, spec refined (ACs name their tests), status
   `in-progress`, ADR-T208-1 written.
+- 2026-12-14 — batch: skipped `models` (no new types needed; shortcut rendering is
+  self-contained in `tests/site.rs`); built `site/`, `site/examples/`,
+  `.github/workflows/site.yml`, and the `site` job in `.github/workflows/ci.yml`.

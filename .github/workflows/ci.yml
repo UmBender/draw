@@ -129,3 +129,18 @@ jobs:
           toolchain: "1.99"
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
       - run: cargo check --all-targets --locked
+
+  site:
+    name: site (mdbook)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mdBook
+        run: |
+          curl -fsSLO https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+          echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c
+          tar -xzf mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz -C /usr/local/bin mdbook
+      - name: Build site
+        run: mdbook build site
