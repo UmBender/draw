@@ -1,7 +1,7 @@
 ---
 id: T208
 title: Documentation site
-status: in-progress
+status: review
 wave: 89
 branch: task/T208-documentation-site
 depends_on: []
@@ -166,7 +166,7 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
 - [x] models — skipped (no new types needed; rendering lives in `tests/site.rs`)
 - [x] behaviour — `feat(T208): build the documentation site`
 - [x] quality — `chore(T208): pass clippy and rustfmt`
-- [ ] docs — `docs(T208): add the documentation site feature note`
+- [x] docs — `docs(T208): add the documentation site feature note`
 
 ## Log
 
@@ -180,3 +180,5 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
   `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --test site`
   (18/18) pass (`scripts/check.sh` stops at `draw-gfx` `glx_gpu_draws_triangle` due to
   missing `Xvfb` on this host).
+- 2026-12-14 — batch: added `docs/features/Documentation site.md`, ticked docs subtask,
+  set status to `review`.
