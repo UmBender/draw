@@ -6,6 +6,7 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -47,6 +48,12 @@ fn rust_version() -> String {
             Some(rest.trim().trim_matches('"').to_owned())
         })
         .unwrap_or_else(|| panic!("Cargo.toml has no rust-version"))
+}
+
+fn is_markdown(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
 /// Every `.md` file under `dir` (relative to the repository), recursively.
@@ -95,11 +102,16 @@ fn summary_lists_every_page_and_each_exists() {
     // Act
     let listed: BTreeSet<String> = link_targets(&summary)
         .into_iter()
-        .filter(|target| target.ends_with(".md"))
+        .filter(|target| is_markdown(target))
         .collect();
     let on_disk: BTreeSet<String> = markdown_files(&src)
         .iter()
-        .map(|path| path.strip_prefix(&src).unwrap().to_string_lossy().into_owned())
+        .map(|path| {
+            path.strip_prefix(&src)
+                .unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+                .to_string_lossy()
+                .into_owned()
+        })
         .filter(|name| name != "SUMMARY.md" && !name.starts_with("generated/"))
         .collect();
 
@@ -126,11 +138,12 @@ fn render_shortcuts() -> String {
             let mut section = format!("### {}\n\n| Keys | Action |\n| --- | --- |\n", topic.name());
             for page in pages.iter().filter(|page| page.topic == topic) {
                 for row in page.rows() {
-                    section.push_str(&format!(
-                        "| {} | {} |\n",
+                    let _ = writeln!(
+                        section,
+                        "| {} | {} |",
                         escape_cell(&row.keys),
                         escape_cell(row.text)
-                    ));
+                    );
                 }
             }
             section
@@ -187,7 +200,11 @@ fn shortcuts_page_includes_generated_file() {
 fn help_flags(help: &str) -> Vec<String> {
     help.lines()
         .filter_map(|line| {
-            let word = line.trim_start().strip_prefix("--")?.split_whitespace().next()?;
+            let word = line
+                .trim_start()
+                .strip_prefix("--")?
+                .split_whitespace()
+                .next()?;
             Some(format!("--{word}"))
         })
         .collect()
@@ -214,7 +231,7 @@ fn configuration_page_documents_every_help_flag() {
     let output = Command::new(env!("CARGO_BIN_EXE_draw"))
         .arg("--help")
         .output()
-        .expect("run draw --help");
+        .unwrap_or_else(|err| panic!("run draw --help: {err}"));
     let help = String::from_utf8_lossy(&output.stdout).into_owned();
     let page = read("site/src/configuration.md");
 
@@ -252,7 +269,7 @@ fn broken_links(page_text: &str, dir: &Path) -> Vec<String> {
             !target.contains("://") && !target.starts_with("mailto:") && !target.starts_with('#')
         })
         .map(|target| target.split('#').next().unwrap_or("").to_owned())
-        .filter(|file| file.ends_with(".md") && !dir.join(file).is_file())
+        .filter(|file| is_markdown(file) && !dir.join(file).is_file())
         .collect()
 }
 
@@ -277,9 +294,17 @@ fn relative_links_resolve() {
 
     // Act / Assert
     for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
-        let broken = broken_links(&text, file.parent().unwrap());
-        assert!(broken.is_empty(), "{}: broken links {broken:?}", file.display());
+        let text = std::fs::read_to_string(&file)
+            .unwrap_or_else(|err| panic!("{}: {err}", file.display()));
+        let parent = file
+            .parent()
+            .unwrap_or_else(|| panic!("{}: no parent", file.display()));
+        let broken = broken_links(&text, parent);
+        assert!(
+            broken.is_empty(),
+            "{}: broken links {broken:?}",
+            file.display()
+        );
     }
 }
 
@@ -339,7 +364,10 @@ const SITE: &str = ".github/workflows/site.yml";
 fn uses(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| {
-            let rest = line.trim_start().trim_start_matches("- ").strip_prefix("uses:")?;
+            let rest = line
+                .trim_start()
+                .trim_start_matches("- ")
+                .strip_prefix("uses:")?;
             Some(rest.split('#').next()?.trim().to_owned())
         })
         .collect()
@@ -355,7 +383,10 @@ fn site_workflow_triggers_on_tags_and_dispatch() {
     assert!(text.contains("workflow_dispatch:"));
     assert!(text.contains("pages: write"));
     assert!(text.contains("id-token: write"));
-    assert!(!text.contains("pull_request"), "the site must not deploy from PRs");
+    assert!(
+        !text.contains("pull_request"),
+        "the site must not deploy from PRs"
+    );
 }
 
 #[test]
@@ -364,7 +395,10 @@ fn site_workflow_pins_mdbook_with_sha256() {
     let text = read(SITE);
 
     // Act / Assert
-    assert!(text.contains(MDBOOK_URL), "site.yml must download {MDBOOK_URL}");
+    assert!(
+        text.contains(MDBOOK_URL),
+        "site.yml must download {MDBOOK_URL}"
+    );
     assert!(text.contains(MDBOOK_SHA256));
     assert!(text.contains("sha256sum -c"));
     assert!(text.contains("mdbook build"));
@@ -381,7 +415,10 @@ fn site_workflow_pins_pages_actions() {
         "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9",
         "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
     ] {
-        assert!(used.iter().any(|action| action == pinned), "site.yml lacks {pinned}");
+        assert!(
+            used.iter().any(|action| action == pinned),
+            "site.yml lacks {pinned}"
+        );
     }
 }
 
@@ -413,7 +450,7 @@ fn ci_has_site_job_without_deploy() {
     let start = lines
         .iter()
         .position(|line| *line == "  site:")
-        .expect("ci.yml has no `site` job");
+        .unwrap_or_else(|| panic!("ci.yml has no `site` job"));
 
     // Act
     let job: Vec<&str> = lines[start + 1..]
@@ -438,7 +475,7 @@ fn examples_convert_with_from_md() {
     let examples = markdown_files(&root().join("site/examples"));
     assert!(!examples.is_empty(), "site/examples has no .md sources");
     let out_dir = std::env::temp_dir().join(format!("draw-site-{}", std::process::id()));
-    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap_or_else(|err| panic!("{}: {err}", out_dir.display()));
 
     for (i, example) in examples.iter().enumerate() {
         let out = out_dir.join(format!("example-{i}.draw"));
@@ -449,11 +486,11 @@ fn examples_convert_with_from_md() {
             .arg(example)
             .arg(&out)
             .status()
-            .expect("run draw --from-md");
+            .unwrap_or_else(|err| panic!("run draw --from-md: {err}"));
 
         // Assert
         assert!(status.success(), "{}: --from-md failed", example.display());
-        let size = std::fs::metadata(&out).map(|meta| meta.len()).unwrap_or(0);
+        let size = std::fs::metadata(&out).map_or(0, |meta| meta.len());
         assert!(size > 0, "{}: empty .draw output", example.display());
     }
     let _ = std::fs::remove_dir_all(&out_dir);

@@ -165,7 +165,7 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
 - [x] tests — `test(T208): add failing tests for the documentation site`
 - [x] models — skipped (no new types needed; rendering lives in `tests/site.rs`)
 - [x] behaviour — `feat(T208): build the documentation site`
-- [ ] quality — `chore(T208): pass clippy and rustfmt`
+- [x] quality — `chore(T208): pass clippy and rustfmt`
 - [ ] docs — `docs(T208): add the documentation site feature note`
 
 ## Log
@@ -176,3 +176,7 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
 - 2026-12-14 — batch: skipped `models` (no new types needed; shortcut rendering is
   self-contained in `tests/site.rs`); built `site/`, `site/examples/`,
   `.github/workflows/site.yml`, and the `site` job in `.github/workflows/ci.yml`.
+- 2026-12-14 — batch: quality step (`tests/site.rs` clippy + rustfmt); `cargo fmt`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --test site`
+  (18/18) pass (`scripts/check.sh` stops at `draw-gfx` `glx_gpu_draws_triangle` due to
+  missing `Xvfb` on this host).
