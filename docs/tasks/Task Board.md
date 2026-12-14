@@ -676,6 +676,6 @@ flowchart TD
 | [[T205 Files in the documents folder]] | done | — | `task/T205-files-in-the-documents-folder` |
 | [[T206 Warn when the files folder is not reachable]] | done | T205 | `task/T206-warn-when-the-files-folder-is-not-reachable` |
 | [[T207 Copy the view as an image]] | done | — | `task/T207-copy-the-view-as-an-image` |
-| [[T208 Documentation site]] | ready | — | `task/T208-documentation-site` |
-| [[T209 Shrink the README to point at the site]] | todo | T208 | `task/T209-shrink-the-readme-to-point-at-the-site` |
-| [[T210 Detach from the terminal on launch]] | todo | — | `task/T210-detach-from-terminal` |
+| [[T208 Documentation site]] | done | — | `task/T208-documentation-site` |
+| [[T209 Shrink the README to point at the site]] | done | T208 | `task/T209-shrink-the-readme-to-point-at-the-site` |
+| [[T210 Detach from the terminal on launch]] | done | — | `task/T210-detach-from-terminal` |

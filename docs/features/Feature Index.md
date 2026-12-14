@@ -38,3 +38,4 @@ One note per user-visible feature, created by the task that implements it
 | [[Crash recovery]] | [[T94 Autosave and crash recovery]] | — | done |
 | [[PNG export]] | [[T92 Export the view to PNG]], [[T114 Export to SVG]], [[T205 Files in the documents folder]] | — | done |
 | [[Windows]] | [[T187 Windows ADRs and portable seams]], [[T188 Win32 window thread and message loop]], [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]], [[T191 Windows pen and clipboard]], [[T192 Windows platform in main and the e2e suite]] | — | in-progress |
+| [[Documentation site]] | [[T208 Documentation site]], [[T209 Shrink the README to point at the site]] | — | done |

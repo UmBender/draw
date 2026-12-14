@@ -31,12 +31,18 @@ All notable changes to draw are listed here. The format follows
 - Inside a Flatpak that cannot write the files folder, draw warns at
   startup that saves and exports would vanish, and names the
   `flatpak override` that fixes it.
+- `draw --detach [file.draw]` launches the window in a detached background
+  process and returns the shell prompt immediately (Linux and Windows).
+- User documentation site in `site/` built with mdBook and published to
+  GitHub Pages on `v*` tags (and `workflow_dispatch`), with generated
+  shortcut tables and CLI flags checked against `draw --help`.
 
 ### Changed
 
 - New saves and PNG and SVG exports go to `~/Documents/draw` (the
   documents folder of `xdg-user-dirs`, e.g. `~/Documentos/draw`), created
   when missing, instead of straight into `~`. Files already in `~` stay.
+- `README.md` is now a short overview pointing to the documentation site.
 
 ### Fixed
 

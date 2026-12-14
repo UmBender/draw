@@ -1,7 +1,7 @@
 ---
 id: T209
 title: Shrink the README to point at the site
-status: review
+status: done
 wave: 90
 branch: task/T209-shrink-the-readme-to-point-at-the-site
 depends_on: [T208]
@@ -86,3 +86,4 @@ instead, renamed accordingly.
 - 2026-12-14 — owner: widened *Files owned* to include `src/shell/autosave.rs`, `src/shell/backend.rs`, and `src/main.rs` (README tests only); update those three unit tests to point at the corresponding `site/src/` pages.
 - 2026-12-14 — quality: pointed the three remaining README unit tests in `src/main.rs`, `src/shell/autosave.rs`, and `src/shell/backend.rs` at `site/src/` pages; `scripts/check.sh` passed.
 - 2026-12-14 — docs: updated `docs/features/Documentation site.md`, ticked subtasks, and set `status: review`.
+- 2026-12-14 — integrated into `main`.

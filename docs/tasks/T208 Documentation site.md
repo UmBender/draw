@@ -1,7 +1,7 @@
 ---
 id: T208
 title: Documentation site
-status: review
+status: done
 wave: 89
 branch: task/T208-documentation-site
 depends_on: []
@@ -182,3 +182,4 @@ All tests are in `tests/site.rs` (no mdBook needed). Pages live in `site/src/`:
   missing `Xvfb` on this host).
 - 2026-12-14 — batch: added `docs/features/Documentation site.md`, ticked docs subtask,
   set status to `review`.
+- 2026-12-14 — integrated into `main`.

@@ -205,3 +205,4 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 194 | [[ADR-T206-1 Warn at startup when the Flatpak cannot keep files]] | accepted | decision | T27-2, T187-5, T205-1 | — |
 | 195 | [[ADR-T207-1 Copy the view through the Ctrl+E readback]] | accepted | decision | T92-2, T115-1, T137-1 | amends T115-1 |
 | 196 | [[ADR-T150-1 Vulkan backend not built]] | accepted | decision | T127-5 | — |
+| 197 | [[ADR-T208-1 A user documentation site with mdBook on GitHub Pages]] | accepted | decision | 0015, T154-1 | — |
