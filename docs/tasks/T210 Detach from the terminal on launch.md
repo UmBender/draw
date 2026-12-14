@@ -55,7 +55,7 @@ Acceptance criteria:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T210): specify --detach flag`
-- [ ] tests — `test(T210): add option and detach launch tests`
+- [x] tests — `test(T210): add option and detach launch tests`
 - [ ] models — `feat(T210): add detach field to Options`
 - [ ] behaviour — `feat(T210): detach process on launch when --detach is passed`
 - [ ] quality — `chore(T210): pass clippy and rustfmt`
