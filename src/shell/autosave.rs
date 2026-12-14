@@ -1028,15 +1028,16 @@ mod tests {
     // ---- AC-8 the docs -----------------------------------------------------
 
     #[test]
-    fn readme_and_home_do_not_claim_nothing_is_saved() {
+    fn site_and_home_do_not_claim_nothing_is_saved() {
         // Arrange
         let readme = include_str!("../../README.md");
+        let quick_start = include_str!("../../site/src/quick-start.md");
         let home = include_str!("../../docs/Home.md");
 
         // Act / Assert
-        for text in [readme, home] {
+        for text in [readme, quick_start, home] {
             assert!(!text.contains("Nothing is saved"));
         }
-        assert!(readme.contains("draw --recover"));
+        assert!(quick_start.contains("draw --recover"));
     }
 }
