@@ -171,15 +171,18 @@ fn containerfile_rust_is_at_least_rust_version() {
 }
 
 #[test]
-fn readme_build_requirement_names_rust_version() {
+fn site_install_build_requirement_names_rust_version() {
     // Arrange
     let expected = format!("Rust **{}** or newer", rust_version());
 
     // Act
-    let readme = read("README.md");
+    let install = read("site/src/install.md");
 
     // Assert
-    assert!(readme.contains(&expected), "README should say {expected}");
+    assert!(
+        install.contains(&expected),
+        "site/src/install.md should say {expected}"
+    );
 }
 
 #[test]
@@ -503,6 +506,35 @@ fn readme_has_ci_badge() {
 
     // Assert
     assert!(readme.contains(badge), "README has no CI badge");
+}
+
+#[test]
+fn readme_is_short_and_links_to_site() {
+    // Arrange
+    let readme = read("README.md");
+    let line_count = readme.lines().count();
+
+    // Act / Assert
+    assert!(
+        line_count <= 70,
+        "README.md should be at most 70 lines (got {line_count})"
+    );
+    assert!(
+        readme.contains("[MIT](LICENSE)"),
+        "README.md should retain the MIT licence link"
+    );
+    assert!(
+        readme.contains("https://umbender.github.io/draw/"),
+        "README.md should link to the documentation site"
+    );
+    assert!(
+        readme.contains("https://umbender.github.io/draw/contributing.html"),
+        "README.md should link to the contributing page on the site"
+    );
+    assert!(
+        readme.to_ascii_lowercase().contains("screenshot"),
+        "README.md should include a screenshot section or placeholder"
+    );
 }
 
 /// Records one line per step: its arguments and what it runs under.

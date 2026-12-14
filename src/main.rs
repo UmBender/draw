@@ -474,14 +474,14 @@ mod tests {
     }
 
     #[test]
-    fn readme_names_no_draw_variable() {
-        let readme = include_str!("../README.md");
-        for line in readme.lines() {
+    fn site_names_no_draw_variable() {
+        let config = include_str!("../site/src/configuration.md");
+        for line in config.lines() {
             assert!(
                 !line.contains(OLD_PREFIX),
-                "an old variable name is left in the README: {line}"
+                "an old variable name is left in the site config: {line}"
             );
         }
-        assert!(readme.contains("\n### Debugging\n"));
+        assert!(config.contains("\n### Debugging\n"));
     }
 }

@@ -167,16 +167,16 @@ mod tests {
     }
 
     #[test]
-    fn readme_documents_wayland_default_and_x11_supported() {
+    fn site_documents_wayland_default_and_x11_supported() {
         // Arrange
-        let readme = include_str!("../../README.md");
+        let config = include_str!("../../site/src/configuration.md");
 
         // Act
-        let row = readme
+        let row = config
             .lines()
             .find(|line| line.starts_with("| `--backend` |"))
             .unwrap_or_default();
-        let experimental = readme
+        let experimental = config
             .split("### Experimental")
             .nth(1)
             .and_then(|rest| rest.split("\n## ").next())

@@ -11,6 +11,7 @@ settings in environment variables.
 
 | Flag | Values | Effect |
 |------|--------|--------|
+| `--detach` | none | Start the window in a detached background process and return to the shell (Linux, Windows) |
 | `--from-md` | `<file> [out.draw]` | Convert a Markdown file to `.draw` and exit |
 | `--recover` | `[prev]` | Open the last autosave (or the one before it) |
 | `--report` | `<a> [b]` | Print a diagnostics report, or compare two, and exit |
