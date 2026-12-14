@@ -343,3 +343,109 @@ fn help_and_version_win() {
         Parsed::Version
     ));
 }
+
+#[test]
+fn detach_defaults_to_off() {
+    // Arrange, Act
+    let options = run(&[]);
+
+    // Assert
+    assert!(!options.detach);
+    assert!(!Options::default().detach);
+}
+
+#[test]
+fn detach_flag_sets_option() {
+    // Arrange, Act
+    let options = run(&["--detach", "a.draw"]);
+
+    // Assert
+    assert!(options.detach);
+    assert_eq!(options.file, Some(PathBuf::from("a.draw")));
+}
+
+#[test]
+fn detach_flag_refuses_value() {
+    // Arrange, Act
+    let message = refused(&["--detach=yes"]);
+
+    // Assert
+    assert!(message.contains("--detach"), "{message}");
+    assert!(message.contains("takes no value"), "{message}");
+}
+
+#[test]
+fn without_detach_removes_only_the_flag() {
+    // Arrange
+    let input = args(&["--log", "debug", "--detach", "a.draw", "--detach"]);
+
+    // Act
+    let output = draw::shell::options::without_detach(input);
+
+    // Assert
+    assert_eq!(output, args(&["--log", "debug", "a.draw"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn detach_command_runs_setsid_fork_on_unix() {
+    // Arrange
+    let exe = std::path::Path::new("/opt/draw/draw");
+    let rest = args(&["--log", "debug", "a.draw"]);
+
+    // Act
+    let command = draw::shell::options::detach_command(exe, &rest);
+
+    // Assert
+    assert_eq!(command.get_program(), "setsid");
+    let got: Vec<OsString> = command.get_args().map(OsString::from).collect();
+    assert_eq!(
+        got,
+        args(&["--fork", "/opt/draw/draw", "--log", "debug", "a.draw"])
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn detach_command_runs_the_exe_directly_on_windows() {
+    // Arrange
+    let exe = std::path::Path::new("C:\\draw\\draw.exe");
+    let rest = args(&["a.draw"]);
+
+    // Act
+    let command = draw::shell::options::detach_command(exe, &rest);
+
+    // Assert
+    assert_eq!(command.get_program(), exe.as_os_str());
+    let got: Vec<OsString> = command.get_args().map(OsString::from).collect();
+    assert_eq!(got, rest);
+}
+
+#[test]
+fn detach_with_help_or_version_still_wins() {
+    // Arrange, Act, Assert
+    assert_eq!(parse(args(&["--detach", "--help"])), Parsed::Help);
+    assert_eq!(parse(args(&["--version", "--detach"])), Parsed::Version);
+}
+
+#[test]
+fn detach_with_unknown_flag_is_refused() {
+    // Arrange, Act
+    let message = refused(&["--detach", "--nope"]);
+
+    // Assert
+    assert!(message.contains("--nope"), "{message}");
+}
+
+#[test]
+fn detach_with_cli_modes_parses_normally() {
+    // Arrange, Act
+    let md = run(&["--detach", "--from-md", "in.md", "out.draw"]);
+    let report = run(&["--detach", "--report", "a.json"]);
+    let trace = run(&["--detach", "--trace-export", "d.json", "o.json"]);
+
+    // Assert
+    assert!(md.detach && md.from_md.is_some());
+    assert!(report.detach && report.report.is_some());
+    assert!(trace.detach && trace.trace_export.is_some());
+}

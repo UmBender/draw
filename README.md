@@ -480,6 +480,7 @@ Flags for troubleshooting only (`draw --help` lists them too):
 | `--log` | `off`, `error`, `warn`, `info` (default), `debug`, `trace` | Diagnostics log level |
 | `--msaa` | `off`/`1`, `2`, `4` (default), `8` | Anti-aliasing samples; lower it on a very weak GPU |
 | `--frame-times` | none | Log how long each re-render takes |
+| `--detach` | none | Start the window in a detached background process and return to the shell (Linux, Windows) |
 | `--backend` | `wayland` (default on Wayland sessions), `x11` | Window backend on Linux; `x11` stays supported (see [Window backend](#window-backend)) |
 | `--skip-preflight` | none | Skip the startup check for a display and libraries (for instance on NixOS) |
 | `--tablet` | `auto` (default), `on`, `off` | Pen mode: hold pen taps still (see [Pen tablets](#pen-tablets)) |
