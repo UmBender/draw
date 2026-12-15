@@ -1,7 +1,7 @@
 ---
 id: T213
 title: Native fault exit code on Windows
-status: ready
+status: in-progress
 wave: 92
 branch: task/T213-native-fault-exit-code
 depends_on: []
@@ -27,11 +27,30 @@ A native fault in `draw.exe` writes the diagnostics line and the minidump and en
 
 ## Spec
 
-- **AC-1** — The cause of `0xC0000409` is found from CI evidence and written in the *Log* with the run URL, before the fix.
-- **AC-2** — The fault test passes unchanged in what it checks: exit code `0xC0000005`, the stderr line and a `crash.dmp` starting with `MDMP`. *Test:* `native_fault_writes_a_minidump` (Windows).
-- **AC-3** — The other process tests still pass. *Test:* `draw_exe_opens_and_closes_cleanly`, `end_session_flushes_the_autosave` (Windows).
-- **AC-4** — The whole `windows (stable)` job is green on the branch head, with the run URL in the *Log*.
-- **AC-5** — ADR and code agree on what the filter returns: a new ADR if the decision changes (ADR-T203-1 is never edited).
+- **AC-1** — The cause of `0xC0000409` is found from CI evidence and written in the *Log* with the run URL, before the fix. *Evidence:* the failure message of `native_fault_writes_a_minidump`, read with the table below.
+- **AC-2** — The fault test passes unchanged in what it checks: exit code `0xC0000005`, the stderr line and a `crash.dmp` starting with `MDMP`. *Test:* `native_fault_writes_a_minidump` (Windows). Only its failure message may grow.
+- **AC-3** — The other process tests still pass. *Test:* `draw_exe_opens_and_closes_cleanly`, `end_session_flushes_the_autosave` (Windows). So do the dump tests in `draw-sys`: `write_minidump_writes_an_mdmp_file`, `dbghelp_loads_from_system32`.
+- **AC-4** — The whole `windows (stable)` job is green on the last code commit, with the run URL in the *Log*. `check.ps1` stops at the first red gate, so `docs` runs on Windows for the first time once the fault test passes: fix what it finds only inside *Files owned*.
+- **AC-5** — ADR and code agree on how the filter ends the process. `ADR-T213-1` (`amends: [ADR-T203-1]`) records it, because the code already differs from ADR-T203-1 point 1. It is written with the fix, when the cause is known. *Test:* the exit code check of `native_fault_writes_a_minidump`.
+
+### Reading the breadcrumbs
+
+The filter writes these lines to stderr in order; the last one present says where the process died.
+
+| Last line on stderr | Died in | Look at |
+|---|---|---|
+| `fatal exception: …` | the rest of `on_fault`, or the `GetCurrentThreadId` lookup | is the line in `crash.log`? Yes: after `append`. No: `state_dir` or `append` |
+| `fault filter: writing the minidump` | `write_dump` | is there a `crash.dmp`, and how long is it? None: before `File::create`. Empty or partial: inside `MiniDumpWriteDump` |
+| `fault filter: minidump failed: …` | after the filter returned; the dump is a second bug | the Win32 error in the line |
+| `fault filter: minidump written` | after the filter returned | how Windows ends the process after `EXCEPTION_EXECUTE_HANDLER` |
+
+A Rust panic inside the filter would also leave `draw crashed` from the panic hook on stderr. Without it, a Rust panic is unlikely and a Control Flow Guard or `/GS` failure, or an abort without a panic, is left.
+
+### Limits on the fix
+
+- CFG, CET and the static CRT stay on, and the draw process itself writes the dump. If neither can hold, block.
+- The code in the filter stays small, does not panic, and loads no library after the fault.
+- The breadcrumbs go away with the fix, unless one helps a user's report; the *Log* says which and why.
 
 ## Out of scope
 
@@ -49,8 +68,8 @@ A native fault in `draw.exe` writes the diagnostics line and the minidump and en
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T213): …`
-- [ ] tests — `test(T213): pin the cause of the fault exit code`
+- [x] spec — `docs(T213): specify native fault exit code acceptance criteria`
+- [ ] tests — `test(T213): pin the cause of the fault exit code`: the failure message also shows `crash.log` and the size of `crash.dmp`
 - [ ] behaviour — `fix(T213): …`
 - [ ] quality — `chore(T213): pass clippy and rustfmt`
 - [ ] docs — `docs(T213): …`
@@ -60,3 +79,4 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 ## Log
 
 - 2026-12-15 — written from the review of the push to `main`; finishes T203 AC-3. The existing test is the regression test, already red on CI; the tests step adds only what the diagnosis needs.
+- 2026-12-15 — spec: each AC names its test or evidence. UNATTENDED CHOICE: `ADR-T213-1` is written with the fix and not now, because how the filter ends the process depends on the cause. The branch is pushed after this commit, so its first CI run executes the breadcrumbs of `52759f7`. Next (tests step): read that run with the table in *Spec*, log its URL and lesson, then extend the failure message.
