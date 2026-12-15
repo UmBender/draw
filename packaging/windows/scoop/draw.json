@@ -1,0 +1,21 @@
+{
+    "version": "2.0.2",
+    "description": "Minimal, fast, keyboard-first scratch canvas for competitive programming",
+    "homepage": "https://github.com/UmBender/draw",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/UmBender/draw/releases/download/v2.0.2/draw-2.0.2-x86_64-pc-windows-msvc.zip",
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+    },
+    "bin": "draw.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/UmBender/draw/releases/download/v$version/draw-$version-x86_64-pc-windows-msvc.zip"
+            }
+        }
+    }
+}

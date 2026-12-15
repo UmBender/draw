@@ -169,8 +169,8 @@ by double click, uninstall; note what SmartScreen shows.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T193): specify the Windows packages`
-- [ ] tests — `test(T193): add failing tests for the Windows packages`
-- [ ] models — `feat(T193): add the installer and the manifests`
+- [x] tests — `test(T193): add failing tests for the Windows packages`
+- [x] models — `feat(T193): add the installer and the manifests`
 - [ ] behaviour — `feat(T193): build, sign and publish the Windows packages`
 - [ ] quality — `chore(T193): pass clippy and rustfmt`
 - [ ] docs — `docs(T193): document installing on Windows`
