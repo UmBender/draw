@@ -1,0 +1,172 @@
+# Build, sign, verify and publish Windows release packages (T193).
+# Triggered on version tags (v*) or manually via workflow_dispatch.
+# Actions are pinned to 40-hex commit SHAs.
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-windows:
+    name: Windows release (x86_64-pc-windows-msvc)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.protectNTFS false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/tasks/T152 Command line and DRAW_* variables audit.md
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+
+      - name: Read crate version
+        id: meta
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if (-not $version) { throw "Failed to read version from Cargo.toml" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build hardened Windows release binary
+        shell: pwsh
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Upload debug symbols (draw.pdb)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: draw-pdb-windows-x86_64
+          path: target/x86_64-pc-windows-msvc/release/draw.pdb
+          if-no-files-found: error
+
+      - name: Install WiX v5 and build unsigned MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          New-Item -ItemType Directory -Force -Path target/package | Out-Null
+          $ver = "${{ steps.meta.outputs.version }}"
+          wix build packaging/windows/draw.wxs `
+            -d "Version=$ver" `
+            -d "ExePath=target/x86_64-pc-windows-msvc/release/draw.exe" `
+            -o "target/package/draw-$ver-x86_64-pc-windows-msvc.msi"
+
+      - name: Sign draw.exe and MSI via SignPath Foundation
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:SIGNPATH_API_TOKEN) {
+            throw "SIGNPATH_API_TOKEN secret is not configured"
+          }
+          $ver = "${{ steps.meta.outputs.version }}"
+          $exe = "target/x86_64-pc-windows-msvc/release/draw.exe"
+          $msi = "target/package/draw-$ver-x86_64-pc-windows-msvc.msi"
+          $unsignedZip = "target/package/unsigned-for-signing.zip"
+          $signedZip = "target/package/signed-from-signpath.zip"
+          Compress-Archive -Path $exe, $msi -DestinationPath $unsignedZip -Force
+
+          $headers = @{ Authorization = "Bearer $env:SIGNPATH_API_TOKEN" }
+          $submitUrl = "https://app.signpath.io/API/v1/$($env:SIGNPATH_ORGANIZATION_ID)/SigningRequests"
+          $form = @{
+            ProjectSlug = $env:SIGNPATH_PROJECT_SLUG
+            SigningPolicySlug = $env:SIGNPATH_SIGNING_POLICY_SLUG
+            Artifact = Get-Item -Path $unsignedZip
+          }
+          $resp = Invoke-RestMethod -Uri $submitUrl -Method Post -Headers $headers -Form $form
+          $requestUrl = $resp.signingRequestUrl
+
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 10
+            $status = Invoke-RestMethod -Uri $requestUrl -Headers $headers
+            if ($status.status -eq "Completed") {
+              Invoke-WebRequest -Uri $status.signedArtifactLink -Headers $headers -OutFile $signedZip
+              break
+            }
+            if ($status.status -in @("Failed", "Denied", "Canceled")) {
+              throw "SignPath signing request failed with status $($status.status)"
+            }
+          }
+          if (-not (Test-Path $signedZip)) {
+            throw "Timed out waiting for SignPath signed artifact"
+          }
+
+          $extractDir = "target/package/signed"
+          Expand-Archive -Path $signedZip -DestinationPath $extractDir -Force
+          Copy-Item -Path "$extractDir/draw.exe" -Destination $exe -Force
+          Copy-Item -Path "$extractDir/draw-$ver-x86_64-pc-windows-msvc.msi" -Destination $msi -Force
+          Remove-Item -Path $unsignedZip, $signedZip -Force
+
+      - name: Verify Authenticode signatures
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $exe = "target/x86_64-pc-windows-msvc/release/draw.exe"
+          $msi = "target/package/draw-$ver-x86_64-pc-windows-msvc.msi"
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $env:PATH = "$($signtool.DirectoryName);$env:PATH"
+          signtool verify /pa $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          signtool verify /pa $msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build portable zip from signed binary
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $exe = "target/x86_64-pc-windows-msvc/release/draw.exe"
+          $zip = "target/package/draw-$ver-x86_64-pc-windows-msvc.zip"
+          Compress-Archive -Path $exe -DestinationPath $zip -Force
+
+      - name: Run Windows packaging verification tests
+        shell: pwsh
+        env:
+          DRAW_RELEASE_EXE: target/x86_64-pc-windows-msvc/release/draw.exe
+          DRAW_RELEASE_MSI: target/package/draw-${{ steps.meta.outputs.version }}-x86_64-pc-windows-msvc.msi
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $env:PATH = "$($signtool.DirectoryName);$env:PATH"
+          cargo test --test packaging -- --ignored --test-threads=1
+
+      - name: Upload Windows release packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: draw-windows-x86_64
+          path: |
+            target/package/draw-*-x86_64-pc-windows-msvc.msi
+            target/package/draw-*-x86_64-pc-windows-msvc.zip
+          if-no-files-found: error
+
+      - name: Attach packages to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ github.ref_name }}"
+          gh release upload $tag `
+            "target/package/draw-$ver-x86_64-pc-windows-msvc.msi" `
+            "target/package/draw-$ver-x86_64-pc-windows-msvc.zip" `
+            --clobber

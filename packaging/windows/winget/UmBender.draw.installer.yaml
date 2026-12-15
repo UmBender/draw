@@ -1,0 +1,12 @@
+PackageIdentifier: UmBender.draw
+PackageVersion: 2.0.2
+InstallerType: wix
+Scope: user
+FileExtensions:
+  - draw
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/UmBender/draw/releases/download/v2.0.2/draw-2.0.2-x86_64-pc-windows-msvc.msi
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+ManifestType: installer
+ManifestVersion: 1.6.0

@@ -1,0 +1,78 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="draw"
+      Manufacturer="Gustavo Bender"
+      Version="$(var.Version)"
+      UpgradeCode="7E9C4B2A-8D1E-4F3A-9C5B-1E2D3F4A5B6C"
+      Scope="perUser"
+      InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="DrawIcon" SourceFile="draw.ico" />
+    <Property Id="ARPPRODUCTICON" Value="DrawIcon" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="draw" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="draw" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="3A8B9C1D-4E5F-4A2B-8C7D-9E0F1A2B3C4D">
+        <File Id="DrawExe" Source="$(var.ExePath)" KeyPath="yes" />
+        <File Id="DrawIco" Source="draw.ico" />
+
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\Classes\.draw"
+            Value="UmBender.draw.1"
+            Type="string" />
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\Classes\UmBender.draw.1"
+            Value="draw Canvas"
+            Type="string" />
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\Classes\UmBender.draw.1\DefaultIcon"
+            Value="[INSTALLFOLDER]draw.ico,0"
+            Type="string" />
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\Classes\UmBender.draw.1\shell\open\command"
+            Value='"[INSTALLFOLDER]draw.exe" "%1"'
+            Type="string" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcut" Guid="6F5E4D3C-2B1A-4987-8654-3210FEDCBA98">
+        <Shortcut
+            Id="ApplicationStartMenuShortcut"
+            Name="draw"
+            Description="Minimal, fast, keyboard-first scratch canvas for competitive programming"
+            Target="[INSTALLFOLDER]draw.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="DrawIcon" />
+        <RemoveFolder Id="CleanUpShortcutFolder" On="uninstall" />
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\UmBender\draw"
+            Name="installed"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="draw" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+    </Feature>
+  </Package>
+</Wix>

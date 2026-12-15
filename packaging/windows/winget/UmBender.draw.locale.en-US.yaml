@@ -1,0 +1,9 @@
+PackageIdentifier: UmBender.draw
+PackageVersion: 2.0.2
+PackageLocale: en-US
+Publisher: Gustavo Bender
+PackageName: draw
+License: MIT
+ShortDescription: Minimal, fast, keyboard-first scratch canvas for competitive programming
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

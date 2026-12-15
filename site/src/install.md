@@ -39,7 +39,31 @@ If draw crashes, it prints a short report and appends it to
 `~/.local/state/draw/crash.log` (`$XDG_STATE_HOME/draw/crash.log` when that
 is set). Please attach it to the issue.
 
-Windows packages are coming; for now, build from source on Windows and macOS.
+### Install on Windows
+
+Windows x86_64 packages run on Windows 10 (1809) and later and need no
+extra runtime. Both `draw.exe` and the installer are Authenticode-signed.
+
+| Package | Install | Remove |
+|---------|---------|--------|
+| `draw-<version>-x86_64-pc-windows-msvc.msi` | Run the installer (per-user, no admin prompt) | **Settings → Apps** or `msiexec /x draw-*.msi` |
+| `draw-<version>-x86_64-pc-windows-msvc.zip` | Extract and run `draw.exe` | Delete the extracted folder |
+
+The MSI installs to `%LOCALAPPDATA%\Programs\draw`, adds a Start menu entry,
+and registers the `.draw` file association under `HKCU\Software\Classes` so
+double-clicking a `.draw` file opens it in `draw.exe`.
+
+Package manager manifests live under `packaging/windows/`:
+
+```powershell
+# winget (using packaging/windows/winget/)
+winget install UmBender.draw
+
+# Scoop (using packaging/windows/scoop/draw.json)
+scoop install packaging/windows/scoop/draw.json
+```
+
+macOS still builds from source.
 
 ### Install on NixOS
 
@@ -124,6 +148,7 @@ Requirements:
   sudo apt install libx11-dev libxi-dev libgl1-mesa-dev
   ```
 
+- Windows: MSVC toolchain (`x86_64-pc-windows-msvc`) and Windows SDK (`rc.exe` for the application icon and version resource).
 - Linux: the app is developed and validated on Linux (X11 and Wayland).
 
 ```sh

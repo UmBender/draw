@@ -1,0 +1,32 @@
+#include <winver.h>
+
+1 ICON "draw.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     DRAW_VERSION_CSV
+PRODUCTVERSION  DRAW_VERSION_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Gustavo Bender"
+            VALUE "FileDescription",  "draw - keyboard-first scratch canvas"
+            VALUE "FileVersion",      DRAW_VERSION_STR
+            VALUE "InternalName",     "draw.exe"
+            VALUE "LegalCopyright",   "MIT License"
+            VALUE "OriginalFilename", "draw.exe"
+            VALUE "ProductName",      "draw"
+            VALUE "ProductVersion",   DRAW_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END
