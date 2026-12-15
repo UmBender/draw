@@ -200,7 +200,17 @@ unsafe extern "system" fn filter(pointers: *const ExceptionPointers) -> i32 {
         pointers,
         client_pointers: 0,
     };
-    let _ = write_dump(path, Some(&exception));
+    // Breadcrumbs on stderr (best effort) so a failure inside the dump can
+    // be told from one before it.
+    let note = |text: &str| {
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), "{text}");
+    };
+    note("fault filter: writing the minidump");
+    match write_dump(path, Some(&exception)) {
+        Ok(()) => note("fault filter: minidump written"),
+        Err(error) => note(&format!("fault filter: minidump failed: {error:?}")),
+    }
     EXECUTE_HANDLER
 }
 
