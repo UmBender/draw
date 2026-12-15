@@ -1,7 +1,7 @@
 ---
 id: T204
 title: Windows e2e suite and release gate
-status: in-progress
+status: review
 wave: 83
 branch: task/T204-windows-e2e-suite-and-release-gate
 depends_on: [T203]
@@ -83,7 +83,7 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 - [x] models — `feat(T204): add the Windows e2e harness types`
 - [x] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
 - [x] quality — `chore(T204): pass clippy and rustfmt`
-- [ ] docs — `docs(T204): document the Windows harness`
+- [x] docs — `docs(T204): document the Windows harness`
 
 ## Log
 
@@ -91,3 +91,4 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 - 2026-12-14 — BLOCKED (batch): implementing the frame read-back hook requires editing files outside *Files owned*: `src/shell/options.rs` (add `frame` to `E2eFiles` and parse `--e2e-frame`), `src/shell/app.rs` (read back the rendered frame and pass it to `e2e::Hooks` in `answer_sync`), and `src/main.rs` (add `--e2e-frame` to `help_hides_the_test_flags`). Recommended fix: add `src/shell/options.rs`, `src/shell/app.rs`, and `src/main.rs` to *Files owned* in `docs/tasks/T204 Windows e2e suite and release gate.md` (or widen *Policies* in `.batch/plan.md`).
 - 2026-12-14 — owner: widened *Files owned* to include `src/shell/options.rs`, `src/shell/app.rs`, and `src/main.rs` (for the `--e2e-frame` read-back hook only).
 - 2026-12-14 — UNATTENDED CHOICE: `--e2e-frame` writes binary PPM (`P6`) atomically before `--e2e-idle` (zero new dependencies, directly readable by `Image::parse_ppm`), `tests/e2e_windows.rs` drives `draw.exe` via `draw_sys::win32::platform::send_simulated` (already in `draw-sys` from T203), and `scripts/release.sh` checks the `windows` CI job for `HEAD` via `gh`.
+- 2026-12-14 — docs: documented the Windows e2e harness, `--e2e-frame`, `scripts/e2e.ps1`, and per-backend goldens in `docs/features/End-to-end tests.md`; verified `scripts/check.sh` passes on Linux; set `status: review`.
