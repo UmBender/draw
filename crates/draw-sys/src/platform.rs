@@ -298,6 +298,17 @@ pub struct WindowMetrics {
     pub scale: f32,
 }
 
+/// Whether and why the app should leave its loop (ADR-T203-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseState {
+    /// Nobody asked.
+    Open,
+    /// The user or the system asked to close the window.
+    Requested,
+    /// The session ends: flush the autosave before leaving (ADR-T188-1).
+    SessionEnding,
+}
+
 /// A window and its input (ADR-T140-1). The shell is generic over it: no
 /// trait objects.
 pub trait Platform {
@@ -330,6 +341,11 @@ pub trait Platform {
     /// (T147 AC-2).
     fn paused(&self) -> bool {
         false
+    }
+
+    /// Whether the window asked to close or the session is ending (ADR-T203-2).
+    fn close_state(&self) -> CloseState {
+        CloseState::Open
     }
 
     /// Presents the frame and waits until the next one is due.

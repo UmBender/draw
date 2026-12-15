@@ -296,11 +296,15 @@ pub fn fault_process(pid: u32) -> Result<(), Win32Error> {
     let last = || std::io::Error::last_os_error();
     // TEST: native_fault_writes_a_minidump
     // SAFETY: each pointer comes from kernel32 and has the signature named.
-    let (open, create, close) = unsafe {
+    let (open, create, close, fault_entry) = unsafe {
         (
             std::mem::transmute::<RawProc, OpenProcess>(kernel32(s!("OpenProcess"))?),
             std::mem::transmute::<RawProc, CreateRemoteThread>(kernel32(s!("CreateRemoteThread"))?),
             std::mem::transmute::<RawProc, CloseHandle>(kernel32(s!("CloseHandle"))?),
+            // `EnterCriticalSection` is a valid CFG target in kernel32 that
+            // dereferences its single pointer argument; passing NULL causes
+            // `STATUS_ACCESS_VIOLATION` even when the target binary has CFG.
+            kernel32(s!("EnterCriticalSection"))? as usize,
         )
     };
     // TEST: native_fault_writes_a_minidump
@@ -310,14 +314,15 @@ pub fn fault_process(pid: u32) -> Result<(), Win32Error> {
         return Err(Win32Error::new("OpenProcess", &last()));
     }
     // TEST: native_fault_writes_a_minidump
-    // SAFETY: `process` is open with PROCESS_CREATE_THREAD; the thread
-    // starts at address 0 on purpose and faults inside `pid`.
+    // SAFETY: `process` is open with PROCESS_CREATE_THREAD; the thread runs
+    // `EnterCriticalSection(NULL)` and faults with an access violation inside
+    // `pid`.
     let thread = unsafe {
         create(
             process,
             std::ptr::null(),
             0,
-            0,
+            fault_entry,
             std::ptr::null(),
             0,
             std::ptr::null_mut(),

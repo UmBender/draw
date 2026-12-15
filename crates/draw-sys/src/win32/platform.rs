@@ -67,7 +67,7 @@ use super::window::{
     self, FromWindow, Shared, WM_APP_DPI, WM_APP_MODAL, WM_APP_MODAL_END, WM_APP_POINTER,
     WM_APP_RESIZE, WM_APP_STOP, client_size_of, hwnd_from,
 };
-use crate::platform::{Platform, RawEvent, WindowMetrics};
+use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 
 /// The longest `next_frame` waits for an event while there is no swap
 /// chain to pace it.
@@ -184,17 +184,6 @@ impl Win32Waker {
     }
 }
 
-/// Whether and why the app should leave its loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Closing {
-    /// Nobody asked.
-    Open,
-    /// The user or the system asked to close the window.
-    Requested,
-    /// The session ends (ADR-T188-1).
-    SessionEnding,
-}
-
 /// A Win32 window on its own thread (ADR-T187-4).
 #[derive(Debug)]
 pub struct Win32Platform {
@@ -206,7 +195,7 @@ pub struct Win32Platform {
     dpi: u32,
     requested: (u32, u32),
     dark: bool,
-    closing: Closing,
+    closing: CloseState,
     minimized: bool,
     update_scheduled: bool,
     /// The platform's own duplicate of the swap chain's frame-latency
@@ -342,7 +331,7 @@ impl Win32Platform {
             dpi: ready.dpi,
             requested: ready.requested,
             dark: ready.dark,
-            closing: Closing::Open,
+            closing: CloseState::Open,
             minimized: false,
             update_scheduled: false,
             latency: None,
@@ -435,14 +424,14 @@ impl Win32Platform {
     /// Whether the user or the system asked to close the window.
     #[must_use]
     pub fn close_requested(&self) -> bool {
-        self.closing != Closing::Open
+        self.closing != CloseState::Open
     }
 
     /// Whether the session ends: flush, then drop the platform within 5
     /// seconds (ADR-T188-1).
     #[must_use]
     pub fn session_ending(&self) -> bool {
-        self.closing == Closing::SessionEnding
+        self.closing == CloseState::SessionEnding
     }
 
     /// Whether the window thread is in a nested (modal) message loop.
@@ -1148,11 +1137,11 @@ impl Platform for Win32Platform {
                 }
                 FromWindow::Minimized => self.minimized = true,
                 FromWindow::Close => {
-                    if self.closing == Closing::Open {
-                        self.closing = Closing::Requested;
+                    if self.closing == CloseState::Open {
+                        self.closing = CloseState::Requested;
                     }
                 }
-                FromWindow::Quit => self.closing = Closing::SessionEnding,
+                FromWindow::Quit => self.closing = CloseState::SessionEnding,
                 FromWindow::Input(event) => out.push(event),
             }
         }
@@ -1187,6 +1176,10 @@ impl Platform for Win32Platform {
 
     fn paused(&self) -> bool {
         self.minimized
+    }
+
+    fn close_state(&self) -> CloseState {
+        self.closing
     }
 
     fn next_frame(&mut self) -> impl Future<Output = ()> {

@@ -290,6 +290,36 @@ impl Autosaver {
             }
         }
     }
+
+    /// Writes `editor` synchronously on the current thread if its revision
+    /// differs from the one on disk, ignoring [`INTERVAL`] (ADR-T203-2).
+    /// Waits for any in-flight write first; failures go to the diagnostics log.
+    pub fn flush(&mut self, editor: &Editor) {
+        if let Some(failure) = self.wait() {
+            diag::log(Level::Error, &failure);
+        }
+        let Some(dir) = self.dir.as_deref() else {
+            return;
+        };
+        let revision = editor.document_revision();
+        if self.policy.saved == Some(revision) {
+            return;
+        }
+        let text = editor.snapshot().to_text();
+        match write_atomic(dir, &text, self.rotate) {
+            Ok(()) => {
+                self.rotate = false;
+                self.policy.saved = Some(revision);
+            }
+            Err(err) => {
+                self.policy.failed();
+                diag::log(
+                    Level::Error,
+                    &format!("autosave not written to {}: {err}", dir.display()),
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

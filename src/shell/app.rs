@@ -791,9 +791,34 @@ pub async fn run<P: Platform, G: Gpu>(
         )
         .await;
         let _ = presented;
+        if should_exit(platform.close_state(), &mut autosaver, &editor) {
+            return;
+        }
         if ctx.gpu_mut().take_device_lost() {
             ctx = rebuild_after_device_loss(ctx, &mut frame);
             platform.schedule_update();
+        }
+    }
+}
+
+/// Handles a close or log-off request from the platform (ADR-T203-2);
+/// returns `true` when [`run`] should leave its loop.
+fn should_exit(
+    state: draw_sys::platform::CloseState,
+    autosaver: &mut Autosaver,
+    editor: &Editor,
+) -> bool {
+    match state {
+        draw_sys::platform::CloseState::Open => false,
+        draw_sys::platform::CloseState::Requested => {
+            if let Some(failure) = autosaver.wait() {
+                diag::log(Level::Error, &failure);
+            }
+            true
+        }
+        draw_sys::platform::CloseState::SessionEnding => {
+            autosaver.flush(editor);
+            true
         }
     }
 }
