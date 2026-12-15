@@ -28,9 +28,33 @@ grows with each of them.
   code 0; logging off flushes the autosave first; a native fault (an access
   violation, a stack overflow…) prints a `fatal exception:` line and writes
   a minidump to `%LOCALAPPDATA%\draw\crash.dmp`.
-- Next: [[T204 Windows e2e suite and release gate]].
+- [[T204 Windows e2e suite and release gate]] — end-to-end suite on Windows
+  and release gate requiring the Windows job to pass.
+- [[T193 Windows installer, signing and packages]] — hardened `draw.exe`
+  (`+crt-static`, Control Flow Guard, `/CETCOMPAT`), embedded icon and
+  version resource, per-user WiX MSI with `.draw` file association,
+  portable zip, Authenticode signing via SignPath Foundation, and winget
+  / Scoop manifests.
 
 ## How to use
+
+### Install
+
+On Windows 10 (1809) and later, x86_64:
+
+- **Installer (`.msi`)**: `draw-<version>-x86_64-pc-windows-msvc.msi`
+  installs per user to `%LOCALAPPDATA%\Programs\draw` with no
+  administrator prompt, adds a Start menu entry, and associates `.draw`
+  files (`HKCU\Software\Classes\.draw` → `UmBender.draw.1`) so opening a
+  `.draw` file launches `draw.exe`. Uninstall from **Settings → Apps** or
+  `msiexec /x`.
+- **Portable (`.zip`)**: `draw-<version>-x86_64-pc-windows-msvc.zip`
+  contains the signed `draw.exe` with no installer.
+- **Package managers**: winget manifests in `packaging/windows/winget/`
+  (`UmBender.draw`) and Scoop manifest in
+  `packaging/windows/scoop/draw.json`.
+
+### Running
 
 Start `draw.exe` from Explorer, the Start menu or a terminal: no console
 window opens. The command-line modes print to the terminal they were
@@ -128,6 +152,23 @@ opens in Visual Studio or WinDbg.
   close, end the session and fault a real `draw.exe`. Every test there
   kills `draw.exe` after its own limit (window 30 s, exit 20 s), and the
   `windows` CI job stops after 60 minutes.
+- `.cargo/config.toml` — enables `+crt-static`, `control-flow-guard`, and
+  `/CETCOMPAT` for `x86_64-pc-windows-msvc` only.
+- `build.rs` + `packaging/windows/draw.rc` + `packaging/windows/draw.ico`
+  — embeds the multi-size application icon (48, 128, 256 px) and
+  `VS_VERSION_INFO` resource via `rc.exe` when targeting `windows`/`msvc`.
+- `packaging/windows/draw.wxs` — WiX v4+ per-user MSI (`Scope="perUser"`,
+  `LocalAppDataFolder`, `ProgramMenuFolder`, `HKCU` `.draw` association).
+- `packaging/windows/winget/` and `packaging/windows/scoop/draw.json` —
+  package manager manifests matching the crate version and release URLs.
+- `.github/workflows/release-windows.yml` — builds the hardened
+  `draw.exe`, uploads `draw.pdb` as a CI artifact, builds the MSI with
+  `wix build`, signs `draw.exe` and the `.msi` via SignPath Foundation
+  (using `SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`,
+  `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` secrets),
+  verifies signatures with `signtool verify /pa`, builds the portable zip,
+  runs `cargo test --test packaging -- --ignored --test-threads=1`, and
+  attaches the packages to the GitHub Release on `v*` tags.
 
 ## Limits
 
@@ -139,3 +180,8 @@ opens in Visual Studio or WinDbg.
 - The tests drive a modal loop and a DPI change with
   `Win32Platform::simulate`; a real drag across monitors with different
   scales is a manual check.
+- Release signing requires the owner to configure the SignPath Foundation
+  project and repository secrets (`SIGNPATH_API_TOKEN`,
+  `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
+  `SIGNPATH_SIGNING_POLICY_SLUG`); MSI install/uninstall and `.draw`
+  double-click are manual checks on Windows.

@@ -14,16 +14,16 @@ single-key shortcut so your hands never leave the keyboard for long.
 
 ## Install
 
-Download a `.deb`, `.rpm`, `.flatpak`, or tarball from
-[GitHub Releases](https://github.com/UmBender/draw/releases), or build from
-source with Cargo:
+Download a `.deb`, `.rpm`, `.flatpak`, tarball, or Windows `.msi` / `.zip`
+from [GitHub Releases](https://github.com/UmBender/draw/releases), or build
+from source with Cargo:
 
 ```sh
 cargo install --git https://github.com/UmBender/draw
 ```
 
 See the [installation guide](https://umbender.github.io/draw/install.html) for
-NixOS, Arch (AUR), Fedora (COPR), Flatpak, and system dependencies.
+Windows (MSI, winget, Scoop), NixOS, Arch (AUR), Fedora (COPR), Flatpak, and system dependencies.
 
 ## Documentation
 

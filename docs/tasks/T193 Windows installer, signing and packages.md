@@ -1,7 +1,7 @@
 ---
 id: T193
 title: Windows installer, signing and packages
-status: in-progress
+status: review
 wave: 84
 branch: task/T193-windows-installer-signing-and-packages
 depends_on: [T204]
@@ -174,7 +174,7 @@ by double click, uninstall; note what SmartScreen shows.
 - [x] models — `feat(T193): add the installer and the manifests`
 - [x] behaviour — `feat(T193): build, sign and publish the Windows packages`
 - [x] quality — `chore(T193): pass clippy and rustfmt`
-- [ ] docs — `docs(T193): document installing on Windows`
+- [x] docs — `docs(T193): document installing on Windows`
 
 ## Log
 
@@ -184,3 +184,4 @@ by double click, uninstall; note what SmartScreen shows.
 - 2026-12-14 — BLOCKED (batch): `tests/ci.rs::gitattributes_keeps_lf_and_binary_goldens` fails because `packaging/windows/draw.ico` is binary and `.gitattributes` has no `*.ico binary` rule, and `.gitattributes` is outside T193's *Files owned*. Recommended fix: add `*.ico binary` to `.gitattributes` (or add `.gitattributes` to *Files owned* for T193).
 - 2026-12-14 — owner: added `*.ico binary` to `.gitattributes` and added `.gitattributes` to *Files owned*; continue from the quality step.
 - 2026-12-14 — quality: formatted `tests/packaging.rs`, fixed clippy lints in `build.rs` (`collapsible_if`, `expect_used`) and `tests/packaging.rs` (`too_many_lines`, `collapsible_if`, `map_unwrap_or`, `expect_used`); `scripts/check.sh` green.
+- 2026-12-14 — docs: documented Windows installation in `README.md`, `site/src/install.md`, `docs/features/Windows.md`, and `docs/features/Linux packages.md`; set task status to `review`. Manual checks left for the owner: configure SignPath Foundation repository secrets (`SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`), run the Windows release workflow, and test MSI install/uninstall + `.draw` double-click on Windows.

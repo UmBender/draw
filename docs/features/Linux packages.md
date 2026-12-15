@@ -54,7 +54,7 @@ report that points at the source line.
 
 ## Limits
 
-- x86_64 Linux only; macOS and Windows build from source.
+- x86_64 Linux only; for Windows packages see [[Windows]], and macOS builds from source.
 - The stripped binary must stay under 20 MiB, or `scripts/package.sh`
   fails ([[ADR-T82-1 Shipped binary limit of 20 MiB]]).
 - X11 only: Wayland sessions need XWayland
