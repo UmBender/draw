@@ -82,7 +82,7 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 - [x] tests — `test(T204): add failing tests for the Windows e2e suite`
 - [x] models — `feat(T204): add the Windows e2e harness types`
 - [x] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
-- [ ] quality — `chore(T204): pass clippy and rustfmt`
+- [x] quality — `chore(T204): pass clippy and rustfmt`
 - [ ] docs — `docs(T204): document the Windows harness`
 
 ## Log

@@ -98,8 +98,12 @@ fn step_to_simulated(step: &Step, state: &mut PointerState) -> Vec<WinInput> {
     match step {
         Step::Pointer(args) => match args.first().map(String::as_str) {
             Some("set") => {
-                let x = args[1].parse().expect("pointer x");
-                let y = args[2].parse().expect("pointer y");
+                let x = args[1]
+                    .parse()
+                    .unwrap_or_else(|e| panic!("pointer x `{}`: {e}", args[1]));
+                let y = args[2]
+                    .parse()
+                    .unwrap_or_else(|e| panic!("pointer y `{}`: {e}", args[2]));
                 state.x = x;
                 state.y = y;
                 out.push(WinInput::Pointer {
@@ -109,8 +113,12 @@ fn step_to_simulated(step: &Step, state: &mut PointerState) -> Vec<WinInput> {
                 });
             }
             Some("move") => {
-                let dx: i32 = args[1].parse().expect("pointer dx");
-                let dy: i32 = args[2].parse().expect("pointer dy");
+                let dx: i32 = args[1]
+                    .parse()
+                    .unwrap_or_else(|e| panic!("pointer dx `{}`: {e}", args[1]));
+                let dy: i32 = args[2]
+                    .parse()
+                    .unwrap_or_else(|e| panic!("pointer dy `{}`: {e}", args[2]));
                 state.x += dx;
                 state.y += dy;
                 out.push(WinInput::Pointer {
@@ -170,7 +178,8 @@ fn step_to_simulated(step: &Step, state: &mut PointerState) -> Vec<WinInput> {
             }
         }
         Step::Wheel(notches) => {
-            let delta = i16::try_from(-notches * 120).expect("wheel delta fits i16");
+            let delta = i16::try_from(-notches * 120)
+                .unwrap_or_else(|e| panic!("wheel delta fits i16 ({notches}): {e}"));
             out.push(WinInput::Wheel {
                 delta,
                 horizontal: false,
@@ -466,8 +475,7 @@ mod windows_runner {
                 if let Some(parent) = autosave.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| format!("mkdir autosave: {e}"))?;
                 }
-                std::fs::copy(&start_snap, &autosave)
-                    .map_err(|e| format!("copy autosave: {e}"))?;
+                std::fs::copy(&start_snap, &autosave).map_err(|e| format!("copy autosave: {e}"))?;
                 cmd.arg("--recover");
             } else {
                 cmd.arg("--snapshot").arg(&start_snap);
@@ -532,8 +540,7 @@ mod windows_runner {
             let ppm_golden = golden_path(case_dir, "expected.ppm", Backend::D3d11);
             let png_golden = golden_path(case_dir, "expected.png", Backend::D3d11);
             if update {
-                std::fs::write(&ppm_golden, &ppm)
-                    .map_err(|e| format!("write golden ppm: {e}"))?;
+                std::fs::write(&ppm_golden, &ppm).map_err(|e| format!("write golden ppm: {e}"))?;
             } else {
                 let expected_img = if ppm_golden.exists() {
                     let bytes =
