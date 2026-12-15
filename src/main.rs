@@ -426,7 +426,13 @@ mod tests {
     fn help_hides_the_test_flags() {
         let text = help_text();
 
-        for hidden in ["--snapshot", "--e2e-dump", "--e2e-idle", "--e2e-clipboard"] {
+        for hidden in [
+            "--snapshot",
+            "--e2e-dump",
+            "--e2e-idle",
+            "--e2e-clipboard",
+            "--e2e-frame",
+        ] {
             assert!(!text.contains(hidden), "{hidden} shown: {text}");
         }
     }

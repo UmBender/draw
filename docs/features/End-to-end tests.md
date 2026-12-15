@@ -11,16 +11,17 @@ tags: [feature, testing]
 
 ## What it does
 
-Runs the real `draw` binary in a private headless Wayland session and
-drives it with real compositor input. This reaches the parts the core
-tests cannot: the window and backend, `shell::input_map`, the renderer and
-its caches, the toolbar, the log and a clean exit. Nothing reaches the
-desktop: the session has its own runtime directory and socket, and the
-harness refuses to start any tool otherwise.
+Runs the real `draw` binary in a private headless Wayland session (Linux)
+or against `draw.exe` with `SendInput` (Windows) and drives it with real
+input. This reaches the parts the core tests cannot: the window and
+backend, `shell::input_map`, the renderer and its caches, the toolbar,
+the log and a clean exit. On Linux, nothing reaches the desktop: the
+session has its own runtime directory and socket, and the harness
+refuses to start any tool otherwise.
 
 ## How to use
 
-Needs `sway`, `wtype` and `grim`.
+On Linux, needs `sway`, `wtype` and `grim`:
 
 | Action | Command |
 |--------|---------|
@@ -28,9 +29,25 @@ Needs `sway`, `wtype` and `grim`.
 | Run one case | `scripts/e2e.sh text-formula` |
 | Rewrite the goldens, then look at them | `scripts/e2e.sh --update` (or `DRAW_UPDATE_SNAPSHOTS=1 scripts/e2e.sh`) |
 
+On Windows, `scripts/e2e.ps1` builds `draw.exe` in release mode and runs
+`e2e_windows_every_case` (`tests/e2e_windows.rs`):
+
+| Action | Command |
+|--------|---------|
+| Run every case | `./scripts/e2e.ps1` |
+| Run one case | `./scripts/e2e.ps1 -Case text-formula` |
+| Rewrite the goldens, then look at them | `./scripts/e2e.ps1 -Update` (or `$env:DRAW_UPDATE_SNAPSHOTS="1"; ./scripts/e2e.ps1`) |
+
+Where D3D11 and GL differ, per-backend pixel goldens (`expected.d3d11.ppm`,
+resolved via `golden_path` in `tests/common/e2e.rs`) take precedence over
+`expected.ppm`.
+
 A failed case keeps `actual.snap`, `actual.ppm`, `diff.ppm` and
-`state/draw/draw.log` in `target/e2e/<case>/`. The nightly workflow runs
-the suite and uploads that directory on failure.
+`state/draw/draw.log` in `target/e2e/<case>/`. The nightly workflow
+(`.github/workflows/nightly.yml`) runs both the Linux suite and the
+`e2e-windows` job on `windows-latest`, uploading `target/e2e/` on failure.
+`scripts/release.sh` also gates releases on the `windows` job of
+`.github/workflows/ci.yml` passing for `HEAD`.
 
 ## Writing a case
 
@@ -75,6 +92,7 @@ Inert unless their flag is given (hidden from `--help`).
 | Flag | Receives |
 |------|----------|
 | `--e2e-dump <file>` | the editor snapshot, at every sync |
+| `--e2e-frame <file>` | the settled frame as a binary PPM (`P6`), written atomically before `--e2e-idle` |
 | `--e2e-idle <file>` | the number of syncs answered, after the frame is on screen |
 
 The harness sends `Ctrl+Shift+9` after each input step and waits for the

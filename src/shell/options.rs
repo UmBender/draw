@@ -57,6 +57,8 @@ pub struct E2eFiles {
     pub idle: Option<PathBuf>,
     /// Holds the text that goes on the clipboard.
     pub clipboard: Option<PathBuf>,
+    /// Receives the settled frame as a binary PPM after each sync chord.
+    pub frame: Option<PathBuf>,
 }
 
 /// What the command line asks for, with a value for every setting.
@@ -300,7 +302,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 options.trace_export = Some((PathBuf::from(dump), PathBuf::from(output)));
             }
             "log" | "msaa" | "backend" | "gpu" | "tablet" | "renderer" | "from-md" | "snapshot"
-            | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
+            | "e2e-dump" | "e2e-idle" | "e2e-clipboard" | "e2e-frame" => {
                 let value = inline
                     .or_else(|| words.next().cloned())
                     .ok_or_else(|| format!("`--{name}` needs a value"))?;
@@ -369,6 +371,7 @@ fn apply(options: &mut Options, name: &str, value: &OsString) -> Result<(), Stri
         "snapshot" => options.snapshot = Some(PathBuf::from(value)),
         "e2e-dump" => options.e2e.dump = Some(PathBuf::from(value)),
         "e2e-idle" => options.e2e.idle = Some(PathBuf::from(value)),
+        "e2e-frame" => options.e2e.frame = Some(PathBuf::from(value)),
         _ => options.e2e.clipboard = Some(PathBuf::from(value)),
     }
     Ok(())
@@ -403,5 +406,17 @@ mod tests {
     fn renderer_flag_refuses_other_values() {
         assert!(matches!(parsed(&["--renderer", "gl"]), Parsed::Refused(_)));
         assert!(matches!(parsed(&["--renderer"]), Parsed::Refused(_)));
+    }
+
+    #[test]
+    fn e2e_frame_flag_sets_frame_path() {
+        let Parsed::Run(a) = parsed(&["--e2e-frame", "/tmp/out.ppm"]) else {
+            panic!("refused");
+        };
+        let Parsed::Run(b) = parsed(&["--e2e-frame=/tmp/eq.ppm"]) else {
+            panic!("refused");
+        };
+        assert_eq!(a.e2e.frame, Some(PathBuf::from("/tmp/out.ppm")));
+        assert_eq!(b.e2e.frame, Some(PathBuf::from("/tmp/eq.ppm")));
     }
 }

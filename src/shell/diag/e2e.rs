@@ -30,11 +30,16 @@ pub fn is_sync_char(event: &InputEvent) -> bool {
 
 /// Replaces `path` in one step, so a reader never sees half a file. A
 /// failed write only loses the signal, and the harness then times out.
-fn write_atomic(path: &Path, text: &str) {
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) {
     let temporary = path.with_extension("tmp");
-    if std::fs::write(&temporary, text).is_ok() {
+    if std::fs::write(&temporary, bytes).is_ok() {
         let _ = std::fs::rename(&temporary, path);
     }
+}
+
+/// Replaces `path` with UTF-8 `text` in one step.
+fn write_atomic(path: &Path, text: &str) {
+    write_atomic_bytes(path, text.as_bytes());
 }
 
 /// The hooks of one session.
@@ -50,20 +55,23 @@ pub struct Hooks {
     armed: Option<u64>,
     /// File the harness leaves clipboard text in.
     clipboard: Option<PathBuf>,
+    /// File that receives the settled frame as a binary PPM.
+    frame: Option<PathBuf>,
 }
 
 impl Hooks {
-    /// Hooks for the files of `files`; `None` when neither the dump nor
-    /// the idle file is given, which leaves the app as it is without them.
+    /// Hooks for the files of `files`; `None` when none of the output/hook
+    /// files are given, which leaves the app as it is without them.
     #[must_use]
     pub fn from_files(files: &E2eFiles) -> Option<Self> {
-        (files.dump.is_some() || files.idle.is_some()).then(|| Self {
+        (files.dump.is_some() || files.idle.is_some() || files.frame.is_some()).then(|| Self {
             dump: files.dump.clone(),
             idle: files.idle.clone(),
             seen: 0,
             answered: 0,
             armed: None,
             clipboard: files.clipboard.clone(),
+            frame: files.frame.clone(),
         })
     }
 
@@ -94,12 +102,26 @@ impl Hooks {
     /// Call after a frame is drawn. Writes the dump for a pending sync when
     /// the frame is `settled`; returns whether the loop must wake once more
     /// so [`Self::after_swap`] runs after this frame is on screen.
-    pub fn frame_presented(&mut self, settled: bool, snapshot: impl FnOnce() -> String) -> bool {
+    pub fn frame_presented(
+        &mut self,
+        settled: bool,
+        snapshot: impl FnOnce() -> String,
+        frame: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
+    ) -> bool {
         if self.armed.is_some() || self.seen == self.answered || !settled {
             return false;
         }
         if let Some(dump) = &self.dump {
             write_atomic(dump, &snapshot());
+        }
+        if let Some(frame_path) = &self.frame
+            && let Some((width, height, rgb)) = frame()
+        {
+            let header = format!("P6\n{width} {height}\n255\n");
+            let mut ppm = Vec::with_capacity(header.len() + rgb.len());
+            ppm.extend_from_slice(header.as_bytes());
+            ppm.extend_from_slice(&rgb);
+            write_atomic_bytes(frame_path, &ppm);
         }
         self.armed = Some(self.seen);
         true
@@ -142,6 +164,7 @@ mod tests {
             dump: dump.map(PathBuf::from),
             idle: idle.map(PathBuf::from),
             clipboard: None,
+            frame: None,
         }
     }
 
@@ -150,6 +173,7 @@ mod tests {
             dump: Some(dir.join("dump.snap")),
             idle: Some(dir.join("idle")),
             clipboard: None,
+            frame: None,
         };
         Hooks::from_files(&files).unwrap_or_else(|| panic!("both files are given"))
     }
@@ -202,7 +226,7 @@ mod tests {
         let mut hooks = hooks(&dir);
 
         // Act
-        let wake = hooks.frame_presented(true, || panic!("no snapshot is needed"));
+        let wake = hooks.frame_presented(true, || panic!("no snapshot is needed"), || None);
         hooks.after_swap();
 
         // Assert
@@ -220,7 +244,7 @@ mod tests {
         hooks.note_sync();
 
         // Act
-        let wake = hooks.frame_presented(true, || "state\n".to_owned());
+        let wake = hooks.frame_presented(true, || "state\n".to_owned(), || None);
 
         // Assert: the dump is ready, the idle signal waits for the swap.
         assert!(wake);
@@ -243,7 +267,7 @@ mod tests {
         hooks.note_sync();
 
         // Act
-        let wake = hooks.frame_presented(false, || panic!("not settled yet"));
+        let wake = hooks.frame_presented(false, || panic!("not settled yet"), || None);
         hooks.after_swap();
 
         // Assert
@@ -251,7 +275,7 @@ mod tests {
         assert!(!dir.join("idle").exists());
 
         // Act: the frame that settles answers the sync.
-        assert!(hooks.frame_presented(true, || "late\n".to_owned()));
+        assert!(hooks.frame_presented(true, || "late\n".to_owned(), || None));
         hooks.after_swap();
 
         // Assert
@@ -268,7 +292,7 @@ mod tests {
         for expected in ["1\n", "2\n", "3\n"] {
             // Act
             hooks.note_sync();
-            assert!(hooks.frame_presented(true, String::new));
+            assert!(hooks.frame_presented(true, String::new, || None));
             hooks.after_swap();
 
             // Assert
@@ -287,6 +311,7 @@ mod tests {
             dump: Some(dir.join("dump.snap")),
             idle: None,
             clipboard: Some(path.clone()),
+            frame: None,
         })
         .unwrap_or_else(|| panic!("a dump file is given"));
 
@@ -310,6 +335,7 @@ mod tests {
             dump: Some(dir.join("dump.snap")),
             idle: None,
             clipboard: Some(dir.join("absent")),
+            frame: None,
         })
         .unwrap_or_else(|| panic!("a dump file is given"));
 
@@ -327,12 +353,60 @@ mod tests {
             dump: Some(bad.to_path_buf()),
             idle: Some(bad.to_path_buf()),
             clipboard: None,
+            frame: None,
         })
         .unwrap_or_else(|| panic!("both files are given"));
         hooks.note_sync();
 
         // Act / Assert: a failed write only loses the signal.
-        assert!(hooks.frame_presented(true, String::new));
+        assert!(hooks.frame_presented(true, String::new, || None));
         hooks.after_swap();
+    }
+
+    #[test]
+    fn from_files_with_frame_only_creates_hooks() {
+        let files = E2eFiles {
+            dump: None,
+            idle: None,
+            clipboard: None,
+            frame: Some(PathBuf::from("/tmp/frame.ppm")),
+        };
+        assert!(Hooks::from_files(&files).is_some());
+    }
+
+    #[test]
+    fn frame_presented_writes_ppm_before_idle() -> std::io::Result<()> {
+        // Arrange
+        let dir = temp_dir("frame")?;
+        let mut hooks = Hooks::from_files(&E2eFiles {
+            dump: None,
+            idle: Some(dir.join("idle")),
+            clipboard: None,
+            frame: Some(dir.join("frame.ppm")),
+        })
+        .unwrap_or_else(|| panic!("frame and idle files are given"));
+        hooks.note_sync();
+
+        // Act
+        let wake = hooks.frame_presented(
+            true,
+            || "state\n".to_owned(),
+            || Some((2, 1, vec![255, 0, 0, 0, 255, 0])),
+        );
+
+        // Assert: PPM is written before idle, while idle waits for swap.
+        assert!(wake);
+        assert_eq!(
+            std::fs::read(dir.join("frame.ppm"))?,
+            b"P6\n2 1\n255\n\xff\x00\x00\x00\xff\x00"
+        );
+        assert!(!dir.join("idle").exists());
+
+        // Act
+        hooks.after_swap();
+
+        // Assert
+        assert_eq!(std::fs::read_to_string(dir.join("idle"))?, "1\n");
+        Ok(())
     }
 }
