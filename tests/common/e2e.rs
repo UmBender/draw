@@ -473,6 +473,7 @@ impl Backend {
 pub fn backend_golden(source: &Path, name: &str, backend: Backend) -> PathBuf {
     match (backend, name.rsplit_once('.')) {
         (Backend::X11, Some((stem, ext))) => source.join(format!("{stem}.x11.{ext}")),
+        (Backend::D3d11, Some((stem, ext))) => source.join(format!("{stem}.d3d11.{ext}")),
         _ => source.join(name),
     }
 }

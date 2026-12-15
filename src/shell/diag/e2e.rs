@@ -30,11 +30,16 @@ pub fn is_sync_char(event: &InputEvent) -> bool {
 
 /// Replaces `path` in one step, so a reader never sees half a file. A
 /// failed write only loses the signal, and the harness then times out.
-fn write_atomic(path: &Path, text: &str) {
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) {
     let temporary = path.with_extension("tmp");
-    if std::fs::write(&temporary, text).is_ok() {
+    if std::fs::write(&temporary, bytes).is_ok() {
         let _ = std::fs::rename(&temporary, path);
     }
+}
+
+/// Replaces `path` with UTF-8 `text` in one step.
+fn write_atomic(path: &Path, text: &str) {
+    write_atomic_bytes(path, text.as_bytes());
 }
 
 /// The hooks of one session.
@@ -55,11 +60,11 @@ pub struct Hooks {
 }
 
 impl Hooks {
-    /// Hooks for the files of `files`; `None` when neither the dump nor
-    /// the idle file is given, which leaves the app as it is without them.
+    /// Hooks for the files of `files`; `None` when none of the output/hook
+    /// files are given, which leaves the app as it is without them.
     #[must_use]
     pub fn from_files(files: &E2eFiles) -> Option<Self> {
-        (files.dump.is_some() || files.idle.is_some()).then(|| Self {
+        (files.dump.is_some() || files.idle.is_some() || files.frame.is_some()).then(|| Self {
             dump: files.dump.clone(),
             idle: files.idle.clone(),
             seen: 0,
@@ -103,12 +108,20 @@ impl Hooks {
         snapshot: impl FnOnce() -> String,
         frame: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
     ) -> bool {
-        let _ = frame;
         if self.armed.is_some() || self.seen == self.answered || !settled {
             return false;
         }
         if let Some(dump) = &self.dump {
             write_atomic(dump, &snapshot());
+        }
+        if let Some(frame_path) = &self.frame
+            && let Some((width, height, rgb)) = frame()
+        {
+            let header = format!("P6\n{width} {height}\n255\n");
+            let mut ppm = Vec::with_capacity(header.len() + rgb.len());
+            ppm.extend_from_slice(header.as_bytes());
+            ppm.extend_from_slice(&rgb);
+            write_atomic_bytes(frame_path, &ppm);
         }
         self.armed = Some(self.seen);
         true

@@ -302,7 +302,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 options.trace_export = Some((PathBuf::from(dump), PathBuf::from(output)));
             }
             "log" | "msaa" | "backend" | "gpu" | "tablet" | "renderer" | "from-md" | "snapshot"
-            | "e2e-dump" | "e2e-idle" | "e2e-clipboard" => {
+            | "e2e-dump" | "e2e-idle" | "e2e-clipboard" | "e2e-frame" => {
                 let value = inline
                     .or_else(|| words.next().cloned())
                     .ok_or_else(|| format!("`--{name}` needs a value"))?;
@@ -371,6 +371,7 @@ fn apply(options: &mut Options, name: &str, value: &OsString) -> Result<(), Stri
         "snapshot" => options.snapshot = Some(PathBuf::from(value)),
         "e2e-dump" => options.e2e.dump = Some(PathBuf::from(value)),
         "e2e-idle" => options.e2e.idle = Some(PathBuf::from(value)),
+        "e2e-frame" => options.e2e.frame = Some(PathBuf::from(value)),
         _ => options.e2e.clipboard = Some(PathBuf::from(value)),
     }
     Ok(())
