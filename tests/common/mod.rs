@@ -2,5 +2,6 @@
 //! some of them.
 #![allow(dead_code)]
 
+pub mod e2e;
 pub mod scenes;
 pub mod snapshots;

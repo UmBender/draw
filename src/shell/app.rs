@@ -1241,7 +1241,7 @@ fn answer_sync<G: Gpu>(
 ) -> bool {
     let moved = matches!(presented, Some((Redraw::Moved, _)));
     let settled = !moved && !frame.rerender;
-    hooks.frame_presented(settled, || editor.snapshot().to_text())
+    hooks.frame_presented(settled, || editor.snapshot().to_text(), || None)
 }
 
 /// Collects one frame's flight recorder records and hands them to

@@ -50,6 +50,8 @@ pub struct Hooks {
     armed: Option<u64>,
     /// File the harness leaves clipboard text in.
     clipboard: Option<PathBuf>,
+    /// File that receives the settled frame as a binary PPM.
+    frame: Option<PathBuf>,
 }
 
 impl Hooks {
@@ -64,6 +66,7 @@ impl Hooks {
             answered: 0,
             armed: None,
             clipboard: files.clipboard.clone(),
+            frame: files.frame.clone(),
         })
     }
 
@@ -94,7 +97,13 @@ impl Hooks {
     /// Call after a frame is drawn. Writes the dump for a pending sync when
     /// the frame is `settled`; returns whether the loop must wake once more
     /// so [`Self::after_swap`] runs after this frame is on screen.
-    pub fn frame_presented(&mut self, settled: bool, snapshot: impl FnOnce() -> String) -> bool {
+    pub fn frame_presented(
+        &mut self,
+        settled: bool,
+        snapshot: impl FnOnce() -> String,
+        frame: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
+    ) -> bool {
+        let _ = frame;
         if self.armed.is_some() || self.seen == self.answered || !settled {
             return false;
         }
@@ -142,6 +151,7 @@ mod tests {
             dump: dump.map(PathBuf::from),
             idle: idle.map(PathBuf::from),
             clipboard: None,
+            frame: None,
         }
     }
 
@@ -150,6 +160,7 @@ mod tests {
             dump: Some(dir.join("dump.snap")),
             idle: Some(dir.join("idle")),
             clipboard: None,
+            frame: None,
         };
         Hooks::from_files(&files).unwrap_or_else(|| panic!("both files are given"))
     }
@@ -202,7 +213,7 @@ mod tests {
         let mut hooks = hooks(&dir);
 
         // Act
-        let wake = hooks.frame_presented(true, || panic!("no snapshot is needed"));
+        let wake = hooks.frame_presented(true, || panic!("no snapshot is needed"), || None);
         hooks.after_swap();
 
         // Assert
@@ -220,7 +231,7 @@ mod tests {
         hooks.note_sync();
 
         // Act
-        let wake = hooks.frame_presented(true, || "state\n".to_owned());
+        let wake = hooks.frame_presented(true, || "state\n".to_owned(), || None);
 
         // Assert: the dump is ready, the idle signal waits for the swap.
         assert!(wake);
@@ -243,7 +254,7 @@ mod tests {
         hooks.note_sync();
 
         // Act
-        let wake = hooks.frame_presented(false, || panic!("not settled yet"));
+        let wake = hooks.frame_presented(false, || panic!("not settled yet"), || None);
         hooks.after_swap();
 
         // Assert
@@ -251,7 +262,7 @@ mod tests {
         assert!(!dir.join("idle").exists());
 
         // Act: the frame that settles answers the sync.
-        assert!(hooks.frame_presented(true, || "late\n".to_owned()));
+        assert!(hooks.frame_presented(true, || "late\n".to_owned(), || None));
         hooks.after_swap();
 
         // Assert
@@ -268,7 +279,7 @@ mod tests {
         for expected in ["1\n", "2\n", "3\n"] {
             // Act
             hooks.note_sync();
-            assert!(hooks.frame_presented(true, String::new));
+            assert!(hooks.frame_presented(true, String::new, || None));
             hooks.after_swap();
 
             // Assert
@@ -287,6 +298,7 @@ mod tests {
             dump: Some(dir.join("dump.snap")),
             idle: None,
             clipboard: Some(path.clone()),
+            frame: None,
         })
         .unwrap_or_else(|| panic!("a dump file is given"));
 
@@ -310,6 +322,7 @@ mod tests {
             dump: Some(dir.join("dump.snap")),
             idle: None,
             clipboard: Some(dir.join("absent")),
+            frame: None,
         })
         .unwrap_or_else(|| panic!("a dump file is given"));
 
@@ -327,12 +340,13 @@ mod tests {
             dump: Some(bad.to_path_buf()),
             idle: Some(bad.to_path_buf()),
             clipboard: None,
+            frame: None,
         })
         .unwrap_or_else(|| panic!("both files are given"));
         hooks.note_sync();
 
         // Act / Assert: a failed write only loses the signal.
-        assert!(hooks.frame_presented(true, String::new));
+        assert!(hooks.frame_presented(true, String::new, || None));
         hooks.after_swap();
     }
 

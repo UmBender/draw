@@ -11,6 +11,27 @@ use std::path::PathBuf;
 
 use common::e2e::{Backend, Step, golden_path};
 
+/// Current pointer coordinates and button mask for translating relative/button steps.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct PointerState {
+    x: i32,
+    y: i32,
+    buttons: u8,
+}
+
+/// Platform-independent representation of a simulated Windows input event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WinInput {
+    Pointer { x: i32, y: i32, buttons: u8 },
+    Key { vk: u16, down: bool },
+    Char(u16),
+}
+
+/// Translates one e2e [`Step`] into a sequence of [`WinInput`] events.
+fn step_to_simulated(_step: &Step, _state: &mut PointerState) -> Vec<WinInput> {
+    todo!("implement in behaviour step")
+}
+
 fn temp_dir(name: &str) -> std::io::Result<PathBuf> {
     let dir = std::env::temp_dir().join(format!("draw-e2e-win-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

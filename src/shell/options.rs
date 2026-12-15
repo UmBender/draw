@@ -57,6 +57,8 @@ pub struct E2eFiles {
     pub idle: Option<PathBuf>,
     /// Holds the text that goes on the clipboard.
     pub clipboard: Option<PathBuf>,
+    /// Receives the settled frame as a binary PPM after each sync chord.
+    pub frame: Option<PathBuf>,
 }
 
 /// What the command line asks for, with a value for every setting.
