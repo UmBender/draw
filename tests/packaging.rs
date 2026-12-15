@@ -1004,7 +1004,7 @@ fn release_exe_has_cfg_and_cet_compat() {
     let exe =
         std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
-    let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
+    let info = pe::parse_pe32_plus(&bytes).unwrap_or_else(|e| panic!("parse draw.exe PE32+: {e}"));
     assert_ne!(info.dll_characteristics & 0x4000, 0, "GUARD_CF missing");
     assert_ne!(
         info.ex_dll_characteristics & 0x0001,
@@ -1020,7 +1020,7 @@ fn release_exe_imports_only_system_dlls() {
     let exe =
         std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
-    let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
+    let info = pe::parse_pe32_plus(&bytes).unwrap_or_else(|e| panic!("parse draw.exe PE32+: {e}"));
     for dll in &info.imports {
         let lower = dll.to_ascii_lowercase();
         assert!(
@@ -1056,18 +1056,20 @@ fn win_cmd(program: &str) -> std::process::Command {
 #[test]
 #[ignore = "Windows release CI only"]
 fn msi_installs_and_uninstalls_per_user() {
-    let msi = std::env::var("DRAW_RELEASE_MSI").expect("DRAW_RELEASE_MSI must be set");
+    let msi = std::env::var("DRAW_RELEASE_MSI")
+        .unwrap_or_else(|e| panic!("DRAW_RELEASE_MSI must be set: {e}"));
     let install = win_cmd("msiexec")
         .args(["/i", &msi, "/qn"])
         .status()
-        .expect("run msiexec /i");
+        .unwrap_or_else(|e| panic!("run msiexec /i: {e}"));
     assert!(install.success(), "msiexec /i failed: {install}");
 
-    let local_app_data = std::env::var("LOCALAPPDATA").expect("LOCALAPPDATA");
+    let local_app_data =
+        std::env::var("LOCALAPPDATA").unwrap_or_else(|e| panic!("LOCALAPPDATA: {e}"));
     let installed_exe = Path::new(&local_app_data).join("Programs\\draw\\draw.exe");
     assert!(installed_exe.is_file(), "installed draw.exe missing");
 
-    let app_data = std::env::var("APPDATA").expect("APPDATA");
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|e| panic!("APPDATA: {e}"));
     let shortcut =
         Path::new(&app_data).join("Microsoft\\Windows\\Start Menu\\Programs\\draw\\draw.lnk");
     assert!(shortcut.is_file(), "Start menu shortcut missing");
@@ -1075,7 +1077,7 @@ fn msi_installs_and_uninstalls_per_user() {
     let reg = win_cmd("reg")
         .args(["query", r"HKCU\Software\Classes\.draw", "/ve"])
         .output()
-        .expect("query .draw registry");
+        .unwrap_or_else(|e| panic!("query .draw registry: {e}"));
     assert!(reg.status.success(), ".draw registry key missing");
     assert!(
         String::from_utf8_lossy(&reg.stdout).contains("UmBender.draw.1"),
@@ -1085,7 +1087,7 @@ fn msi_installs_and_uninstalls_per_user() {
     let uninstall = win_cmd("msiexec")
         .args(["/x", &msi, "/qn"])
         .status()
-        .expect("run msiexec /x");
+        .unwrap_or_else(|e| panic!("run msiexec /x: {e}"));
     assert!(uninstall.success(), "msiexec /x failed: {uninstall}");
     assert!(!installed_exe.exists(), "draw.exe left after uninstall");
     assert!(
@@ -1105,7 +1107,7 @@ fn draw_file_association_opens_draw() {
             "/ve",
         ])
         .output()
-        .expect("query open command");
+        .unwrap_or_else(|e| panic!("query open command: {e}"));
     assert!(reg.status.success(), "open command missing");
     let out = String::from_utf8_lossy(&reg.stdout);
     assert!(
@@ -1114,11 +1116,11 @@ fn draw_file_association_opens_draw() {
     );
 
     let tmp = std::env::temp_dir().join("t193-assoc-test.draw");
-    std::fs::write(&tmp, "{}").expect("write temp .draw");
+    std::fs::write(&tmp, "{}").unwrap_or_else(|e| panic!("write temp .draw: {e}"));
     let status = win_cmd("cmd")
         .args(["/C", "start", "", "/WAIT", &tmp.to_string_lossy()])
         .status()
-        .expect("launch .draw via shell");
+        .unwrap_or_else(|e| panic!("launch .draw via shell: {e}"));
     let _ = std::fs::remove_file(&tmp);
     assert!(status.success(), "shell open failed: {status}");
 }
@@ -1129,12 +1131,13 @@ fn draw_file_association_opens_draw() {
 fn release_artifacts_are_signed() {
     let exe =
         std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
-    let msi = std::env::var("DRAW_RELEASE_MSI").expect("DRAW_RELEASE_MSI must be set");
+    let msi = std::env::var("DRAW_RELEASE_MSI")
+        .unwrap_or_else(|e| panic!("DRAW_RELEASE_MSI must be set: {e}"));
     for artifact in [exe, msi] {
         let status = win_cmd("signtool")
             .args(["verify", "/pa", &artifact])
             .status()
-            .expect("run signtool verify");
+            .unwrap_or_else(|e| panic!("run signtool verify: {e}"));
         assert!(status.success(), "signtool verify failed for {artifact}");
     }
 }
@@ -1146,7 +1149,7 @@ fn release_exe_has_icon_and_version() {
     let exe =
         std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
-    let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
+    let info = pe::parse_pe32_plus(&bytes).unwrap_or_else(|e| panic!("parse draw.exe PE32+: {e}"));
     assert!(info.has_group_icon, "RT_GROUP_ICON missing from draw.exe");
     assert!(info.has_version_info, "RT_VERSION missing from draw.exe");
 }

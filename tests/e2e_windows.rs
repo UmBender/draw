@@ -597,7 +597,7 @@ mod windows_runner {
                     continue;
                 }
                 Step::Output(..) | Step::EndKeyboard => continue,
-                _ => {
+                Step::Type(_) | Step::Pointer(_) | Step::Wheel(_) => {
                     for ev in step_to_simulated(step, &mut pointer_state) {
                         send_win_input(hwnd, ev)?;
                     }
