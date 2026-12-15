@@ -331,11 +331,11 @@ mod windows_runner {
                 down: true,
             },
             WinInput::Key {
-                vk: b'9' as u16,
+                vk: u16::from(b'9'),
                 down: true,
             },
             WinInput::Key {
-                vk: b'9' as u16,
+                vk: u16::from(b'9'),
                 down: false,
             },
             WinInput::Key {
@@ -420,6 +420,101 @@ mod windows_runner {
         }
     }
 
+    fn strokes_5000() -> Editor {
+        let mut editor = scenes::editor();
+        for i in 0..5000u16 {
+            let (x, y) = (f32::from(i % 100) * 12.0, f32::from(i / 100) * 12.0);
+            scenes::drag(&mut editor, scenes::v(x, y), scenes::v(x + 9.0, y + 9.0));
+        }
+        editor
+    }
+
+    fn prepare_start(case: &Case, case_dir: &Path, start_snap: &Path) -> Result<bool, String> {
+        if let Some(scene) = &case.scene {
+            let editor = match scene.as_str() {
+                "strokes-5000" => strokes_5000(),
+                other => return Err(format!("unknown scene `{other}`")),
+            };
+            std::fs::write(start_snap, editor.snapshot().to_text())
+                .map_err(|e| format!("write scene: {e}"))?;
+            Ok(true)
+        } else if case_dir.join("start.snap").exists() {
+            std::fs::copy(case_dir.join("start.snap"), start_snap)
+                .map_err(|e| format!("copy start.snap: {e}"))?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn check_screenshot(
+        case: &Case,
+        case_dir: &Path,
+        work_dir: &Path,
+        frame_file: &Path,
+        update: bool,
+    ) -> Result<(), String> {
+        let Some(tolerance) = case.screenshot else {
+            return Ok(());
+        };
+        let ppm = std::fs::read(frame_file).map_err(|e| format!("read frame.ppm: {e}"))?;
+        let mut actual_img = Image::parse_ppm(&ppm)?;
+        let ppm_golden = golden_path(case_dir, "expected.ppm", Backend::D3d11);
+        let png_golden = golden_path(case_dir, "expected.png", Backend::D3d11);
+        if update {
+            std::fs::write(&ppm_golden, &ppm).map_err(|e| format!("write golden ppm: {e}"))?;
+            return Ok(());
+        }
+        let expected_img = if ppm_golden.exists() {
+            let bytes = std::fs::read(&ppm_golden).map_err(|e| format!("read golden ppm: {e}"))?;
+            Image::parse_ppm(&bytes)?
+        } else {
+            let bytes = std::fs::read(&png_golden).map_err(|e| format!("read golden png: {e}"))?;
+            decode_png(&bytes)?
+        };
+        let pointer = last_pointer(&case.steps, PARK);
+        hide_cursor_box(&mut actual_img, &expected_img, pointer);
+        compare_images(&actual_img, &expected_img, tolerance).map_err(|diff| {
+            let path = work_dir.join("diff.ppm");
+            let saved = std::fs::write(&path, diff.image.to_ppm());
+            format!("{} (diff: {} {saved:?})", diff.message, path.display())
+        })
+    }
+
+    fn finish_and_check_logs(
+        ending: Ending,
+        hwnd: usize,
+        child: &mut Child,
+        log_file: &Path,
+        state_dir: &Path,
+    ) -> Result<(), String> {
+        match ending {
+            Ending::Close => {
+                let _ = send_simulated(hwnd, Simulated::Close);
+            }
+            Ending::Sigint => {
+                let _ = send_simulated(hwnd, Simulated::EndSession);
+            }
+        }
+        let status = wait_for_exit(child)?;
+        if status.code() != Some(0) {
+            return Err(format!("bad exit status: {status}"));
+        }
+        let log_text = std::fs::read_to_string(log_file).unwrap_or_default();
+        let bad: Vec<&str> = log_text
+            .lines()
+            .filter(|line| line.contains(" WARN ") || line.contains(" ERROR "))
+            .collect();
+        if !bad.is_empty() {
+            return Err(format!("anomalies in draw.log:\n{}", bad.join("\n")));
+        }
+        let crash = state_dir.join("draw").join("crash.log");
+        if let Ok(text) = std::fs::read_to_string(&crash) {
+            return Err(format!("crash.log was written:\n{text}"));
+        }
+        Ok(())
+    }
+
     fn run_case(case_dir: &Path, work_dir: &Path, update: bool) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(work_dir);
         std::fs::create_dir_all(work_dir).map_err(|e| format!("mkdir: {e}"))?;
@@ -437,22 +532,7 @@ mod windows_runner {
         let log_file = state_dir.join("draw.log");
 
         let start_snap = work_dir.join("start.snap");
-        let has_start = if let Some(scene) = &case.scene {
-            let mut editor = Editor::new();
-            match scene.as_str() {
-                "strokes-5000" => scenes::strokes(&mut editor, 5000),
-                other => return Err(format!("unknown scene `{other}`")),
-            }
-            std::fs::write(&start_snap, editor.snapshot().to_text())
-                .map_err(|e| format!("write scene: {e}"))?;
-            true
-        } else if case_dir.join("start.snap").exists() {
-            std::fs::copy(case_dir.join("start.snap"), &start_snap)
-                .map_err(|e| format!("copy start.snap: {e}"))?;
-            true
-        } else {
-            false
-        };
+        let has_start = prepare_start(&case, case_dir, &start_snap)?;
 
         let mut cmd = Command::new(draw_exe());
         cmd.arg("--log")
@@ -534,54 +614,8 @@ mod windows_runner {
         let expected_snap = golden_path(case_dir, "expected.snap", Backend::D3d11);
         compare_snapshot(&filtered, &expected_snap, update)?;
 
-        if case.screenshot {
-            let ppm = std::fs::read(&frame_file).map_err(|e| format!("read frame.ppm: {e}"))?;
-            let mut actual_img = Image::parse_ppm(&ppm)?;
-            let ppm_golden = golden_path(case_dir, "expected.ppm", Backend::D3d11);
-            let png_golden = golden_path(case_dir, "expected.png", Backend::D3d11);
-            if update {
-                std::fs::write(&ppm_golden, &ppm).map_err(|e| format!("write golden ppm: {e}"))?;
-            } else {
-                let expected_img = if ppm_golden.exists() {
-                    let bytes =
-                        std::fs::read(&ppm_golden).map_err(|e| format!("read golden ppm: {e}"))?;
-                    Image::parse_ppm(&bytes)?
-                } else {
-                    let bytes =
-                        std::fs::read(&png_golden).map_err(|e| format!("read golden png: {e}"))?;
-                    decode_png(&bytes)?
-                };
-                let pointer = last_pointer(&case.steps, PARK);
-                hide_cursor_box(&mut actual_img, &expected_img, pointer);
-                compare_images(&actual_img, &expected_img, case.tolerance)?;
-            }
-        }
-
-        match case.ending {
-            Ending::Close => {
-                let _ = send_simulated(hwnd, Simulated::Close);
-            }
-            Ending::Sigint => {
-                let _ = send_simulated(hwnd, Simulated::EndSession);
-            }
-        }
-        let status = wait_for_exit(&mut child)?;
-        if status.code() != Some(0) {
-            return Err(format!("bad exit status: {status}"));
-        }
-        let log_text = std::fs::read_to_string(&log_file).unwrap_or_default();
-        let bad: Vec<&str> = log_text
-            .lines()
-            .filter(|line| line.contains(" WARN ") || line.contains(" ERROR "))
-            .collect();
-        if !bad.is_empty() {
-            return Err(format!("anomalies in draw.log:\n{}", bad.join("\n")));
-        }
-        let crash = state_dir.join("draw").join("crash.log");
-        if let Ok(text) = std::fs::read_to_string(&crash) {
-            return Err(format!("crash.log was written:\n{text}"));
-        }
-        Ok(())
+        check_screenshot(&case, case_dir, work_dir, &frame_file, update)?;
+        finish_and_check_logs(case.ending, hwnd, &mut child, &log_file, &state_dir)
     }
 
     pub fn run_all() {
@@ -618,7 +652,7 @@ mod windows_runner {
 
 #[cfg(windows)]
 #[test]
-#[ignore]
+#[ignore = "Windows e2e suite; run via scripts/e2e.ps1"]
 fn e2e_windows_every_case() {
     windows_runner::run_all();
 }
