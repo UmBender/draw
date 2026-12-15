@@ -21,10 +21,17 @@ All notable changes to draw are listed here. The format follows
   pressure and the clipboard, tested on a Windows CI job.
 - `draw.exe` opens the Windows platform: no console window (the
   command-line modes print to the terminal they were started from), an
-  embedded manifest (Per-Monitor V2, UTF-8, long paths) and a start-up
-  check that needs Windows 10 1809 or later and falls back to the WARP
-  software renderer when no GPU device works. There are no Windows
-  packages yet.
+  embedded manifest (Per-Monitor V2, UTF-8, long paths), clean exit and
+  log-off autosave flush with a native fault minidump (`crash.dmp`), and
+  a start-up check that needs Windows 10 1809 or later and falls back to
+  the WARP software renderer when no GPU device works.
+- Windows end-to-end test harness (`tests/e2e_windows.rs`, `scripts/e2e.ps1`,
+  `--e2e-frame` read-back hook, nightly `e2e-windows` job) and a
+  `windows-ci` release gate in `scripts/release.sh`.
+- Windows packaging and release workflow: hardened self-contained `draw.exe`
+  (`+crt-static`, CFG, `/CETCOMPAT`, embedded icon and version resource),
+  per-user WiX MSI installer with `.draw` file association and Start menu
+  entry, portable zip, SignPath signing, and winget/Scoop manifests.
 - `Ctrl+Shift+C` with nothing selected copies the view (what `Ctrl+E`
   would write) to the clipboard as a PNG; `Ctrl+A` then `Ctrl+Shift+C`
   copies the whole drawing.

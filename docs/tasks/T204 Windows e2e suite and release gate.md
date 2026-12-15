@@ -1,7 +1,7 @@
 ---
 id: T204
 title: Windows e2e suite and release gate
-status: review
+status: done
 wave: 83
 branch: task/T204-windows-e2e-suite-and-release-gate
 depends_on: [T203]
@@ -92,3 +92,4 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 - 2026-12-14 — owner: widened *Files owned* to include `src/shell/options.rs`, `src/shell/app.rs`, and `src/main.rs` (for the `--e2e-frame` read-back hook only).
 - 2026-12-14 — UNATTENDED CHOICE: `--e2e-frame` writes binary PPM (`P6`) atomically before `--e2e-idle` (zero new dependencies, directly readable by `Image::parse_ppm`), `tests/e2e_windows.rs` drives `draw.exe` via `draw_sys::win32::platform::send_simulated` (already in `draw-sys` from T203), and `scripts/release.sh` checks the `windows` CI job for `HEAD` via `gh`.
 - 2026-12-14 — docs: documented the Windows e2e harness, `--e2e-frame`, `scripts/e2e.ps1`, and per-backend goldens in `docs/features/End-to-end tests.md`; verified `scripts/check.sh` passes on Linux; set `status: review`.
+- 2026-12-14 — integrated into `main`.

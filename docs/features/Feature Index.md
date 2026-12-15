@@ -33,9 +33,9 @@ One note per user-visible feature, created by the task that implements it
 | [[Diagnostics log]] | [[T47 Always-on diagnostics log]], [[T200 Segments, marks and frame context]], [[T201 Compact diagnostics report]], [[T202 Diagnostics trace export]] | [[47 A flight recorder for rare bugs]] | done |
 | [[Clean exit on signals]] | [[T48 Clean exit on Ctrl-C]] | [[48 Signals, self-pipes and async-signal safety]] | done |
 | [[Editor snapshots]] | [[T74 Editor snapshots for tests]], [[T108 Save and load]] | — | done |
-| [[End-to-end tests]] | [[T75 End-to-end test suite]], [[T79 Wayland keyboard without a keymap]], [[T80 Mouse cursor in end-to-end screenshots]], [[T129 Release gate with end-to-end on X11 and Wayland]] | — | done |
+| [[End-to-end tests]] | [[T75 End-to-end test suite]], [[T79 Wayland keyboard without a keymap]], [[T80 Mouse cursor in end-to-end screenshots]], [[T129 Release gate with end-to-end on X11 and Wayland]], [[T204 Windows e2e suite and release gate]] | — | done |
 | [[Contest cheat sheet]] | [[T14 Performance and release validation]] | [[14 Profiling and shipping a release build]] | done |
 | [[Crash recovery]] | [[T94 Autosave and crash recovery]] | — | done |
 | [[PNG export]] | [[T92 Export the view to PNG]], [[T114 Export to SVG]], [[T205 Files in the documents folder]] | — | done |
-| [[Windows]] | [[T187 Windows ADRs and portable seams]], [[T188 Win32 window thread and message loop]], [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]], [[T191 Windows pen and clipboard]], [[T192 Windows platform in main and the e2e suite]] | — | in-progress |
+| [[Windows]] | [[T187 Windows ADRs and portable seams]], [[T188 Win32 window thread and message loop]], [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]], [[T191 Windows pen and clipboard]], [[T192 Windows platform in main and the e2e suite]], [[T203 Windows clean exit and crash dump]], [[T204 Windows e2e suite and release gate]], [[T193 Windows installer, signing and packages]] | — | done |
 | [[Documentation site]] | [[T208 Documentation site]], [[T209 Shrink the README to point at the site]] | — | done |

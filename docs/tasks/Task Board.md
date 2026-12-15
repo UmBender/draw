@@ -661,9 +661,9 @@ flowchart TD
 | [[T190 Windows keyboard and pointer]] | done | T188 | `task/T190-windows-keyboard-and-pointer` |
 | [[T191 Windows pen and clipboard]] | done | T190 | `task/T191-windows-pen-and-clipboard` |
 | [[T192 Windows platform in main and the e2e suite]] | done | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
-| [[T193 Windows installer, signing and packages]] | todo | T204 | `task/T193-windows-installer-signing-and-packages` |
-| [[T203 Windows clean exit and crash dump]] | ready | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
-| [[T204 Windows e2e suite and release gate]] | todo | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
+| [[T193 Windows installer, signing and packages]] | done | T204 | `task/T193-windows-installer-signing-and-packages` |
+| [[T203 Windows clean exit and crash dump]] | done | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
+| [[T204 Windows e2e suite and release gate]] | done | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
 | [[T194 Nightly Miri and X11 end-to-end jobs]] | done | — | `fix/nightly-miri-and-x11-e2e` |
 | [[T195 X11 GLX window is double-buffered]] | done | — | `fix/x11-glx-double-buffer` |
 | [[T196 Pen pressure on X11 through Xwayland]] | done | — | `fix/x11-pen-pressure-xwayland` |

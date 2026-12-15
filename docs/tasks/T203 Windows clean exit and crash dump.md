@@ -1,7 +1,7 @@
 ---
 id: T203
 title: Windows clean exit and crash dump
-status: review
+status: done
 wave: 82
 branch: task/T203-windows-clean-exit-and-crash-dump
 depends_on: [T192]
@@ -176,3 +176,4 @@ again; the autosave is there.
   `review`. Owner to check: the Windows CI job runs the process tests (they
   cannot run here) and the log-off manual check; confirm the
   UNATTENDED CHOICE lines above.
+- 2026-12-14 — integrated into `main`.

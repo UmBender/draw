@@ -1,7 +1,7 @@
 ---
 id: T193
 title: Windows installer, signing and packages
-status: review
+status: done
 wave: 84
 branch: task/T193-windows-installer-signing-and-packages
 depends_on: [T204]
@@ -185,3 +185,4 @@ by double click, uninstall; note what SmartScreen shows.
 - 2026-12-14 — owner: added `*.ico binary` to `.gitattributes` and added `.gitattributes` to *Files owned*; continue from the quality step.
 - 2026-12-14 — quality: formatted `tests/packaging.rs`, fixed clippy lints in `build.rs` (`collapsible_if`, `expect_used`) and `tests/packaging.rs` (`too_many_lines`, `collapsible_if`, `map_unwrap_or`, `expect_used`); `scripts/check.sh` green.
 - 2026-12-14 — docs: documented Windows installation in `README.md`, `site/src/install.md`, `docs/features/Windows.md`, and `docs/features/Linux packages.md`; set task status to `review`. Manual checks left for the owner: configure SignPath Foundation repository secrets (`SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`), run the Windows release workflow, and test MSI install/uninstall + `.draw` double-click on Windows.
+- 2026-12-14 — integrated into `main`.

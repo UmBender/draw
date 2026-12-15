@@ -206,3 +206,5 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 195 | [[ADR-T207-1 Copy the view through the Ctrl+E readback]] | accepted | decision | T92-2, T115-1, T137-1 | amends T115-1 |
 | 196 | [[ADR-T150-1 Vulkan backend not built]] | accepted | decision | T127-5 | — |
 | 197 | [[ADR-T208-1 A user documentation site with mdBook on GitHub Pages]] | accepted | decision | 0015, T154-1 | — |
+| 198 | [[ADR-T203-1 A native fault filter and a minidump on Windows]] | accepted | decision | T27-3, T188-1 | — |
+| 199 | [[ADR-T203-2 The app loop returns when the window closes]] | accepted | decision | T140-1, T188-1 | — |
