@@ -173,7 +173,7 @@ by double click, uninstall; note what SmartScreen shows.
 - [x] tests — `test(T193): add failing tests for the Windows packages`
 - [x] models — `feat(T193): add the installer and the manifests`
 - [x] behaviour — `feat(T193): build, sign and publish the Windows packages`
-- [ ] quality — `chore(T193): pass clippy and rustfmt`
+- [x] quality — `chore(T193): pass clippy and rustfmt`
 - [ ] docs — `docs(T193): document installing on Windows`
 
 ## Log
@@ -183,3 +183,4 @@ by double click, uninstall; note what SmartScreen shows.
 - 2026-12-14 — UNATTENDED CHOICE: checked WiX v4+ licence (MS-RL, build-time tool only); `tests/packaging.rs` keeps Linux-only tests gated per-item so cross-platform PE/ICO/manifest/workflow tests run on Linux while Windows-only MSI/signature/binary tests are `#[cfg(target_os = "windows")] #[ignore]` for the Windows release job; `build.rs` invokes `rc.exe` directly without adding a `winres` build-dependency.
 - 2026-12-14 — BLOCKED (batch): `tests/ci.rs::gitattributes_keeps_lf_and_binary_goldens` fails because `packaging/windows/draw.ico` is binary and `.gitattributes` has no `*.ico binary` rule, and `.gitattributes` is outside T193's *Files owned*. Recommended fix: add `*.ico binary` to `.gitattributes` (or add `.gitattributes` to *Files owned* for T193).
 - 2026-12-14 — owner: added `*.ico binary` to `.gitattributes` and added `.gitattributes` to *Files owned*; continue from the quality step.
+- 2026-12-14 — quality: formatted `tests/packaging.rs`, fixed clippy lints in `build.rs` (`collapsible_if`, `expect_used`) and `tests/packaging.rs` (`too_many_lines`, `collapsible_if`, `map_unwrap_or`, `expect_used`); `scripts/check.sh` green.

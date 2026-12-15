@@ -19,8 +19,7 @@ fn crate_version() -> String {
         .lines()
         .find_map(|line| line.strip_prefix("version = \""))
         .and_then(|rest| rest.split('"').next())
-        .map(str::to_owned)
-        .unwrap_or_else(|| panic!("version in Cargo.toml"))
+        .map_or_else(|| panic!("version in Cargo.toml"), str::to_owned)
 }
 
 /// Lines of the TOML table `[name]` up to the next table header.
@@ -46,458 +45,458 @@ mod linux {
 
     const APP_ID: &str = "io.github.UmBender.draw";
 
-fn runtime_libs() -> Vec<RuntimeLib> {
-    parse_runtime_libs(RUNTIME_LIBS).unwrap_or_else(|err| panic!("runtime-libs: {err}"))
-}
+    fn runtime_libs() -> Vec<RuntimeLib> {
+        parse_runtime_libs(RUNTIME_LIBS).unwrap_or_else(|err| panic!("runtime-libs: {err}"))
+    }
 
-/// Packages a package manager must install: `required` and `gl` roles.
-fn declared(pick: fn(&RuntimeLib) -> &str) -> BTreeSet<String> {
-    runtime_libs()
-        .iter()
-        .filter(|lib| matches!(lib.role, Role::Required | Role::Gl))
-        .map(|lib| pick(lib).to_owned())
-        .collect()
-}
+    /// Packages a package manager must install: `required` and `gl` roles.
+    fn declared(pick: fn(&RuntimeLib) -> &str) -> BTreeSet<String> {
+        runtime_libs()
+            .iter()
+            .filter(|lib| matches!(lib.role, Role::Required | Role::Gl))
+            .map(|lib| pick(lib).to_owned())
+            .collect()
+    }
 
-/// The part of a soname before `.so`: `libX11.so.6` → `libX11`.
-fn soname_base(soname: &str) -> &str {
-    soname.find(".so").map_or(soname, |end| &soname[..end])
-}
+    /// The part of a soname before `.so`: `libX11.so.6` → `libX11`.
+    fn soname_base(soname: &str) -> &str {
+        soname.find(".so").map_or(soname, |end| &soname[..end])
+    }
 
-/// Every `lib<name>.so` string in `bytes`, as its base `lib<name>`.
-fn library_bases(bytes: &[u8]) -> BTreeSet<String> {
-    let is_name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-');
-    let mut bases = BTreeSet::new();
-    let mut i = 0;
-    while let Some(offset) = bytes[i..].windows(3).position(|w| w == b"lib") {
-        let start = i + offset;
-        let mut end = start + 3;
-        while end < bytes.len() && is_name(bytes[end]) && !bytes[end..].starts_with(b".so") {
-            end += 1;
+    /// Every `lib<name>.so` string in `bytes`, as its base `lib<name>`.
+    fn library_bases(bytes: &[u8]) -> BTreeSet<String> {
+        let is_name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-');
+        let mut bases = BTreeSet::new();
+        let mut i = 0;
+        while let Some(offset) = bytes[i..].windows(3).position(|w| w == b"lib") {
+            let start = i + offset;
+            let mut end = start + 3;
+            while end < bytes.len() && is_name(bytes[end]) && !bytes[end..].starts_with(b".so") {
+                end += 1;
+            }
+            if end > start + 3 && bytes[end..].starts_with(b".so") {
+                bases.insert(String::from_utf8_lossy(&bytes[start..end]).into_owned());
+            }
+            i = start + 3;
         }
-        if end > start + 3 && bytes[end..].starts_with(b".so") {
-            bases.insert(String::from_utf8_lossy(&bytes[start..end]).into_owned());
+        bases
+    }
+
+    #[test]
+    fn library_bases_finds_packed_strings() {
+        // Arrange
+        let bytes = b"\0libX11.solibX11.so.6Xfoo libGL.so.1X11 library libxkbcommon.so.0.0.0";
+
+        // Act
+        let bases = library_bases(bytes);
+
+        // Assert
+        let expected: BTreeSet<String> = ["libGL", "libX11", "libxkbcommon"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(bases, expected);
+    }
+
+    #[test]
+    fn runtime_libs_names_every_library_the_binary_mentions() {
+        // Arrange
+        let binary = std::fs::read(env!("CARGO_BIN_EXE_draw")).unwrap_or_default();
+        let listed: BTreeSet<&str> = RUNTIME_LIBS
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|word| !word.starts_with('#'))
+            .map(soname_base)
+            .collect();
+
+        // Act
+        let mentioned = library_bases(&binary);
+
+        // Assert
+        assert!(
+            mentioned.contains("libX11"),
+            "scan found nothing: {mentioned:?}"
+        );
+        let unlisted: Vec<&String> = mentioned
+            .iter()
+            .filter(|base| !listed.contains(base.as_str()))
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "add these to packaging/runtime-libs: {unlisted:?}"
+        );
+    }
+
+    #[test]
+    fn deb_depends_match_runtime_libs() {
+        // Arrange
+        let cargo = read("Cargo.toml");
+        let table = toml_table(&cargo, "package.metadata.deb");
+        let depends = table
+            .iter()
+            .find_map(|line| line.strip_prefix("depends = "))
+            .unwrap_or_default()
+            .trim_matches('"');
+
+        // Act
+        let packages: BTreeSet<String> = depends
+            .split(',')
+            .map(|dep| dep.trim().to_owned())
+            .filter(|dep| !dep.is_empty())
+            .collect();
+
+        // Assert
+        assert_eq!(packages, declared(|lib| &lib.debian));
+    }
+
+    #[test]
+    fn rpm_requires_match_runtime_libs() {
+        // Arrange
+        let cargo = read("Cargo.toml");
+        let table = toml_table(&cargo, "package.metadata.generate-rpm.requires");
+
+        // Act
+        let packages: BTreeSet<String> = table
+            .iter()
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, _)| name.trim().to_owned())
+            .collect();
+
+        // Assert
+        assert_eq!(packages, declared(|lib| &lib.fedora));
+    }
+
+    #[test]
+    fn desktop_file_matches_wm_class_and_icon() {
+        // Arrange
+        let desktop = read(&format!("packaging/{APP_ID}.desktop"));
+
+        // Act
+        let entry: Vec<(&str, &str)> = desktop
+            .lines()
+            .skip_while(|line| line.trim() != "[Desktop Entry]")
+            .skip(1)
+            .take_while(|line| !line.starts_with('['))
+            .filter_map(|line| line.split_once('='))
+            .collect();
+        let get = |key: &str| entry.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+
+        // Assert
+        assert_eq!(get("Type"), Some("Application"));
+        assert_eq!(get("Exec"), Some("draw"));
+        assert_eq!(get("Icon"), Some(APP_ID));
+        assert_eq!(get("StartupWMClass"), Some(WM_CLASS));
+        assert!(get("Categories").unwrap_or_default().contains("Graphics"));
+    }
+
+    #[test]
+    fn metainfo_release_is_crate_version() {
+        // Arrange
+        let metainfo = read(&format!("packaging/{APP_ID}.metainfo.xml"));
+
+        // Act
+        let first_release = metainfo
+            .split("<release ")
+            .nth(1)
+            .and_then(|rest| rest.split("version=\"").nth(1))
+            .and_then(|rest| rest.split('"').next());
+
+        // Assert
+        assert!(metainfo.contains(&format!("<id>{APP_ID}</id>")));
+        assert!(metainfo.contains(&format!(
+            "<launchable type=\"desktop-id\">{APP_ID}.desktop</launchable>"
+        )));
+        assert_eq!(first_release, Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn icons_have_every_size() {
+        // Arrange
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/icons");
+
+        // Act / Assert
+        let svg = std::fs::read_to_string(dir.join("draw.svg")).unwrap_or_default();
+        assert!(svg.contains("<svg"), "draw.svg is not an SVG");
+        for size in [48_u32, 128, 256] {
+            let png = std::fs::read(dir.join(format!("draw-{size}.png"))).unwrap_or_default();
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "draw-{size}.png");
+            let dimension = |at: usize| {
+                png.get(at..at + 4)
+                    .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            };
+            assert_eq!(dimension(16), Some(size), "draw-{size}.png width");
+            assert_eq!(dimension(20), Some(size), "draw-{size}.png height");
         }
-        i = start + 3;
     }
-    bases
-}
 
-#[test]
-fn library_bases_finds_packed_strings() {
-    // Arrange
-    let bytes = b"\0libX11.solibX11.so.6Xfoo libGL.so.1X11 library libxkbcommon.so.0.0.0";
+    #[test]
+    fn package_script_binary_limit_is_20_mib() {
+        // Arrange
+        let script = read("scripts/package.sh");
 
-    // Act
-    let bases = library_bases(bytes);
+        // Act
+        let limit: Vec<&str> = script
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("max_binary_bytes="))
+            .collect();
 
-    // Assert
-    let expected: BTreeSet<String> = ["libGL", "libX11", "libxkbcommon"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(bases, expected);
-}
-
-#[test]
-fn runtime_libs_names_every_library_the_binary_mentions() {
-    // Arrange
-    let binary = std::fs::read(env!("CARGO_BIN_EXE_draw")).unwrap_or_default();
-    let listed: BTreeSet<&str> = RUNTIME_LIBS
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|word| !word.starts_with('#'))
-        .map(soname_base)
-        .collect();
-
-    // Act
-    let mentioned = library_bases(&binary);
-
-    // Assert
-    assert!(
-        mentioned.contains("libX11"),
-        "scan found nothing: {mentioned:?}"
-    );
-    let unlisted: Vec<&String> = mentioned
-        .iter()
-        .filter(|base| !listed.contains(base.as_str()))
-        .collect();
-    assert!(
-        unlisted.is_empty(),
-        "add these to packaging/runtime-libs: {unlisted:?}"
-    );
-}
-
-#[test]
-fn deb_depends_match_runtime_libs() {
-    // Arrange
-    let cargo = read("Cargo.toml");
-    let table = toml_table(&cargo, "package.metadata.deb");
-    let depends = table
-        .iter()
-        .find_map(|line| line.strip_prefix("depends = "))
-        .unwrap_or_default()
-        .trim_matches('"');
-
-    // Act
-    let packages: BTreeSet<String> = depends
-        .split(',')
-        .map(|dep| dep.trim().to_owned())
-        .filter(|dep| !dep.is_empty())
-        .collect();
-
-    // Assert
-    assert_eq!(packages, declared(|lib| &lib.debian));
-}
-
-#[test]
-fn rpm_requires_match_runtime_libs() {
-    // Arrange
-    let cargo = read("Cargo.toml");
-    let table = toml_table(&cargo, "package.metadata.generate-rpm.requires");
-
-    // Act
-    let packages: BTreeSet<String> = table
-        .iter()
-        .filter_map(|line| line.split_once('='))
-        .map(|(name, _)| name.trim().to_owned())
-        .collect();
-
-    // Assert
-    assert_eq!(packages, declared(|lib| &lib.fedora));
-}
-
-#[test]
-fn desktop_file_matches_wm_class_and_icon() {
-    // Arrange
-    let desktop = read(&format!("packaging/{APP_ID}.desktop"));
-
-    // Act
-    let entry: Vec<(&str, &str)> = desktop
-        .lines()
-        .skip_while(|line| line.trim() != "[Desktop Entry]")
-        .skip(1)
-        .take_while(|line| !line.starts_with('['))
-        .filter_map(|line| line.split_once('='))
-        .collect();
-    let get = |key: &str| entry.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
-
-    // Assert
-    assert_eq!(get("Type"), Some("Application"));
-    assert_eq!(get("Exec"), Some("draw"));
-    assert_eq!(get("Icon"), Some(APP_ID));
-    assert_eq!(get("StartupWMClass"), Some(WM_CLASS));
-    assert!(get("Categories").unwrap_or_default().contains("Graphics"));
-}
-
-#[test]
-fn metainfo_release_is_crate_version() {
-    // Arrange
-    let metainfo = read(&format!("packaging/{APP_ID}.metainfo.xml"));
-
-    // Act
-    let first_release = metainfo
-        .split("<release ")
-        .nth(1)
-        .and_then(|rest| rest.split("version=\"").nth(1))
-        .and_then(|rest| rest.split('"').next());
-
-    // Assert
-    assert!(metainfo.contains(&format!("<id>{APP_ID}</id>")));
-    assert!(metainfo.contains(&format!(
-        "<launchable type=\"desktop-id\">{APP_ID}.desktop</launchable>"
-    )));
-    assert_eq!(first_release, Some(env!("CARGO_PKG_VERSION")));
-}
-
-#[test]
-fn icons_have_every_size() {
-    // Arrange
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/icons");
-
-    // Act / Assert
-    let svg = std::fs::read_to_string(dir.join("draw.svg")).unwrap_or_default();
-    assert!(svg.contains("<svg"), "draw.svg is not an SVG");
-    for size in [48_u32, 128, 256] {
-        let png = std::fs::read(dir.join(format!("draw-{size}.png"))).unwrap_or_default();
-        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "draw-{size}.png");
-        let dimension = |at: usize| {
-            png.get(at..at + 4)
-                .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-        };
-        assert_eq!(dimension(16), Some(size), "draw-{size}.png width");
-        assert_eq!(dimension(20), Some(size), "draw-{size}.png height");
+        // Assert: ADR-T82-1 — counted in MiB, set once.
+        assert_eq!(limit, ["max_binary_bytes=$((20 * 1024 * 1024))"]);
     }
-}
 
-#[test]
-fn package_script_binary_limit_is_20_mib() {
-    // Arrange
-    let script = read("scripts/package.sh");
+    #[test]
+    fn binary_limit_adr_amends_t29_1_and_names_what_bounds_size() {
+        // Arrange / Act
+        let adr = read("docs/decisions/ADR-T82-1 Shipped binary limit of 20 MiB.md");
 
-    // Act
-    let limit: Vec<&str> = script
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("max_binary_bytes="))
-        .collect();
-
-    // Assert: ADR-T82-1 — counted in MiB, set once.
-    assert_eq!(limit, ["max_binary_bytes=$((20 * 1024 * 1024))"]);
-}
-
-#[test]
-fn binary_limit_adr_amends_t29_1_and_names_what_bounds_size() {
-    // Arrange / Act
-    let adr = read("docs/decisions/ADR-T82-1 Shipped binary limit of 20 MiB.md");
-
-    // Assert
-    assert!(adr.contains("amends: [ADR-T29-1]"), "{adr}");
-    assert!(adr.contains("20 971 520 bytes"), "{adr}");
-    assert!(adr.contains("Start-up time"), "{adr}");
-    assert!(adr.contains("per-font guards"), "{adr}");
-}
-
-#[test]
-fn cargo_has_no_miniquad_or_macroquad() {
-    // Arrange
-    let manifest = read("Cargo.toml");
-    let lock = read("Cargo.lock");
-
-    // Assert: ADR-T127-4 / T149 — miniquad and macroquad are gone.
-    assert!(
-        !manifest.contains("macroquad"),
-        "Cargo.toml still names macroquad"
-    );
-    assert!(
-        !manifest.contains("miniquad"),
-        "Cargo.toml still names miniquad"
-    );
-    assert!(
-        !Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("vendor/miniquad")
-            .exists(),
-        "vendor/miniquad still exists"
-    );
-    let entry: Vec<&str> = lock
-        .split("[[package]]")
-        .filter(|block| {
-            block.contains("name = \"miniquad\"") || block.contains("name = \"macroquad\"")
-        })
-        .collect();
-    assert!(entry.is_empty(), "{entry:?}");
-}
-
-/// Sonames named by the flake: the quoted value of every `soname = "…"`.
-fn flake_sonames(flake: &str) -> BTreeSet<String> {
-    flake
-        .split("soname = \"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .map(str::to_owned)
-        .collect()
-}
-
-#[test]
-fn flake_sonames_reads_quoted_values() {
-    // Arrange
-    let text = "{ soname = \"libA.so.1\"; pkg = a; } { soname = \"libB.so.2\"; }";
-
-    // Act
-    let found = flake_sonames(text);
-
-    // Assert
-    assert_eq!(found.len(), 2);
-    assert!(found.contains("libA.so.1") && found.contains("libB.so.2"));
-}
-
-#[test]
-fn flake_exposes_package_app_shell_and_overlay() {
-    // Arrange
-    let flake = read("flake.nix");
-
-    // Act / Assert
-    for needle in [
-        "packages",
-        "apps",
-        "devShells",
-        "overlays.default",
-        "x86_64-linux",
-        "aarch64-linux",
-        "LD_LIBRARY_PATH",
-        "io.github.UmBender.draw",
-    ] {
-        assert!(flake.contains(needle), "flake.nix lacks {needle}");
+        // Assert
+        assert!(adr.contains("amends: [ADR-T29-1]"), "{adr}");
+        assert!(adr.contains("20 971 520 bytes"), "{adr}");
+        assert!(adr.contains("Start-up time"), "{adr}");
+        assert!(adr.contains("per-font guards"), "{adr}");
     }
-    assert!(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("flake.lock")
-            .exists()
-    );
-}
 
-#[test]
-fn flake_libraries_match_runtime_libs() {
-    // Arrange
-    let wanted: BTreeSet<String> = runtime_libs()
-        .iter()
-        .filter(|lib| {
-            matches!(
-                lib.role,
-                Role::Required | Role::Gl | Role::Wayland | Role::Optional
-            )
-        })
-        .map(|lib| lib.soname.clone())
-        .collect();
+    #[test]
+    fn cargo_has_no_miniquad_or_macroquad() {
+        // Arrange
+        let manifest = read("Cargo.toml");
+        let lock = read("Cargo.lock");
 
-    // Act
-    let named = flake_sonames(&read("flake.nix"));
-
-    // Assert
-    assert_eq!(
-        named, wanted,
-        "flake.nix drifted from packaging/runtime-libs"
-    );
-}
-
-#[test]
-fn flake_toolchain_matches_rust_version() {
-    // Arrange
-    let cargo = read("Cargo.toml");
-    let minimum = cargo
-        .lines()
-        .find_map(|line| line.strip_prefix("rust-version = \""))
-        .and_then(|rest| rest.split('"').next())
-        .unwrap_or_else(|| panic!("rust-version in Cargo.toml"));
-
-    // Act
-    let flake = read("flake.nix");
-
-    // Assert
-    assert!(
-        flake.contains(&format!("rustVersion = \"{minimum}.")),
-        "flake.nix rustVersion is not {minimum}.x"
-    );
-}
-
-#[test]
-fn site_install_has_nixos_section() {
-    // Arrange
-    let install = read("site/src/install.md");
-
-    // Act / Assert
-    assert!(install.contains("### Install on NixOS"));
-    for needle in [
-        "nix run github:UmBender/draw",
-        "nix profile install",
-        "environment.systemPackages",
-    ] {
+        // Assert: ADR-T127-4 / T149 — miniquad and macroquad are gone.
         assert!(
-            install.contains(needle),
-            "site/src/install.md lacks {needle}"
-        );
-    }
-}
-
-#[test]
-fn aur_pkgbuild_matches_version_and_runtime_libs() {
-    let cargo = read("Cargo.toml");
-    let version = cargo
-        .lines()
-        .find_map(|line| line.strip_prefix("version = \""))
-        .and_then(|rest| rest.split('"').next())
-        .unwrap_or_else(|| panic!("version in Cargo.toml"));
-
-    let pkgbuild = read("packaging/aur/PKGBUILD");
-    let srcinfo = read("packaging/aur/.SRCINFO");
-    assert!(
-        pkgbuild.contains(&format!("pkgver={version}")),
-        "PKGBUILD pkgver drifted from {version}"
-    );
-    assert!(
-        srcinfo.contains(&format!("pkgver = {version}")),
-        ".SRCINFO pkgver drifted from {version}"
-    );
-    for pkg in ["libx11", "libxi", "libxkbcommon", "libglvnd", "wayland"] {
-        assert!(
-            pkgbuild.contains(&format!("'{pkg}'")),
-            "PKGBUILD depends lacks {pkg}"
+            !manifest.contains("macroquad"),
+            "Cargo.toml still names macroquad"
         );
         assert!(
-            srcinfo.contains(&format!("depends = {pkg}")),
-            ".SRCINFO depends lacks {pkg}"
+            !manifest.contains("miniquad"),
+            "Cargo.toml still names miniquad"
         );
-    }
-}
-
-#[test]
-fn fedora_spec_matches_version_and_runtime_libs() {
-    let cargo = read("Cargo.toml");
-    let version = cargo
-        .lines()
-        .find_map(|line| line.strip_prefix("version = \""))
-        .and_then(|rest| rest.split('"').next())
-        .unwrap_or_else(|| panic!("version in Cargo.toml"));
-
-    let spec = read("packaging/rpm/draw.spec");
-    assert!(
-        spec.contains(&format!("Version:        {version}")),
-        "draw.spec Version drifted from {version}"
-    );
-    for pkg in declared(|lib| &lib.fedora) {
         assert!(
-            spec.contains(&format!("Requires:       {pkg}"))
-                || spec.contains(&format!("Recommends:     {pkg}")),
-            "draw.spec lacks {pkg}"
+            !Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("vendor/miniquad")
+                .exists(),
+            "vendor/miniquad still exists"
         );
+        let entry: Vec<&str> = lock
+            .split("[[package]]")
+            .filter(|block| {
+                block.contains("name = \"miniquad\"") || block.contains("name = \"macroquad\"")
+            })
+            .collect();
+        assert!(entry.is_empty(), "{entry:?}");
     }
-}
 
-#[test]
-fn flatpak_repo_descriptor_matches_app_id() {
-    let repo = read("packaging/flatpak/draw.flatpakrepo");
-    assert!(repo.contains("[Flatpak Repo]"));
-    assert!(repo.contains("io.github.UmBender.draw"));
-    assert!(repo.contains("Url=https://"));
-}
+    /// Sonames named by the flake: the quoted value of every `soname = "…"`.
+    fn flake_sonames(flake: &str) -> BTreeSet<String> {
+        flake
+            .split("soname = \"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .map(str::to_owned)
+            .collect()
+    }
 
-#[test]
-fn site_install_has_aur_copr_and_flatpak_sections() {
-    let install = read("site/src/install.md");
-    for needle in [
-        "### Install on Arch Linux (AUR)",
-        "yay -S draw",
-        "### Install on Fedora (COPR)",
-        "dnf copr enable",
-        "### Install via Flatpak",
-        "flatpak remote-add",
-        "draw.flatpakrepo",
-    ] {
+    #[test]
+    fn flake_sonames_reads_quoted_values() {
+        // Arrange
+        let text = "{ soname = \"libA.so.1\"; pkg = a; } { soname = \"libB.so.2\"; }";
+
+        // Act
+        let found = flake_sonames(text);
+
+        // Assert
+        assert_eq!(found.len(), 2);
+        assert!(found.contains("libA.so.1") && found.contains("libB.so.2"));
+    }
+
+    #[test]
+    fn flake_exposes_package_app_shell_and_overlay() {
+        // Arrange
+        let flake = read("flake.nix");
+
+        // Act / Assert
+        for needle in [
+            "packages",
+            "apps",
+            "devShells",
+            "overlays.default",
+            "x86_64-linux",
+            "aarch64-linux",
+            "LD_LIBRARY_PATH",
+            "io.github.UmBender.draw",
+        ] {
+            assert!(flake.contains(needle), "flake.nix lacks {needle}");
+        }
         assert!(
-            install.contains(needle),
-            "site/src/install.md lacks {needle}"
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("flake.lock")
+                .exists()
         );
     }
-}
 
-#[test]
-fn packaging_scripts_read_icons_by_package_name() {
-    for path in [
-        "packaging/aur/PKGBUILD",
-        "packaging/rpm/draw.spec",
-        "packaging/build.sh",
-        "scripts/flatpak-repo.sh",
-    ] {
-        let content = read(path);
-        assert!(
-            !content.contains("packaging/icons/$app_id")
-                && !content.contains("packaging/icons/${app_id}")
-                && !content.contains("packaging/icons/%{app_id}")
-                && !content.contains(&format!("packaging/icons/{APP_ID}")),
-            "{path} reads icons by app_id instead of draw/pkgname"
+    #[test]
+    fn flake_libraries_match_runtime_libs() {
+        // Arrange
+        let wanted: BTreeSet<String> = runtime_libs()
+            .iter()
+            .filter(|lib| {
+                matches!(
+                    lib.role,
+                    Role::Required | Role::Gl | Role::Wayland | Role::Optional
+                )
+            })
+            .map(|lib| lib.soname.clone())
+            .collect();
+
+        // Act
+        let named = flake_sonames(&read("flake.nix"));
+
+        // Assert
+        assert_eq!(
+            named, wanted,
+            "flake.nix drifted from packaging/runtime-libs"
         );
     }
-}
+
+    #[test]
+    fn flake_toolchain_matches_rust_version() {
+        // Arrange
+        let cargo = read("Cargo.toml");
+        let minimum = cargo
+            .lines()
+            .find_map(|line| line.strip_prefix("rust-version = \""))
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("rust-version in Cargo.toml"));
+
+        // Act
+        let flake = read("flake.nix");
+
+        // Assert
+        assert!(
+            flake.contains(&format!("rustVersion = \"{minimum}.")),
+            "flake.nix rustVersion is not {minimum}.x"
+        );
+    }
+
+    #[test]
+    fn site_install_has_nixos_section() {
+        // Arrange
+        let install = read("site/src/install.md");
+
+        // Act / Assert
+        assert!(install.contains("### Install on NixOS"));
+        for needle in [
+            "nix run github:UmBender/draw",
+            "nix profile install",
+            "environment.systemPackages",
+        ] {
+            assert!(
+                install.contains(needle),
+                "site/src/install.md lacks {needle}"
+            );
+        }
+    }
+
+    #[test]
+    fn aur_pkgbuild_matches_version_and_runtime_libs() {
+        let cargo = read("Cargo.toml");
+        let version = cargo
+            .lines()
+            .find_map(|line| line.strip_prefix("version = \""))
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("version in Cargo.toml"));
+
+        let pkgbuild = read("packaging/aur/PKGBUILD");
+        let srcinfo = read("packaging/aur/.SRCINFO");
+        assert!(
+            pkgbuild.contains(&format!("pkgver={version}")),
+            "PKGBUILD pkgver drifted from {version}"
+        );
+        assert!(
+            srcinfo.contains(&format!("pkgver = {version}")),
+            ".SRCINFO pkgver drifted from {version}"
+        );
+        for pkg in ["libx11", "libxi", "libxkbcommon", "libglvnd", "wayland"] {
+            assert!(
+                pkgbuild.contains(&format!("'{pkg}'")),
+                "PKGBUILD depends lacks {pkg}"
+            );
+            assert!(
+                srcinfo.contains(&format!("depends = {pkg}")),
+                ".SRCINFO depends lacks {pkg}"
+            );
+        }
+    }
+
+    #[test]
+    fn fedora_spec_matches_version_and_runtime_libs() {
+        let cargo = read("Cargo.toml");
+        let version = cargo
+            .lines()
+            .find_map(|line| line.strip_prefix("version = \""))
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("version in Cargo.toml"));
+
+        let spec = read("packaging/rpm/draw.spec");
+        assert!(
+            spec.contains(&format!("Version:        {version}")),
+            "draw.spec Version drifted from {version}"
+        );
+        for pkg in declared(|lib| &lib.fedora) {
+            assert!(
+                spec.contains(&format!("Requires:       {pkg}"))
+                    || spec.contains(&format!("Recommends:     {pkg}")),
+                "draw.spec lacks {pkg}"
+            );
+        }
+    }
+
+    #[test]
+    fn flatpak_repo_descriptor_matches_app_id() {
+        let repo = read("packaging/flatpak/draw.flatpakrepo");
+        assert!(repo.contains("[Flatpak Repo]"));
+        assert!(repo.contains("io.github.UmBender.draw"));
+        assert!(repo.contains("Url=https://"));
+    }
+
+    #[test]
+    fn site_install_has_aur_copr_and_flatpak_sections() {
+        let install = read("site/src/install.md");
+        for needle in [
+            "### Install on Arch Linux (AUR)",
+            "yay -S draw",
+            "### Install on Fedora (COPR)",
+            "dnf copr enable",
+            "### Install via Flatpak",
+            "flatpak remote-add",
+            "draw.flatpakrepo",
+        ] {
+            assert!(
+                install.contains(needle),
+                "site/src/install.md lacks {needle}"
+            );
+        }
+    }
+
+    #[test]
+    fn packaging_scripts_read_icons_by_package_name() {
+        for path in [
+            "packaging/aur/PKGBUILD",
+            "packaging/rpm/draw.spec",
+            "packaging/build.sh",
+            "scripts/flatpak-repo.sh",
+        ] {
+            let content = read(path);
+            assert!(
+                !content.contains("packaging/icons/$app_id")
+                    && !content.contains("packaging/icons/${app_id}")
+                    && !content.contains("packaging/icons/%{app_id}")
+                    && !content.contains(&format!("packaging/icons/{APP_ID}")),
+                "{path} reads icons by app_id instead of draw/pkgname"
+            );
+        }
+    }
 } // mod linux
 
 // ---- T193: Windows packaging, hardening, signing, and manifests ------------
@@ -558,6 +557,107 @@ mod pe {
         Ok(String::from_utf8_lossy(&tail[..end]).into_owned())
     }
 
+    fn parse_ex_dll_characteristics(
+        bytes: &[u8],
+        sections: &[Section],
+        dbg_rva: u32,
+        dbg_size: u32,
+    ) -> Result<u32, String> {
+        if dbg_rva == 0 || dbg_size < 28 {
+            return Ok(0);
+        }
+        let Some(dbg_off) = rva_to_offset(sections, dbg_rva) else {
+            return Ok(0);
+        };
+        let mut ex_dll_characteristics = 0u32;
+        let count = (dbg_size as usize) / 28;
+        for i in 0..count {
+            let entry = dbg_off + i * 28;
+            if entry + 28 > bytes.len() {
+                break;
+            }
+            let dbg_type = read_u32(bytes, entry + 12)?;
+            let data_size = read_u32(bytes, entry + 16)?;
+            let raw_ptr = read_u32(bytes, entry + 24)?;
+            if dbg_type == 20 && data_size >= 4 {
+                let data_off = if raw_ptr != 0 {
+                    Some(raw_ptr as usize)
+                } else {
+                    let raw_rva = read_u32(bytes, entry + 20)?;
+                    rva_to_offset(sections, raw_rva)
+                };
+                if let Some(off) = data_off {
+                    ex_dll_characteristics = read_u32(bytes, off)?;
+                }
+            }
+        }
+        Ok(ex_dll_characteristics)
+    }
+
+    fn parse_imports(
+        bytes: &[u8],
+        sections: &[Section],
+        imp_rva: u32,
+        imp_size: u32,
+    ) -> Result<Vec<String>, String> {
+        if imp_rva == 0 || imp_size < 20 {
+            return Ok(Vec::new());
+        }
+        let Some(imp_off) = rva_to_offset(sections, imp_rva) else {
+            return Ok(Vec::new());
+        };
+        let mut imports = Vec::new();
+        let mut idx = 0usize;
+        loop {
+            let entry = imp_off + idx * 20;
+            if entry + 20 > bytes.len() {
+                break;
+            }
+            let name_rva = read_u32(bytes, entry + 12)?;
+            if name_rva == 0 {
+                break;
+            }
+            if let Some(name_off) = rva_to_offset(sections, name_rva) {
+                imports.push(read_c_string(bytes, name_off)?);
+            }
+            idx += 1;
+        }
+        Ok(imports)
+    }
+
+    fn parse_resources(
+        bytes: &[u8],
+        sections: &[Section],
+        res_rva: u32,
+        res_size: u32,
+    ) -> Result<(bool, bool), String> {
+        if res_rva == 0 || res_size < 16 {
+            return Ok((false, false));
+        }
+        let Some(res_off) = rva_to_offset(sections, res_rva) else {
+            return Ok((false, false));
+        };
+        if res_off + 16 > bytes.len() {
+            return Ok((false, false));
+        }
+        let mut has_group_icon = false;
+        let mut has_version_info = false;
+        let num_named = read_u16(bytes, res_off + 12)? as usize;
+        let num_id = read_u16(bytes, res_off + 14)? as usize;
+        for i in num_named..num_named + num_id {
+            let entry = res_off + 16 + i * 8;
+            if entry + 8 > bytes.len() {
+                break;
+            }
+            match read_u32(bytes, entry)? {
+                14 => has_group_icon = true,
+                16 => has_version_info = true,
+                _ => {}
+            }
+        }
+        Ok((has_group_icon, has_version_info))
+    }
+
     #[allow(dead_code)]
     pub fn parse_pe32_plus(bytes: &[u8]) -> Result<PeInfo, String> {
         if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
@@ -605,81 +705,16 @@ mod pe {
             });
         }
 
-        // Debug directory (DataDirectory[6]): Type 20 = EX_DLLCHARACTERISTICS
-        let mut ex_dll_characteristics = 0u32;
         let (dbg_rva, dbg_size) = data_dir(6)?;
-        if dbg_rva != 0 && dbg_size >= 28 {
-            if let Some(dbg_off) = rva_to_offset(&sections, dbg_rva) {
-                let count = (dbg_size as usize) / 28;
-                for i in 0..count {
-                    let entry = dbg_off + i * 28;
-                    if entry + 28 > bytes.len() {
-                        break;
-                    }
-                    let dbg_type = read_u32(bytes, entry + 12)?;
-                    let data_size = read_u32(bytes, entry + 16)?;
-                    let raw_ptr = read_u32(bytes, entry + 24)?;
-                    if dbg_type == 20 && data_size >= 4 {
-                        let data_off = if raw_ptr != 0 {
-                            Some(raw_ptr as usize)
-                        } else {
-                            let raw_rva = read_u32(bytes, entry + 20)?;
-                            rva_to_offset(&sections, raw_rva)
-                        };
-                        if let Some(off) = data_off {
-                            ex_dll_characteristics = read_u32(bytes, off)?;
-                        }
-                    }
-                }
-            }
-        }
+        let ex_dll_characteristics =
+            parse_ex_dll_characteristics(bytes, &sections, dbg_rva, dbg_size)?;
 
-        // Import directory (DataDirectory[1])
-        let mut imports = Vec::new();
         let (imp_rva, imp_size) = data_dir(1)?;
-        if imp_rva != 0 && imp_size >= 20 {
-            if let Some(imp_off) = rva_to_offset(&sections, imp_rva) {
-                let mut idx = 0usize;
-                loop {
-                    let entry = imp_off + idx * 20;
-                    if entry + 20 > bytes.len() {
-                        break;
-                    }
-                    let name_rva = read_u32(bytes, entry + 12)?;
-                    if name_rva == 0 {
-                        break;
-                    }
-                    if let Some(name_off) = rva_to_offset(&sections, name_rva) {
-                        imports.push(read_c_string(bytes, name_off)?);
-                    }
-                    idx += 1;
-                }
-            }
-        }
+        let imports = parse_imports(bytes, &sections, imp_rva, imp_size)?;
 
-        // Resource directory (DataDirectory[2]): Type IDs 14 (RT_GROUP_ICON), 16 (RT_VERSION)
-        let mut has_group_icon = false;
-        let mut has_version_info = false;
         let (res_rva, res_size) = data_dir(2)?;
-        if res_rva != 0 && res_size >= 16 {
-            if let Some(res_off) = rva_to_offset(&sections, res_rva) {
-                if res_off + 16 <= bytes.len() {
-                    let num_named = read_u16(bytes, res_off + 12)? as usize;
-                    let num_id = read_u16(bytes, res_off + 14)? as usize;
-                    for i in num_named..num_named + num_id {
-                        let entry = res_off + 16 + i * 8;
-                        if entry + 8 > bytes.len() {
-                            break;
-                        }
-                        match read_u32(bytes, entry)? {
-                            14 => has_group_icon = true,
-                            16 => has_version_info = true,
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        }
+        let (has_group_icon, has_version_info) =
+            parse_resources(bytes, &sections, res_rva, res_size)?;
 
         Ok(PeInfo {
             dll_characteristics,
@@ -787,11 +822,15 @@ fn pe_header_parser_detects_cfg_cet_and_imports() {
     img[0x2A0..0x2AB].copy_from_slice(b"USER32.dll\0");
 
     // Act
-    let info = pe::parse_pe32_plus(&img).expect("valid synthetic PE32+");
+    let info = pe::parse_pe32_plus(&img).unwrap_or_else(|e| panic!("valid synthetic PE32+: {e}"));
 
     // Assert
     assert_ne!(info.dll_characteristics & 0x4000, 0, "GUARD_CF missing");
-    assert_ne!(info.ex_dll_characteristics & 0x0001, 0, "CET_COMPAT missing");
+    assert_ne!(
+        info.ex_dll_characteristics & 0x0001,
+        0,
+        "CET_COMPAT missing"
+    );
     assert_eq!(info.imports, vec!["KERNEL32.dll", "USER32.dll"]);
 }
 
@@ -826,8 +865,7 @@ fn release_windows_workflow_pins_shas_and_verifies_signatures() {
     for action in &used {
         let sha = action
             .split_once('@')
-            .map(|(_, s)| s)
-            .unwrap_or_else(|| panic!("unpinned action: {action}"));
+            .map_or_else(|| panic!("unpinned action: {action}"), |(_, s)| s);
         assert!(is_40_hex(sha), "action not pinned to 40-hex SHA: {action}");
     }
     for needle in [
@@ -839,10 +877,7 @@ fn release_windows_workflow_pins_shas_and_verifies_signatures() {
         "signtool verify /pa",
         "draw.pdb",
     ] {
-        assert!(
-            wf.contains(needle),
-            "release-windows.yml lacks {needle}"
-        );
+        assert!(wf.contains(needle), "release-windows.yml lacks {needle}");
     }
 }
 
@@ -850,8 +885,7 @@ fn release_windows_workflow_pins_shas_and_verifies_signatures() {
 fn windows_manifests_match_the_release() {
     // Arrange
     let version = crate_version();
-    let release_prefix =
-        format!("https://github.com/UmBender/draw/releases/download/v{version}/");
+    let release_prefix = format!("https://github.com/UmBender/draw/releases/download/v{version}/");
 
     let winget_ver = read("packaging/windows/winget/UmBender.draw.yaml");
     let winget_inst = read("packaging/windows/winget/UmBender.draw.installer.yaml");
@@ -876,8 +910,7 @@ fn windows_manifests_match_the_release() {
     let winget_sha = winget_inst
         .lines()
         .find_map(|l| l.trim().strip_prefix("InstallerSha256:"))
-        .map(str::trim)
-        .unwrap_or_default();
+        .map_or_default(str::trim);
     assert!(
         is_64_hex(winget_sha),
         "winget InstallerSha256 is not 64-hex: {winget_sha:?}"
@@ -894,8 +927,7 @@ fn windows_manifests_match_the_release() {
     let scoop_sha = scoop
         .lines()
         .find_map(|l| l.trim().strip_prefix("\"hash\":"))
-        .map(|s| s.trim().trim_matches(|c| c == '"' || c == ','))
-        .unwrap_or_default();
+        .map_or_default(|s| s.trim().trim_matches(|c| c == '"' || c == ','));
     assert!(
         is_64_hex(scoop_sha),
         "scoop hash is not 64-hex: {scoop_sha:?}"
@@ -908,7 +940,11 @@ fn windows_icon_is_valid_ico_with_multiple_sizes() {
     let bytes = read_bytes("packaging/windows/draw.ico");
     assert!(bytes.len() >= 6, "draw.ico too small");
     assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 0, "reserved != 0");
-    assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 1, "type != 1 (ICO)");
+    assert_eq!(
+        u16::from_le_bytes([bytes[2], bytes[3]]),
+        1,
+        "type != 1 (ICO)"
+    );
     let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
     assert!(count >= 3, "expected at least 3 icon sizes, got {count}");
     assert!(bytes.len() >= 6 + count * 16, "truncated ICO directory");
@@ -917,13 +953,23 @@ fn windows_icon_is_valid_ico_with_multiple_sizes() {
     let mut sizes = Vec::new();
     for i in 0..count {
         let entry = &bytes[6 + i * 16..6 + (i + 1) * 16];
-        let w = if entry[0] == 0 { 256 } else { u16::from(entry[0]) };
-        let h = if entry[1] == 0 { 256 } else { u16::from(entry[1]) };
+        let w = if entry[0] == 0 {
+            256
+        } else {
+            u16::from(entry[0])
+        };
+        let h = if entry[1] == 0 {
+            256
+        } else {
+            u16::from(entry[1])
+        };
         let data_size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
         let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
         assert!(data_size > 0, "empty icon entry {i}");
         assert!(
-            offset.checked_add(data_size).is_some_and(|end| end <= bytes.len()),
+            offset
+                .checked_add(data_size)
+                .is_some_and(|end| end <= bytes.len()),
             "icon entry {i} out of bounds"
         );
         sizes.push((w, h));
@@ -941,7 +987,12 @@ fn windows_rc_references_icon_and_version_macros() {
     let rc = read("packaging/windows/draw.rc");
 
     // Assert
-    for needle in ["draw.ico", "VS_VERSION_INFO", "DRAW_VERSION_CSV", "DRAW_VERSION_STR"] {
+    for needle in [
+        "draw.ico",
+        "VS_VERSION_INFO",
+        "DRAW_VERSION_CSV",
+        "DRAW_VERSION_STR",
+    ] {
         assert!(rc.contains(needle), "draw.rc lacks {needle}");
     }
 }
@@ -950,18 +1001,24 @@ fn windows_rc_references_icon_and_version_macros() {
 #[test]
 #[ignore = "Windows release CI only"]
 fn release_exe_has_cfg_and_cet_compat() {
-    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let exe =
+        std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
     let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
     assert_ne!(info.dll_characteristics & 0x4000, 0, "GUARD_CF missing");
-    assert_ne!(info.ex_dll_characteristics & 0x0001, 0, "CET_COMPAT missing");
+    assert_ne!(
+        info.ex_dll_characteristics & 0x0001,
+        0,
+        "CET_COMPAT missing"
+    );
 }
 
 #[cfg(target_os = "windows")]
 #[test]
 #[ignore = "Windows release CI only"]
 fn release_exe_imports_only_system_dlls() {
-    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let exe =
+        std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
     let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
     for dll in &info.imports {
@@ -979,11 +1036,15 @@ fn release_exe_imports_only_system_dlls() {
 #[test]
 #[ignore = "Windows release CI only"]
 fn release_exe_is_under_the_limit() {
-    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let exe =
+        std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let len = std::fs::metadata(&exe)
         .unwrap_or_else(|e| panic!("{exe}: {e}"))
         .len();
-    assert!(len <= 20 * 1024 * 1024, "draw.exe is {len} bytes (> 20 MiB)");
+    assert!(
+        len <= 20 * 1024 * 1024,
+        "draw.exe is {len} bytes (> 20 MiB)"
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -1007,8 +1068,8 @@ fn msi_installs_and_uninstalls_per_user() {
     assert!(installed_exe.is_file(), "installed draw.exe missing");
 
     let app_data = std::env::var("APPDATA").expect("APPDATA");
-    let shortcut = Path::new(&app_data)
-        .join("Microsoft\\Windows\\Start Menu\\Programs\\draw\\draw.lnk");
+    let shortcut =
+        Path::new(&app_data).join("Microsoft\\Windows\\Start Menu\\Programs\\draw\\draw.lnk");
     assert!(shortcut.is_file(), "Start menu shortcut missing");
 
     let reg = win_cmd("reg")
@@ -1027,7 +1088,10 @@ fn msi_installs_and_uninstalls_per_user() {
         .expect("run msiexec /x");
     assert!(uninstall.success(), "msiexec /x failed: {uninstall}");
     assert!(!installed_exe.exists(), "draw.exe left after uninstall");
-    assert!(!shortcut.exists(), "Start menu shortcut left after uninstall");
+    assert!(
+        !shortcut.exists(),
+        "Start menu shortcut left after uninstall"
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -1044,7 +1108,10 @@ fn draw_file_association_opens_draw() {
         .expect("query open command");
     assert!(reg.status.success(), "open command missing");
     let out = String::from_utf8_lossy(&reg.stdout);
-    assert!(out.contains("draw.exe") && out.contains("%1"), "bad command: {out}");
+    assert!(
+        out.contains("draw.exe") && out.contains("%1"),
+        "bad command: {out}"
+    );
 
     let tmp = std::env::temp_dir().join("t193-assoc-test.draw");
     std::fs::write(&tmp, "{}").expect("write temp .draw");
@@ -1060,7 +1127,8 @@ fn draw_file_association_opens_draw() {
 #[test]
 #[ignore = "Windows release CI only"]
 fn release_artifacts_are_signed() {
-    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let exe =
+        std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let msi = std::env::var("DRAW_RELEASE_MSI").expect("DRAW_RELEASE_MSI must be set");
     for artifact in [exe, msi] {
         let status = win_cmd("signtool")
@@ -1075,7 +1143,8 @@ fn release_artifacts_are_signed() {
 #[test]
 #[ignore = "Windows release CI only"]
 fn release_exe_has_icon_and_version() {
-    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let exe =
+        std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
     let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
     assert!(info.has_group_icon, "RT_GROUP_ICON missing from draw.exe");

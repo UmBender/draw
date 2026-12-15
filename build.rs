@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn find_rc_exe() -> PathBuf {
-    if let Ok(output) = Command::new("rc.exe").arg("/?").output() {
-        if output.status.success() || !output.stdout.is_empty() || !output.stderr.is_empty() {
-            return PathBuf::from("rc.exe");
-        }
+    if let Ok(output) = Command::new("rc.exe").arg("/?").output()
+        && (output.status.success() || !output.stdout.is_empty() || !output.stderr.is_empty())
+    {
+        return PathBuf::from("rc.exe");
     }
     if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
         let kits_bin = Path::new(&pf86).join("Windows Kits").join("10").join("bin");
@@ -64,7 +64,7 @@ fn main() {
     let patch = std::env::var("CARGO_PKG_VERSION_PATCH").unwrap_or_else(|_| "0".into());
     let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
 
-    let status = Command::new(find_rc_exe())
+    match Command::new(find_rc_exe())
         .arg("/nologo")
         .arg("/I")
         .arg(&win_dir)
@@ -74,8 +74,17 @@ fn main() {
         .arg(&res_path)
         .arg(&rc_path)
         .status()
-        .expect("failed to invoke rc.exe for packaging/windows/draw.rc");
-    assert!(status.success(), "rc.exe failed with status {status}");
+    {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            eprintln!("rc.exe failed with status {status}");
+            std::process::exit(1);
+        }
+        Err(err) => {
+            eprintln!("failed to invoke rc.exe for packaging/windows/draw.rc: {err}");
+            std::process::exit(1);
+        }
+    }
 
     println!("cargo:rustc-link-arg-bins={}", res_path.display());
 }
