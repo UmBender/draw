@@ -1,7 +1,7 @@
 ---
 id: T211
 title: Release gate reads the right Windows job
-status: ready
+status: in-progress
 wave: 92
 branch: task/T211-release-gate-windows-job
 depends_on: []
@@ -24,9 +24,11 @@ tags: [task, windows]
 
 ## Spec
 
-- **AC-1** — The gate reads the job named as in `ci.yml` (`windows (stable)`). *Test:* `release_requires_the_windows_job` with a fake `gh` that answers with realistic jobs JSON and applies the `--jq` filter it is given (or `release.sh` filters the JSON itself), so a wrong name fails.
-- **AC-2** — The name cannot drift again. *Test:* `release_gate_names_the_ci_job` compares the name in `release.sh` with `jobs.windows.name` in `ci.yml`.
-- **AC-3** — Missing, failed and pending jobs are still refused, and so is a run where only another job succeeded. *Test:* the cases of `release_requires_the_windows_job`.
+- **AC-1** — The gate reads the job named as in `ci.yml` (`windows (stable)`). *Test:* `release_requires_the_windows_job` with a fake `gh` that answers `gh api` with realistic jobs JSON (`{"jobs":[{"name":"check (stable)",…},{"name":"windows (stable)",…}]}`) and applies the `--jq` filter it is given with the system `jq`, so a wrong name fails. Today the success case fails (red), because the filter asks for `windows`.
+- **AC-2** — The name cannot drift again. *Test:* `release_gate_names_the_ci_job` compares the name in `release.sh` (the `select(.name == "…")` string) with `jobs.windows.name` in `ci.yml`.
+- **AC-3** — Missing, failed and pending jobs are still refused, and so is a run where only another job succeeded (the `windows (stable)` job absent, another job `success`). *Test:* the cases of `release_requires_the_windows_job` (`missing` run, `failed`, `pending`, `only-other-job`, plus `success`).
+
+Choice: the fake `gh` uses the system `jq` (present on ubuntu runners and dev machines); no `release.sh` change of shape, only the name.
 
 ## Out of scope
 
@@ -42,7 +44,7 @@ tags: [task, windows]
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T211): …`
+- [x] spec — `docs(T211): …`
 - [ ] tests — `test(T211): make the release gate test see the job name`
 - [ ] behaviour — `fix(T211): …`
 - [ ] quality — `chore(T211): pass clippy and rustfmt`
