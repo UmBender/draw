@@ -1328,6 +1328,50 @@ fn gitattributes_keeps_lf_and_binary_goldens() {
     assert!(files > 100, "git listed {files} files");
 }
 
+/// Writes a fake `gh` into a fresh temporary directory and returns it.
+#[cfg(target_os = "linux")]
+fn write_fake_gh() -> PathBuf {
+    let stub_dir =
+        std::env::temp_dir().join(format!("draw-release-win-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stub_dir);
+    std::fs::create_dir_all(&stub_dir).unwrap_or_else(|err| panic!("mkdir: {err}"));
+    let gh_path = stub_dir.join("gh");
+    let gh_script = r#"#!/usr/bin/env bash
+case "${1:-}" in
+  run)
+    if [[ "${FAKE_GH_RUN_MISSING:-0}" == "1" ]]; then
+      echo "[]"
+    else
+      echo '[{"databaseId":123,"headSha":"'"$(git rev-parse HEAD)"'"}]'
+    fi
+    ;;
+  api)
+    # Realistic jobs JSON; the `--jq` filter is applied with the system jq.
+    filter=""
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--jq" ]]; then filter="$2"; fi
+      shift
+    done
+    win="${FAKE_GH_CONCLUSION:-success}"
+    if [[ "$win" == "null" ]]; then win_json=null; else win_json="\"$win\""; fi
+    if [[ "${FAKE_GH_ONLY_OTHER:-0}" == "1" ]]; then
+      jobs='{"name":"check (stable)","conclusion":"success"}'
+    else
+      jobs='{"name":"check (stable)","conclusion":"success"},{"name":"windows (stable)","conclusion":'"$win_json"'}'
+    fi
+    echo '{"total_count":2,"jobs":['"$jobs"']}' | jq -r "$filter"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+"#;
+    std::fs::write(&gh_path, gh_script).unwrap_or_else(|err| panic!("write gh: {err}"));
+    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|err| panic!("chmod gh: {err}"));
+    stub_dir
+}
+
 /// T204 AC-2: `scripts/release.sh` gates packaging on the Windows CI job
 /// for `HEAD`.
 #[cfg(target_os = "linux")]
@@ -1371,44 +1415,7 @@ fn release_requires_the_windows_job() {
 
     // Act 3: stub `gh`, `scripts/check.sh`, `scripts/e2e.sh`, `scripts/package.sh`
     // via a temporary bin directory on PATH for `gh` and test missing/failed/pending/success.
-    let stub_dir =
-        std::env::temp_dir().join(format!("draw-release-win-gate-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&stub_dir);
-    std::fs::create_dir_all(&stub_dir).unwrap_or_else(|err| panic!("mkdir: {err}"));
-    let gh_path = stub_dir.join("gh");
-    let gh_script = r#"#!/usr/bin/env bash
-case "${1:-}" in
-  run)
-    if [[ "${FAKE_GH_RUN_MISSING:-0}" == "1" ]]; then
-      echo "[]"
-    else
-      echo '[{"databaseId":123,"headSha":"'"$(git rev-parse HEAD)"'"}]'
-    fi
-    ;;
-  api)
-    # Realistic jobs JSON; the `--jq` filter is applied with the system jq.
-    filter=""
-    while [[ $# -gt 0 ]]; do
-      if [[ "$1" == "--jq" ]]; then filter="$2"; fi
-      shift
-    done
-    win="${FAKE_GH_CONCLUSION:-success}"
-    if [[ "$win" == "null" ]]; then win_json=null; else win_json="\"$win\""; fi
-    if [[ "${FAKE_GH_ONLY_OTHER:-0}" == "1" ]]; then
-      jobs='{"name":"check (stable)","conclusion":"success"}'
-    else
-      jobs='{"name":"check (stable)","conclusion":"success"},{"name":"windows (stable)","conclusion":'"$win_json"'}'
-    fi
-    echo '{"total_count":2,"jobs":['"$jobs"']}' | jq -r "$filter"
-    ;;
-  *)
-    exit 1
-    ;;
-esac
-"#;
-    std::fs::write(&gh_path, gh_script).unwrap_or_else(|err| panic!("write gh: {err}"));
-    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|err| panic!("chmod gh: {err}"));
+    let stub_dir = write_fake_gh();
 
     let path_env = format!(
         "{}:{}",

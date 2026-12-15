@@ -47,7 +47,7 @@ Choice: the fake `gh` uses the system `jq` (present on ubuntu runners and dev ma
 - [x] spec — `docs(T211): …`
 - [x] tests — `test(T211): make the release gate test see the job name`
 - [x] behaviour — `fix(T211): select the Windows job by its display name`
-- [ ] quality — `chore(T211): pass clippy and rustfmt`
+- [x] quality — `chore(T211): pass clippy and rustfmt`
 - [ ] docs — `docs(T211): …`
 
 No models step: no new types are expected (say so in the *Log* if that changes).
