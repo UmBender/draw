@@ -27,7 +27,7 @@ check_windows_ci() {
     repo=${repo:-owner/repo}
     conclusion=$(
         gh api "repos/$repo/actions/runs/$run_id/jobs" \
-            --jq '.jobs[] | select(.name == "windows") | .conclusion' \
+            --jq '.jobs[] | select(.name == "windows (stable)") | .conclusion' \
             | head -n 1
     )
     if [[ $conclusion != "success" ]]; then
