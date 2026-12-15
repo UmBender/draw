@@ -49,7 +49,7 @@ Draft; the spec step names the final tests.
 
 ## Files owned
 
-- `src/shell/diag/e2e.rs` (the frame read-back hook)
+- `src/shell/diag/e2e.rs`, `src/shell/options.rs`, `src/shell/app.rs`, `src/main.rs` (the frame read-back hook `--e2e-frame` only)
 - `tests/e2e_windows.rs` (new), `tests/common/**`, `tests/e2e/**`
   (per-backend goldens), `tests/ci.rs`
 - `scripts/e2e.ps1` (new), `scripts/release.sh`,
@@ -71,3 +71,4 @@ Draft; the spec step names the final tests.
 
 - 2026-12-02 — split out of T192 (batch size gate): its e2e suite and release gate.
 - 2026-12-14 — BLOCKED (batch): implementing the frame read-back hook requires editing files outside *Files owned*: `src/shell/options.rs` (add `frame` to `E2eFiles` and parse `--e2e-frame`), `src/shell/app.rs` (read back the rendered frame and pass it to `e2e::Hooks` in `answer_sync`), and `src/main.rs` (add `--e2e-frame` to `help_hides_the_test_flags`). Recommended fix: add `src/shell/options.rs`, `src/shell/app.rs`, and `src/main.rs` to *Files owned* in `docs/tasks/T204 Windows e2e suite and release gate.md` (or widen *Policies* in `.batch/plan.md`).
+- 2026-12-14 — owner: widened *Files owned* to include `src/shell/options.rs`, `src/shell/app.rs`, and `src/main.rs` (for the `--e2e-frame` read-back hook only).
