@@ -30,6 +30,9 @@ grows with each of them.
   a minidump to `%LOCALAPPDATA%\draw\crash.dmp`.
 - [[T204 Windows e2e suite and release gate]] — end-to-end suite on Windows
   and release gate requiring the Windows job to pass.
+- [[T211 Release gate reads the right Windows job]] — the gate selects the job
+  by its display name, `windows (stable)`, and a test keeps it in sync with
+  `ci.yml`.
 - [[T193 Windows installer, signing and packages]] — hardened `draw.exe`
   (`+crt-static`, Control Flow Guard, `/CETCOMPAT`), embedded icon and
   version resource, per-user WiX MSI with `.draw` file association,

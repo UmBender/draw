@@ -1,7 +1,7 @@
 ---
 id: T211
 title: Release gate reads the right Windows job
-status: in-progress
+status: review
 wave: 92
 branch: task/T211-release-gate-windows-job
 depends_on: []
@@ -48,10 +48,11 @@ Choice: the fake `gh` uses the system `jq` (present on ubuntu runners and dev ma
 - [x] tests — `test(T211): make the release gate test see the job name`
 - [x] behaviour — `fix(T211): select the Windows job by its display name`
 - [x] quality — `chore(T211): pass clippy and rustfmt`
-- [ ] docs — `docs(T211): …`
+- [x] docs — `docs(T211): record the release gate fix`
 
 No models step: no new types are expected (say so in the *Log* if that changes).
 
 ## Log
 
 - 2026-12-15 — written from the review of the push to `main`; fixes T204 AC-2.
+- 2026-12-15 — done; no models step (no new types). Status `review`.
