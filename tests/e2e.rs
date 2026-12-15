@@ -1600,17 +1600,29 @@ mod self_tests {
     fn find_export_needs_exactly_one_file() {
         // Arrange
         let home = temp_dir("find-export");
+        let files = home.join("Documents").join("draw");
+        std::fs::create_dir_all(&files).unwrap_or_else(|err| panic!("{err}"));
         let write = |name: &str| {
-            std::fs::write(home.join(name), b"").unwrap_or_else(|err| panic!("{err}"));
+            std::fs::write(files.join(name), b"").unwrap_or_else(|err| panic!("{err}"));
         };
 
         // Act / Assert
         assert!(find_export(&home).is_err(), "no file yet");
         write("draw-1.png");
         write("draw.log");
-        assert_eq!(find_export(&home), Ok(home.join("draw-1.png")));
+        assert_eq!(find_export(&home), Ok(files.join("draw-1.png")));
         write("draw-2.png");
         assert!(find_export(&home).is_err(), "two files");
+    }
+
+    #[test]
+    fn find_export_ignores_a_png_left_in_home() {
+        // Arrange
+        let home = temp_dir("find-export-home");
+        std::fs::write(home.join("draw-1.png"), b"").unwrap_or_else(|err| panic!("{err}"));
+
+        // Act / Assert
+        assert!(find_export(&home).is_err());
     }
 
     #[test]
