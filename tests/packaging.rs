@@ -1,33 +1,26 @@
-//! Packaging checks that need no packaging tools (T27): the library list
-//! matches the binary and the package metadata, and the desktop files
-//! match the window.
+//! Packaging checks that need no packaging tools (T27, T193): Linux library
+//! and desktop metadata checks, plus Windows PE/WiX/manifest/workflow checks.
 
-#![cfg(target_os = "linux")]
-
-use std::collections::BTreeSet;
 use std::path::Path;
-
-use draw::shell::app::WM_CLASS;
-use draw::shell::preflight::{RUNTIME_LIBS, Role, RuntimeLib, parse_runtime_libs};
-
-const APP_ID: &str = "io.github.UmBender.draw";
 
 fn read(path: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
-fn runtime_libs() -> Vec<RuntimeLib> {
-    parse_runtime_libs(RUNTIME_LIBS).unwrap_or_else(|err| panic!("runtime-libs: {err}"))
+#[allow(dead_code)]
+fn read_bytes(path: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    std::fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
-/// Packages a package manager must install: `required` and `gl` roles.
-fn declared(pick: fn(&RuntimeLib) -> &str) -> BTreeSet<String> {
-    runtime_libs()
-        .iter()
-        .filter(|lib| matches!(lib.role, Role::Required | Role::Gl))
-        .map(|lib| pick(lib).to_owned())
-        .collect()
+fn crate_version() -> String {
+    read("Cargo.toml")
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \""))
+        .and_then(|rest| rest.split('"').next())
+        .map(str::to_owned)
+        .unwrap_or_else(|| panic!("version in Cargo.toml"))
 }
 
 /// Lines of the TOML table `[name]` up to the next table header.
@@ -39,6 +32,30 @@ fn toml_table<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
         .take_while(|line| !line.trim_start().starts_with('['))
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    use super::{read, toml_table};
+    use draw::shell::app::WM_CLASS;
+    use draw::shell::preflight::{RUNTIME_LIBS, Role, RuntimeLib, parse_runtime_libs};
+
+    const APP_ID: &str = "io.github.UmBender.draw";
+
+fn runtime_libs() -> Vec<RuntimeLib> {
+    parse_runtime_libs(RUNTIME_LIBS).unwrap_or_else(|err| panic!("runtime-libs: {err}"))
+}
+
+/// Packages a package manager must install: `required` and `gl` roles.
+fn declared(pick: fn(&RuntimeLib) -> &str) -> BTreeSet<String> {
+    runtime_libs()
+        .iter()
+        .filter(|lib| matches!(lib.role, Role::Required | Role::Gl))
+        .map(|lib| pick(lib).to_owned())
         .collect()
 }
 
@@ -480,4 +497,410 @@ fn packaging_scripts_read_icons_by_package_name() {
             "{path} reads icons by app_id instead of draw/pkgname"
         );
     }
+}
+} // mod linux
+
+// ---- T193: Windows packaging, hardening, signing, and manifests ------------
+
+mod pe {
+    #[allow(dead_code)]
+    #[derive(Debug)]
+    pub struct PeInfo {
+        pub dll_characteristics: u16,
+        pub ex_dll_characteristics: u32,
+        pub imports: Vec<String>,
+        pub has_group_icon: bool,
+        pub has_version_info: bool,
+    }
+
+    #[allow(dead_code)]
+    pub fn parse_pe32_plus(_bytes: &[u8]) -> Result<PeInfo, String> {
+        todo!("T193: implement pure-Rust PE32+ parser")
+    }
+}
+
+fn is_40_hex(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_64_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn workflow_uses(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let rest = line
+                .trim_start()
+                .trim_start_matches("- ")
+                .strip_prefix("uses:")?;
+            Some(rest.split('#').next()?.trim().to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn cargo_config_hardens_windows_target() {
+    // Arrange
+    let config = read(".cargo/config.toml");
+    let win_table = toml_table(&config, "target.x86_64-pc-windows-msvc");
+    let joined = win_table.join("\n");
+
+    // Assert
+    assert!(
+        joined.contains("+crt-static"),
+        "Windows target must enable +crt-static"
+    );
+    assert!(
+        joined.contains("control-flow-guard"),
+        "Windows target must enable control-flow-guard"
+    );
+    assert!(
+        joined.contains("/CETCOMPAT"),
+        "Windows target must enable /CETCOMPAT"
+    );
+
+    let build_table = toml_table(&config, "build").join("\n");
+    assert!(
+        !build_table.contains("+crt-static")
+            && !build_table.contains("control-flow-guard")
+            && !build_table.contains("/CETCOMPAT"),
+        "Windows hardening flags must only apply to x86_64-pc-windows-msvc"
+    );
+}
+
+#[test]
+fn pe_header_parser_detects_cfg_cet_and_imports() {
+    // Arrange: synthetic PE32+ image with 1 .rdata section at RVA 0x1000 / file offset 0x200
+    let mut img = vec![0u8; 0x500];
+    img[0..2].copy_from_slice(b"MZ");
+    img[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    let pe = 0x80usize;
+    img[pe..pe + 4].copy_from_slice(b"PE\0\0");
+    // COFF header: Machine = 0x8664 (AMD64), NumberOfSections = 1, SizeOfOptionalHeader = 0xF0
+    img[pe + 4..pe + 6].copy_from_slice(&0x8664u16.to_le_bytes());
+    img[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes());
+    img[pe + 20..pe + 22].copy_from_slice(&0xF0u16.to_le_bytes());
+    // Optional header (PE32+): Magic = 0x020B, DllCharacteristics at +70 = 0x4000 (GUARD_CF)
+    let opt = pe + 24;
+    img[opt..opt + 2].copy_from_slice(&0x020Bu16.to_le_bytes());
+    img[opt + 70..opt + 72].copy_from_slice(&0x4000u16.to_le_bytes());
+    img[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
+    // DataDirectory[1] (Import) at opt + 112 + 8: RVA 0x1040, Size 60
+    img[opt + 120..opt + 124].copy_from_slice(&0x1040u32.to_le_bytes());
+    img[opt + 124..opt + 128].copy_from_slice(&60u32.to_le_bytes());
+    // DataDirectory[6] (Debug) at opt + 112 + 48: RVA 0x1000, Size 28
+    img[opt + 160..opt + 164].copy_from_slice(&0x1000u32.to_le_bytes());
+    img[opt + 164..opt + 168].copy_from_slice(&28u32.to_le_bytes());
+    // Section header .rdata
+    let sec = opt + 0xF0;
+    img[sec..sec + 8].copy_from_slice(b".rdata\0\0");
+    img[sec + 8..sec + 12].copy_from_slice(&0x300u32.to_le_bytes()); // VirtualSize
+    img[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes()); // VirtualAddress
+    img[sec + 16..sec + 20].copy_from_slice(&0x300u32.to_le_bytes()); // SizeOfRawData
+    img[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes()); // PointerToRawData
+
+    // Debug directory at file 0x200 (RVA 0x1000): Type = 20 (EX_DLLCHARACTERISTICS)
+    let dbg = 0x200usize;
+    img[dbg + 12..dbg + 16].copy_from_slice(&20u32.to_le_bytes());
+    img[dbg + 16..dbg + 20].copy_from_slice(&4u32.to_le_bytes());
+    img[dbg + 20..dbg + 24].copy_from_slice(&0x1020u32.to_le_bytes());
+    img[dbg + 24..dbg + 28].copy_from_slice(&0x220u32.to_le_bytes());
+    img[0x220..0x224].copy_from_slice(&0x0001u32.to_le_bytes()); // CET_COMPAT
+
+    // Import descriptors at file 0x240 (RVA 0x1040): 2 entries + null
+    img[0x240 + 12..0x240 + 16].copy_from_slice(&0x1090u32.to_le_bytes());
+    img[0x240 + 20 + 12..0x240 + 20 + 16].copy_from_slice(&0x10A0u32.to_le_bytes());
+    img[0x290..0x29D].copy_from_slice(b"KERNEL32.dll\0");
+    img[0x2A0..0x2AB].copy_from_slice(b"USER32.dll\0");
+
+    // Act
+    let info = pe::parse_pe32_plus(&img).expect("valid synthetic PE32+");
+
+    // Assert
+    assert_ne!(info.dll_characteristics & 0x4000, 0, "GUARD_CF missing");
+    assert_ne!(info.ex_dll_characteristics & 0x0001, 0, "CET_COMPAT missing");
+    assert_eq!(info.imports, vec!["KERNEL32.dll", "USER32.dll"]);
+}
+
+#[test]
+fn wix_manifest_installs_per_user_and_registers_draw_assoc() {
+    // Arrange
+    let wxs = read("packaging/windows/draw.wxs");
+
+    // Assert
+    for needle in [
+        "Scope=\"perUser\"",
+        "LocalAppDataFolder",
+        "ProgramMenuFolder",
+        "HKCU",
+        ".draw",
+        "UmBender.draw.1",
+        "\"%1\"",
+        "UpgradeCode",
+    ] {
+        assert!(wxs.contains(needle), "draw.wxs lacks {needle}");
+    }
+}
+
+#[test]
+fn release_windows_workflow_pins_shas_and_verifies_signatures() {
+    // Arrange
+    let wf = read(".github/workflows/release-windows.yml");
+    let used = workflow_uses(&wf);
+
+    // Assert
+    assert!(!used.is_empty(), "release-windows.yml has no uses: steps");
+    for action in &used {
+        let sha = action
+            .split_once('@')
+            .map(|(_, s)| s)
+            .unwrap_or_else(|| panic!("unpinned action: {action}"));
+        assert!(is_40_hex(sha), "action not pinned to 40-hex SHA: {action}");
+    }
+    for needle in [
+        "wix build",
+        "SIGNPATH_API_TOKEN",
+        "SIGNPATH_ORGANIZATION_ID",
+        "SIGNPATH_PROJECT_SLUG",
+        "SIGNPATH_SIGNING_POLICY_SLUG",
+        "signtool verify /pa",
+        "draw.pdb",
+    ] {
+        assert!(
+            wf.contains(needle),
+            "release-windows.yml lacks {needle}"
+        );
+    }
+}
+
+#[test]
+fn windows_manifests_match_the_release() {
+    // Arrange
+    let version = crate_version();
+    let release_prefix =
+        format!("https://github.com/UmBender/draw/releases/download/v{version}/");
+
+    let winget_ver = read("packaging/windows/winget/UmBender.draw.yaml");
+    let winget_inst = read("packaging/windows/winget/UmBender.draw.installer.yaml");
+    let winget_loc = read("packaging/windows/winget/UmBender.draw.locale.en-US.yaml");
+    let scoop = read("packaging/windows/scoop/draw.json");
+
+    // Assert
+    for (name, text) in [
+        ("UmBender.draw.yaml", &winget_ver),
+        ("UmBender.draw.installer.yaml", &winget_inst),
+        ("UmBender.draw.locale.en-US.yaml", &winget_loc),
+    ] {
+        assert!(
+            text.contains(&format!("PackageVersion: {version}")),
+            "{name} PackageVersion drifted from {version}"
+        );
+    }
+    assert!(
+        winget_inst.contains(&release_prefix),
+        "winget installer lacks release URL {release_prefix}"
+    );
+    let winget_sha = winget_inst
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("InstallerSha256:"))
+        .map(str::trim)
+        .unwrap_or_default();
+    assert!(
+        is_64_hex(winget_sha),
+        "winget InstallerSha256 is not 64-hex: {winget_sha:?}"
+    );
+
+    assert!(
+        scoop.contains(&format!("\"version\": \"{version}\"")),
+        "scoop draw.json version drifted from {version}"
+    );
+    assert!(
+        scoop.contains(&release_prefix),
+        "scoop draw.json lacks release URL {release_prefix}"
+    );
+    let scoop_sha = scoop
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("\"hash\":"))
+        .map(|s| s.trim().trim_matches(|c| c == '"' || c == ','))
+        .unwrap_or_default();
+    assert!(
+        is_64_hex(scoop_sha),
+        "scoop hash is not 64-hex: {scoop_sha:?}"
+    );
+}
+
+#[test]
+fn windows_icon_is_valid_ico_with_multiple_sizes() {
+    // Arrange
+    let bytes = read_bytes("packaging/windows/draw.ico");
+    assert!(bytes.len() >= 6, "draw.ico too small");
+    assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]), 0, "reserved != 0");
+    assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 1, "type != 1 (ICO)");
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    assert!(count >= 3, "expected at least 3 icon sizes, got {count}");
+    assert!(bytes.len() >= 6 + count * 16, "truncated ICO directory");
+
+    // Act
+    let mut sizes = Vec::new();
+    for i in 0..count {
+        let entry = &bytes[6 + i * 16..6 + (i + 1) * 16];
+        let w = if entry[0] == 0 { 256 } else { u16::from(entry[0]) };
+        let h = if entry[1] == 0 { 256 } else { u16::from(entry[1]) };
+        let data_size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+        let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+        assert!(data_size > 0, "empty icon entry {i}");
+        assert!(
+            offset.checked_add(data_size).is_some_and(|end| end <= bytes.len()),
+            "icon entry {i} out of bounds"
+        );
+        sizes.push((w, h));
+    }
+
+    // Assert
+    for expected in [(48, 48), (128, 128), (256, 256)] {
+        assert!(sizes.contains(&expected), "draw.ico missing {expected:?}");
+    }
+}
+
+#[test]
+fn windows_rc_references_icon_and_version_macros() {
+    // Arrange
+    let rc = read("packaging/windows/draw.rc");
+
+    // Assert
+    for needle in ["draw.ico", "VS_VERSION_INFO", "DRAW_VERSION_CSV", "DRAW_VERSION_STR"] {
+        assert!(rc.contains(needle), "draw.rc lacks {needle}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Windows release CI only"]
+fn release_exe_has_cfg_and_cet_compat() {
+    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
+    assert_ne!(info.dll_characteristics & 0x4000, 0, "GUARD_CF missing");
+    assert_ne!(info.ex_dll_characteristics & 0x0001, 0, "CET_COMPAT missing");
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Windows release CI only"]
+fn release_exe_imports_only_system_dlls() {
+    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
+    for dll in &info.imports {
+        let lower = dll.to_ascii_lowercase();
+        assert!(
+            !lower.starts_with("vcruntime")
+                && !lower.starts_with("ucrtbase")
+                && !lower.starts_with("api-ms-win-crt-"),
+            "unexpected CRT DLL import: {dll}"
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Windows release CI only"]
+fn release_exe_is_under_the_limit() {
+    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let len = std::fs::metadata(&exe)
+        .unwrap_or_else(|e| panic!("{exe}: {e}"))
+        .len();
+    assert!(len <= 20 * 1024 * 1024, "draw.exe is {len} bytes (> 20 MiB)");
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Windows release CI only"]
+fn msi_installs_and_uninstalls_per_user() {
+    let msi = std::env::var("DRAW_RELEASE_MSI").expect("DRAW_RELEASE_MSI must be set");
+    let install = std::process::Command::new("msiexec")
+        .args(["/i", &msi, "/qn"])
+        .status()
+        .expect("run msiexec /i");
+    assert!(install.success(), "msiexec /i failed: {install}");
+
+    let local_app_data = std::env::var("LOCALAPPDATA").expect("LOCALAPPDATA");
+    let installed_exe = Path::new(&local_app_data).join("Programs\\draw\\draw.exe");
+    assert!(installed_exe.is_file(), "installed draw.exe missing");
+
+    let app_data = std::env::var("APPDATA").expect("APPDATA");
+    let shortcut = Path::new(&app_data)
+        .join("Microsoft\\Windows\\Start Menu\\Programs\\draw\\draw.lnk");
+    assert!(shortcut.is_file(), "Start menu shortcut missing");
+
+    let reg = std::process::Command::new("reg")
+        .args(["query", r"HKCU\Software\Classes\.draw", "/ve"])
+        .output()
+        .expect("query .draw registry");
+    assert!(reg.status.success(), ".draw registry key missing");
+    assert!(
+        String::from_utf8_lossy(&reg.stdout).contains("UmBender.draw.1"),
+        ".draw ProgId mismatch"
+    );
+
+    let uninstall = std::process::Command::new("msiexec")
+        .args(["/x", &msi, "/qn"])
+        .status()
+        .expect("run msiexec /x");
+    assert!(uninstall.success(), "msiexec /x failed: {uninstall}");
+    assert!(!installed_exe.exists(), "draw.exe left after uninstall");
+    assert!(!shortcut.exists(), "Start menu shortcut left after uninstall");
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Windows release CI only"]
+fn draw_file_association_opens_draw() {
+    let reg = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Classes\UmBender.draw.1\shell\open\command",
+            "/ve",
+        ])
+        .output()
+        .expect("query open command");
+    assert!(reg.status.success(), "open command missing");
+    let out = String::from_utf8_lossy(&reg.stdout);
+    assert!(out.contains("draw.exe") && out.contains("%1"), "bad command: {out}");
+
+    let tmp = std::env::temp_dir().join("t193-assoc-test.draw");
+    std::fs::write(&tmp, "{}").expect("write temp .draw");
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "start", "", "/WAIT", &tmp.to_string_lossy()])
+        .status()
+        .expect("launch .draw via shell");
+    let _ = std::fs::remove_file(&tmp);
+    assert!(status.success(), "shell open failed: {status}");
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Windows release CI only"]
+fn release_artifacts_are_signed() {
+    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let msi = std::env::var("DRAW_RELEASE_MSI").expect("DRAW_RELEASE_MSI must be set");
+    for artifact in [exe, msi] {
+        let status = std::process::Command::new("signtool")
+            .args(["verify", "/pa", &artifact])
+            .status()
+            .expect("run signtool verify");
+        assert!(status.success(), "signtool verify failed for {artifact}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Windows release CI only"]
+fn release_exe_has_icon_and_version() {
+    let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
+    let bytes = std::fs::read(&exe).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    let info = pe::parse_pe32_plus(&bytes).expect("parse draw.exe PE32+");
+    assert!(info.has_group_icon, "RT_GROUP_ICON missing from draw.exe");
+    assert!(info.has_version_info, "RT_VERSION missing from draw.exe");
 }
