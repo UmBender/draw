@@ -163,6 +163,7 @@ by double click, uninstall; note what SmartScreen shows.
 - `site/src/install.md` (Windows section of the documentation site, [[T208 Documentation site]]; owner, 2026-12-09)
 - `docs/features/Windows.md` (install section), `docs/features/Linux packages.md`
   (link to the Windows packages)
+- `.gitattributes` (`*.ico binary`)
 - the ADRs this task writes
 - this note
 
@@ -181,3 +182,4 @@ by double click, uninstall; note what SmartScreen shows.
 - 2026-12-09 — `site/src/install.md` joins *Files owned*: the Windows install section goes on the documentation site too (owner decision in [[T208 Documentation site]]).
 - 2026-12-14 — UNATTENDED CHOICE: checked WiX v4+ licence (MS-RL, build-time tool only); `tests/packaging.rs` keeps Linux-only tests gated per-item so cross-platform PE/ICO/manifest/workflow tests run on Linux while Windows-only MSI/signature/binary tests are `#[cfg(target_os = "windows")] #[ignore]` for the Windows release job; `build.rs` invokes `rc.exe` directly without adding a `winres` build-dependency.
 - 2026-12-14 — BLOCKED (batch): `tests/ci.rs::gitattributes_keeps_lf_and_binary_goldens` fails because `packaging/windows/draw.ico` is binary and `.gitattributes` has no `*.ico binary` rule, and `.gitattributes` is outside T193's *Files owned*. Recommended fix: add `*.ico binary` to `.gitattributes` (or add `.gitattributes` to *Files owned* for T193).
+- 2026-12-14 — owner: added `*.ico binary` to `.gitattributes` and added `.gitattributes` to *Files owned*; continue from the quality step.
