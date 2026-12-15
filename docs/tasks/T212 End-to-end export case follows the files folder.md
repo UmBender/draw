@@ -1,7 +1,7 @@
 ---
 id: T212
 title: End-to-end export case follows the files folder
-status: in-progress
+status: review
 wave: 92
 branch: task/T212-e2e-export-files-folder
 depends_on: []
@@ -46,14 +46,15 @@ The `export-view` end-to-end case finds the PNG where the app writes it, and the
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T212): …`
-- [ ] tests — `test(T212): expect the export in the documents folder`
-- [ ] behaviour — `fix(T212): …`
-- [ ] quality — `chore(T212): pass clippy and rustfmt`
-- [ ] docs — `docs(T212): …`
+- [x] spec — `docs(T212): …`
+- [x] tests — `test(T212): expect the export in the documents folder`
+- [x] behaviour — `fix(T212): …`
+- [x] quality — `chore(T212): pass clippy and rustfmt`
+- [x] docs — `docs(T212): …`
 
 No models step: no new types are expected (say so in the *Log* if that changes).
 
 ## Log
 
 - 2026-12-15 — written from the review of the push to `main`; follow-up of T205.
+- 2026-12-15 — all steps done; the quality step is an empty commit (fmt and clippy clean). `scripts/e2e.sh` (AC-2) not run here.
