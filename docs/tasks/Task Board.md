@@ -369,6 +369,11 @@ flowchart TD
   T205[T205 Files in the documents folder] --> T206[T206 Files folder warning]
   T207[T207 Copy the view as an image]
   T208[T208 Documentation site] --> T209[T209 Short README]
+  T211[T211 Release gate reads the right Windows job]
+  T212[T212 End-to-end export case follows the files folder]
+  T213[T213 Native fault exit code on Windows]
+  T214[T214 Windows end-to-end suite runs green]
+  T215[T215 Unsigned rehearsal of the Windows packages]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -466,6 +471,8 @@ flowchart TD
 | 88 | [[T206 Warn when the files folder is not reachable]] |
 | 89 | [[T208 Documentation site]] |
 | 90 | [[T209 Shrink the README to point at the site]] |
+| 91 | [[T210 Detach from the terminal on launch]] |
+| 92 | [[T211 Release gate reads the right Windows job]] · [[T212 End-to-end export case follows the files folder]] · [[T213 Native fault exit code on Windows]] · [[T214 Windows end-to-end suite runs green]] · [[T215 Unsigned rehearsal of the Windows packages]] |
 
 ## Status
 
@@ -661,9 +668,9 @@ flowchart TD
 | [[T190 Windows keyboard and pointer]] | done | T188 | `task/T190-windows-keyboard-and-pointer` |
 | [[T191 Windows pen and clipboard]] | done | T190 | `task/T191-windows-pen-and-clipboard` |
 | [[T192 Windows platform in main and the e2e suite]] | done | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
-| [[T193 Windows installer, signing and packages]] | done | T204 | `task/T193-windows-installer-signing-and-packages` |
-| [[T203 Windows clean exit and crash dump]] | done | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
-| [[T204 Windows e2e suite and release gate]] | done | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
+| [[T193 Windows installer, signing and packages]] | review | T204 | `task/T193-windows-installer-signing-and-packages` |
+| [[T203 Windows clean exit and crash dump]] | review | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
+| [[T204 Windows e2e suite and release gate]] | review | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
 | [[T194 Nightly Miri and X11 end-to-end jobs]] | done | — | `fix/nightly-miri-and-x11-e2e` |
 | [[T195 X11 GLX window is double-buffered]] | done | — | `fix/x11-glx-double-buffer` |
 | [[T196 Pen pressure on X11 through Xwayland]] | done | — | `fix/x11-pen-pressure-xwayland` |
@@ -679,3 +686,8 @@ flowchart TD
 | [[T208 Documentation site]] | done | — | `task/T208-documentation-site` |
 | [[T209 Shrink the README to point at the site]] | done | T208 | `task/T209-shrink-the-readme-to-point-at-the-site` |
 | [[T210 Detach from the terminal on launch]] | done | — | `task/T210-detach-from-terminal` |
+| [[T211 Release gate reads the right Windows job]] | ready | — | `task/T211-release-gate-windows-job` |
+| [[T212 End-to-end export case follows the files folder]] | ready | — | `task/T212-e2e-export-files-folder` |
+| [[T213 Native fault exit code on Windows]] | ready | — | `task/T213-native-fault-exit-code` |
+| [[T214 Windows end-to-end suite runs green]] | ready | — | `task/T214-windows-e2e-green` |
+| [[T215 Unsigned rehearsal of the Windows packages]] | ready | — | `task/T215-windows-packages-rehearsal` |

@@ -1,7 +1,7 @@
 ---
 id: T203
 title: Windows clean exit and crash dump
-status: done
+status: review
 wave: 82
 branch: task/T203-windows-clean-exit-and-crash-dump
 depends_on: [T192]
@@ -177,3 +177,4 @@ again; the autosave is there.
   cannot run here) and the log-off manual check; confirm the
   UNATTENDED CHOICE lines above.
 - 2026-12-14 — integrated into `main`.
+- 2026-12-15 — back to `review`: `native_fault_writes_a_minidump` is red on the `windows (stable)` job (run 49444816529). Done when [[T213 Native fault exit code on Windows]] is merged.
