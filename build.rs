@@ -53,6 +53,13 @@ fn main() {
         manifest.display()
     );
 
+    // Compiling the .rc file requires Windows' rc.exe, which is only available
+    // on a Windows host (cross-checking from Linux with `cargo clippy --target
+    // x86_64-pc-windows-msvc` does not link a binary).
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+
     let Ok(out_dir) = std::env::var("OUT_DIR") else {
         return;
     };
@@ -69,7 +76,7 @@ fn main() {
         .arg("/I")
         .arg(&win_dir)
         .arg(format!("/dDRAW_VERSION_CSV={major},{minor},{patch},0"))
-        .arg(format!("/dDRAW_VERSION_STR=\\\"{version}\\\""))
+        .arg(format!("/dDRAW_VERSION_STR={version}"))
         .arg("/fo")
         .arg(&res_path)
         .arg(&rc_path)

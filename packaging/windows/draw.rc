@@ -1,4 +1,11 @@
-#include <winver.h>
+/* Standard winver.h constants inlined so rc.exe needs no SDK INCLUDE path. */
+#define VS_VERSION_INFO      1
+#define VS_FFI_FILEFLAGSMASK 0x0000003FL
+#define VOS_NT_WINDOWS32     0x00040004L
+#define VFT_APP              0x00000001L
+
+#define DRAW_STR_IMPL(x) #x
+#define DRAW_STR(x)      DRAW_STR_IMPL(x)
 
 1 ICON "draw.ico"
 
@@ -17,12 +24,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Gustavo Bender"
             VALUE "FileDescription",  "draw - keyboard-first scratch canvas"
-            VALUE "FileVersion",      DRAW_VERSION_STR
+            VALUE "FileVersion",      DRAW_STR(DRAW_VERSION_STR)
             VALUE "InternalName",     "draw.exe"
             VALUE "LegalCopyright",   "MIT License"
             VALUE "OriginalFilename", "draw.exe"
             VALUE "ProductName",      "draw"
-            VALUE "ProductVersion",   DRAW_VERSION_STR
+            VALUE "ProductVersion",   DRAW_STR(DRAW_VERSION_STR)
         END
     END
     BLOCK "VarFileInfo"
