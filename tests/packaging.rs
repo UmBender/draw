@@ -513,9 +513,181 @@ mod pe {
         pub has_version_info: bool,
     }
 
+    fn read_u16(bytes: &[u8], off: usize) -> Result<u16, String> {
+        let slice = bytes
+            .get(off..off + 2)
+            .ok_or_else(|| format!("unexpected EOF reading u16 at {off:#x}"))?;
+        Ok(u16::from_le_bytes([slice[0], slice[1]]))
+    }
+
+    fn read_u32(bytes: &[u8], off: usize) -> Result<u32, String> {
+        let slice = bytes
+            .get(off..off + 4)
+            .ok_or_else(|| format!("unexpected EOF reading u32 at {off:#x}"))?;
+        Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    }
+
+    struct Section {
+        virtual_size: u32,
+        virtual_address: u32,
+        size_of_raw_data: u32,
+        pointer_to_raw_data: u32,
+    }
+
+    fn rva_to_offset(sections: &[Section], rva: u32) -> Option<usize> {
+        for sec in sections {
+            let span = sec.virtual_size.max(sec.size_of_raw_data);
+            if rva >= sec.virtual_address && rva < sec.virtual_address.saturating_add(span) {
+                let delta = rva - sec.virtual_address;
+                if delta < sec.size_of_raw_data {
+                    return Some((sec.pointer_to_raw_data + delta) as usize);
+                }
+            }
+        }
+        None
+    }
+
+    fn read_c_string(bytes: &[u8], off: usize) -> Result<String, String> {
+        let tail = bytes
+            .get(off..)
+            .ok_or_else(|| format!("string offset {off:#x} out of bounds"))?;
+        let end = tail
+            .iter()
+            .position(|&b| b == 0)
+            .ok_or_else(|| format!("unterminated string at {off:#x}"))?;
+        Ok(String::from_utf8_lossy(&tail[..end]).into_owned())
+    }
+
     #[allow(dead_code)]
-    pub fn parse_pe32_plus(_bytes: &[u8]) -> Result<PeInfo, String> {
-        todo!("T193: implement pure-Rust PE32+ parser")
+    pub fn parse_pe32_plus(bytes: &[u8]) -> Result<PeInfo, String> {
+        if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
+            return Err("missing MZ header".into());
+        }
+        let pe = read_u32(bytes, 0x3C)? as usize;
+        if bytes.get(pe..pe + 4) != Some(b"PE\0\0") {
+            return Err("missing PE signature".into());
+        }
+
+        let coff = pe + 4;
+        let num_sections = read_u16(bytes, coff + 2)? as usize;
+        let opt_size = read_u16(bytes, coff + 16)? as usize;
+        let opt = coff + 20;
+        if opt + opt_size > bytes.len() || opt_size < 112 {
+            return Err("truncated PE optional header".into());
+        }
+        let magic = read_u16(bytes, opt)?;
+        if magic != 0x020B {
+            return Err(format!("not PE32+ (magic {magic:#06x})"));
+        }
+
+        let dll_characteristics = read_u16(bytes, opt + 70)?;
+        let num_dirs = (read_u32(bytes, opt + 108)? as usize).min((opt_size - 112) / 8);
+        let data_dir = |idx: usize| -> Result<(u32, u32), String> {
+            if idx >= num_dirs {
+                return Ok((0, 0));
+            }
+            let base = opt + 112 + idx * 8;
+            Ok((read_u32(bytes, base)?, read_u32(bytes, base + 4)?))
+        };
+
+        let sec_base = opt + opt_size;
+        let mut sections = Vec::with_capacity(num_sections);
+        for i in 0..num_sections {
+            let s = sec_base + i * 40;
+            if s + 40 > bytes.len() {
+                return Err("truncated section table".into());
+            }
+            sections.push(Section {
+                virtual_size: read_u32(bytes, s + 8)?,
+                virtual_address: read_u32(bytes, s + 12)?,
+                size_of_raw_data: read_u32(bytes, s + 16)?,
+                pointer_to_raw_data: read_u32(bytes, s + 20)?,
+            });
+        }
+
+        // Debug directory (DataDirectory[6]): Type 20 = EX_DLLCHARACTERISTICS
+        let mut ex_dll_characteristics = 0u32;
+        let (dbg_rva, dbg_size) = data_dir(6)?;
+        if dbg_rva != 0 && dbg_size >= 28 {
+            if let Some(dbg_off) = rva_to_offset(&sections, dbg_rva) {
+                let count = (dbg_size as usize) / 28;
+                for i in 0..count {
+                    let entry = dbg_off + i * 28;
+                    if entry + 28 > bytes.len() {
+                        break;
+                    }
+                    let dbg_type = read_u32(bytes, entry + 12)?;
+                    let data_size = read_u32(bytes, entry + 16)?;
+                    let raw_ptr = read_u32(bytes, entry + 24)?;
+                    if dbg_type == 20 && data_size >= 4 {
+                        let data_off = if raw_ptr != 0 {
+                            Some(raw_ptr as usize)
+                        } else {
+                            let raw_rva = read_u32(bytes, entry + 20)?;
+                            rva_to_offset(&sections, raw_rva)
+                        };
+                        if let Some(off) = data_off {
+                            ex_dll_characteristics = read_u32(bytes, off)?;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Import directory (DataDirectory[1])
+        let mut imports = Vec::new();
+        let (imp_rva, imp_size) = data_dir(1)?;
+        if imp_rva != 0 && imp_size >= 20 {
+            if let Some(imp_off) = rva_to_offset(&sections, imp_rva) {
+                let mut idx = 0usize;
+                loop {
+                    let entry = imp_off + idx * 20;
+                    if entry + 20 > bytes.len() {
+                        break;
+                    }
+                    let name_rva = read_u32(bytes, entry + 12)?;
+                    if name_rva == 0 {
+                        break;
+                    }
+                    if let Some(name_off) = rva_to_offset(&sections, name_rva) {
+                        imports.push(read_c_string(bytes, name_off)?);
+                    }
+                    idx += 1;
+                }
+            }
+        }
+
+        // Resource directory (DataDirectory[2]): Type IDs 14 (RT_GROUP_ICON), 16 (RT_VERSION)
+        let mut has_group_icon = false;
+        let mut has_version_info = false;
+        let (res_rva, res_size) = data_dir(2)?;
+        if res_rva != 0 && res_size >= 16 {
+            if let Some(res_off) = rva_to_offset(&sections, res_rva) {
+                if res_off + 16 <= bytes.len() {
+                    let num_named = read_u16(bytes, res_off + 12)? as usize;
+                    let num_id = read_u16(bytes, res_off + 14)? as usize;
+                    for i in num_named..num_named + num_id {
+                        let entry = res_off + 16 + i * 8;
+                        if entry + 8 > bytes.len() {
+                            break;
+                        }
+                        match read_u32(bytes, entry)? {
+                            14 => has_group_icon = true,
+                            16 => has_version_info = true,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(PeInfo {
+            dll_characteristics,
+            ex_dll_characteristics,
+            imports,
+            has_group_icon,
+            has_version_info,
+        })
     }
 }
 
@@ -815,11 +987,16 @@ fn release_exe_is_under_the_limit() {
 }
 
 #[cfg(target_os = "windows")]
+fn win_cmd(program: &str) -> std::process::Command {
+    std::process::Command::new(program)
+}
+
+#[cfg(target_os = "windows")]
 #[test]
 #[ignore = "Windows release CI only"]
 fn msi_installs_and_uninstalls_per_user() {
     let msi = std::env::var("DRAW_RELEASE_MSI").expect("DRAW_RELEASE_MSI must be set");
-    let install = std::process::Command::new("msiexec")
+    let install = win_cmd("msiexec")
         .args(["/i", &msi, "/qn"])
         .status()
         .expect("run msiexec /i");
@@ -834,7 +1011,7 @@ fn msi_installs_and_uninstalls_per_user() {
         .join("Microsoft\\Windows\\Start Menu\\Programs\\draw\\draw.lnk");
     assert!(shortcut.is_file(), "Start menu shortcut missing");
 
-    let reg = std::process::Command::new("reg")
+    let reg = win_cmd("reg")
         .args(["query", r"HKCU\Software\Classes\.draw", "/ve"])
         .output()
         .expect("query .draw registry");
@@ -844,7 +1021,7 @@ fn msi_installs_and_uninstalls_per_user() {
         ".draw ProgId mismatch"
     );
 
-    let uninstall = std::process::Command::new("msiexec")
+    let uninstall = win_cmd("msiexec")
         .args(["/x", &msi, "/qn"])
         .status()
         .expect("run msiexec /x");
@@ -857,7 +1034,7 @@ fn msi_installs_and_uninstalls_per_user() {
 #[test]
 #[ignore = "Windows release CI only"]
 fn draw_file_association_opens_draw() {
-    let reg = std::process::Command::new("reg")
+    let reg = win_cmd("reg")
         .args([
             "query",
             r"HKCU\Software\Classes\UmBender.draw.1\shell\open\command",
@@ -871,7 +1048,7 @@ fn draw_file_association_opens_draw() {
 
     let tmp = std::env::temp_dir().join("t193-assoc-test.draw");
     std::fs::write(&tmp, "{}").expect("write temp .draw");
-    let status = std::process::Command::new("cmd")
+    let status = win_cmd("cmd")
         .args(["/C", "start", "", "/WAIT", &tmp.to_string_lossy()])
         .status()
         .expect("launch .draw via shell");
@@ -886,7 +1063,7 @@ fn release_artifacts_are_signed() {
     let exe = std::env::var("DRAW_RELEASE_EXE").unwrap_or_else(|_| "target/release/draw.exe".into());
     let msi = std::env::var("DRAW_RELEASE_MSI").expect("DRAW_RELEASE_MSI must be set");
     for artifact in [exe, msi] {
-        let status = std::process::Command::new("signtool")
+        let status = win_cmd("signtool")
             .args(["verify", "/pa", &artifact])
             .status()
             .expect("run signtool verify");
