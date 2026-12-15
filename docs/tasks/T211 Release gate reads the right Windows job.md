@@ -45,7 +45,7 @@ Choice: the fake `gh` uses the system `jq` (present on ubuntu runners and dev ma
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T211): …`
-- [ ] tests — `test(T211): make the release gate test see the job name`
+- [x] tests — `test(T211): make the release gate test see the job name`
 - [ ] behaviour — `fix(T211): …`
 - [ ] quality — `chore(T211): pass clippy and rustfmt`
 - [ ] docs — `docs(T211): …`
