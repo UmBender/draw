@@ -208,15 +208,16 @@ mod process {
         let status = wait_exit(&mut draw);
 
         // Assert
+        let stderr = std::fs::read_to_string(&draw.stderr).unwrap_or_default();
+        let log = std::fs::read_to_string(draw_dir().join("draw.log")).unwrap_or_default();
         let code = status
             .code()
             .map(|code| u32::from_ne_bytes(code.to_ne_bytes()));
         assert_eq!(
             code,
             Some(ACCESS_VIOLATION),
-            "draw.exe exited with {status}"
+            "draw.exe exited with {status}\nstderr: {stderr}\ndraw.log: {log}"
         );
-        let stderr = std::fs::read_to_string(&draw.stderr).expect("stderr is readable");
         assert!(
             stderr.contains("fatal exception: access violation (0xc0000005)"),
             "stderr: {stderr}"
