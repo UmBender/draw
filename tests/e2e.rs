@@ -1282,10 +1282,12 @@ fn compare_screenshot(
     })
 }
 
-/// The one exported PNG in `home`; an error if there is none or several.
+/// The one exported PNG in the documents folder under `home`
+/// (`home/Documents/draw/`); an error if there is none or several.
 fn find_export(home: &Path) -> Result<PathBuf, String> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(home)
-        .map_err(|err| format!("{}: {err}", home.display()))?
+    let files = home.join("Documents").join("draw");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&files)
+        .map_err(|err| format!("{}: {err}", files.display()))?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
         .filter(|path| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
