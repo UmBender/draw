@@ -404,4 +404,16 @@ mod tests {
         assert!(matches!(parsed(&["--renderer", "gl"]), Parsed::Refused(_)));
         assert!(matches!(parsed(&["--renderer"]), Parsed::Refused(_)));
     }
+
+    #[test]
+    fn e2e_frame_flag_sets_frame_path() {
+        let Parsed::Run(a) = parsed(&["--e2e-frame", "/tmp/out.ppm"]) else {
+            panic!("refused");
+        };
+        let Parsed::Run(b) = parsed(&["--e2e-frame=/tmp/eq.ppm"]) else {
+            panic!("refused");
+        };
+        assert_eq!(a.e2e.frame, Some(PathBuf::from("/tmp/out.ppm")));
+        assert_eq!(b.e2e.frame, Some(PathBuf::from("/tmp/eq.ppm")));
+    }
 }

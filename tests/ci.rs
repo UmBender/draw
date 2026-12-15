@@ -1327,3 +1327,130 @@ fn gitattributes_keeps_lf_and_binary_goldens() {
     }
     assert!(files > 100, "git listed {files} files");
 }
+
+/// T204 AC-2: `scripts/release.sh` gates packaging on the Windows CI job
+/// for `HEAD`.
+#[cfg(target_os = "linux")]
+#[test]
+fn release_requires_the_windows_job() {
+    // Arrange
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo_toml = read("Cargo.toml");
+    let version = cargo_toml
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
+        .unwrap_or_else(|| panic!("no version in Cargo.toml"))
+        .to_owned();
+
+    // Act 1: --dry-run orders windows-ci before package.
+    let dry = Command::new("bash")
+        .args(["scripts/release.sh", "--dry-run", &version])
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|err| panic!("release.sh --dry-run: {err}"));
+    let dry_out = String::from_utf8_lossy(&dry.stdout);
+    let dry_err = String::from_utf8_lossy(&dry.stderr);
+    assert!(dry.status.success(), "{dry_err}");
+    let at = |step: &str| {
+        dry_out
+            .find(&format!("==> {step}"))
+            .unwrap_or_else(|| panic!("no step {step} in {dry_out}"))
+    };
+    assert!(at("windows-ci") < at("package"), "{dry_out}");
+
+    // Act 2: DRAW_RELEASE_FAIL=windows-ci stops before package.
+    let fail = Command::new("bash")
+        .args(["scripts/release.sh", "--dry-run", &version])
+        .env("DRAW_RELEASE_FAIL", "windows-ci")
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|err| panic!("release.sh fail: {err}"));
+    let fail_out = String::from_utf8_lossy(&fail.stdout);
+    assert!(!fail.status.success());
+    assert!(!fail_out.contains("==> package"), "{fail_out}");
+
+    // Act 3: stub `gh`, `scripts/check.sh`, `scripts/e2e.sh`, `scripts/package.sh`
+    // via a temporary bin directory on PATH for `gh` and test missing/failed/pending/success.
+    let stub_dir =
+        std::env::temp_dir().join(format!("draw-release-win-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stub_dir);
+    std::fs::create_dir_all(&stub_dir).unwrap_or_else(|err| panic!("mkdir: {err}"));
+    let gh_path = stub_dir.join("gh");
+    let gh_script = r#"#!/usr/bin/env bash
+case "${1:-}" in
+  run)
+    if [[ "${FAKE_GH_RUN_MISSING:-0}" == "1" ]]; then
+      echo "[]"
+    else
+      echo '[{"databaseId":123,"headSha":"'"$(git rev-parse HEAD)"'"}]'
+    fi
+    ;;
+  api)
+    echo "${FAKE_GH_CONCLUSION:-success}"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+"#;
+    std::fs::write(&gh_path, gh_script).unwrap_or_else(|err| panic!("write gh: {err}"));
+    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|err| panic!("chmod gh: {err}"));
+
+    let path_env = format!(
+        "{}:{}",
+        stub_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    for (label, missing, conclusion) in [
+        ("missing", "1", "success"),
+        ("failed", "0", "failure"),
+        ("pending", "0", "null"),
+    ] {
+        let out = Command::new("bash")
+            .args(["scripts/release.sh", "--check-windows-ci"])
+            .env("PATH", &path_env)
+            .env("FAKE_GH_RUN_MISSING", missing)
+            .env("FAKE_GH_CONCLUSION", conclusion)
+            .current_dir(root)
+            .output()
+            .unwrap_or_else(|err| panic!("release.sh {label}: {err}"));
+        assert!(
+            !out.status.success(),
+            "expected {label} windows job to fail release.sh"
+        );
+    }
+
+    let ok = Command::new("bash")
+        .args(["scripts/release.sh", "--check-windows-ci"])
+        .env("PATH", &path_env)
+        .env("FAKE_GH_RUN_MISSING", "0")
+        .env("FAKE_GH_CONCLUSION", "success")
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|err| panic!("release.sh success: {err}"));
+    assert!(
+        ok.status.success(),
+        "expected success windows job to pass: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&stub_dir);
+}
+
+/// T204 AC-1: `.github/workflows/nightly.yml` runs `./scripts/e2e.ps1` on
+/// `windows-latest`.
+#[test]
+fn nightly_has_windows_e2e_job() {
+    // Arrange
+    let nightly = read(NIGHTLY);
+
+    // Act
+    let win = job(&nightly, "e2e-windows");
+
+    // Assert
+    assert_eq!(values(&win, "runs-on"), ["windows-latest"]);
+    assert!(
+        values(&win, "run").contains(&"./scripts/e2e.ps1"),
+        "{win:?}"
+    );
+}

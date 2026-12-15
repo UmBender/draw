@@ -79,7 +79,7 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T204): specify the Windows e2e suite and release gate`
-- [ ] tests — `test(T204): add failing tests for the Windows e2e suite`
+- [x] tests — `test(T204): add failing tests for the Windows e2e suite`
 - [ ] models — `feat(T204): add the Windows e2e harness types`
 - [ ] behaviour — `feat(T204): run the e2e suite on Windows and gate the release`
 - [ ] quality — `chore(T204): pass clippy and rustfmt`

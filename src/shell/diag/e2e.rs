@@ -335,4 +335,51 @@ mod tests {
         assert!(hooks.frame_presented(true, String::new));
         hooks.after_swap();
     }
+
+    #[test]
+    fn from_files_with_frame_only_creates_hooks() {
+        let files = E2eFiles {
+            dump: None,
+            idle: None,
+            clipboard: None,
+            frame: Some(PathBuf::from("/tmp/frame.ppm")),
+        };
+        assert!(Hooks::from_files(&files).is_some());
+    }
+
+    #[test]
+    fn frame_presented_writes_ppm_before_idle() -> std::io::Result<()> {
+        // Arrange
+        let dir = temp_dir("frame")?;
+        let mut hooks = Hooks::from_files(&E2eFiles {
+            dump: None,
+            idle: Some(dir.join("idle")),
+            clipboard: None,
+            frame: Some(dir.join("frame.ppm")),
+        })
+        .unwrap_or_else(|| panic!("frame and idle files are given"));
+        hooks.note_sync();
+
+        // Act
+        let wake = hooks.frame_presented(
+            true,
+            || "state\n".to_owned(),
+            || Some((2, 1, vec![255, 0, 0, 0, 255, 0])),
+        );
+
+        // Assert: PPM is written before idle, while idle waits for swap.
+        assert!(wake);
+        assert_eq!(
+            std::fs::read(dir.join("frame.ppm"))?,
+            b"P6\n2 1\n255\n\xff\x00\x00\x00\xff\x00"
+        );
+        assert!(!dir.join("idle").exists());
+
+        // Act
+        hooks.after_swap();
+
+        // Assert
+        assert_eq!(std::fs::read_to_string(dir.join("idle"))?, "1\n");
+        Ok(())
+    }
 }
