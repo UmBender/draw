@@ -7,9 +7,9 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use common::e2e::{Backend, Step, golden_path};
+use common::e2e::{Backend, Case, Ending, Step, golden_path, parse_input};
 
 /// Current pointer coordinates and button mask for translating relative/button steps.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +231,7 @@ fn step_to_simulated_translates_keys_and_pointer() {
     // Arrange
     let mut state = PointerState::default();
     let move_step = Step::Pointer(vec!["set".into(), "120".into(), "240".into()]);
-    let press_step = Step::Pointer(vec!["press".into(), "left".into()]);
+    let press_step = Step::Pointer(vec!["press".into(), "button1".into()]);
     let key_step = Step::Type(vec!["-k".into(), "Return".into()]);
     let text_step = Step::Type(vec!["ab".into()]);
 
@@ -275,6 +275,322 @@ fn step_to_simulated_translates_keys_and_pointer() {
         typed,
         vec![WinInput::Char('a' as u16), WinInput::Char('b' as u16)]
     );
+}
+
+fn repo(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
+}
+
+/// Every shared case, by name, parsed.
+fn shared_cases() -> Vec<(String, Case)> {
+    let dir = repo("tests/e2e");
+    let mut cases: Vec<(String, Case)> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|err| panic!("{}: {err}", dir.display()))
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let input = std::fs::read_to_string(path.join("input")).ok()?;
+            let name = path.file_name()?.to_str()?.to_owned();
+            let case = parse_input(&input).unwrap_or_else(|err| panic!("{name}: {err}"));
+            Some((name, case))
+        })
+        .collect();
+    cases.sort_by(|(a, _), (b, _)| a.cmp(b));
+    assert!(cases.len() > 10, "only {} cases", cases.len());
+    cases
+}
+
+/// T214 AC-2: the cases Windows cannot run are those that need a Unix
+/// signal or a Wayland keyboard, and no others.
+#[test]
+fn windows_skips_are_listed_with_a_reason() {
+    // Arrange
+    let needs_unix: Vec<String> = shared_cases()
+        .into_iter()
+        .filter(|(_, case)| {
+            case.ending == Ending::Sigint || case.steps.contains(&Step::EndKeyboard)
+        })
+        .map(|(name, _)| name)
+        .collect();
+
+    // Act
+    let mut listed: Vec<&str> = WINDOWS_SKIPS.iter().map(|skip| skip.case).collect();
+    listed.sort_unstable();
+
+    // Assert
+    assert_eq!(listed, needs_unix);
+    for skip in WINDOWS_SKIPS {
+        assert!(
+            !skip.reason.trim().is_empty(),
+            "{} has no reason",
+            skip.case
+        );
+        assert_eq!(skip_reason(skip.case), Some(skip.reason));
+    }
+    assert_eq!(skip_reason("launch-close"), None);
+}
+
+/// T214 AC-3: no step of a case that runs on Windows is unknown to the
+/// translation, and none leaves a key or a button down.
+#[test]
+fn every_windows_case_translates() {
+    for (name, case) in shared_cases() {
+        // Arrange
+        if skip_reason(&name).is_some() {
+            continue;
+        }
+        let mut state = PointerState::default();
+        let mut held: Vec<u16> = Vec::new();
+
+        for step in &case.steps {
+            // Act
+            let inputs = step_to_simulated(step, &mut state);
+
+            // Assert
+            if matches!(step, Step::Type(_) | Step::Pointer(_) | Step::Wheel(_)) {
+                assert!(!inputs.is_empty(), "{name}: {step:?} sends nothing");
+            }
+            for input in inputs {
+                match input {
+                    WinInput::Key { vk, down: true } => held.push(vk),
+                    WinInput::Key { vk, down: false } => held.retain(|&key| key != vk),
+                    _ => {}
+                }
+            }
+            assert!(held.is_empty(), "{name}: {step:?} leaves {held:?} down");
+        }
+        assert_eq!(state.buttons, 0, "{name} leaves a button down");
+    }
+}
+
+/// T214 AC-3: the parser's button names map to the mask of `Simulated`.
+#[test]
+fn button_bit_reads_the_parser_names() {
+    for (directive, bit) in [("press", 1), ("press right", 2), ("press middle", 4)] {
+        // Arrange
+        let case = parse_input(directive).unwrap_or_else(|err| panic!("{directive}: {err}"));
+        let mut state = PointerState::default();
+
+        // Act
+        let inputs = step_to_simulated(&case.steps[0], &mut state);
+
+        // Assert
+        assert_eq!(
+            inputs,
+            [WinInput::Pointer {
+                x: 0,
+                y: 0,
+                buttons: bit
+            }],
+            "{directive}"
+        );
+    }
+}
+
+/// T214 AC-3: a held key goes down, repeats after the wait and comes up.
+/// Posted messages have no auto-repeat, so the harness sends it.
+#[test]
+fn step_to_simulated_hold_repeats_then_releases() {
+    // Arrange
+    let case = parse_input("hold r 900").unwrap_or_else(|err| panic!("{err}"));
+    let key = |down| WinInput::Key {
+        vk: u16::from(b'R'),
+        down,
+    };
+
+    // Act
+    let inputs = step_to_simulated(&case.steps[0], &mut PointerState::default());
+
+    // Assert
+    assert_eq!(
+        inputs,
+        [key(true), WinInput::Wait(900), key(true), key(false)]
+    );
+}
+
+/// T214 AC-3: `-Case` picks one case by its whole name.
+#[test]
+fn case_filter_selects_by_exact_name() {
+    for (case, filter, selected) in [
+        ("text-formula", None, true),
+        ("text-formula", Some(""), true),
+        ("text-formula", Some("text-formula"), true),
+        ("paste-text-clipboard", Some("text-formula"), false),
+        ("text-formula", Some("text"), false),
+    ] {
+        // Act
+        let actual = case_selected(case, filter);
+
+        // Assert
+        assert_eq!(actual, selected, "{case} with {filter:?}");
+    }
+}
+
+/// T214 AC-3: the script hands `-Case` to the harness in the environment.
+/// A second libtest filter would only add tests with that name.
+#[test]
+fn e2e_script_passes_the_case_to_the_harness() {
+    // Arrange
+    let script = std::fs::read_to_string(repo("scripts/e2e.ps1"))
+        .unwrap_or_else(|err| panic!("e2e.ps1: {err}"));
+
+    // Act
+    let lines: Vec<&str> = script.lines().map(str::trim).collect();
+
+    // Assert
+    assert!(
+        lines.contains(&"$env:DRAW_E2E_CASE = $Case"),
+        "e2e.ps1 does not set DRAW_E2E_CASE"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("$testArgs += $Case")),
+        "e2e.ps1 passes the case as a libtest filter"
+    );
+}
+
+/// T214 AC-3, ADR-T214-1: the arguments of the window mode of `e2e.ps1`,
+/// each of them a parameter the script has.
+#[test]
+fn window_args_size_and_capture() {
+    // Arrange
+    let file = PathBuf::from("actual.ppm");
+    let script = std::fs::read_to_string(repo("scripts/e2e.ps1"))
+        .unwrap_or_else(|err| panic!("e2e.ps1: {err}"));
+    let params = script.split("$ErrorActionPreference").next().unwrap_or("");
+
+    // Act
+    let resize = window_args(4242, &WindowAction::Resize(640, 480));
+    let capture = window_args(4242, &WindowAction::Capture(file));
+
+    // Assert
+    assert_eq!(
+        resize,
+        ["-Window", "4242", "-Width", "640", "-Height", "480"]
+    );
+    assert_eq!(capture, ["-Window", "4242", "-Capture", "actual.ppm"]);
+    for arg in resize.iter().chain(&capture) {
+        if let Some(name) = arg.strip_prefix('-') {
+            assert!(params.contains(&format!("${name}")), "no parameter {name}");
+        }
+    }
+}
+
+/// T214 AC-3: the export check needs one PNG, not the first of several.
+#[test]
+fn exported_png_needs_exactly_one_file() -> std::io::Result<()> {
+    // Arrange
+    let dir = temp_dir("exported-png")?;
+    std::fs::write(dir.join("drawing.draw"), b"not a png")?;
+
+    // Act
+    let missing = exported_png(&dir.join("no-such-folder"));
+    let none = exported_png(&dir);
+    std::fs::write(dir.join("a.png"), b"a")?;
+    let one = exported_png(&dir);
+    std::fs::write(dir.join("b.png"), b"b")?;
+    let two = exported_png(&dir);
+
+    // Assert
+    assert!(missing.is_err(), "{missing:?}");
+    assert!(none.is_err(), "{none:?}");
+    assert_eq!(one, Ok(dir.join("a.png")));
+    assert!(two.is_err(), "{two:?}");
+    std::fs::remove_dir_all(dir)
+}
+
+/// T214 AC-3, ADR-T214-1: the user's folder comes back as it was, without
+/// what the run wrote.
+#[test]
+fn set_aside_restores_the_folder() -> std::io::Result<()> {
+    // Arrange
+    let root = temp_dir("aside-restores")?;
+    let (dir, saved) = (root.join("draw"), root.join("draw.e2e-saved"));
+    std::fs::create_dir(&dir)?;
+    std::fs::write(dir.join("autosave.snap"), b"mine")?;
+
+    // Act
+    let aside = SetAside::new(&dir).unwrap_or_else(|err| panic!("{err}"));
+    let during = std::fs::read(saved.join("autosave.snap"))?;
+    let left_in_place = dir.join("autosave.snap").exists();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("autosave.snap"), b"from the run")?;
+    std::fs::write(dir.join("draw.log"), b"from the run")?;
+    drop(aside);
+
+    // Assert
+    assert_eq!(during, b"mine");
+    assert!(!left_in_place, "the run would see the user's autosave");
+    assert_eq!(std::fs::read(dir.join("autosave.snap"))?, b"mine");
+    assert!(!dir.join("draw.log").exists(), "the run's log was kept");
+    assert!(!saved.exists(), "the saved folder was left");
+    std::fs::remove_dir_all(root)
+}
+
+/// T214 AC-3, ADR-T214-1: an account that never ran draw ends without the
+/// folder, as it began.
+#[test]
+fn set_aside_without_a_folder_leaves_none() -> std::io::Result<()> {
+    // Arrange
+    let root = temp_dir("aside-none")?;
+    let (dir, saved) = (root.join("draw"), root.join("draw.e2e-saved"));
+
+    // Act
+    let aside = SetAside::new(&dir).unwrap_or_else(|err| panic!("{err}"));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("draw.log"), b"from the run")?;
+    drop(aside);
+
+    // Assert
+    assert!(!dir.exists(), "the run's folder was kept");
+    assert!(!saved.exists(), "a saved folder was made from nothing");
+    std::fs::remove_dir_all(root)
+}
+
+/// T214 AC-3, ADR-T214-1: a saved folder is the user's data from a run
+/// that was killed: say where it is, and touch nothing.
+#[test]
+fn set_aside_refuses_an_existing_saved_folder() -> std::io::Result<()> {
+    // Arrange
+    let root = temp_dir("aside-refuses")?;
+    let (dir, saved) = (root.join("draw"), root.join("draw.e2e-saved"));
+    std::fs::create_dir(&dir)?;
+    std::fs::create_dir(&saved)?;
+    std::fs::write(dir.join("draw.log"), b"killed run")?;
+    std::fs::write(saved.join("autosave.snap"), b"mine")?;
+
+    // Act
+    let with_both = SetAside::new(&dir).err();
+    let kept = std::fs::read(dir.join("draw.log"))?;
+    std::fs::remove_dir_all(&dir)?;
+    let with_saved_only = SetAside::new(&dir).err();
+
+    // Assert
+    for err in [with_both, with_saved_only] {
+        let err = err.unwrap_or_else(|| panic!("accepted a saved folder"));
+        assert!(err.contains(&saved.display().to_string()), "{err}");
+    }
+    assert_eq!(kept, b"killed run");
+    assert_eq!(std::fs::read(saved.join("autosave.snap"))?, b"mine");
+    std::fs::remove_dir_all(root)
+}
+
+/// T214 AC-4: `-Update` can write a Direct3D 11 image and nothing shared.
+#[test]
+fn update_writes_only_d3d11_images() {
+    // Arrange
+    let case = Path::new("case");
+
+    for (name, target) in [
+        ("expected.ppm", Some(case.join("expected.d3d11.ppm"))),
+        ("expected.snap", None),
+        ("selected.snap", None),
+        ("expected.png", None),
+    ] {
+        // Act
+        let actual = update_target(case, name);
+
+        // Assert
+        assert_eq!(actual, target, "{name}");
+    }
 }
 
 #[cfg(windows)]

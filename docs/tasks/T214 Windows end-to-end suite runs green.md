@@ -34,6 +34,7 @@ Tests marked *all* run on Linux too. Except for AC-1 they are in `tests/e2e_wind
 - **AC-2** — Cases that cannot run on Windows are skipped by an explicit list with a reason each, printed by the run. *Test:* `windows_skips_are_listed_with_a_reason` (*all*): every name is an existing case, the reason is not empty, and the list is exactly the cases whose `input` has `sigint` or `end-keyboard`.
 - **AC-3** — Every other case passes against the shared `expected.snap`. *Test:* `e2e_windows_every_case` (Windows). The harness defects found by reading it are pinned on their own (*all*):
   - `every_windows_case_translates` — every step of every case not skipped goes through `step_to_simulated` without a panic. Red today: the parser writes `button1`, `button_bit` knows only `left`.
+  - `button_bit_reads_the_parser_names` — left, right and middle are bits 0, 1 and 2 of the mask, as `draw-sys` reads it.
   - `step_to_simulated_hold_repeats_then_releases` — `hold r 900` is key down, `Wait(900)`, key down (the auto-repeat), key up. Red today: `-P` and `-p` are typed as text.
   - `case_filter_selects_by_exact_name` — no filter or an empty one selects every case, `text-formula` only that one.
   - `e2e_script_passes_the_case_to_the_harness` — `scripts/e2e.ps1` sets `DRAW_E2E_CASE` from `-Case`. Today it adds a second libtest filter, which selects nothing more.
@@ -82,7 +83,7 @@ Windows-only behaviour, checked by `e2e_windows_every_case`:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T214): specify Windows end-to-end acceptance criteria`
-- [ ] tests — `test(T214): pin the Windows checkout and the skip list`
+- [x] tests — `test(T214): pin the Windows checkout and the skip list`
 - [ ] behaviour — `fix(T214): …`
 - [ ] quality — `chore(T214): pass clippy and rustfmt`
 - [ ] docs — `docs(T214): …`
@@ -98,3 +99,6 @@ No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`
   - UNATTENDED CHOICE: `launch-sigint` is skipped although the harness maps it to a log-off: that path has its own test in `tests/windows_process.rs`.
   - Not known until CI runs: whether the screen of `windows-latest` can be captured, and whether posted keys give the same text and modifiers as on Linux.
   - Next: tests step.
+- 2026-12-16 — tests (batch): red. `nightly_windows_job_checks_out_like_ci` fails on the missing `protectNTFS` step; `tests/e2e_windows.rs` does not compile, only for the names the spec lists.
+  - `step_to_simulated_translates_keys_and_pointer` (T204) now presses `button1`: the parser never writes `left`.
+  - Next: behaviour step. First make the Linux tests green (types, `nightly.yml`, `scripts/e2e.ps1`, the Windows runner), then push the branch, start `nightly.yml` on it and read the `end-to-end (Windows)` job.
