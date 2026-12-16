@@ -34,6 +34,9 @@ Refs: docs/tasks/<task-id> <Title>.md
 - **No** `Co-Authored-By`, "Generated with", or any agent/tool mention in
   commit messages or PR descriptions. This applies to every agent working on
   the repo.
+- Two git hooks enforce it: `commit-msg` refuses the message and `pre-push`
+  refuses the push. Run `scripts/install-hooks.sh` once per clone.
+  `.claude/settings.json` turns the lines off in Claude Code.
 
 ## Branches
 
