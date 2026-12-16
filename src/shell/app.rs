@@ -10,7 +10,7 @@
 //! camera settles (ADR-T26-1). The embedded font is loaded at start-up
 //! (ADR-T29-1); an open text block's caret is part of the overlay.
 
-use draw_gfx::gpu::{Color, Filter, Gpu, TargetDesc, View};
+use draw_gfx::gpu::{Color, Filter, Gpu, GpuError, TargetDesc, View};
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 #[cfg(target_os = "linux")]
 use draw_sys::signal::{FatalSignal, QuitSignal};
@@ -733,6 +733,8 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
+    let mut presenter = Presenter::default();
+    presenter.pace(&mut platform, ctx.gpu());
     loop {
         let Gathered {
             metrics,
@@ -762,6 +764,7 @@ pub async fn run<P: Platform, G: Gpu>(
             platform.schedule_update();
         }
         ctx.sync_window(metrics);
+        presenter.resize(ctx.gpu_mut(), metrics);
         serve_effects(
             &mut platform,
             &mut ctx,
@@ -774,6 +777,7 @@ pub async fn run<P: Platform, G: Gpu>(
         let presented = present_turn(
             &mut platform,
             &mut ctx,
+            &mut presenter,
             &editor,
             &mut frame,
             &mut export_pending,
@@ -794,8 +798,9 @@ pub async fn run<P: Platform, G: Gpu>(
         if should_exit(platform.close_state(), &mut autosaver, &editor) {
             return;
         }
-        if ctx.gpu_mut().take_device_lost() {
+        if presenter.take_loss(ctx.gpu_mut()) {
             ctx = rebuild_after_device_loss(ctx, &mut frame);
+            presenter.pace(&mut platform, ctx.gpu());
             platform.schedule_update();
         }
     }
@@ -851,10 +856,93 @@ fn rebuild_after_device_loss<G: Gpu>(
     ctx
 }
 
+/// Shows the drawn frames in the window and sets their pace through the
+/// interpreter (ADR-T218-1).
+#[derive(Default)]
+struct Presenter {
+    /// The latency handle the platform has.
+    handle: Option<usize>,
+    /// Whether a frame was presented in this session.
+    shown: bool,
+    /// The device was lost since the last [`Presenter::take_loss`].
+    lost: bool,
+    /// The last failure of `resize_window`, logged once while it repeats.
+    resize_failure: Option<GpuError>,
+    /// The same for `present`.
+    present_failure: Option<GpuError>,
+}
+
+impl Presenter {
+    /// Gives the platform the latency handle of a new device. Always, as a
+    /// new handle can have the value of the old one.
+    fn pace<P: Platform, G: Gpu>(&mut self, platform: &mut P, gpu: &G) {
+        self.handle = gpu.frame_latency_handle();
+        platform.pace_frames(self.handle);
+    }
+
+    /// Makes the window's image as large as the window; nothing for the
+    /// zero size of a minimized one.
+    fn resize<G: Gpu>(&mut self, gpu: &mut G, metrics: WindowMetrics) {
+        let scale = sanitize_dpi(metrics.scale);
+        // Saturating float-to-int casts; NaN becomes 0.
+        let side = |logical: f32| (logical * scale).round() as u32;
+        let size = (side(metrics.width), side(metrics.height));
+        if size.0 == 0 || size.1 == 0 {
+            return;
+        }
+        let result = gpu.resize_window(size);
+        went_well(result, &mut self.resize_failure, "window resize");
+    }
+
+    /// Presents the frame if the turn has `drawn` one, and makes the
+    /// platform wait on the swap chain only after a present: without one
+    /// its latency handle may never be signalled.
+    fn present<P: Platform, G: Gpu>(&mut self, platform: &mut P, gpu: &mut G, drawn: bool) {
+        // What was drawn went with a lost device; the new one has no image.
+        self.lost |= gpu.take_device_lost();
+        let presented = drawn
+            && !self.lost
+            && went_well(gpu.present(), &mut self.present_failure, "window present");
+        if presented && !self.shown {
+            self.shown = true;
+            diag::log(Level::Info, "first frame presented");
+        }
+        let wanted = if presented {
+            gpu.frame_latency_handle()
+        } else {
+            None
+        };
+        if wanted != self.handle {
+            self.handle = wanted;
+            platform.pace_frames(wanted);
+        }
+    }
+
+    /// Whether the device was lost since the last call.
+    fn take_loss<G: Gpu>(&mut self, gpu: &mut G) -> bool {
+        let lost = gpu.take_device_lost();
+        std::mem::take(&mut self.lost) || lost
+    }
+}
+
+/// Whether `result` is `Ok`. Logs a failure of `what` unless it is the one
+/// in `last`, so one that comes back every frame is a single line.
+fn went_well(result: Result<(), GpuError>, last: &mut Option<GpuError>, what: &str) -> bool {
+    let failure = result.err();
+    if let Some(error) = &failure
+        && failure != *last
+    {
+        diag::log(Level::Error, &format!("{what} failed: {error}"));
+    }
+    *last = failure;
+    last.is_none()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn present_turn<P: Platform, G: Gpu, T>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
+    presenter: &mut Presenter,
     editor: &Editor,
     frame: &mut CachedFrame<G>,
     export_pending: &mut ViewWanted,
@@ -902,6 +990,8 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     }
     let idle = paused || (skip_idle && presented.is_none() && !frame.wake && !laser.fading());
     let swap = Instant::now();
+    let drawn = std::mem::take(&mut frame.drawn);
+    presenter.present(platform, ctx.gpu_mut(), drawn);
     finish_frame(platform, ctx, frame, presented, editor, hooks, idle).await;
     // After the swap, so the record has its present time (ADR-T200-1).
     record_frame(editor, presented, swap, swap.elapsed());
@@ -1480,6 +1570,9 @@ struct CachedFrame<G: Gpu> {
     rerender: bool,
     /// The last frame wants another one even without input.
     wake: bool,
+    /// Whether this turn drew to the window, so it must be presented; what
+    /// [`CachedFrame::present`] returns does not say it (ADR-T218-1).
+    drawn: bool,
     /// Whether unchanged frames can skip GPU drawing (`IdlePolicy::Skip`).
     idle: IdlePolicy,
     /// The minimap's overview of the shapes (ADR-T110-1).
@@ -1509,6 +1602,7 @@ impl<G: Gpu> CachedFrame<G> {
             timed,
             rerender: false,
             wake: false,
+            drawn: false,
             idle: IdlePolicy::Draw,
             overview: None,
             overview_key: None,
@@ -1603,6 +1697,7 @@ impl<G: Gpu> CachedFrame<G> {
         let (Some(document), Some(cached)) = (&self.document, &self.key) else {
             return None;
         };
+        self.drawn = true;
         if redraw == Redraw::Moved {
             // The moved layer may not cover the window; wake again until the
             // camera settles (ADR-T26-1).
@@ -1708,6 +1803,7 @@ impl<G: Gpu> CachedFrame<G> {
             }
         }
         self.key = Some(key);
+        self.drawn = true;
         ctx.clear_window(hex_color(theme::CANVAS));
         draw_scene(ctx, &camera, viewport);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
@@ -3011,8 +3107,8 @@ mod tests {
     fn run_paces_frames_and_again_after_a_device_loss() {
         use crate::shell::recording::GpuCall;
 
-        // Arrange: the second submit, the last of the first frame, loses
-        // the device (as in `device_lost_rebuilds_the_gpu_caches`).
+        // Arrange: the second submit, in the middle of the first frame,
+        // loses the device (as in `device_lost_rebuilds_the_gpu_caches`).
         let mut gpu = paced_gpu();
         gpu.lose_device_at_submit(2);
 
@@ -3040,7 +3136,12 @@ mod tests {
             .filter(|&i| matches!(run.calls[i], GpuCall::Submit { .. }))
             .collect();
         assert!(submits[1] < repaced, "paced again before the loss");
-        assert!(repaced <= submits[2], "the new device drew unpaced");
+        // The rest of the lost frame is still submitted, so the new device
+        // draws from the second turn on.
+        let lost_frame = run.turns[0].calls.len();
+        let redrawn = submits.iter().copied().find(|&at| at >= lost_frame);
+        assert!(run.turns[1].drew_window(), "{:?}", run.turns[1]);
+        assert!(Some(repaced) <= redrawn, "the new device drew unpaced");
     }
 
     #[test]

@@ -1182,6 +1182,14 @@ impl Platform for Win32Platform {
         self.closing
     }
 
+    fn pace_frames(&mut self, handle: Option<usize>) {
+        if let Err(e) = self.set_frame_latency_handle(handle) {
+            eprintln!("draw: frame latency: {e}");
+            // Back to the timer: nothing signals the old handle any more.
+            let _ = self.set_frame_latency_handle(None);
+        }
+    }
+
     fn next_frame(&mut self) -> impl Future<Output = ()> {
         if let Some(latency) = self.latency {
             // Paced by the swap chain: at most one frame queued.

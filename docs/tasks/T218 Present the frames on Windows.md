@@ -70,7 +70,7 @@ Acceptance criteria:
 - [x] spec — `docs(T218): specify presenting the frames on Windows`
 - [x] tests — `test(T218): pin present, resize and pacing in the frame loop`
 - [x] models — `feat(T218): add present, resize and pacing to the traits`
-- [ ] behaviour — `fix(T218): present the frames on Windows`
+- [x] behaviour — `fix(T218): present the frames on Windows`
 - [ ] quality — `chore(T218): pass clippy and rustfmt`
 - [ ] docs — `docs(T218): describe how frames reach the window on Windows`
 
@@ -81,3 +81,7 @@ Acceptance criteria:
 - 2026-12-16 — UNATTENDED CHOICE: a turn that presents nothing, or whose present failed, takes the latency handle away with `pace_frames(None)` before it waits; the next presented turn gives it back.
 - 2026-12-16 — UNATTENDED CHOICE: the log line of AC-6 is `first frame presented`, level info, once per session.
 - 2026-12-16 — UNATTENDED CHOICE: `RecordingGpu` keeps present and resize in their own list (`WindowCall`), because new `GpuCall` variants would break the exhaustive match in `tests/recorder.rs`, which this task does not own.
+- 2026-12-16 — behaviour written: `Presenter` in `src/shell/app.rs`. `cargo test` is green on Linux; the Windows code compiles (`cargo check --target x86_64-pc-windows-msvc`) but has not run yet.
+- 2026-12-16 — UNATTENDED CHOICE: the behaviour commit also corrects the last assert of `run_paces_frames_and_again_after_a_device_loss`. It took the second submit for the last one of the first frame, but that frame has dozens, so no loop could pace before the third. It now asks for the new handle before the first submit after the lost frame, and that the second turn draws. Owner: please review.
+- 2026-12-16 — UNATTENDED CHOICE: a turn that loses the device before its present does not present, as the new device has no image yet; the next turn draws and presents. A failure that repeats every frame is logged once.
+- 2026-12-16 — what is left: in the quality step, six clippy lints in `src/shell/app.rs` (four `similar_names`: `presenter` and `presented`, so rename it; `too_many_lines` in `run`; `struct_excessive_bools` in `CachedFrame`), then `scripts/check.sh`, push and the `windows (stable)` job of AC-7, the first run of the two Windows tests.

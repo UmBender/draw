@@ -1691,6 +1691,19 @@ mod imp {
         fn take_device_lost(&mut self) -> bool {
             std::mem::take(&mut self.lost)
         }
+
+        fn resize_window(&mut self, size: (u32, u32)) -> Result<(), GpuError> {
+            self.set_window_size(size)
+        }
+
+        fn present(&mut self) -> Result<(), GpuError> {
+            // The inherent method, which wins over this one.
+            D3d11Gpu::present(self)
+        }
+
+        fn frame_latency_handle(&self) -> Option<usize> {
+            D3d11Gpu::frame_latency_handle(self)
+        }
     }
 }
 
