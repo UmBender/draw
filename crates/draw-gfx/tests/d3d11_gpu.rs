@@ -414,6 +414,67 @@ fn d3d11_frame_latency_wait_paces_frames() {
     assert!(five < PATIENCE, "{five:?}");
 }
 
+/// Presents as the frame loop does: through the trait, not the method of
+/// [`D3d11Gpu`] with the same name (T218).
+fn trait_present<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
+    gpu.present()
+}
+
+/// The latency handle as the frame loop reads it.
+fn trait_handle<G: Gpu>(gpu: &G) -> Option<usize> {
+    gpu.frame_latency_handle()
+}
+
+/// Resizes the swap chain as the frame loop does.
+fn trait_resize<G: Gpu>(gpu: &mut G, size: (u32, u32)) -> Result<(), GpuError> {
+    gpu.resize_window(size)
+}
+
+#[test]
+fn win32_turn_without_present_does_not_block() {
+    let mut platform = open();
+    let (width, height) = platform.client_size();
+    let mut gpu = D3d11Gpu::for_window(
+        platform.handle(),
+        (width, height),
+        D3d11Options {
+            warp: true,
+            debug: true,
+        },
+    )
+    .unwrap();
+    let handle = trait_handle(&gpu);
+    let smaller = (width / 2, height / 2);
+
+    // The frames of the loop: resize, draw, present, wait.
+    platform.pace_frames(handle);
+    let paced = platform.waits_on_frame_latency();
+    let start = Instant::now();
+    for _ in 0..5 {
+        trait_resize(&mut gpu, smaller).unwrap();
+        clear_window(&mut gpu, Color::rgba(0.0, 0.0, 0.0, 1.0));
+        trait_present(&mut gpu).unwrap();
+        block_on(platform.next_frame());
+    }
+    let presented = start.elapsed();
+    // Turns that present nothing: the loop takes the handle away.
+    platform.pace_frames(None);
+    let timed = platform.waits_on_frame_latency();
+    let start = Instant::now();
+    for _ in 0..5 {
+        block_on(platform.next_frame());
+    }
+    let silent = start.elapsed();
+
+    assert!(handle.is_some());
+    assert_eq!(gpu.window_size(), smaller);
+    assert!(paced);
+    assert!(!timed);
+    // One blocked wait alone takes a second.
+    assert!(presented < Duration::from_secs(3), "{presented:?}");
+    assert!(silent < Duration::from_millis(900), "{silent:?}");
+}
+
 #[test]
 fn d3d11_device_loss_recreates_the_device() {
     let mut gpu = warp();
