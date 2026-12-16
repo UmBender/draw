@@ -9,6 +9,8 @@ use std::os::windows::io::AsRawHandle as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::core::{PCSTR, s, w};
 
 use super::platform::{RawProc, Win32Error, system_proc};
@@ -69,6 +71,9 @@ static FILTER: OnceLock<(PathBuf, OnFault)> = OnceLock::new();
 /// The `dbghelp.dll` loaded from System32, as its module handle.
 static DBGHELP: OnceLock<Option<usize>> = OnceLock::new();
 
+/// `MiniDumpWriteDump`, found before any fault ([`minidump_proc`]).
+static MINIDUMP: OnceLock<Option<MiniDumpWriteDump>> = OnceLock::new();
+
 /// The address of `name` in kernel32.
 fn kernel32(name: PCSTR) -> Result<RawProc, Win32Error> {
     system_proc(w!("kernel32.dll"), name)
@@ -122,55 +127,31 @@ impl EncodeWideNul for std::ffi::OsStr {
     }
 }
 
-/// A breadcrumb on stderr (best effort), so a failure inside the dump can
-/// be told from one before it.
-fn note(text: &str) {
-    use std::io::Write as _;
-    let _ = writeln!(std::io::stderr().lock(), "{text}");
+/// `MiniDumpWriteDump` of the loaded `dbghelp.dll`, looked up once.
+///
+/// By the imported `GetProcAddress`, never through a pointer to it: the
+/// process ends with `0xC0000409` on that call (ADR-T213-1).
+fn minidump_proc() -> Option<MiniDumpWriteDump> {
+    *MINIDUMP.get_or_init(|| {
+        let module = HMODULE(dbghelp()? as *mut c_void);
+        // TEST: write_minidump_writes_an_mdmp_file
+        // SAFETY: `module` is the loaded dbghelp, never freed; the name is a
+        // static C string.
+        let proc = unsafe { GetProcAddress(module, s!("MiniDumpWriteDump")) }?;
+        // TEST: write_minidump_writes_an_mdmp_file
+        // SAFETY: `MiniDumpWriteDump` has this signature (dbghelp.h).
+        Some(unsafe { std::mem::transmute::<RawProc, MiniDumpWriteDump>(proc) })
+    })
 }
 
 /// Writes the minidump of the current process, with `exception` when a
 /// fault is being handled.
 fn write_dump(path: &Path, exception: Option<&DumpException>) -> Result<(), Win32Error> {
     // TEST: write_minidump_writes_an_mdmp_file
-    type GetProcAddress = unsafe extern "system" fn(*mut c_void, *const u8) -> Option<RawProc>;
-    type CurrentId = unsafe extern "system" fn() -> u32;
-    let module = dbghelp().ok_or_else(|| {
-        Win32Error::new("LoadLibraryW(dbghelp)", &std::io::Error::last_os_error())
-    })?;
+    let dump = minidump_proc()
+        .ok_or_else(|| Win32Error::new("MiniDumpWriteDump", &"not found in dbghelp.dll"))?;
     // `GetCurrentProcess` already has the `RawProc` signature (`fn() -> isize`).
     let current = kernel32(s!("GetCurrentProcess"))?;
-    // TEST: write_minidump_writes_an_mdmp_file
-    // SAFETY: each pointer comes from kernel32 and has the signature named.
-    let (get_proc, current_id) = unsafe {
-        (
-            std::mem::transmute::<RawProc, GetProcAddress>(kernel32(s!("GetProcAddress"))?),
-            std::mem::transmute::<RawProc, CurrentId>(kernel32(s!("GetCurrentProcessId"))?),
-        )
-    };
-    note("write_dump: kernel32 functions found");
-    // Diagnosis only (T213): the same lookup by the imported function, which
-    // Control Flow Guard does not check, then by the pointer, which it does.
-    // TEST: native_fault_writes_a_minidump
-    // SAFETY: `module` is the loaded dbghelp; the name is a static C string.
-    let imported = unsafe {
-        windows::Win32::System::LibraryLoader::GetProcAddress(
-            windows::Win32::Foundation::HMODULE(module as *mut c_void),
-            s!("MiniDumpWriteDump"),
-        )
-    };
-    note(if imported.is_some() {
-        "write_dump: the imported GetProcAddress found MiniDumpWriteDump"
-    } else {
-        "write_dump: the imported GetProcAddress found nothing"
-    });
-    // TEST: write_minidump_writes_an_mdmp_file
-    // SAFETY: `module` is the loaded dbghelp; the name is a static C string.
-    let proc = unsafe { get_proc(module as *mut c_void, s!("MiniDumpWriteDump").0) }
-        .ok_or_else(|| Win32Error::new("MiniDumpWriteDump", &"not exported"))?;
-    note("write_dump: the GetProcAddress pointer returned");
-    // SAFETY: `MiniDumpWriteDump` has this signature (dbghelp.h).
-    let dump = unsafe { std::mem::transmute::<RawProc, MiniDumpWriteDump>(proc) };
     let file =
         std::fs::File::create(path).map_err(|error| Win32Error::new("CreateFile", &error))?;
     // TEST: write_minidump_writes_an_mdmp_file
@@ -179,7 +160,7 @@ fn write_dump(path: &Path, exception: Option<&DumpException>) -> Result<(), Win3
     let written = unsafe {
         dump(
             current() as *mut c_void,
-            current_id(),
+            std::process::id(),
             file.as_raw_handle(),
             MINIDUMP_NORMAL,
             exception.map_or(std::ptr::null(), std::ptr::from_ref),
@@ -224,10 +205,10 @@ unsafe extern "system" fn filter(pointers: *const ExceptionPointers) -> i32 {
         pointers,
         client_pointers: 0,
     };
-    note("fault filter: writing the minidump");
-    match write_dump(path, Some(&exception)) {
-        Ok(()) => note("fault filter: minidump written"),
-        Err(error) => note(&format!("fault filter: minidump failed: {error:?}")),
+    if let Err(error) = write_dump(path, Some(&exception)) {
+        use std::io::Write as _;
+        // Best effort: says in a user's report why there is no dump.
+        let _ = writeln!(std::io::stderr().lock(), "minidump failed: {error:?}");
     }
     EXECUTE_HANDLER
 }
@@ -250,8 +231,8 @@ pub fn install_filter(dump_path: PathBuf, on_fault: OnFault) -> bool {
     if FILTER.set((dump_path, on_fault)).is_err() {
         return false;
     }
-    // Loaded now: the filter should not load a library after a fault.
-    let _ = dbghelp();
+    // Loaded and looked up now: the filter should do neither after a fault.
+    let _ = minidump_proc();
     let Ok(proc) = kernel32(s!("SetUnhandledExceptionFilter")) else {
         return false;
     };

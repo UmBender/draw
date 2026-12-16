@@ -5,7 +5,7 @@ status: in-progress
 wave: 92
 branch: task/T213-native-fault-exit-code
 depends_on: []
-adrs: []
+adrs: ["[[ADR-T213-1 The fault filter finds its dump function before the fault]]"]
 feature: "[[Windows]]"
 tutorial: ""
 tags: [task, windows]
@@ -70,7 +70,7 @@ A Rust panic inside the filter would also leave `draw crashed` from the panic ho
 
 - [x] spec — `docs(T213): specify native fault exit code acceptance criteria`
 - [x] tests — `test(T213): pin the cause of the fault exit code`: the failure message also shows `crash.log`, the size of `crash.dmp` and the Windows error reporting events
-- [ ] behaviour — `fix(T213): …`
+- [x] behaviour — `fix(T213): find the dump function before the fault`
 - [ ] quality — `chore(T213): pass clippy and rustfmt`
 - [ ] docs — `docs(T213): …`
 
@@ -84,3 +84,5 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 - 2026-12-15 — tests: the failure message of `native_fault_writes_a_minidump` now also shows `crash.log`, the size of `crash.dmp` and the events 1000 and 1001 of `draw.exe` (faulting module and offset, fail-fast subcode). The three checks are unchanged. Linted from Linux for `x86_64-pc-windows-msvc`; it runs only on CI. The branch is pushed after this commit. Next (behaviour step): read that run, log its URL and the cause (AC-1), then fix it and write `ADR-T213-1`. If the events are empty, the dump size alone still splits the two cases above.
 - 2026-12-16 — CI run 2 of 8, https://github.com/UmBender/draw/actions/runs/49706228128 (`f3963ca`): no evidence about the fault, `windows_process` did not run. `regression_T194_ci_test_jobs_install_every_test_program` (`tests/ci.rs`) failed first, on every platform: it wants an Ubuntu package for each literal `Command::new` name in the tests, and the tests step had added `wevtutil`. UNATTENDED CHOICE: `tests/ci.rs` is outside *Files owned*, so the helper starts `wevtutil.exe` by its System32 path, which that scan does not read; it is part of Windows and runs only there. The alternative is to list it in `package_of_test_program`. Lesson: run all of `cargo test` before a push, not only the Windows lint.
 - 2026-12-16 — CI run 3 of 8, https://github.com/UmBender/draw/actions/runs/49706861012 (`ab9b84d`): still `0xC0000409`; `crash.log` has its line, there is **no** `crash.dmp`, and the events are empty. So the process dies in `write_dump` before `File::create`, where only the lookups of `MiniDumpWriteDump` are left. The dump tests of `draw-sys` did not run: `cargo test` stops at `windows_process`, so AC-3 has no evidence for them yet and the dump may fail without a fault too. Suspect, not proven: `write_dump` calls `GetProcAddress` through a pointer, which Control Flow Guard checks, while `system_proc` calls the imported function. The next commit adds temporary breadcrumbs that do the lookup both ways. How to read them: last line `the imported GetProcAddress found …` = the call through the pointer kills the process; last line `kernel32 functions found` = the lookup itself does; `the GetProcAddress pointer returned` = the suspect is wrong. Likely fix for the first two: look `MiniDumpWriteDump` up once in `install_filter` with the imported `GetProcAddress`.
+- 2026-12-16 — CI run 4 of 8, https://github.com/UmBender/draw/actions/runs/49708206245 (`ef50d90`): **cause found (AC-1)**. The last line is `write_dump: the imported GetProcAddress found MiniDumpWriteDump`: the process dies on the next call, the same lookup through a run-time pointer to `GetProcAddress`. Proven: which call. Inferred: that Control Flow Guard rejects the pointer (it checks only that form, and ends with this code); no Windows event names it.
+- 2026-12-16 — behaviour: `MiniDumpWriteDump` is found once in `install_filter` by the imported `GetProcAddress` (ADR-T213-1, which also settles `EXCEPTION_EXECUTE_HANDLER`). Breadcrumbs removed, except one line when the dump fails: it tells in a user's report why there is no dump. Next: read the CI run of the fix; AC-2 to AC-4 need it, and it runs the `draw-sys` dump tests and `docs` for the first time.
