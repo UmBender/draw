@@ -1,7 +1,7 @@
 ---
 id: T213
 title: Native fault exit code on Windows
-status: in-progress
+status: review
 wave: 92
 branch: task/T213-native-fault-exit-code
 depends_on: []
@@ -71,8 +71,8 @@ A Rust panic inside the filter would also leave `draw crashed` from the panic ho
 - [x] spec — `docs(T213): specify native fault exit code acceptance criteria`
 - [x] tests — `test(T213): pin the cause of the fault exit code`: the failure message also shows `crash.log`, the size of `crash.dmp` and the Windows error reporting events
 - [x] behaviour — `fix(T213): find the dump function before the fault`
-- [ ] quality — `chore(T213): pass clippy and rustfmt`
-- [ ] docs — `docs(T213): …`
+- [x] quality — skipped, nothing to change (see *Log*)
+- [x] docs — `docs(T213): describe how the fault filter finds its dump function`
 
 No models step: no new types are expected (say so in the *Log* if that changes).
 
@@ -90,3 +90,5 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 - 2026-12-16 — CI run 5, read: the three process tests pass, `native_fault_writes_a_minidump` with its checks unchanged (AC-2). The job then **hung** and was cut at its 60 min limit: of the 11 unit tests of `draw-sys`, only the two dump tests never ended. Proven: those two tests hang. Inferred: they run in parallel, and `MiniDumpWriteDump` suspends the other threads, so two calls at once suspend each other; not even the 60 s warning of the test runner was printed, so its thread was suspended too.
 - 2026-12-16 — behaviour, second fix: one dump at a time (a lock in `crash.rs`). `write_minidump` waits for it; the filter does not, because after a fault inside the dump its own thread holds the lock: it then ends the process without a dump and says so on stderr. UNATTENDED CHOICE: no new test, the two dump tests of `draw-sys` are the regression tests (they hung in run 5), and no ADR, as ADR-T213-1 does not change. Next: read the CI run of this commit (run 6 of 8) for AC-3 and AC-4.
 - 2026-12-16 — CI run 6 of 8, https://github.com/UmBender/draw/actions/runs/49718134956 (`a91d412`): **every job is green**, `windows (stable)` in 4m24s. The three process tests and both dump tests of `draw-sys` pass (AC-2, AC-3), and `docs` ran on Windows for the first time and passes (AC-4). `scripts/check.sh` was green on Linux before the push. Next: the quality step, only if a review of the diff finds something to tidy (a code change needs run 7); otherwise say here that it is skipped, then the docs step.
+- 2026-12-16 — quality: skipped. A review of the whole diff found nothing to tidy, and clippy and rustfmt are green on `a91d412` on both systems, so no code changes and no run 7.
+- 2026-12-16 — docs: the Windows feature note says how the filter finds `MiniDumpWriteDump`, why one dump is written at a time and what `minidump failed:` means. `scripts/check.sh` is green on Linux. Still inferred, not proven: that Control Flow Guard is what rejected the pointer (run 4). Left for the owner: the manual check from T203 (log off Windows with unsaved work; the autosave is there), and the two `UNATTENDED CHOICE:` lines of the tests step and the second fix.
