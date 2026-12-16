@@ -1328,6 +1328,50 @@ fn gitattributes_keeps_lf_and_binary_goldens() {
     assert!(files > 100, "git listed {files} files");
 }
 
+/// Writes a fake `gh` into a fresh temporary directory and returns it.
+#[cfg(target_os = "linux")]
+fn write_fake_gh() -> PathBuf {
+    let stub_dir =
+        std::env::temp_dir().join(format!("draw-release-win-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stub_dir);
+    std::fs::create_dir_all(&stub_dir).unwrap_or_else(|err| panic!("mkdir: {err}"));
+    let gh_path = stub_dir.join("gh");
+    let gh_script = r#"#!/usr/bin/env bash
+case "${1:-}" in
+  run)
+    if [[ "${FAKE_GH_RUN_MISSING:-0}" == "1" ]]; then
+      echo "[]"
+    else
+      echo '[{"databaseId":123,"headSha":"'"$(git rev-parse HEAD)"'"}]'
+    fi
+    ;;
+  api)
+    # Realistic jobs JSON; the `--jq` filter is applied with the system jq.
+    filter=""
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == "--jq" ]]; then filter="$2"; fi
+      shift
+    done
+    win="${FAKE_GH_CONCLUSION:-success}"
+    if [[ "$win" == "null" ]]; then win_json=null; else win_json="\"$win\""; fi
+    if [[ "${FAKE_GH_ONLY_OTHER:-0}" == "1" ]]; then
+      jobs='{"name":"check (stable)","conclusion":"success"}'
+    else
+      jobs='{"name":"check (stable)","conclusion":"success"},{"name":"windows (stable)","conclusion":'"$win_json"'}'
+    fi
+    echo '{"total_count":2,"jobs":['"$jobs"']}' | jq -r "$filter"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+"#;
+    std::fs::write(&gh_path, gh_script).unwrap_or_else(|err| panic!("write gh: {err}"));
+    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|err| panic!("chmod gh: {err}"));
+    stub_dir
+}
+
 /// T204 AC-2: `scripts/release.sh` gates packaging on the Windows CI job
 /// for `HEAD`.
 #[cfg(target_os = "linux")]
@@ -1371,47 +1415,25 @@ fn release_requires_the_windows_job() {
 
     // Act 3: stub `gh`, `scripts/check.sh`, `scripts/e2e.sh`, `scripts/package.sh`
     // via a temporary bin directory on PATH for `gh` and test missing/failed/pending/success.
-    let stub_dir =
-        std::env::temp_dir().join(format!("draw-release-win-gate-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&stub_dir);
-    std::fs::create_dir_all(&stub_dir).unwrap_or_else(|err| panic!("mkdir: {err}"));
-    let gh_path = stub_dir.join("gh");
-    let gh_script = r#"#!/usr/bin/env bash
-case "${1:-}" in
-  run)
-    if [[ "${FAKE_GH_RUN_MISSING:-0}" == "1" ]]; then
-      echo "[]"
-    else
-      echo '[{"databaseId":123,"headSha":"'"$(git rev-parse HEAD)"'"}]'
-    fi
-    ;;
-  api)
-    echo "${FAKE_GH_CONCLUSION:-success}"
-    ;;
-  *)
-    exit 1
-    ;;
-esac
-"#;
-    std::fs::write(&gh_path, gh_script).unwrap_or_else(|err| panic!("write gh: {err}"));
-    std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|err| panic!("chmod gh: {err}"));
+    let stub_dir = write_fake_gh();
 
     let path_env = format!(
         "{}:{}",
         stub_dir.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    for (label, missing, conclusion) in [
-        ("missing", "1", "success"),
-        ("failed", "0", "failure"),
-        ("pending", "0", "null"),
+    for (label, missing, conclusion, only_other) in [
+        ("missing", "1", "success", "0"),
+        ("failed", "0", "failure", "0"),
+        ("pending", "0", "null", "0"),
+        ("only-other-job", "0", "success", "1"),
     ] {
         let out = Command::new("bash")
             .args(["scripts/release.sh", "--check-windows-ci"])
             .env("PATH", &path_env)
             .env("FAKE_GH_RUN_MISSING", missing)
             .env("FAKE_GH_CONCLUSION", conclusion)
+            .env("FAKE_GH_ONLY_OTHER", only_other)
             .current_dir(root)
             .output()
             .unwrap_or_else(|err| panic!("release.sh {label}: {err}"));
@@ -1435,6 +1457,30 @@ esac
         String::from_utf8_lossy(&ok.stderr)
     );
     let _ = std::fs::remove_dir_all(&stub_dir);
+}
+
+/// T211 AC-2: the job name in `release.sh` is the one `ci.yml` gives its
+/// Windows job.
+#[test]
+fn release_gate_names_the_ci_job() {
+    // Arrange
+    let script = read("scripts/release.sh");
+    let ci = read(".github/workflows/ci.yml");
+
+    // Act
+    let in_script = script
+        .split("select(.name == \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| panic!("no select(.name == \"…\") in release.sh"));
+    let in_ci = ci
+        .split("\n  windows:")
+        .nth(1)
+        .and_then(|rest| rest.lines().find_map(|l| l.trim().strip_prefix("name: ")))
+        .unwrap_or_else(|| panic!("no jobs.windows.name in ci.yml"));
+
+    // Assert
+    assert_eq!(in_script, in_ci);
 }
 
 /// T204 AC-1: `.github/workflows/nightly.yml` runs `./scripts/e2e.ps1` on
