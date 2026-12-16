@@ -242,121 +242,92 @@ fn button_bit(name: &str) -> u8 {
     }
 }
 
+/// Applies one pointer step to `state` and gives the event that reports it.
+fn pointer_to_simulated(args: &[String], state: &mut PointerState) -> WinInput {
+    let number = |at: usize| -> i32 {
+        args[at]
+            .parse()
+            .unwrap_or_else(|e| panic!("pointer coordinate `{}`: {e}", args[at]))
+    };
+    match args.first().map(String::as_str) {
+        Some("set") => {
+            state.x = number(1);
+            state.y = number(2);
+        }
+        Some("move") => {
+            state.x += number(1);
+            state.y += number(2);
+        }
+        Some("press") => state.buttons |= button_bit(&args[1]),
+        Some("release") => state.buttons &= !button_bit(&args[1]),
+        other => panic!("unknown pointer directive {other:?}"),
+    }
+    WinInput::Pointer {
+        x: state.x,
+        y: state.y,
+        buttons: state.buttons,
+    }
+}
+
+/// Translates the `wtype` arguments of one keyboard step.
+fn type_to_simulated(args: &[String]) -> Vec<WinInput> {
+    let mut out = Vec::new();
+    let mut held = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            flag @ ("-M" | "-m") => {
+                idx += 1;
+                let vk = modifier_vk(&args[idx]);
+                let down = flag == "-M";
+                out.push(WinInput::Key { vk, down });
+            }
+            "-k" => {
+                idx += 1;
+                let vk = key_vk(&args[idx]);
+                out.push(WinInput::Key { vk, down: true });
+                out.push(WinInput::Key { vk, down: false });
+            }
+            flag @ ("-P" | "-p") => {
+                idx += 1;
+                let vk = key_vk(&args[idx]);
+                let down = flag == "-P";
+                held = down.then_some(vk);
+                out.push(WinInput::Key { vk, down });
+            }
+            "-s" => {
+                idx += 1;
+                let ms = args[idx]
+                    .parse()
+                    .unwrap_or_else(|e| panic!("wait `{}`: {e}", args[idx]));
+                out.push(WinInput::Wait(ms));
+                // Posted messages have no auto-repeat of their own.
+                out.extend(held.map(|vk| WinInput::Key { vk, down: true }));
+            }
+            text => out.extend(text.encode_utf16().map(WinInput::Char)),
+        }
+        idx += 1;
+    }
+    out
+}
+
 /// Translates one e2e [`Step`] into a sequence of [`WinInput`] events.
 fn step_to_simulated(step: &Step, state: &mut PointerState) -> Vec<WinInput> {
-    let mut out = Vec::new();
     match step {
-        Step::Pointer(args) => match args.first().map(String::as_str) {
-            Some("set") => {
-                let x = args[1]
-                    .parse()
-                    .unwrap_or_else(|e| panic!("pointer x `{}`: {e}", args[1]));
-                let y = args[2]
-                    .parse()
-                    .unwrap_or_else(|e| panic!("pointer y `{}`: {e}", args[2]));
-                state.x = x;
-                state.y = y;
-                out.push(WinInput::Pointer {
-                    x: state.x,
-                    y: state.y,
-                    buttons: state.buttons,
-                });
-            }
-            Some("move") => {
-                let dx: i32 = args[1]
-                    .parse()
-                    .unwrap_or_else(|e| panic!("pointer dx `{}`: {e}", args[1]));
-                let dy: i32 = args[2]
-                    .parse()
-                    .unwrap_or_else(|e| panic!("pointer dy `{}`: {e}", args[2]));
-                state.x += dx;
-                state.y += dy;
-                out.push(WinInput::Pointer {
-                    x: state.x,
-                    y: state.y,
-                    buttons: state.buttons,
-                });
-            }
-            Some("press") => {
-                state.buttons |= button_bit(&args[1]);
-                out.push(WinInput::Pointer {
-                    x: state.x,
-                    y: state.y,
-                    buttons: state.buttons,
-                });
-            }
-            Some("release") => {
-                state.buttons &= !button_bit(&args[1]);
-                out.push(WinInput::Pointer {
-                    x: state.x,
-                    y: state.y,
-                    buttons: state.buttons,
-                });
-            }
-            other => panic!("unknown pointer directive {other:?}"),
-        },
-        Step::Type(args) => {
-            let mut idx = 0;
-            let mut held = None;
-            while idx < args.len() {
-                match args[idx].as_str() {
-                    "-M" => {
-                        idx += 1;
-                        let vk = modifier_vk(&args[idx]);
-                        out.push(WinInput::Key { vk, down: true });
-                    }
-                    "-m" => {
-                        idx += 1;
-                        let vk = modifier_vk(&args[idx]);
-                        out.push(WinInput::Key { vk, down: false });
-                    }
-                    "-k" => {
-                        idx += 1;
-                        let vk = key_vk(&args[idx]);
-                        out.push(WinInput::Key { vk, down: true });
-                        out.push(WinInput::Key { vk, down: false });
-                    }
-                    "-P" => {
-                        idx += 1;
-                        let vk = key_vk(&args[idx]);
-                        held = Some(vk);
-                        out.push(WinInput::Key { vk, down: true });
-                    }
-                    "-p" => {
-                        idx += 1;
-                        let vk = key_vk(&args[idx]);
-                        held = None;
-                        out.push(WinInput::Key { vk, down: false });
-                    }
-                    "-s" => {
-                        idx += 1;
-                        let ms = args[idx]
-                            .parse()
-                            .unwrap_or_else(|e| panic!("wait `{}`: {e}", args[idx]));
-                        out.push(WinInput::Wait(ms));
-                        // Posted messages have no auto-repeat of their own.
-                        out.extend(held.map(|vk| WinInput::Key { vk, down: true }));
-                    }
-                    text => {
-                        for unit in text.encode_utf16() {
-                            out.push(WinInput::Char(unit));
-                        }
-                    }
-                }
-                idx += 1;
-            }
-        }
+        Step::Pointer(args) => vec![pointer_to_simulated(args, state)],
+        Step::Type(args) => type_to_simulated(args),
         Step::Wheel(notches) => {
             let delta = i16::try_from(-notches * 120)
                 .unwrap_or_else(|e| panic!("wheel delta fits i16 ({notches}): {e}"));
-            out.push(WinInput::Wheel {
+            vec![WinInput::Wheel {
                 delta,
                 horizontal: false,
-            });
+            }]
         }
-        Step::Output(..) | Step::Checkpoint(_) | Step::EndKeyboard | Step::Clipboard(_) => {}
+        Step::Output(..) | Step::Checkpoint(_) | Step::EndKeyboard | Step::Clipboard(_) => {
+            Vec::new()
+        }
     }
-    out
 }
 
 fn temp_dir(name: &str) -> std::io::Result<PathBuf> {
@@ -522,7 +493,10 @@ fn every_windows_case_translates() {
                 match input {
                     WinInput::Key { vk, down: true } => held.push(vk),
                     WinInput::Key { vk, down: false } => held.retain(|&key| key != vk),
-                    _ => {}
+                    WinInput::Pointer { .. }
+                    | WinInput::Char(_)
+                    | WinInput::Wheel { .. }
+                    | WinInput::Wait(_) => {}
                 }
             }
             assert!(held.is_empty(), "{name}: {step:?} leaves {held:?} down");

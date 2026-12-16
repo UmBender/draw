@@ -1506,14 +1506,13 @@ fn sparse_checkout<'a>(job: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
     let patterns = job
         .iter()
         .position(|line| line.trim() == "sparse-checkout: |")
-        .map(|at| {
+        .map_or_else(Vec::new, |at| {
             job[at + 1..]
                 .iter()
                 .take_while(|line| indent(line) > indent(job[at]))
                 .map(|line| line.trim())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     (values(job, "sparse-checkout-cone-mode"), patterns)
 }
 
