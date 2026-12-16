@@ -85,7 +85,7 @@ Windows-only behaviour, checked by `e2e_windows_every_case`:
 - [x] spec — `docs(T214): specify Windows end-to-end acceptance criteria`
 - [x] tests — `test(T214): pin the Windows checkout and the skip list`
 - [x] behaviour — `fix(T214): …`
-- [ ] quality — `chore(T214): pass clippy and rustfmt`
+- [x] quality — `chore(T214): pass clippy and rustfmt`
 - [ ] docs — `docs(T214): …`
 
 No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`) come with the behaviour.
@@ -130,3 +130,6 @@ No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`
 - 2026-12-16 — behaviour finished (batch). **CI run 5 of 8 is green**, on `ee85762`: https://github.com/UmBender/draw/actions/runs/49804393444. In `end-to-end (Windows)` 14 cases pass and 2 are skipped with their reason; the suite takes 37 s. The other nightly jobs and the `CI` run of the same commit (https://github.com/UmBender/draw/actions/runs/49804394514) are green too (AC-5).
   - The `CI` run before it, on `4576ba5`, failed only in `coverage (ratchet)`, in `draw-sys --test x11_selection`. The next commit adds only goldens and this note, and passes: the failure is intermittent. Its cause was not looked for; the test is outside *Files owned*.
   - Next: quality step. A code change there needs a new run of `nightly.yml` (6 of 8); a docs-only commit does not.
+- 2026-12-16 — quality (batch): `scripts/check.sh` passes, Windows clippy included. The harness was read again and no code changed: the clippy findings were already fixed in `4576ba5`. Run 5 stays the run for AC-5.
+  - It passed on the second run. The first failed in `x11_platform_schedule_update_ends_the_wait` (`crates/draw-sys/tests/x11.rs`): a scheduled frame took 24.6 ms, and the test allows 8 ms. The test then passed alone and in the second full run. This branch changes no X11 code, so the likely cause is the load of the PC; that was not proven. The test is outside *Files owned*.
+  - Next: docs step (`docs/features/End-to-end tests.md`, the ADR statuses, `status: review`).
