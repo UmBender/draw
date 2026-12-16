@@ -40,6 +40,8 @@ All notable changes to draw are listed here. The format follows
   `flatpak override` that fixes it.
 - `draw --detach [file.draw]` launches the window in a detached background
   process and returns the shell prompt immediately (Linux and Windows).
+  `-d` is its short form, and a file that cannot be used is reported in
+  the terminal before anything starts.
 - User documentation site in `site/` built with mdBook and published to
   GitHub Pages on `v*` tags (and `workflow_dispatch`), with generated
   shortcut tables and CLI flags checked against `draw --help`.
@@ -50,9 +52,13 @@ All notable changes to draw are listed here. The format follows
   documents folder of `xdg-user-dirs`, e.g. `~/Documentos/draw`), created
   when missing, instead of straight into `~`. Files already in `~` stay.
 - `README.md` is now a short overview pointing to the documentation site.
+- `draw file.draw` opens an empty file as a new drawing, like a missing
+  one, and the first `Ctrl+S` writes it; before, it was refused.
 
 ### Fixed
 
+- `draw.exe` shows its frames: the window stayed blank on Windows, as
+  nothing presented what was drawn.
 - The Flatpak can write to the home again: without a filesystem grant,
   saves and exports were written inside the sandbox and vanished when draw
   closed.

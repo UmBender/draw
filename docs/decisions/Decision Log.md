@@ -209,3 +209,7 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 198 | [[ADR-T203-1 A native fault filter and a minidump on Windows]] | accepted | decision | T27-3, T188-1 | — |
 | 199 | [[ADR-T203-2 The app loop returns when the window closes]] | accepted | decision | T140-1, T188-1 | — |
 | 200 | [[ADR-T213-1 The fault filter finds its dump function before the fault]] | accepted | decision | T203-1 | amends T203-1 |
+| 201 | [[ADR-T218-1 The frame loop presents through the Gpu trait]] | accepted | decision | T189-1, T189-2 | — |
+| 202 | [[ADR-T216-1 An empty file opens as a new drawing]] | accepted | decision | — | amends T108-1 |
+| 203 | [[ADR-T214-1 Windows end-to-end runs capture the window and set the user folders aside]] | accepted | decision | T75-1, T80-1, T92-2, T187-5 | — |
+| 204 | [[ADR-T214-2 The Windows capture comes from the compositor, not the screen]] | accepted | decision | T214-1 | amends T214-1 |

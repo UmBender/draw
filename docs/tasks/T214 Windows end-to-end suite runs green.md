@@ -1,7 +1,7 @@
 ---
 id: T214
 title: Windows end-to-end suite runs green
-status: review
+status: done
 wave: 94
 branch: task/T214-windows-e2e-green
 depends_on: [T218]
@@ -138,3 +138,4 @@ No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`
   - For the owner: look at the seven `expected.d3d11.ppm` goldens; run `./scripts/e2e.ps1` once on a real Windows machine if there is one (only the CI machine has run it).
   - For the integrator: the *Limits* of `docs/features/Windows.md` still say that comparing the pixels "is T214". That note is outside *Files owned*, so it was not changed.
   - Nothing passes `--e2e-frame` any more, on either system: whether the hook stays is for the owner (ADR-T214-1).
+- 2026-12-16 — integrated into `main`.

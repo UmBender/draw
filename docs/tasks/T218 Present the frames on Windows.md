@@ -1,7 +1,7 @@
 ---
 id: T218
 title: Present the frames on Windows
-status: review
+status: done
 wave: 93
 branch: task/T218-present-frames-on-windows
 depends_on: []
@@ -89,3 +89,4 @@ Acceptance criteria:
 - 2026-12-16 — AC-7: CI run 1 of 8, on the last code commit `25b8671`: https://github.com/UmBender/draw/actions/runs/49751261991. `windows (stable)` is green in 4m14s, and `win32_turn_without_present_does_not_block` and `draw_exe_presents_a_frame` ran and passed there. Left: the docs step only.
 - 2026-12-16 — the `coverage (ratchet)` job of that run is red because the `shell` coverage rose from 91.3 to 91.9. Integrator: raise it with `scripts/coverage.sh --update` when merging; `coverage-baseline.toml` is not a file of this task.
 - 2026-12-16 — docs: [[Windows]] describes the present, resize and pacing. No tutorial: a fix of an existing feature, with nothing new to use. `scripts/check.sh` is green; no code changed since `25b8671`, so the CI run above stands. Left for the owner: open `draw.exe` on a real Windows machine, then draw, resize, minimize and restore.
+- 2026-12-16 — integrated into `main`.

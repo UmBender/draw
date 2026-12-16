@@ -214,9 +214,9 @@ opens in Visual Studio or WinDbg.
 ## Limits
 
 - The end-to-end suite is [[T204 Windows e2e suite and release gate]].
-- The tests check that `draw.exe` presents, not yet what the window shows:
-  comparing its pixels is T214. Drawing, resizing, minimizing and restoring
-  on a real machine is a manual check.
+- The end-to-end suite compares what the window shows on the CI machine
+  ([[T214 Windows end-to-end suite runs green]]). Drawing, resizing,
+  minimizing and restoring on a real machine is a manual check.
 - The process tests run only in the Windows CI job; logging off with
   unsaved work and signing in again is a manual check.
 - Starting from Explorer and from a terminal without a console window is a

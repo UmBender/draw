@@ -693,8 +693,8 @@ flowchart TD
 | [[T211 Release gate reads the right Windows job]] | done | — | `task/T211-release-gate-windows-job` |
 | [[T212 End-to-end export case follows the files folder]] | done | — | `task/T212-e2e-export-files-folder` |
 | [[T213 Native fault exit code on Windows]] | done | — | `task/T213-native-fault-exit-code` |
-| [[T214 Windows end-to-end suite runs green]] | ready | T218 | `task/T214-windows-e2e-green` |
+| [[T214 Windows end-to-end suite runs green]] | done | T218 | `task/T214-windows-e2e-green` |
 | [[T215 Unsigned rehearsal of the Windows packages]] | done | — | `task/T215-windows-packages-rehearsal` |
-| [[T216 Open empty and new files from the command line]] | ready | — | `task/T216-open-empty-and-new-files` |
-| [[T217 Test gates report every failure and stop hung runs]] | ready | T213 | `task/T217-gates-report-every-failure` |
-| [[T218 Present the frames on Windows]] | ready | — | `task/T218-present-frames-on-windows` |
+| [[T216 Open empty and new files from the command line]] | done | — | `task/T216-open-empty-and-new-files` |
+| [[T217 Test gates report every failure and stop hung runs]] | review | T213 | `task/T217-gates-report-every-failure` |
+| [[T218 Present the frames on Windows]] | done | — | `task/T218-present-frames-on-windows` |

@@ -6,11 +6,12 @@
 # 45929163015, the first run with raw motion in the X11 tests. Refresh with
 # `scripts/coverage.sh --update` after raising coverage. gpu, machine and
 # shell raised and win32 added at the T200-T191 integration from CI run
-# 47160113342, the first coverage run with the Windows crate.
+# 47160113342, the first coverage run with the Windows crate. shell raised
+# at the T218 integration from CI run 49751261991.
 core = 98.2
 gpu = 89.6
 machine = 96.4
-shell = 91.3
+shell = 91.9
 wayland = 74.0
 win32 = 100.0
 x11 = 95.7

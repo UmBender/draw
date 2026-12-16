@@ -49,9 +49,9 @@ One red run shows every failing test program, not only the first, and a hung tes
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T217): specify full test reports and the Windows time limit`
-- [ ] tests — `test(T217): pin --no-fail-fast and the time limit`
-- [ ] behaviour — `fix(T217): report every failing test program and stop hung runs`
+- [x] spec — `docs(T217): specify full test reports and the Windows time limit`
+- [x] tests — `test(T217): pin --no-fail-fast and the time limit`
+- [x] behaviour — `fix(T217): report every failing test program and stop hung runs`
 - [x] quality — `chore(T217): pass clippy and rustfmt`
 - [x] docs — `docs(T217): describe the test gate`
 
@@ -61,3 +61,4 @@ No models step: no new types are expected.
 
 - 2026-12-16 — docs step done (`Quality Gates.md`); `scripts/check.sh` green. AC-4 (green Windows CI run, step time) is open: the batch must not push, so the owner pushes the branch and records the run URL and step time here.
 - 2026-12-16 — written from the review of the Windows CI failures. T213 (the hang and the fault test) is in `main`. T214 also edits `tests/ci.rs`, in other tests, so the two do not wait for each other.
+- 2026-12-16 — merged into `main`; stays in `review` until the CI run of `main` settles AC-4.
