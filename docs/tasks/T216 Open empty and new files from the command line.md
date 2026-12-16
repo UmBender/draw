@@ -1,7 +1,7 @@
 ---
 id: T216
 title: Open empty and new files from the command line
-status: in-progress
+status: review
 wave: 93
 branch: task/T216-open-empty-and-new-files
 depends_on: []
@@ -72,9 +72,10 @@ Acceptance criteria:
 - [x] models — `feat(T216): add the empty case to Opened`
 - [x] behaviour — `feat(T216): open empty files and check the file before detaching`
 - [x] quality — `chore(T216): pass clippy and rustfmt`
-- [ ] docs — `docs(T216): document -d and empty files`
+- [x] docs — `docs(T216): document -d and empty files`
 
 ## Log
 
 - 2026-12-16 — written from the owner's request: open and save in place, like vim, also for an empty or missing file, and a short `-d`.
 - 2026-12-16 — tests step. UNATTENDED CHOICE: `open_file_argument` takes a third argument, `report: &mut impl FnMut(Level, &str)`, so that AC-5 can be tested without the global logger; `app.rs` passes a closure that prints errors on stderr and calls `diag::log`. Extra test `open_file_argument_reports_nothing_for_an_empty_file`. The `check` message for a missing folder names the file (`x.draw`). `tests/detach_cli.rs` removes `DISPLAY` and `WAYLAND_DISPLAY` so a wrongly started copy cannot open a window.
+- 2026-12-16 — docs step. `site/src/configuration.md` documents `-d`, empty and missing files, and the detach check. Status set to `review`.
