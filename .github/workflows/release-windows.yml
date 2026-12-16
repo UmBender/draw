@@ -1,5 +1,7 @@
 # Build, sign, verify and publish Windows release packages (T193).
 # Triggered on version tags (v*) or manually via workflow_dispatch.
+# Tags are signed, verified and attached to the release; a manual run is an
+# unsigned rehearsal that publishes nothing (T215).
 # Actions are pinned to 40-hex commit SHAs.
 name: Release Windows
 
@@ -68,6 +70,7 @@ jobs:
             -o "target/package/draw-$ver-x86_64-pc-windows-msvc.msi"
 
       - name: Sign draw.exe and MSI via SignPath Foundation
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -118,6 +121,7 @@ jobs:
           Remove-Item -Path $unsignedZip, $signedZip -Force
 
       - name: Verify Authenticode signatures
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
@@ -139,7 +143,8 @@ jobs:
           $zip = "target/package/draw-$ver-x86_64-pc-windows-msvc.zip"
           Compress-Archive -Path $exe -DestinationPath $zip -Force
 
-      - name: Run Windows packaging verification tests
+      - name: Run Windows packaging verification tests (signed release)
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           DRAW_RELEASE_EXE: target/x86_64-pc-windows-msvc/release/draw.exe
@@ -149,10 +154,21 @@ jobs:
           $env:PATH = "$($signtool.DirectoryName);$env:PATH"
           cargo test --test packaging -- --ignored --test-threads=1
 
+      - name: Run Windows packaging verification tests (unsigned rehearsal)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        env:
+          DRAW_RELEASE_EXE: target/x86_64-pc-windows-msvc/release/draw.exe
+          DRAW_RELEASE_MSI: target/package/draw-${{ steps.meta.outputs.version }}-x86_64-pc-windows-msvc.msi
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $env:PATH = "$($signtool.DirectoryName);$env:PATH"
+          cargo test --test packaging -- --ignored --test-threads=1 --skip release_artifacts_are_signed
+
       - name: Upload Windows release packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: draw-windows-x86_64
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && 'draw-windows-x86_64' || 'draw-windows-x86_64-unsigned' }}
           path: |
             target/package/draw-*-x86_64-pc-windows-msvc.msi
             target/package/draw-*-x86_64-pc-windows-msvc.zip
