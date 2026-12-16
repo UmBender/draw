@@ -163,7 +163,10 @@ mod process {
              EventData[Data='draw.exe']]";
         // Error reporting may write its event after the process is gone.
         std::thread::sleep(Duration::from_secs(5));
-        Command::new("wevtutil")
+        // By its System32 path: part of Windows, so no CI job installs it.
+        let root = std::env::var_os("SystemRoot").unwrap_or_default();
+        let wevtutil = PathBuf::from(root).join(r"System32\wevtutil.exe");
+        Command::new(wevtutil)
             .args(["qe", "Application", QUERY, "/c:4", "/rd:true", "/f:text"])
             .output()
             .map_or_else(
