@@ -75,6 +75,19 @@ pub enum GpuCall {
     },
 }
 
+/// One call about the window made to a [`RecordingGpu`] (ADR-T218-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowCall {
+    /// `resize_window`, with the size in physical pixels.
+    Resize((u32, u32)),
+    /// `present`.
+    Present,
+}
+
+/// The window calls, oldest first, each with the number of [`GpuCall`]s
+/// made before it.
+pub type WindowCalls = Vec<(usize, WindowCall)>;
+
 /// Hands out handles `0, 1, 2, …`.
 #[derive(Debug, Clone, Default)]
 struct Handles(u32);
@@ -120,6 +133,7 @@ fn check_rect(rect: [u32; 4], rgba: &[u8]) -> Result<(), GpuError> {
 pub struct RecordingGpu {
     calls: Vec<GpuCall>,
     shared: Rc<RefCell<Vec<GpuCall>>>,
+    window_calls: Rc<RefCell<WindowCalls>>,
     handles: Handles,
     /// Size of every texture and target, for `read_texture`.
     sizes: Sizes,
@@ -129,6 +143,18 @@ pub struct RecordingGpu {
     submits: usize,
     /// A loss not yet taken by [`Gpu::take_device_lost`].
     lost: bool,
+    /// Device losses so far.
+    losses: usize,
+    /// The latency handle of each device, in order; the last one stays.
+    latency_handles: Vec<usize>,
+    /// The 1-based number of the `present` that loses the device.
+    lose_at_present: Option<usize>,
+    /// `present` calls so far.
+    presents: usize,
+    /// Whether every `present` fails.
+    fail_presents: bool,
+    /// Whether every `resize_window` fails.
+    fail_resizes: bool,
 }
 
 /// Texel size of the textures an interpreter made, by handle.
@@ -174,6 +200,45 @@ impl RecordingGpu {
     /// [`GpuError::DeviceLost`] as a lost device would (ADR-T189-2).
     pub fn lose_device_at_submit(&mut self, n: usize) {
         self.lose_at = Some(n);
+    }
+
+    /// Makes the `n`-th `present` (1-based) lose the device.
+    pub fn lose_device_at_present(&mut self, n: usize) {
+        self.lose_at_present = Some(n);
+    }
+
+    /// Sets the latency handle of each device, in order: a device loss
+    /// goes to the next one (ADR-T218-1). None by default.
+    pub fn set_latency_handles(&mut self, handles: Vec<usize>) {
+        self.latency_handles = handles;
+    }
+
+    /// Makes every `present` be recorded and fail, with no device loss.
+    pub fn fail_presents(&mut self) {
+        self.fail_presents = true;
+    }
+
+    /// Makes every `resize_window` be recorded and fail, with no device loss.
+    pub fn fail_resizes(&mut self) {
+        self.fail_resizes = true;
+    }
+
+    /// A shared view of the window calls, as [`RecordingGpu::calls_handle`].
+    #[must_use]
+    pub fn window_calls_handle(&self) -> Rc<RefCell<WindowCalls>> {
+        Rc::clone(&self.window_calls)
+    }
+
+    fn record_window(&mut self, call: WindowCall) {
+        let before = self.shared.borrow().len();
+        self.window_calls.borrow_mut().push((before, call));
+    }
+
+    /// Goes to the next device, as a lost one is replaced.
+    fn lose_device(&mut self) -> GpuError {
+        self.lost = true;
+        self.losses = self.losses.saturating_add(1);
+        GpuError::DeviceLost
     }
 
     fn record(&mut self, call: GpuCall) {
@@ -263,10 +328,39 @@ impl Gpu for RecordingGpu {
         });
         self.submits = self.submits.saturating_add(1);
         if self.lose_at == Some(self.submits) {
-            self.lost = true;
-            return Err(GpuError::DeviceLost);
+            return Err(self.lose_device());
         }
         Ok(())
+    }
+
+    fn resize_window(&mut self, size: (u32, u32)) -> Result<(), GpuError> {
+        self.record_window(WindowCall::Resize(size));
+        if size.0 == 0 || size.1 == 0 {
+            return Err(GpuError::BadSize);
+        }
+        if self.fail_resizes {
+            return Err(GpuError::Backend("resize refused".into()));
+        }
+        Ok(())
+    }
+
+    fn present(&mut self) -> Result<(), GpuError> {
+        self.record_window(WindowCall::Present);
+        self.presents = self.presents.saturating_add(1);
+        if self.lose_at_present == Some(self.presents) {
+            return Err(self.lose_device());
+        }
+        if self.fail_presents {
+            return Err(GpuError::Backend("present refused".into()));
+        }
+        Ok(())
+    }
+
+    fn frame_latency_handle(&self) -> Option<usize> {
+        self.latency_handles
+            .get(self.losses)
+            .or(self.latency_handles.last())
+            .copied()
     }
 
     fn take_device_lost(&mut self) -> bool {
@@ -532,5 +626,44 @@ mod tests {
         assert!(!told_twice);
         assert_eq!(third, Ok(()));
         assert_eq!(gpu.calls().len(), 3);
+    }
+
+    #[test]
+    fn present_resize_and_pacing_default_to_nothing() {
+        // Act: an interpreter that implements none of them (ADR-T218-1).
+        let mut gpu = NullGpu::default();
+        let mut platform = RecordingPlatform::new(WindowMetrics {
+            width: 8.0,
+            height: 8.0,
+            scale: 1.0,
+        });
+        platform.pace_frames(Some(7));
+
+        // Assert
+        assert_eq!(gpu.resize_window((8, 4)), Ok(()));
+        assert_eq!(gpu.present(), Ok(()));
+        assert_eq!(gpu.frame_latency_handle(), None);
+        assert_eq!(platform.calls(), []);
+    }
+
+    #[test]
+    fn recording_gpu_changes_its_latency_handle_with_the_device() {
+        // Arrange: the second present loses the device (ADR-T218-1).
+        let mut gpu = RecordingGpu::new();
+        gpu.set_latency_handles(vec![11, 22]);
+        gpu.lose_device_at_present(2);
+
+        // Act
+        let first = (gpu.present(), gpu.frame_latency_handle());
+        let second = (gpu.present(), gpu.frame_latency_handle());
+
+        // Assert
+        assert_eq!(first, (Ok(()), Some(11)));
+        assert_eq!(second, (Err(GpuError::DeviceLost), Some(22)));
+        assert!(gpu.take_device_lost());
+        assert_eq!(
+            *gpu.window_calls_handle().borrow(),
+            [(0, WindowCall::Present), (0, WindowCall::Present)]
+        );
     }
 }

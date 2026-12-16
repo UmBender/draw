@@ -348,7 +348,14 @@ pub trait Platform {
         CloseState::Open
     }
 
-    /// Presents the frame and waits until the next one is due.
+    /// Makes [`Platform::next_frame`] wait on `handle`, the raw handle of
+    /// the interpreter's swap chain; `None` goes back to the platform's own
+    /// pace (ADR-T218-1). A platform that swaps the buffers itself keeps
+    /// the default, which does nothing.
+    fn pace_frames(&mut self, _handle: Option<usize>) {}
+
+    /// Presents the frame, unless the interpreter does (ADR-T218-1), and
+    /// waits until the next one is due.
     fn next_frame(&mut self) -> impl Future<Output = ()>;
 
     /// Waits for events or a scheduled update when nothing needed a redraw;

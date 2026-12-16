@@ -1,7 +1,7 @@
 ---
 title: Windows
 task: "[[T188 Win32 window thread and message loop]]"
-adrs: [ADR-T187-1, ADR-T187-2, ADR-T187-3, ADR-T187-4, ADR-T187-5, ADR-T187-6, ADR-T187-7, ADR-T188-1, ADR-T203-1, ADR-T213-1]
+adrs: [ADR-T187-1, ADR-T187-2, ADR-T187-3, ADR-T187-4, ADR-T187-5, ADR-T187-6, ADR-T187-7, ADR-T188-1, ADR-T203-1, ADR-T213-1, ADR-T218-1]
 tutorial: ""
 shortcuts: []
 tags: [feature, windows]
@@ -41,6 +41,9 @@ grows with each of them.
   version resource, per-user WiX MSI with `.draw` file association,
   portable zip, Authenticode signing via SignPath Foundation, and winget
   / Scoop manifests.
+- [[T218 Present the frames on Windows]] — the window shows what is drawn:
+  each drawn frame is presented, the picture follows the window's size and
+  the swap chain sets the pace.
 
 ## How to use
 
@@ -99,10 +102,29 @@ opens in Visual Studio or WinDbg.
 - `crates/draw-sys/src/win32/platform.rs` — `Win32Platform`, the app
   thread's side: `poll` drains the channel into `RawEvent::Resize`,
   `close_requested` and `session_ending`; `next_idle` waits on the event
-  with `WaitForMultipleObjects` (0 % CPU), `next_frame` at most 16 ms until
-  T189 adds the swap chain's frame-latency handle. `Win32Waker` wakes it
-  from other threads. Dropping it releases the flush wait, stops the
-  thread and joins it.
+  with `WaitForMultipleObjects` (0 % CPU). `next_frame` waits on the swap
+  chain's frame-latency handle when `pace_frames` gave it one, and at most
+  16 ms otherwise. `Win32Waker` wakes it from other threads. Dropping it
+  releases the flush wait, stops the thread and joins it.
+- `src/shell/app.rs` — `Presenter` brings the frames to the window
+  ([[ADR-T218-1 The frame loop presents through the Gpu trait]]). The swap
+  chain belongs to `D3d11Gpu`, so the frame loop presents through the
+  `Gpu` trait; on Linux the same calls do nothing and the platform swaps
+  the buffers. Each turn of the loop:
+  1. `Gpu::resize_window` gets the window's size in physical pixels, before
+     anything is drawn. The zero size of a minimized window is not passed on.
+  2. The frame is drawn, then `Gpu::present` shows it, once. A turn that
+     drew nothing presents nothing.
+  3. `Platform::pace_frames` gives the platform the latency handle after a
+     present and takes it away after a turn without one. Nothing would
+     signal the handle then, and `next_frame` would wait for a full second.
+
+  After a device loss the loop rebuilds its GPU resources, hands over the
+  handle of the new swap chain and draws again. Any other failure of a
+  resize or a present is logged and the app goes on; one that repeats every
+  frame is logged once. The first presented frame writes
+  `first frame presented` to the diagnostics log: look for it when a window
+  stays blank.
 - `crates/draw-sys/src/win32/decode.rs` — the pure message decoders and DPI
   arithmetic, compiled and tested on every OS.
 - `crates/draw-sys/src/win32/event.rs` — the auto-reset event.
@@ -192,6 +214,9 @@ opens in Visual Studio or WinDbg.
 ## Limits
 
 - The end-to-end suite is [[T204 Windows e2e suite and release gate]].
+- The tests check that `draw.exe` presents, not yet what the window shows:
+  comparing its pixels is T214. Drawing, resizing, minimizing and restoring
+  on a real machine is a manual check.
 - The process tests run only in the Windows CI job; logging off with
   unsaved work and signing in again is a manual check.
 - Starting from Explorer and from a terminal without a console window is a
