@@ -53,7 +53,7 @@ No new types, no ADR: this is a workflow condition change (the owner's decision 
 - [x] tests — `test(T215): pin the unsigned rehearsal`
 - [x] behaviour — `fix(T215): rehearse the Windows release unsigned outside tags`
 - [x] quality — `chore(T215): pass clippy and rustfmt`
-- [ ] docs — `docs(T215): …`
+- [x] docs — `docs(T215): describe the unsigned rehearsal of the Windows release`
 
 No models step: no new types are expected (say so in the *Log* if that changes).
 
@@ -62,4 +62,5 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 - 2026-12-15 — written from the review of the push to `main`; validates T193 AC-1 to AC-3 and AC-6. AC-4 (signature) waits for the SignPath secrets.
 - 2026-12-16 — tests step: the three workflow tests are red as designed (no `if:` yet). Shape the behaviour step must produce: the sign and verify steps carry `if: startsWith(github.ref, 'refs/tags/v')`; the upload step's `name:` is an expression using `startsWith(...)`, `'draw-windows-x86_64'` and `'draw-windows-x86_64-unsigned'`; two test steps named `Run Windows packaging verification tests…`, one with `if: startsWith(github.ref, 'refs/tags/v')` running the plain command, one with `if: ${{ !startsWith(github.ref, 'refs/tags/v') }}` adding `--skip release_artifacts_are_signed`. No new types (no models step).
 - 2026-12-16 — behaviour step: sign and verify steps gated on tags, two test steps (signed release / unsigned rehearsal with `--skip release_artifacts_are_signed`), artifact name by expression. The three workflow tests and `cargo test --test packaging` are green. AC-4 (a green manual run on the branch head) needs the branch pushed and `gh workflow run`; the batch may not push, so the owner runs `gh workflow run release-windows.yml --ref task/T215-windows-packages-rehearsal` and records the URL here.
+- 2026-12-16 — correction: the plan's *Policies* let T215 push its own branch and start `release-windows.yml` with `--ref` on it, so AC-4 is the batch's job (push, run, read the Windows job, log the URL), not the owner's. Docs step done in `docs/features/Windows.md`; the CI run (AC-4) is the remaining work before `status: review`.
 - 2026-12-16 — quality step: `scripts/check.sh` is green (fmt, clippy, clippy-windows, tests, compile-fail, docs); no code change needed. The `unused dependency` warnings in `draw-core` and `draw-gfx` manifests predate this task and are outside its files.
