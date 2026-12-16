@@ -1190,16 +1190,30 @@ fn win_cmd(program: &str) -> std::process::Command {
     std::process::Command::new(program)
 }
 
+/// Absolute path of the MSI with backslashes: `msiexec` rejects relative paths
+/// and forward slashes with exit code 1619.
+#[cfg(target_os = "windows")]
+fn release_msi_path() -> String {
+    let msi = std::env::var("DRAW_RELEASE_MSI")
+        .unwrap_or_else(|e| panic!("DRAW_RELEASE_MSI must be set: {e}"));
+    let cwd = std::env::current_dir().unwrap_or_else(|e| panic!("current dir: {e}"));
+    cwd.join(msi).to_string_lossy().replace('/', "\\")
+}
+
+#[cfg(target_os = "windows")]
+fn msiexec(flag: &str, msi: &str) -> std::process::ExitStatus {
+    win_cmd("msiexec")
+        .args([flag, msi, "/qn"])
+        .status()
+        .unwrap_or_else(|e| panic!("run msiexec {flag}: {e}"))
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 #[ignore = "Windows release CI only"]
 fn msi_installs_and_uninstalls_per_user() {
-    let msi = std::env::var("DRAW_RELEASE_MSI")
-        .unwrap_or_else(|e| panic!("DRAW_RELEASE_MSI must be set: {e}"));
-    let install = win_cmd("msiexec")
-        .args(["/i", &msi, "/qn"])
-        .status()
-        .unwrap_or_else(|e| panic!("run msiexec /i: {e}"));
+    let msi = release_msi_path();
+    let install = msiexec("/i", &msi);
     assert!(install.success(), "msiexec /i failed: {install}");
 
     let local_app_data =
@@ -1222,10 +1236,7 @@ fn msi_installs_and_uninstalls_per_user() {
         ".draw ProgId mismatch"
     );
 
-    let uninstall = win_cmd("msiexec")
-        .args(["/x", &msi, "/qn"])
-        .status()
-        .unwrap_or_else(|e| panic!("run msiexec /x: {e}"));
+    let uninstall = msiexec("/x", &msi);
     assert!(uninstall.success(), "msiexec /x failed: {uninstall}");
     assert!(!installed_exe.exists(), "draw.exe left after uninstall");
     assert!(
@@ -1238,6 +1249,12 @@ fn msi_installs_and_uninstalls_per_user() {
 #[test]
 #[ignore = "Windows release CI only"]
 fn draw_file_association_opens_draw() {
+    // The association is written by the MSI, so install it here: the tests run
+    // one at a time, and this one must not depend on the order of the others.
+    let msi = release_msi_path();
+    let install = msiexec("/i", &msi);
+    assert!(install.success(), "msiexec /i failed: {install}");
+
     let reg = win_cmd("reg")
         .args([
             "query",
@@ -1246,21 +1263,20 @@ fn draw_file_association_opens_draw() {
         ])
         .output()
         .unwrap_or_else(|e| panic!("query open command: {e}"));
-    assert!(reg.status.success(), "open command missing");
-    let out = String::from_utf8_lossy(&reg.stdout);
-    assert!(
-        out.contains("draw.exe") && out.contains("%1"),
-        "bad command: {out}"
-    );
+    let out = String::from_utf8_lossy(&reg.stdout).into_owned();
+    let command_ok = reg.status.success() && out.contains("draw.exe") && out.contains("%1");
 
-    let tmp = std::env::temp_dir().join("t193-assoc-test.draw");
-    std::fs::write(&tmp, "{}").unwrap_or_else(|e| panic!("write temp .draw: {e}"));
-    let status = win_cmd("cmd")
-        .args(["/C", "start", "", "/WAIT", &tmp.to_string_lossy()])
-        .status()
-        .unwrap_or_else(|e| panic!("launch .draw via shell: {e}"));
-    let _ = std::fs::remove_file(&tmp);
-    assert!(status.success(), "shell open failed: {status}");
+    // Opening a file would start the window and wait for it to close, which a
+    // CI runner cannot do: check that the registered program exists instead.
+    let local_app_data =
+        std::env::var("LOCALAPPDATA").unwrap_or_else(|e| panic!("LOCALAPPDATA: {e}"));
+    let installed_exe = Path::new(&local_app_data).join("Programs\\draw\\draw.exe");
+    let exe_there = installed_exe.is_file();
+
+    let uninstall = msiexec("/x", &msi);
+    assert!(command_ok, "open command missing or bad: {out}");
+    assert!(exe_there, "registered draw.exe missing");
+    assert!(uninstall.success(), "msiexec /x failed: {uninstall}");
 }
 
 #[cfg(target_os = "windows")]
