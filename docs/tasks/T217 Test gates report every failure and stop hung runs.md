@@ -1,7 +1,7 @@
 ---
 id: T217
 title: Test gates report every failure and stop hung runs
-status: ready
+status: review
 wave: 93
 branch: task/T217-gates-report-every-failure
 depends_on: [T213]
@@ -53,10 +53,11 @@ One red run shows every failing test program, not only the first, and a hung tes
 - [ ] tests — `test(T217): pin --no-fail-fast and the time limit`
 - [ ] behaviour — `fix(T217): report every failing test program and stop hung runs`
 - [x] quality — `chore(T217): pass clippy and rustfmt`
-- [ ] docs — `docs(T217): describe the test gate`
+- [x] docs — `docs(T217): describe the test gate`
 
 No models step: no new types are expected.
 
 ## Log
 
+- 2026-12-16 — docs step done (`Quality Gates.md`); `scripts/check.sh` green. AC-4 (green Windows CI run, step time) is open: the batch must not push, so the owner pushes the branch and records the run URL and step time here.
 - 2026-12-16 — written from the review of the Windows CI failures. T213 (the hang and the fault test) is in `main`. T214 also edits `tests/ci.rs`, in other tests, so the two do not wait for each other.
