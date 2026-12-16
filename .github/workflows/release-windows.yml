@@ -67,6 +67,7 @@ jobs:
           wix build packaging/windows/draw.wxs `
             -d "Version=$ver" `
             -d "ExePath=target/x86_64-pc-windows-msvc/release/draw.exe" `
+            -bindpath packaging/windows `
             -o "target/package/draw-$ver-x86_64-pc-windows-msvc.msi"
 
       - name: Sign draw.exe and MSI via SignPath Foundation
