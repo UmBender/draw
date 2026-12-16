@@ -102,3 +102,7 @@ No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`
 - 2026-12-16 — tests (batch): red. `nightly_windows_job_checks_out_like_ci` fails on the missing `protectNTFS` step; `tests/e2e_windows.rs` does not compile, only for the names the spec lists.
   - `step_to_simulated_translates_keys_and_pointer` (T204) now presses `button1`: the parser never writes `left`.
   - Next: behaviour step. First make the Linux tests green (types, `nightly.yml`, `scripts/e2e.ps1`, the Windows runner), then push the branch, start `nightly.yml` on it and read the `end-to-end (Windows)` job.
+- 2026-12-16 — behaviour, first part (batch): `tests/e2e_windows.rs` and `tests/ci.rs` pass on Linux. **The step is not finished**: the `#[cfg(windows)]` runner and the C# in `scripts/e2e.ps1` have not been compiled or run anywhere yet.
+  - UNATTENDED CHOICE: the window mode also moves the real pointer to the last corner of the screen, so it does not hover the window.
+  - UNATTENDED CHOICE: the sync timeout is 60 s instead of 120 s, so several hung cases fit in the 60 minutes of the job.
+  - Left: (1) `gh run list --branch task/T214-windows-e2e-green` for a run on this commit, else push and start `nightly.yml`; (2) fix what the `end-to-end (Windows)` job shows, at most 8 runs; (3) write each run URL here; (4) look at each `actual.ppm` before making it a `.d3d11.` golden; (5) tick the behaviour step when the job is green.

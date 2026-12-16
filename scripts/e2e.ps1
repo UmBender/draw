@@ -1,24 +1,158 @@
 # Runs the Windows end-to-end suite (T204).
-# Usage: ./scripts/e2e.ps1 [-Update] [case-filter]
+# Usage: ./scripts/e2e.ps1 [-Update] [case]
+#
+# The harness also calls it to act on the window of draw.exe (ADR-T214-1):
+#   ./scripts/e2e.ps1 -Window <handle> -Width <w> -Height <h>
+#   ./scripts/e2e.ps1 -Window <handle> -Capture <absolute path of a .ppm>
 param(
     [switch]$Update,
-    [string]$Case = ""
+    [string]$Case = "",
+    [long]$Window = 0,
+    [int]$Width = 0,
+    [int]$Height = 0,
+    [string]$Capture = ""
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
+if ($Window -ne 0) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class E2eWindow
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Point { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BitmapInfo
+    {
+        public uint Size;
+        public int Width, Height;
+        public ushort Planes, BitCount;
+        public uint Compression, SizeImage;
+        public int XPelsPerMeter, YPelsPerMeter;
+        public uint ClrUsed, ClrImportant, Colors;
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetClientRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfo info, uint usage, out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll", SetLastError = true)] static extern bool BitBlt(IntPtr to, int x, int y, int width, int height, IntPtr from, int fromX, int fromY, uint operation);
+    [DllImport("gdi32.dll")] static extern bool GdiFlush();
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+
+    static void Check(bool ok, string what)
+    {
+        if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), what);
+    }
+
+    // Physical pixels, whatever the scale of the monitor (per monitor v2).
+    static void UsePhysicalPixels()
+    {
+        SetThreadDpiAwarenessContext(new IntPtr(-4));
+    }
+
+    public static void Resize(long handle, int width, int height)
+    {
+        UsePhysicalPixels();
+        IntPtr window = new IntPtr(handle);
+        Rect outer, client;
+        Check(GetWindowRect(window, out outer), "GetWindowRect");
+        Check(GetClientRect(window, out client), "GetClientRect");
+        int frameWidth = outer.Right - outer.Left - client.Right;
+        int frameHeight = outer.Bottom - outer.Top - client.Bottom;
+        // HWND_TOPMOST; SWP_NOACTIVATE | SWP_SHOWWINDOW.
+        Check(SetWindowPos(window, new IntPtr(-1), 0, 0, width + frameWidth, height + frameHeight, 0x0050), "SetWindowPos");
+        // The real pointer must not hover the window: the last corner.
+        SetCursorPos(GetSystemMetrics(0) - 1, GetSystemMetrics(1) - 1);
+    }
+
+    public static void Capture(long handle, string path)
+    {
+        UsePhysicalPixels();
+        IntPtr window = new IntPtr(handle);
+        Rect client;
+        Point origin = new Point();
+        Check(GetClientRect(window, out client), "GetClientRect");
+        Check(ClientToScreen(window, ref origin), "ClientToScreen");
+        int width = client.Right, height = client.Bottom;
+
+        // The last swapped frame reaches the screen with the next composition.
+        DwmFlush();
+        DwmFlush();
+
+        BitmapInfo info = new BitmapInfo();
+        info.Size = 40;
+        info.Width = width;
+        info.Height = -height; // rows from the top
+        info.Planes = 1;
+        info.BitCount = 32;
+        byte[] bgrx = new byte[width * height * 4];
+        IntPtr screen = GetDC(IntPtr.Zero);
+        IntPtr memory = CreateCompatibleDC(screen);
+        IntPtr bits;
+        IntPtr bitmap = CreateDIBSection(screen, ref info, 0, out bits, IntPtr.Zero, 0);
+        Check(bitmap != IntPtr.Zero, "CreateDIBSection");
+        IntPtr previous = SelectObject(memory, bitmap);
+        // SRCCOPY
+        Check(BitBlt(memory, 0, 0, width, height, screen, origin.X, origin.Y, 0x00CC0020), "BitBlt");
+        GdiFlush();
+        Marshal.Copy(bits, bgrx, 0, bgrx.Length);
+        SelectObject(memory, previous);
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+        ReleaseDC(IntPtr.Zero, screen);
+
+        byte[] header = Encoding.ASCII.GetBytes("P6\n" + width + " " + height + "\n255\n");
+        byte[] ppm = new byte[header.Length + width * height * 3];
+        header.CopyTo(ppm, 0);
+        for (int from = 0, to = header.Length; from < bgrx.Length; from += 4, to += 3)
+        {
+            ppm[to] = bgrx[from + 2];
+            ppm[to + 1] = bgrx[from + 1];
+            ppm[to + 2] = bgrx[from];
+        }
+        File.WriteAllBytes(path, ppm);
+    }
+}
+'@
+    if ($Capture -ne "") {
+        [E2eWindow]::Capture($Window, $Capture)
+    } else {
+        [E2eWindow]::Resize($Window, $Width, $Height)
+    }
+    exit 0
+}
+
 if ($Update) {
     $env:DRAW_UPDATE_SNAPSHOTS = "1"
 }
+# The harness picks the case: a libtest filter would look for a test.
+$env:DRAW_E2E_CASE = $Case
 
 cargo build --release --bin draw
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $testArgs = @("test", "--release", "--test", "e2e_windows", "e2e_windows_every_case", "--", "--ignored", "--nocapture", "--test-threads=1")
-if ($Case -ne "") {
-    $testArgs += $Case
-}
-
 cargo @testArgs
 exit $LASTEXITCODE
