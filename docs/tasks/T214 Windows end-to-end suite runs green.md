@@ -1,7 +1,7 @@
 ---
 id: T214
 title: Windows end-to-end suite runs green
-status: in-progress
+status: review
 wave: 94
 branch: task/T214-windows-e2e-green
 depends_on: [T218]
@@ -86,7 +86,7 @@ Windows-only behaviour, checked by `e2e_windows_every_case`:
 - [x] tests — `test(T214): pin the Windows checkout and the skip list`
 - [x] behaviour — `fix(T214): …`
 - [x] quality — `chore(T214): pass clippy and rustfmt`
-- [ ] docs — `docs(T214): …`
+- [x] docs — `docs(T214): describe how the end-to-end suite runs on Windows`
 
 No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`) come with the behaviour.
 
@@ -133,3 +133,8 @@ No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`
 - 2026-12-16 — quality (batch): `scripts/check.sh` passes, Windows clippy included. The harness was read again and no code changed: the clippy findings were already fixed in `4576ba5`. Run 5 stays the run for AC-5.
   - It passed on the second run. The first failed in `x11_platform_schedule_update_ends_the_wait` (`crates/draw-sys/tests/x11.rs`): a scheduled frame took 24.6 ms, and the test allows 8 ms. The test then passed alone and in the second full run. This branch changes no X11 code, so the likely cause is the load of the PC; that was not proven. The test is outside *Files owned*.
   - Next: docs step (`docs/features/End-to-end tests.md`, the ADR statuses, `status: review`).
+- 2026-12-16 — docs (batch): `End-to-end tests.md` describes the Windows run. Both ADRs were already `accepted`. No tutorial: the task adds nothing to the app. Docs only, so run 5 stays the run for AC-5.
+  - `scripts/check.sh` passes, on the second run. The first stopped in `draw-sys --test x11`: the process died of `SIGSEGV` while `x11_egl_fallback_swaps_on_the_window` ran. The test file then passed alone and in the second full run. **The cause is not known.** This branch changes no X11 code. With the late frame of the quality step and the `x11_selection` failure in CI, it is the third intermittent failure of the X11 tests of `draw-sys` in this task: worth a task of its own.
+  - For the owner: look at the seven `expected.d3d11.ppm` goldens; run `./scripts/e2e.ps1` once on a real Windows machine if there is one (only the CI machine has run it).
+  - For the integrator: the *Limits* of `docs/features/Windows.md` still say that comparing the pixels "is T214". That note is outside *Files owned*, so it was not changed.
+  - Nothing passes `--e2e-frame` any more, on either system: whether the hook stays is for the owner (ADR-T214-1).
