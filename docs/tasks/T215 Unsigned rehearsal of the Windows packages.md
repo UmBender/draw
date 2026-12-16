@@ -50,7 +50,7 @@ No new types, no ADR: this is a workflow condition change (the owner's decision 
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T215): specify the unsigned rehearsal acceptance criteria`
-- [ ] tests — `test(T215): pin the unsigned rehearsal`
+- [x] tests — `test(T215): pin the unsigned rehearsal`
 - [ ] behaviour — `fix(T215): …`
 - [ ] quality — `chore(T215): pass clippy and rustfmt`
 - [ ] docs — `docs(T215): …`
@@ -60,3 +60,4 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 ## Log
 
 - 2026-12-15 — written from the review of the push to `main`; validates T193 AC-1 to AC-3 and AC-6. AC-4 (signature) waits for the SignPath secrets.
+- 2026-12-16 — tests step: the three workflow tests are red as designed (no `if:` yet). Shape the behaviour step must produce: the sign and verify steps carry `if: startsWith(github.ref, 'refs/tags/v')`; the upload step's `name:` is an expression using `startsWith(...)`, `'draw-windows-x86_64'` and `'draw-windows-x86_64-unsigned'`; two test steps named `Run Windows packaging verification tests…`, one with `if: startsWith(github.ref, 'refs/tags/v')` running the plain command, one with `if: ${{ !startsWith(github.ref, 'refs/tags/v') }}` adding `--skip release_artifacts_are_signed`. No new types (no models step).
