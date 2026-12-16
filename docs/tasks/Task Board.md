@@ -372,8 +372,10 @@ flowchart TD
   T211[T211 Release gate reads the right Windows job]
   T212[T212 End-to-end export case follows the files folder]
   T213[T213 Native fault exit code on Windows]
-  T214[T214 Windows end-to-end suite runs green]
   T215[T215 Unsigned rehearsal of the Windows packages]
+  T216[T216 Open empty and new files from the command line]
+  T213 --> T217[T217 Test gates report every failure and stop hung runs]
+  T218[T218 Present the frames on Windows] --> T214[T214 Windows end-to-end suite runs green]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -472,7 +474,9 @@ flowchart TD
 | 89 | [[T208 Documentation site]] |
 | 90 | [[T209 Shrink the README to point at the site]] |
 | 91 | [[T210 Detach from the terminal on launch]] |
-| 92 | [[T211 Release gate reads the right Windows job]] · [[T212 End-to-end export case follows the files folder]] · [[T213 Native fault exit code on Windows]] · [[T214 Windows end-to-end suite runs green]] · [[T215 Unsigned rehearsal of the Windows packages]] |
+| 92 | [[T211 Release gate reads the right Windows job]] · [[T212 End-to-end export case follows the files folder]] · [[T213 Native fault exit code on Windows]] · [[T215 Unsigned rehearsal of the Windows packages]] |
+| 93 | [[T216 Open empty and new files from the command line]] · [[T217 Test gates report every failure and stop hung runs]] · [[T218 Present the frames on Windows]] |
+| 94 | [[T214 Windows end-to-end suite runs green]] |
 
 ## Status
 
@@ -686,8 +690,11 @@ flowchart TD
 | [[T208 Documentation site]] | done | — | `task/T208-documentation-site` |
 | [[T209 Shrink the README to point at the site]] | done | T208 | `task/T209-shrink-the-readme-to-point-at-the-site` |
 | [[T210 Detach from the terminal on launch]] | done | — | `task/T210-detach-from-terminal` |
-| [[T211 Release gate reads the right Windows job]] | ready | — | `task/T211-release-gate-windows-job` |
-| [[T212 End-to-end export case follows the files folder]] | ready | — | `task/T212-e2e-export-files-folder` |
-| [[T213 Native fault exit code on Windows]] | ready | — | `task/T213-native-fault-exit-code` |
-| [[T214 Windows end-to-end suite runs green]] | ready | — | `task/T214-windows-e2e-green` |
-| [[T215 Unsigned rehearsal of the Windows packages]] | ready | — | `task/T215-windows-packages-rehearsal` |
+| [[T211 Release gate reads the right Windows job]] | done | — | `task/T211-release-gate-windows-job` |
+| [[T212 End-to-end export case follows the files folder]] | done | — | `task/T212-e2e-export-files-folder` |
+| [[T213 Native fault exit code on Windows]] | done | — | `task/T213-native-fault-exit-code` |
+| [[T214 Windows end-to-end suite runs green]] | ready | T218 | `task/T214-windows-e2e-green` |
+| [[T215 Unsigned rehearsal of the Windows packages]] | done | — | `task/T215-windows-packages-rehearsal` |
+| [[T216 Open empty and new files from the command line]] | ready | — | `task/T216-open-empty-and-new-files` |
+| [[T217 Test gates report every failure and stop hung runs]] | ready | T213 | `task/T217-gates-report-every-failure` |
+| [[T218 Present the frames on Windows]] | ready | — | `task/T218-present-frames-on-windows` |

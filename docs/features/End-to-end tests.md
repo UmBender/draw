@@ -85,6 +85,11 @@ case that needs the pixels there must move the pointer away first.
 Each case ends clean: exit code 0 (or death by `SIGINT` for a `sigint`
 case), no `crash.log`, and no `WARN` or `ERROR` line in `draw.log`.
 
+The `export-view` case looks for the exported PNG in the documents folder
+under the case's `HOME` (`home/Documents/draw/`), where the app writes it
+([[T205 Files in the documents folder]]). A PNG left directly in `HOME` is
+not accepted.
+
 ## Hooks in the app
 
 Inert unless their flag is given (hidden from `--help`).

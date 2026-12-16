@@ -208,3 +208,4 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 197 | [[ADR-T208-1 A user documentation site with mdBook on GitHub Pages]] | accepted | decision | 0015, T154-1 | — |
 | 198 | [[ADR-T203-1 A native fault filter and a minidump on Windows]] | accepted | decision | T27-3, T188-1 | — |
 | 199 | [[ADR-T203-2 The app loop returns when the window closes]] | accepted | decision | T140-1, T188-1 | — |
+| 200 | [[ADR-T213-1 The fault filter finds its dump function before the fault]] | accepted | decision | T203-1 | — |

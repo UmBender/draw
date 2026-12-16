@@ -2,9 +2,9 @@
 id: T214
 title: Windows end-to-end suite runs green
 status: in-progress
-wave: 92
+wave: 94
 branch: task/T214-windows-e2e-green
-depends_on: []
+depends_on: [T218]
 adrs: [ADR-T214-1, ADR-T214-2]
 feature: "[[Windows]]"
 tutorial: ""

@@ -1,7 +1,7 @@
 ---
 title: Windows
 task: "[[T188 Win32 window thread and message loop]]"
-adrs: [ADR-T187-1, ADR-T187-2, ADR-T187-3, ADR-T187-4, ADR-T187-5, ADR-T187-6, ADR-T187-7, ADR-T188-1, ADR-T203-1]
+adrs: [ADR-T187-1, ADR-T187-2, ADR-T187-3, ADR-T187-4, ADR-T187-5, ADR-T187-6, ADR-T187-7, ADR-T188-1, ADR-T203-1, ADR-T213-1]
 tutorial: ""
 shortcuts: []
 tags: [feature, windows]
@@ -28,8 +28,14 @@ grows with each of them.
   code 0; logging off flushes the autosave first; a native fault (an access
   violation, a stack overflow…) prints a `fatal exception:` line and writes
   a minidump to `%LOCALAPPDATA%\draw\crash.dmp`.
+- [[T213 Native fault exit code on Windows]] — after a native fault the
+  minidump is really written and the exit code is the exception code
+  (`0xC0000005` for an access violation).
 - [[T204 Windows e2e suite and release gate]] — end-to-end suite on Windows
   and release gate requiring the Windows job to pass.
+- [[T211 Release gate reads the right Windows job]] — the gate selects the job
+  by its display name, `windows (stable)`, and a test keeps it in sync with
+  `ci.yml`.
 - [[T193 Windows installer, signing and packages]] — hardened `draw.exe`
   (`+crt-static`, Control Flow Guard, `/CETCOMPAT`), embedded icon and
   version resource, per-user WiX MSI with `.draw` file association,
@@ -137,9 +143,17 @@ opens in Visual Studio or WinDbg.
   `MiniDumpNormal` dump with `MiniDumpWriteDump` and returns
   `EXCEPTION_EXECUTE_HANDLER`, so the exit code is the exception code and
   no Windows Error Reporting dialog appears. `dbghelp.dll` is loaded by
-  its full System32 path, never from the search path; its functions are
-  looked up with `GetProcAddress`. `fault_process` (a test aid) makes
-  another process fault through a remote thread.
+  its full System32 path, never from the search path. `install_filter`
+  loads it and finds `MiniDumpWriteDump` before any fault, with the
+  imported `GetProcAddress`: calling `GetProcAddress` through a pointer
+  ended the process with `0xC0000409` and no dump
+  ([[ADR-T213-1 The fault filter finds its dump function before the fault]]).
+  A lock lets one dump be written at a time, because `MiniDumpWriteDump`
+  suspends the other threads and two calls at once can hang;
+  `write_minidump` waits for it, the filter does not. When the filter
+  writes no dump, it says why in a `minidump failed:` line on stderr.
+  `fault_process` (a test aid) makes another process fault through a
+  remote thread.
 - `src/shell/crash.rs` — `install_hook` keeps the panic hook
   ([[ADR-T27-3 Crash report from a panic hook and split debug symbols]])
   and, on Windows, also installs the filter with the dump path
@@ -169,6 +183,11 @@ opens in Visual Studio or WinDbg.
   verifies signatures with `signtool verify /pa`, builds the portable zip,
   runs `cargo test --test packaging -- --ignored --test-threads=1`, and
   attaches the packages to the GitHub Release on `v*` tags.
+  Signing and the signature check run only on `v*` tags, where a missing
+  secret fails the run. A manual run (`gh workflow run release-windows.yml
+  --ref <branch>`) is an unsigned rehearsal ([[T215 Unsigned rehearsal of the Windows packages]]):
+  it skips only `release_artifacts_are_signed`, uploads the artifact as
+  `draw-windows-x86_64-unsigned` and publishes nothing.
 
 ## Limits
 

@@ -1,0 +1,79 @@
+---
+id: T218
+title: Present the frames on Windows
+status: ready
+wave: 93
+branch: task/T218-present-frames-on-windows
+depends_on: []
+adrs: ["[[ADR-T218-1 The frame loop presents through the Gpu trait]]"]
+feature: "[[Windows]]"
+tutorial: ""
+tags: [task, windows, rendering]
+---
+
+# T218 Present the frames on Windows
+
+## Goal
+
+`draw.exe` shows what it draws: every drawn frame reaches the window, the picture follows the window's size, and the frames are paced by the swap chain.
+
+## Known facts (2026-12-16)
+
+- The window is blank on Windows. Found by T214: 8 of its 14 cases that run fail on pixels, https://github.com/UmBender/draw/actions/runs/49726896599 (*Log* of T214, on its branch).
+- `D3d11Gpu::present`, `set_window_size` and `frame_latency_handle`, and `Win32Platform::set_frame_latency_handle`, exist and are tested in `crates/draw-gfx/tests/d3d11_gpu.rs`. The app calls none of them.
+- On Linux the platform swaps the buffers in `next_frame`, and `SizedGpu` (`src/shell/gpu_native.rs`) passes the window size on.
+- With a latency handle, `Win32Platform::next_frame` waits up to one second when nothing was presented since the last wait. So a turn that presents nothing must not wait on the handle.
+- `CachedFrame::present` returns `None` both when it skips the frame and when it only blits an unchanged layer. Its result does not say whether the window was drawn.
+- A device loss makes a new swap chain, so the old latency handle is no longer the right one.
+
+## Spec
+
+Design (ADR-T218-1): three methods with defaults that do nothing, so the Linux code does not change.
+
+- `Gpu::resize_window(&mut self, size: (u32, u32)) -> Result<(), GpuError>`, default `Ok(())`.
+- `Gpu::present(&mut self) -> Result<(), GpuError>`, default `Ok(())`.
+- `Gpu::frame_latency_handle(&self) -> Option<usize>`, default `None`.
+- `Platform::pace_frames(&mut self, handle: Option<usize>)`, default does nothing; `Win32Platform` sets its latency handle, and on an error says so on stderr and keeps its timer.
+
+`D3d11Gpu` forwards the three `Gpu` methods to the ones it has. `app::run` calls `pace_frames` before the loop and after a device loss, `resize_window` each turn before drawing, and `present` after drawing and before `next_frame`.
+
+Acceptance criteria:
+
+- **AC-1** — A turn that drew to the window presents exactly once, after its last submit and before `next_frame`, so also before `Hooks::after_swap`. *Test:* `src/shell/app.rs` `run_presents_each_drawn_frame_before_the_wait`.
+- **AC-2** — A paused or skipped turn presents nothing and does not wait on the latency handle, also with the end-to-end hooks on. *Tests:* `src/shell/app.rs` `run_presents_nothing_when_idle_or_paused`; `crates/draw-sys/tests/` or `crates/draw-gfx/tests/d3d11_gpu.rs` `win32_turn_without_present_does_not_block` (Windows).
+- **AC-3** — The swap chain gets the window's size in physical pixels before the frame is drawn; a zero size (minimized) is not passed on. *Test:* `src/shell/app.rs` `run_resizes_the_window_target_before_drawing`.
+- **AC-4** — The platform gets the latency handle before the first frame, and the new one after a device loss. *Test:* `src/shell/app.rs` `run_paces_frames_and_again_after_a_device_loss`.
+- **AC-5** — A failed `present` or `resize_window` is logged and does not end the app; a device loss goes through `rebuild_after_device_loss`. *Test:* `src/shell/app.rs` `run_survives_a_failed_present`.
+- **AC-6** — On Windows the real `draw.exe` presents: the log has one line for the first presented frame. *Test:* `tests/windows_process.rs` `draw_exe_presents_a_frame`.
+- **AC-7** — `scripts/check.sh` is green, and so is the `windows (stable)` job of a CI run on the last code commit, with its URL in the *Log*.
+
+## Out of scope
+
+- Comparing the pixels of the window: T214, which resumes after this task.
+- Presenting on Linux: the platforms keep swapping the buffers.
+- The vsync mode and the number of buffers of the swap chain.
+
+## Files owned
+
+- `crates/draw-gfx/src/gpu.rs` (the trait), `crates/draw-gfx/src/gpu/d3d11.rs`
+- `crates/draw-gfx/tests/d3d11_gpu.rs`
+- `crates/draw-sys/src/platform.rs` (the trait), `crates/draw-sys/src/win32/platform.rs`
+- `src/shell/app.rs` (the frame loop and its tests)
+- `src/shell/recording.rs`
+- `tests/windows_process.rs`
+- `docs/features/Windows.md`
+- `docs/decisions/ADR-T218-1 The frame loop presents through the Gpu trait.md`
+- this note
+
+## Subtasks (one commit each)
+
+- [ ] spec — `docs(T218): specify presenting the frames on Windows`
+- [ ] tests — `test(T218): pin present, resize and pacing in the frame loop`
+- [ ] models — `feat(T218): add present, resize and pacing to the traits`
+- [ ] behaviour — `fix(T218): present the frames on Windows`
+- [ ] quality — `chore(T218): pass clippy and rustfmt`
+- [ ] docs — `docs(T218): describe how frames reach the window on Windows`
+
+## Log
+
+- 2026-12-16 — written from the blocker of T214. The cause was read from the code; the fix has not been tried.
