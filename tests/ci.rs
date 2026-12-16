@@ -1543,3 +1543,48 @@ fn nightly_has_windows_e2e_job() {
         "{win:?}"
     );
 }
+
+/// The `sparse-checkout` settings of a job: the cone mode and the patterns.
+fn sparse_checkout<'a>(job: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
+    let patterns = job
+        .iter()
+        .position(|line| line.trim() == "sparse-checkout: |")
+        .map_or_else(Vec::new, |at| {
+            job[at + 1..]
+                .iter()
+                .take_while(|line| indent(line) > indent(job[at]))
+                .map(|line| line.trim())
+                .collect()
+        });
+    (values(job, "sparse-checkout-cone-mode"), patterns)
+}
+
+/// T214 AC-1: the Windows job of the nightly checks out like the one of
+/// `ci.yml`, because one task note has a name Windows cannot write, and it
+/// cannot hang for the six hours a job has by default.
+#[test]
+fn nightly_windows_job_checks_out_like_ci() {
+    // Arrange
+    let ci = read(CI);
+    let nightly = read(NIGHTLY);
+    let gates = job(&ci, "windows");
+    let e2e = job(&nightly, "e2e-windows");
+
+    // Act
+    let protect = e2e
+        .iter()
+        .position(|line| value(line, "run") == Some("git config --global core.protectNTFS false"));
+    let checkout = e2e
+        .iter()
+        .position(|line| line.contains("uses: actions/checkout@"));
+    let wanted = sparse_checkout(&gates);
+
+    // Assert
+    assert!(
+        protect.is_some() && protect < checkout,
+        "protectNTFS at {protect:?}, checkout at {checkout:?}: {e2e:?}"
+    );
+    assert!(wanted.1.len() > 1, "{wanted:?}");
+    assert_eq!(sparse_checkout(&e2e), wanted);
+    assert_eq!(values(&e2e, "timeout-minutes").len(), 1, "{e2e:?}");
+}

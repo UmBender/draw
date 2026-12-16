@@ -91,10 +91,18 @@ jobs:
   e2e-windows:
     name: end-to-end (Windows)
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
+      # One task note has a `*` in its name, which Windows cannot write: the
+      # same checkout as the Windows job of ci.yml (tests/ci.rs checks it).
+      - run: git config --global core.protectNTFS false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/tasks/T152 Command line and DRAW_* variables audit.md
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
