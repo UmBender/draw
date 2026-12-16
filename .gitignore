@@ -24,3 +24,4 @@ perf.data.old
 /packaging/aur/pkg/
 /packaging/aur/*.tar.gz
 /packaging/aur/*.pkg.tar.zst
+/site/book/
