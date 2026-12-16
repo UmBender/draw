@@ -69,7 +69,7 @@ A Rust panic inside the filter would also leave `draw crashed` from the panic ho
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T213): specify native fault exit code acceptance criteria`
-- [ ] tests — `test(T213): pin the cause of the fault exit code`: the failure message also shows `crash.log` and the size of `crash.dmp`
+- [x] tests — `test(T213): pin the cause of the fault exit code`: the failure message also shows `crash.log`, the size of `crash.dmp` and the Windows error reporting events
 - [ ] behaviour — `fix(T213): …`
 - [ ] quality — `chore(T213): pass clippy and rustfmt`
 - [ ] docs — `docs(T213): …`
@@ -80,3 +80,5 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 
 - 2026-12-15 — written from the review of the push to `main`; finishes T203 AC-3. The existing test is the regression test, already red on CI; the tests step adds only what the diagnosis needs.
 - 2026-12-15 — spec: each AC names its test or evidence. UNATTENDED CHOICE: `ADR-T213-1` is written with the fix and not now, because how the filter ends the process depends on the cause. The branch is pushed after this commit, so its first CI run executes the breadcrumbs of `52759f7`. Next (tests step): read that run with the table in *Spec*, log its URL and lesson, then extend the failure message.
+- 2026-12-15 — CI run 1 of 8, https://github.com/UmBender/draw/actions/runs/49670682720 (`fff9d00`): still `0xC0000409`. The last line on stderr is `fault filter: writing the minidump`, with no `draw crashed` line, so `on_fault` returns and the process dies inside `write_dump`. Every other test that ran in `windows (stable)` passes. Not known yet: whether it dies before `File::create` or inside `MiniDumpWriteDump`, and which fail-fast it is.
+- 2026-12-15 — tests: the failure message of `native_fault_writes_a_minidump` now also shows `crash.log`, the size of `crash.dmp` and the events 1000 and 1001 of `draw.exe` (faulting module and offset, fail-fast subcode). The three checks are unchanged. Linted from Linux for `x86_64-pc-windows-msvc`; it runs only on CI. The branch is pushed after this commit. Next (behaviour step): read that run, log its URL and the cause (AC-1), then fix it and write `ADR-T213-1`. If the events are empty, the dump size alone still splits the two cases above.

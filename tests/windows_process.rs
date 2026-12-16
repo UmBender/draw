@@ -153,6 +153,29 @@ mod process {
         std::thread::sleep(Duration::from_millis(500));
     }
 
+    /// What Windows logged about faults of `draw.exe` in the last minute:
+    /// event 1000 names the faulting module and offset, event 1001 the
+    /// `__fastfail` subcode, which tells a Control Flow Guard failure from
+    /// an abort (T213). Called only for a failure message.
+    fn fault_events() -> String {
+        const QUERY: &str = "/q:*[System[(EventID=1000 or EventID=1001) and \
+             TimeCreated[timediff(@SystemTime) <= 60000]] and \
+             EventData[Data='draw.exe']]";
+        // Error reporting may write its event after the process is gone.
+        std::thread::sleep(Duration::from_secs(5));
+        Command::new("wevtutil")
+            .args(["qe", "Application", QUERY, "/c:4", "/rd:true", "/f:text"])
+            .output()
+            .map_or_else(
+                |error| format!("not readable ({error})"),
+                |output| {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    let errors = String::from_utf8_lossy(&output.stderr);
+                    format!("{text}{errors}")
+                },
+            )
+    }
+
     #[test]
     fn draw_exe_opens_and_closes_cleanly() {
         // Arrange
@@ -210,13 +233,23 @@ mod process {
         // Assert
         let stderr = std::fs::read_to_string(&draw.stderr).unwrap_or_default();
         let log = std::fs::read_to_string(draw_dir().join("draw.log")).unwrap_or_default();
+        // Where the filter stopped: the line in `crash.log` comes before the
+        // dump, and the size tells no dump from an empty or a partial one
+        // (T213).
+        let crash_log = std::fs::read_to_string(draw_dir().join("crash.log")).unwrap_or_default();
+        let dump_size = std::fs::metadata(&dump).map_or_else(
+            |error| format!("none ({error})"),
+            |meta| format!("{} bytes", meta.len()),
+        );
         let code = status
             .code()
             .map(|code| u32::from_ne_bytes(code.to_ne_bytes()));
         assert_eq!(
             code,
             Some(ACCESS_VIOLATION),
-            "draw.exe exited with {status}\nstderr: {stderr}\ndraw.log: {log}"
+            "draw.exe exited with {status}\nstderr: {stderr}\ncrash.log: {crash_log}\n\
+             crash.dmp: {dump_size}\ndraw.log: {log}\nevents: {}",
+            fault_events()
         );
         assert!(
             stderr.contains("fatal exception: access violation (0xc0000005)"),
