@@ -425,6 +425,34 @@ pub trait Gpu {
     fn take_device_lost(&mut self) -> bool {
         false
     }
+
+    /// Makes the window's image `size` physical pixels large, before the
+    /// frame is drawn (ADR-T218-1). An interpreter whose platform owns the
+    /// window's surface keeps the default, which does nothing.
+    ///
+    /// # Errors
+    /// [`GpuError::BadSize`] for a zero size, [`GpuError::DeviceLost`] or
+    /// [`GpuError::Backend`] if the backend fails.
+    fn resize_window(&mut self, _size: (u32, u32)) -> Result<(), GpuError> {
+        Ok(())
+    }
+
+    /// Shows the drawn frame in the window (ADR-T218-1). An interpreter
+    /// whose platform swaps the buffers keeps the default, which does
+    /// nothing.
+    ///
+    /// # Errors
+    /// [`GpuError::DeviceLost`] or [`GpuError::Backend`].
+    fn present(&mut self) -> Result<(), GpuError> {
+        Ok(())
+    }
+
+    /// The raw handle that is signalled when the next frame may be drawn
+    /// (ADR-T218-1), for the platform to wait on. A device loss changes it.
+    /// `None`, the default, if there is none.
+    fn frame_latency_handle(&self) -> Option<usize> {
+        None
+    }
 }
 
 #[cfg(test)]

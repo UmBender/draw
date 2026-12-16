@@ -69,7 +69,7 @@ Acceptance criteria:
 
 - [x] spec — `docs(T218): specify presenting the frames on Windows`
 - [x] tests — `test(T218): pin present, resize and pacing in the frame loop`
-- [ ] models — `feat(T218): add present, resize and pacing to the traits`
+- [x] models — `feat(T218): add present, resize and pacing to the traits`
 - [ ] behaviour — `fix(T218): present the frames on Windows`
 - [ ] quality — `chore(T218): pass clippy and rustfmt`
 - [ ] docs — `docs(T218): describe how frames reach the window on Windows`
