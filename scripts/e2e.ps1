@@ -4,13 +4,15 @@
 # The harness also calls it to act on the window of draw.exe (ADR-T214-1):
 #   ./scripts/e2e.ps1 -Window <handle> -Width <w> -Height <h>
 #   ./scripts/e2e.ps1 -Window <handle> -Capture <absolute path of a .ppm>
+#   ./scripts/e2e.ps1 -Window <handle> -Repeat <virtual-key code>
 param(
     [switch]$Update,
     [string]$Case = "",
     [long]$Window = 0,
     [int]$Width = 0,
     [int]$Height = 0,
-    [string]$Capture = ""
+    [string]$Capture = "",
+    [int]$Repeat = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,9 +32,6 @@ public static class E2eWindow
     struct Rect { public int Left, Top, Right, Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Point { public int X, Y; }
-
-    [StructLayout(LayoutKind.Sequential)]
     struct BitmapInfo
     {
         public uint Size;
@@ -46,7 +45,6 @@ public static class E2eWindow
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll", SetLastError = true)] static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll", SetLastError = true)] static extern bool GetClientRect(IntPtr window, out Rect rect);
-    [DllImport("user32.dll", SetLastError = true)] static extern bool ClientToScreen(IntPtr window, ref Point point);
     [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
@@ -57,7 +55,8 @@ public static class E2eWindow
     [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfo info, uint usage, out IntPtr bits, IntPtr section, uint offset);
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
-    [DllImport("gdi32.dll", SetLastError = true)] static extern bool BitBlt(IntPtr to, int x, int y, int width, int height, IntPtr from, int fromX, int fromY, uint operation);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("gdi32.dll")] static extern bool GdiFlush();
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
 
@@ -87,14 +86,18 @@ public static class E2eWindow
         SetCursorPos(GetSystemMetrics(0) - 1, GetSystemMetrics(1) - 1);
     }
 
+    // The auto-repeat of a held key: WM_KEYDOWN with the previous-state bit.
+    public static void Repeat(long handle, int key)
+    {
+        Check(PostMessageW(new IntPtr(handle), 0x0100, new IntPtr(key), new IntPtr(0x40000001)), "PostMessageW");
+    }
+
     public static void Capture(long handle, string path)
     {
         UsePhysicalPixels();
         IntPtr window = new IntPtr(handle);
         Rect client;
-        Point origin = new Point();
         Check(GetClientRect(window, out client), "GetClientRect");
-        Check(ClientToScreen(window, ref origin), "ClientToScreen");
         int width = client.Right, height = client.Bottom;
 
         // The last swapped frame reaches the screen with the next composition.
@@ -114,8 +117,9 @@ public static class E2eWindow
         IntPtr bitmap = CreateDIBSection(screen, ref info, 0, out bits, IntPtr.Zero, 0);
         Check(bitmap != IntPtr.Zero, "CreateDIBSection");
         IntPtr previous = SelectObject(memory, bitmap);
-        // SRCCOPY
-        Check(BitBlt(memory, 0, 0, width, height, screen, origin.X, origin.Y, 0x00CC0020), "BitBlt");
+        // PW_CLIENTONLY | PW_RENDERFULLCONTENT: the compositor's copy of the
+        // window, Direct3D frames included, whatever covers it (ADR-T214-2).
+        Check(PrintWindow(window, memory, 3), "PrintWindow");
         GdiFlush();
         Marshal.Copy(bits, bgrx, 0, bgrx.Length);
         SelectObject(memory, previous);
@@ -138,6 +142,8 @@ public static class E2eWindow
 '@
     if ($Capture -ne "") {
         [E2eWindow]::Capture($Window, $Capture)
+    } elseif ($Repeat -ne 0) {
+        [E2eWindow]::Repeat($Window, $Repeat)
     } else {
         [E2eWindow]::Resize($Window, $Width, $Height)
     }

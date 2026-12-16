@@ -5,7 +5,7 @@ status: in-progress
 wave: 92
 branch: task/T214-windows-e2e-green
 depends_on: []
-adrs: [ADR-T214-1]
+adrs: [ADR-T214-1, ADR-T214-2]
 feature: "[[Windows]]"
 tutorial: ""
 tags: [task, windows]
@@ -106,3 +106,9 @@ No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`
   - UNATTENDED CHOICE: the window mode also moves the real pointer to the last corner of the screen, so it does not hover the window.
   - UNATTENDED CHOICE: the sync timeout is 60 s instead of 120 s, so several hung cases fit in the 60 minutes of the job.
   - Left: (1) `gh run list --branch task/T214-windows-e2e-green` for a run on this commit, else push and start `nightly.yml`; (2) fix what the `end-to-end (Windows)` job shows, at most 8 runs; (3) write each run URL here; (4) look at each `actual.ppm` before making it a `.d3d11.` golden; (5) tick the behaviour step when the job is green.
+- 2026-12-16 — behaviour, second part (batch). **CI run 1 of 8**, on `68137e0`: https://github.com/UmBender/draw/actions/runs/49724833943. The checkout, the build and the runner work; the suite takes 66 s; only `launch-close` passes. Three harness defects, fixed here but **not yet seen on Windows**:
+  - Stray text (`99hello9`, a `v` after `Ctrl+V`): `TranslateMessage` queues the char of a posted key behind the key-ups already posted. Now a 20 ms pause follows each key down.
+  - `several chars for one key press`: typed text had no key press of its own. Each char now comes inside an `F24` press. `held key pressed again`: the repeat needs bit 30 of `lparam`, which `send_simulated` does not set, so the script posts it (`-Repeat`).
+  - 479324 pixels differ in every screenshot: the capture showed another window on a black desktop, never `draw.exe`. UNATTENDED CHOICE: `PrintWindow` instead of the screen (ADR-T214-2).
+  - To look at a `.ppm`: the stash `T214-ppm-to-png` has a throwaway test that writes `actual.png` next to each one (`git show "stash@{0}^3:tests/scratch_t214.rs"`; change the run id in it, never commit it).
+  - Left: read run 2 (`gh run list --branch task/T214-windows-e2e-green`), then points 2 to 5 above.

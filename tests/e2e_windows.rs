@@ -49,6 +49,9 @@ enum WindowAction {
     Resize(u32, u32),
     /// Write the client area as a binary PPM to this absolute path.
     Capture(PathBuf),
+    /// Post the auto-repeat of this held virtual key, which
+    /// `send_simulated` cannot mark as one.
+    Repeat(u16),
 }
 
 /// The arguments of `scripts/e2e.ps1` that apply `action` to `window`.
@@ -64,6 +67,7 @@ fn window_args(window: usize, action: &WindowAction) -> Vec<String> {
         WindowAction::Capture(file) => {
             args.extend(["-Capture".to_owned(), file.display().to_string()]);
         }
+        WindowAction::Repeat(vk) => args.extend(["-Repeat".to_owned(), vk.to_string()]),
     }
     args
 }
@@ -639,6 +643,21 @@ fn window_args_size_and_capture() {
     }
 }
 
+/// T214 AC-3: a held key repeats through the script.
+#[test]
+fn window_args_repeat_names_a_script_parameter() {
+    // Arrange
+    let script = std::fs::read_to_string(repo("scripts/e2e.ps1"))
+        .unwrap_or_else(|err| panic!("e2e.ps1: {err}"));
+
+    // Act
+    let repeat = window_args(4242, &WindowAction::Repeat(0x52));
+
+    // Assert
+    assert_eq!(repeat, ["-Window", "4242", "-Repeat", "82"]);
+    assert!(script.contains("[int]$Repeat"), "no parameter Repeat");
+}
+
 /// T214 AC-3: the export check needs one PNG, not the first of several.
 #[test]
 fn exported_png_needs_exactly_one_file() -> std::io::Result<()> {
@@ -781,6 +800,12 @@ mod windows_runner {
 
     const SYNC_TIMEOUT: Duration = Duration::from_secs(60);
     const POLL: Duration = Duration::from_millis(5);
+    /// After a key down. `TranslateMessage` queues its char behind what is
+    /// already posted: without the pause, `Ctrl+V` types a `v` after Ctrl
+    /// is up.
+    const KEY_PAUSE: Duration = Duration::from_millis(20);
+    /// `F24`, the press that carries typed text: it has no char of its own.
+    const TEXT_KEY: u16 = 0x87;
     /// Where the pointer waits before the first step.
     const PARK: (i32, i32) = (400, 300);
     /// Client size of the shared goldens.
@@ -842,6 +867,8 @@ mod windows_runner {
         log: PathBuf,
         syncs: u64,
         pointer: PointerState,
+        /// Virtual keys that are down.
+        held: Vec<u16>,
     }
 
     impl App {
@@ -894,11 +921,26 @@ mod windows_runner {
                 Step::EndKeyboard => Err("end-keyboard needs Wayland".to_owned()),
                 Step::Type(_) | Step::Pointer(_) | Step::Wheel(_) => {
                     for event in step_to_simulated(step, &mut self.pointer) {
-                        send_win_input(self.hwnd, event)?;
+                        self.send(event)?;
                     }
                     self.sync()
                 }
             }
+        }
+
+        /// Sends one event of a step. A key down of a key that is already
+        /// down is its auto-repeat.
+        fn send(&mut self, input: WinInput) -> Result<(), String> {
+            if let WinInput::Key { vk, down } = input {
+                if down && self.held.contains(&vk) {
+                    return window_script(self.hwnd, &WindowAction::Repeat(vk));
+                }
+                self.held.retain(|held| *held != vk);
+                if down {
+                    self.held.push(vk);
+                }
+            }
+            send_win_input(self.hwnd, input)
         }
     }
 
@@ -923,18 +965,32 @@ mod windows_runner {
         let sim = match input {
             WinInput::Pointer { x, y, buttons } => Simulated::Pointer { x, y, buttons },
             WinInput::Key { vk, down } => Simulated::Key { vk, down },
-            WinInput::Char(unit) => Simulated::Char(unit),
+            WinInput::Char(unit) => {
+                // One press per char, as from a keyboard: the app reports
+                // several chars for one press.
+                let key = |down| Simulated::Key { vk: TEXT_KEY, down };
+                return if [key(true), Simulated::Char(unit), key(false)]
+                    .into_iter()
+                    .all(|message| send_simulated(hwnd, message))
+                {
+                    Ok(())
+                } else {
+                    Err(format!("send_simulated failed for {input:?}"))
+                };
+            }
             WinInput::Wheel { delta, horizontal } => Simulated::Wheel { delta, horizontal },
             WinInput::Wait(ms) => {
                 std::thread::sleep(Duration::from_millis(ms.into()));
                 return Ok(());
             }
         };
-        if send_simulated(hwnd, sim) {
-            Ok(())
-        } else {
-            Err(format!("send_simulated failed for {input:?}"))
+        if !send_simulated(hwnd, sim) {
+            return Err(format!("send_simulated failed for {input:?}"));
         }
+        if matches!(input, WinInput::Key { down: true, .. }) {
+            std::thread::sleep(KEY_PAUSE);
+        }
+        Ok(())
     }
 
     fn send_sync_chord(hwnd: usize) -> Result<(), String> {
@@ -1202,6 +1258,7 @@ mod windows_runner {
             log: log_file,
             syncs: 0,
             pointer: PointerState::default(),
+            held: Vec::new(),
         };
         let result = drive(&mut app, &case, case_dir, work_dir, folders, update);
         // What the artifact of a failed run shows; the folders are emptied.
