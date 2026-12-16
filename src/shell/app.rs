@@ -733,8 +733,8 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
-    let mut presenter = Presenter::default();
-    presenter.pace(&mut platform, ctx.gpu());
+    let mut output = Presenter::default();
+    output.pace(&mut platform, ctx.gpu());
     loop {
         let Gathered {
             metrics,
@@ -764,7 +764,7 @@ pub async fn run<P: Platform, G: Gpu>(
             platform.schedule_update();
         }
         ctx.sync_window(metrics);
-        presenter.resize(ctx.gpu_mut(), metrics);
+        output.resize(ctx.gpu_mut(), metrics);
         serve_effects(
             &mut platform,
             &mut ctx,
@@ -777,7 +777,7 @@ pub async fn run<P: Platform, G: Gpu>(
         let presented = present_turn(
             &mut platform,
             &mut ctx,
-            &mut presenter,
+            &mut output,
             &editor,
             &mut frame,
             &mut export_pending,
@@ -798,11 +798,7 @@ pub async fn run<P: Platform, G: Gpu>(
         if should_exit(platform.close_state(), &mut autosaver, &editor) {
             return;
         }
-        if presenter.take_loss(ctx.gpu_mut()) {
-            ctx = rebuild_after_device_loss(ctx, &mut frame);
-            presenter.pace(&mut platform, ctx.gpu());
-            platform.schedule_update();
-        }
+        ctx = output.recover(&mut platform, ctx, &mut frame);
     }
 }
 
@@ -864,7 +860,7 @@ struct Presenter {
     handle: Option<usize>,
     /// Whether a frame was presented in this session.
     shown: bool,
-    /// The device was lost since the last [`Presenter::take_loss`].
+    /// The device was lost since the last [`Presenter::recover`].
     lost: bool,
     /// The last failure of `resize_window`, logged once while it repeats.
     resize_failure: Option<GpuError>,
@@ -886,11 +882,11 @@ impl Presenter {
         let scale = sanitize_dpi(metrics.scale);
         // Saturating float-to-int casts; NaN becomes 0.
         let side = |logical: f32| (logical * scale).round() as u32;
-        let size = (side(metrics.width), side(metrics.height));
-        if size.0 == 0 || size.1 == 0 {
+        let (width, height) = (side(metrics.width), side(metrics.height));
+        if width == 0 || height == 0 {
             return;
         }
-        let result = gpu.resize_window(size);
+        let result = gpu.resize_window((width, height));
         went_well(result, &mut self.resize_failure, "window resize");
     }
 
@@ -918,10 +914,23 @@ impl Presenter {
         }
     }
 
-    /// Whether the device was lost since the last call.
-    fn take_loss<G: Gpu>(&mut self, gpu: &mut G) -> bool {
-        let lost = gpu.take_device_lost();
-        std::mem::take(&mut self.lost) || lost
+    /// After a device loss since the last call, rebuilds the GPU resources,
+    /// paces the platform by the new device and asks for a frame. Otherwise
+    /// returns `ctx` as it is.
+    fn recover<P: Platform, G: Gpu>(
+        &mut self,
+        platform: &mut P,
+        mut ctx: RenderCtx<G>,
+        frame: &mut CachedFrame<G>,
+    ) -> RenderCtx<G> {
+        let lost = ctx.gpu_mut().take_device_lost();
+        if !std::mem::take(&mut self.lost) && !lost {
+            return ctx;
+        }
+        let ctx = rebuild_after_device_loss(ctx, frame);
+        self.pace(platform, ctx.gpu());
+        platform.schedule_update();
+        ctx
     }
 }
 
@@ -942,7 +951,7 @@ fn went_well(result: Result<(), GpuError>, last: &mut Option<GpuError>, what: &s
 async fn present_turn<P: Platform, G: Gpu, T>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
-    presenter: &mut Presenter,
+    output: &mut Presenter,
     editor: &Editor,
     frame: &mut CachedFrame<G>,
     export_pending: &mut ViewWanted,
@@ -991,7 +1000,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     let idle = paused || (skip_idle && presented.is_none() && !frame.wake && !laser.fading());
     let swap = Instant::now();
     let drawn = std::mem::take(&mut frame.drawn);
-    presenter.present(platform, ctx.gpu_mut(), drawn);
+    output.present(platform, ctx.gpu_mut(), drawn);
     finish_frame(platform, ctx, frame, presented, editor, hooks, idle).await;
     // After the swap, so the record has its present time (ADR-T200-1).
     record_frame(editor, presented, swap, swap.elapsed());
@@ -1544,6 +1553,10 @@ enum IdlePolicy {
 /// multisampled render target the size of the framebuffer plus a margin,
 /// resolved into a plain texture (ADR-T15-1, ADR-T24-1, ADR-T26-1). The
 /// overlay is drawn on the window every frame (ADR-T24-2).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one setting and three independent flags of the last frame"
+)]
 struct CachedFrame<G: Gpu> {
     /// The document layer.
     document: Option<G::Target>,
