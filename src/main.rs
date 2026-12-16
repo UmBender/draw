@@ -71,7 +71,7 @@ Options:\n  \
   --recover [prev]  Open the last autosave (or the one before it)\n  \
   --report <a> [b]  Print a diagnostics report, or compare two, and exit\n  \
   --trace-export <d> <o>  Write a dump as a Perfetto trace (Chrome JSON), and exit\n  \
-  --detach          Start the window in the background and return to the shell (Linux, Windows)\n  \
+  -d, --detach      Start the window in the background and return to the shell (Linux, Windows)\n  \
   --help            Show this help\n  \
   --version         Show the version\n\n\
 Debugging (for troubleshooting only):\n  \
@@ -140,6 +140,11 @@ fn main() {
         return;
     }
     if options.detach {
+        // The detached copy has no terminal: tell the problem here.
+        if let Some(Err(problem)) = options.file.as_deref().map(draw::shell::file::check) {
+            eprintln!("draw: {problem}");
+            std::process::exit(1);
+        }
         match options::detach(std::env::args_os().skip(1)) {
             Ok(()) => std::process::exit(0),
             Err(problem) => {
@@ -413,7 +418,7 @@ mod tests {
             "--msaa",
             "--tablet",
             "--recover",
-            "--detach",
+            "-d, --detach",
         ] {
             assert!(text.contains(flag), "{flag} missing: {text}");
         }

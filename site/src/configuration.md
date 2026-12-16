@@ -3,7 +3,11 @@
 There is no config file: shortcuts are fixed on purpose, and colours are
 set at build time (see [Theme](#theme)).
 The command line takes a file (`draw file.draw`) and the flags below;
-nothing else. A flag takes its value as `--flag value` or `--flag=value`.
+nothing else. An existing drawing opens and `Ctrl+S` writes over it. An empty
+or missing file opens a blank canvas, and the first `Ctrl+S` writes it, like
+`vim file.draw`; nothing is created before that. A damaged, newer or binary
+file is never overwritten. A flag takes its value as `--flag value` or
+`--flag=value`; `-d` is the only short flag.
 An unknown flag or a bad value is refused with exit code 2. draw has no
 settings in environment variables.
 
@@ -11,7 +15,7 @@ settings in environment variables.
 
 | Flag | Values | Effect |
 |------|--------|--------|
-| `--detach` | none | Start the window in a detached background process and return to the shell (Linux, Windows) |
+| `-d`, `--detach` | none | Start the window in a detached background process and return to the shell (Linux, Windows). A file that cannot be used, or one whose folder does not exist, is reported in the terminal (exit code 1) and no window starts |
 | `--from-md` | `<file> [out.draw]` | Convert a Markdown file to `.draw` and exit |
 | `--recover` | `[prev]` | Open the last autosave (or the one before it) |
 | `--report` | `<a> [b]` | Print a diagnostics report, or compare two, and exit |

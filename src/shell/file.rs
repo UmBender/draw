@@ -19,6 +19,10 @@ pub enum Opened {
     Loaded(Box<DocFile>),
     /// There is no such file: start empty, the first save creates it.
     Missing,
+    /// The file exists, is valid UTF-8 and has only whitespace (or no
+    /// bytes): start empty, the first save writes the drawing over it
+    /// (ADR-T216-1).
+    Empty,
     /// The file exists but cannot be read or is damaged or newer; the
     /// message names the file. It is never overwritten.
     Refused(String),
@@ -86,13 +90,48 @@ pub fn open(path: &Path) -> Opened {
         Err(err) if err.kind() == ErrorKind::NotFound => return Opened::Missing,
         Err(err) => return Opened::Refused(format!("{} not opened: {err}", path.display())),
     };
-    let parsed = String::from_utf8(text)
-        .map_err(|_| "not text".to_owned())
-        .and_then(|text| DocFile::parse(&text).map_err(|err| err.to_string()));
-    match parsed {
-        Ok(file) => Opened::Loaded(Box::new(file)),
-        Err(reason) => Opened::Refused(format!("{} not opened: {reason}", path.display())),
+    let Ok(text) = String::from_utf8(text) else {
+        return Opened::Refused(format!("{} not opened: not text", path.display()));
+    };
+    if text.trim().is_empty() {
+        return Opened::Empty;
     }
+    match DocFile::parse(&text) {
+        Ok(file) => Opened::Loaded(Box::new(file)),
+        Err(err) => Opened::Refused(format!("{} not opened: {err}", path.display())),
+    }
+}
+
+/// Whether `path` can be opened and later saved, without writing anything:
+/// an error when [`open`] refuses it, or when it is missing and its folder
+/// does not exist (the save would fail). A bare name lives in the current
+/// folder.
+///
+/// # Errors
+///
+/// The message to print for the user, naming the file.
+pub fn check(path: &Path) -> Result<(), String> {
+    match open(path) {
+        Opened::Refused(message) => Err(message),
+        Opened::Missing => missing_folder(path).map_or(Ok(()), Err),
+        Opened::Loaded(_) | Opened::Empty => Ok(()),
+    }
+}
+
+/// The message when the folder that should hold the missing `path` does
+/// not exist.
+#[must_use]
+pub fn missing_folder(path: &Path) -> Option<String> {
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())?;
+    (!folder.is_dir()).then(|| {
+        format!(
+            "{} not saved yet: the folder {} does not exist",
+            path.display(),
+            folder.display()
+        )
+    })
 }
 
 /// The file `Ctrl+S` writes to after opening `arg` gave `opened`: the
@@ -101,7 +140,7 @@ pub fn open(path: &Path) -> Opened {
 pub fn save_target(opened: &Opened, arg: Option<PathBuf>) -> Option<PathBuf> {
     match opened {
         Opened::Refused(_) => None,
-        Opened::Loaded(_) | Opened::Missing => arg,
+        Opened::Loaded(_) | Opened::Missing | Opened::Empty => arg,
     }
 }
 
@@ -224,9 +263,102 @@ mod tests {
     #[test]
     fn save_target_is_the_argument_unless_it_was_refused() {
         let arg = Some(PathBuf::from("a.draw"));
+        let loaded = DocFile::parse(GOOD).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(save_target(&Opened::Missing, arg.clone()), arg);
+        assert_eq!(save_target(&Opened::Empty, arg.clone()), arg);
+        assert_eq!(
+            save_target(&Opened::Loaded(Box::new(loaded)), arg.clone()),
+            arg
+        );
         assert_eq!(save_target(&Opened::Refused(String::new()), arg), None);
         assert_eq!(save_target(&Opened::Missing, None), None);
+        assert_eq!(save_target(&Opened::Empty, None), None);
+    }
+
+    #[test]
+    fn open_of_an_empty_or_blank_file_is_empty() {
+        let dir = temp_dir("empty");
+        let cases: [(&str, &[u8]); 3] = [
+            ("zero.draw", b""),
+            ("blank.draw", b" \n\t\r\n  "),
+            ("newline.draw", b"\n"),
+        ];
+        for (name, bytes) in cases {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap_or_else(|err| panic!("{err}"));
+
+            let opened = open(&path);
+
+            assert!(matches!(opened, Opened::Empty), "{name}: {opened:?}");
+            assert_eq!(
+                std::fs::read(&path).ok().as_deref(),
+                Some(bytes),
+                "{name} must not change"
+            );
+        }
+    }
+
+    #[test]
+    fn open_of_a_missing_file_creates_nothing() {
+        let dir = temp_dir("nothing");
+        let path = dir.join("x.draw");
+
+        let opened = open(&path);
+
+        assert!(matches!(opened, Opened::Missing));
+        assert!(!path.exists());
+        let count = std::fs::read_dir(&dir).map_or(usize::MAX, Iterator::count);
+        assert_eq!(count, 0, "the folder must stay empty");
+    }
+
+    #[test]
+    fn first_save_creates_the_missing_file() {
+        let dir = temp_dir("first-save");
+        let path = dir.join("x.draw");
+        let opened = open(&path);
+        let target = save_target(&opened, Some(path.clone()));
+
+        write_atomic(target.as_deref().unwrap_or(&dir), GOOD).unwrap_or_else(|err| panic!("{err}"));
+
+        assert_eq!(target, Some(path.clone()));
+        assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some(GOOD));
+        assert!(matches!(open(&path), Opened::Loaded(_)));
+    }
+
+    #[test]
+    fn check_accepts_good_empty_and_missing_files() {
+        let dir = temp_dir("check-ok");
+        let good = dir.join("good.draw");
+        let empty = dir.join("empty.draw");
+        std::fs::write(&good, GOOD).unwrap_or_else(|err| panic!("{err}"));
+        std::fs::write(&empty, "").unwrap_or_else(|err| panic!("{err}"));
+
+        assert_eq!(check(&good), Ok(()));
+        assert_eq!(check(&empty), Ok(()));
+        assert_eq!(check(&dir.join("new.draw")), Ok(()));
+        assert_eq!(
+            check(Path::new("draw-check-bare-name-that-does-not-exist.draw")),
+            Ok(()),
+            "a bare name has the current folder as its parent"
+        );
+        assert!(!dir.join("new.draw").exists(), "check writes nothing");
+    }
+
+    #[test]
+    fn check_refuses_a_damaged_file_and_a_missing_folder() {
+        let dir = temp_dir("check-bad");
+        let cut = dir.join("cut.draw");
+        std::fs::write(&cut, &GOOD.as_bytes()[..20]).unwrap_or_else(|err| panic!("{err}"));
+        let orphan = dir.join("no/such/x.draw");
+
+        let damaged = check(&cut);
+        let folder = check(&orphan);
+
+        let damaged = damaged.err().unwrap_or_default();
+        assert!(damaged.contains("cut.draw"), "{damaged}");
+        let folder = folder.err().unwrap_or_default();
+        assert!(folder.contains("x.draw"), "{folder}");
+        assert!(!dir.join("no").exists(), "check creates no folder");
     }
 
     #[test]
