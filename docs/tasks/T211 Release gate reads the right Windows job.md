@@ -1,7 +1,7 @@
 ---
 id: T211
 title: Release gate reads the right Windows job
-status: review
+status: done
 wave: 92
 branch: task/T211-release-gate-windows-job
 depends_on: []
@@ -56,3 +56,4 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 
 - 2026-12-15 — written from the review of the push to `main`; fixes T204 AC-2.
 - 2026-12-15 — done; no models step (no new types). Status `review`.
+- 2026-12-16 — integrated into `main`.

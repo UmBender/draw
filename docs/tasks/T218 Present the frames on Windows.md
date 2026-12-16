@@ -45,7 +45,7 @@ Acceptance criteria:
 - **AC-4** — The platform gets the latency handle before the first frame, and the new one after a device loss. *Test:* `src/shell/app.rs` `run_paces_frames_and_again_after_a_device_loss`.
 - **AC-5** — A failed `present` or `resize_window` is logged and does not end the app; a device loss goes through `rebuild_after_device_loss`. *Test:* `src/shell/app.rs` `run_survives_a_failed_present`.
 - **AC-6** — On Windows the real `draw.exe` presents: the log has one line for the first presented frame. *Test:* `tests/windows_process.rs` `draw_exe_presents_a_frame`.
-- **AC-7** — `scripts/check.sh` is green, and so are the Windows tests of this task in a CI run on the branch head, with its URL in the *Log*. The fault test of T213 stays red there until T213 is in `main`.
+- **AC-7** — `scripts/check.sh` is green, and so is the `windows (stable)` job of a CI run on the last code commit, with its URL in the *Log*.
 
 ## Out of scope
 

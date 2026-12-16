@@ -4,7 +4,7 @@ title: Test gates report every failure and stop hung runs
 status: ready
 wave: 93
 branch: task/T217-gates-report-every-failure
-depends_on: [T213, T214]
+depends_on: [T213]
 adrs: []
 feature: ""
 tutorial: ""
@@ -59,4 +59,4 @@ No models step: no new types are expected.
 
 ## Log
 
-- 2026-12-16 — written from the review of the Windows CI failures. Waits for T213 (the hang and the fault test) and T214 (it also edits `tests/ci.rs`).
+- 2026-12-16 — written from the review of the Windows CI failures. T213 (the hang and the fault test) is in `main`. T214 also edits `tests/ci.rs`, in other tests, so the two do not wait for each other.

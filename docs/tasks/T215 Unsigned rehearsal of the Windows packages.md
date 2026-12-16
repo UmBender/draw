@@ -1,7 +1,7 @@
 ---
 id: T215
 title: Unsigned rehearsal of the Windows packages
-status: review
+status: done
 wave: 92
 branch: task/T215-windows-packages-rehearsal
 depends_on: []
@@ -67,3 +67,4 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 - 2026-12-16 — CI run 2 (https://github.com/UmBender/draw/actions/runs/49721752358, head `9bac896`): MSI builds now; the unsigned rehearsal test step ran 6 tests, 4 green (size, icon, CFG/CET, system DLLs), 2 red: `msiexec /i` exit 1619 (relative path with `/`), and `draw_file_association_opens_draw` ran before the install test (alphabetical, one thread) so the registry key was missing. Fix in `tests/packaging.rs`: absolute backslash MSI path, the association test installs and uninstalls the MSI itself, and checks the registered `draw.exe` exists instead of opening a file with `start /WAIT` (that would wait on a window forever on a runner). Next: push and run again (run 3 of at most 8).
 - 2026-12-16 — CI run 3, AC-4 met: https://github.com/UmBender/draw/actions/runs/49722709920 (head `732241d`) is green: the *Windows release* job passes, with sign, verify and attach skipped and the unsigned rehearsal test step green (hardening, size, icon, MSI install/uninstall, `.draw` association). Owner to check: commits `404e672` and `1a20387` carry a `Co-Authored-By` trailer, both now pushed; reword them (force push of this branch needs the owner) before merging. The association test no longer opens a file (a window would block a runner); it checks the registered command and the installed `draw.exe`.
 - 2026-12-16 — quality step: `scripts/check.sh` is green (fmt, clippy, clippy-windows, tests, compile-fail, docs); no code change needed. The `unused dependency` warnings in `draw-core` and `draw-gfx` manifests predate this task and are outside its files.
+- 2026-12-16 — integrated into `main`.

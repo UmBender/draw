@@ -1,7 +1,7 @@
 ---
 id: T212
 title: End-to-end export case follows the files folder
-status: review
+status: done
 wave: 92
 branch: task/T212-e2e-export-files-folder
 depends_on: []
@@ -58,3 +58,4 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 
 - 2026-12-15 — written from the review of the push to `main`; follow-up of T205.
 - 2026-12-15 — all steps done; the quality step is an empty commit (fmt and clippy clean). `scripts/e2e.sh` (AC-2) not run here.
+- 2026-12-16 — integrated into `main`.

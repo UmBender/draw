@@ -1,7 +1,7 @@
 ---
 id: T213
 title: Native fault exit code on Windows
-status: review
+status: done
 wave: 92
 branch: task/T213-native-fault-exit-code
 depends_on: []
@@ -92,3 +92,4 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 - 2026-12-16 — CI run 6 of 8, https://github.com/UmBender/draw/actions/runs/49718134956 (`a91d412`): **every job is green**, `windows (stable)` in 4m24s. The three process tests and both dump tests of `draw-sys` pass (AC-2, AC-3), and `docs` ran on Windows for the first time and passes (AC-4). `scripts/check.sh` was green on Linux before the push. Next: the quality step, only if a review of the diff finds something to tidy (a code change needs run 7); otherwise say here that it is skipped, then the docs step.
 - 2026-12-16 — quality: skipped. A review of the whole diff found nothing to tidy, and clippy and rustfmt are green on `a91d412` on both systems, so no code changes and no run 7.
 - 2026-12-16 — docs: the Windows feature note says how the filter finds `MiniDumpWriteDump`, why one dump is written at a time and what `minidump failed:` means. `scripts/check.sh` is green on Linux. Still inferred, not proven: that Control Flow Guard is what rejected the pointer (run 4). Left for the owner: the manual check from T203 (log off Windows with unsaved work; the autosave is there), and the two `UNATTENDED CHOICE:` lines of the tests step and the second fix.
+- 2026-12-16 — integrated into `main`.
