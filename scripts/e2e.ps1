@@ -59,6 +59,8 @@ public static class E2eWindow
     [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("gdi32.dll")] static extern bool GdiFlush();
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out int value, uint size);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
 
     static void Check(bool ok, string what)
     {
@@ -102,7 +104,13 @@ public static class E2eWindow
 
         // The last swapped frame reaches the screen with the next composition.
         DwmFlush();
-        DwmFlush();
+        int flushed = DwmFlush();
+        // DWMWA_CLOAKED: the compositor hides the window.
+        int cloaked;
+        int asked = DwmGetWindowAttribute(window, 14, out cloaked, 4);
+        File.WriteAllText(path + ".txt", String.Format(
+            "client {0}x{1} visible {2} cloaked {3} (0x{4:x8}) DwmFlush 0x{5:x8}\n",
+            width, height, IsWindowVisible(window), cloaked, asked, flushed));
 
         BitmapInfo info = new BitmapInfo();
         info.Size = 40;
@@ -149,6 +157,38 @@ public static class E2eWindow
     }
     exit 0
 }
+
+# Where the run happens: a session without a compositor shows no Direct3D
+# frame, so its captures are worthless.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class E2eDesktop
+{
+    [DllImport("user32.dll")] static extern IntPtr GetProcessWindowStation();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformationW(IntPtr obj, int index, StringBuilder text, uint bytes, out uint needed);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("dwmapi.dll")] static extern int DwmIsCompositionEnabled(out bool enabled);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+
+    public static string Describe()
+    {
+        StringBuilder station = new StringBuilder(128);
+        uint needed;
+        GetUserObjectInformationW(GetProcessWindowStation(), 2, station, 256, out needed); // UOI_NAME
+        bool enabled;
+        int asked = DwmIsCompositionEnabled(out enabled);
+        return String.Format("station {0} screen {1}x{2} composition {3} (0x{4:x8}) DwmFlush 0x{5:x8}",
+            station, GetSystemMetrics(0), GetSystemMetrics(1), enabled, asked, DwmFlush());
+    }
+}
+'@
+$session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+Write-Host "e2e-windows: session $session $([E2eDesktop]::Describe())"
+Get-Process -Name dwm, explorer, winlogon, LogonUI -ErrorAction SilentlyContinue |
+    ForEach-Object { Write-Host "e2e-windows: $($_.ProcessName) in session $($_.SessionId)" }
 
 if ($Update) {
     $env:DRAW_UPDATE_SNAPSHOTS = "1"
