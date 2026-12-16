@@ -19,7 +19,7 @@ Linux-only ones (see [[#Windows]]).
 | Format | `cargo fmt --all -- --check` | no diff |
 | Lint | `cargo clippy --all-targets -- -D warnings` | zero warnings (lint levels in `Cargo.toml` `[lints]`, see [[ADR-0010 Clippy lint policy]]) |
 | Lint for Windows | `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` (gate `clippy-windows`; skipped with the `rustup target add x86_64-pc-windows-msvc` line when the target is missing) | zero warnings: the Windows code type-checks from Linux ([[ADR-T187-7 Windows gates from Linux and on a Windows CI job]]) |
-| Tests | `cargo test --all-targets` | all pass, including property tests; `tests/no_dyn.rs` fails on `dyn` outside the allow-list of [[ADR-T131-1 No dyn outside an allow-list]] |
+| Tests | `cargo test --workspace --all-targets --no-fail-fast` (runs every test program, so one red run lists every failing one; a failure still fails the script and stops the later gates) | all pass, including property tests; `tests/no_dyn.rs` fails on `dyn` outside the allow-list of [[ADR-T131-1 No dyn outside an allow-list]] |
 | Docs | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` | no broken intra-doc links |
 | Fuzz | `PROPTEST_CASES=20000 cargo test --release --test fuzz` | no failure (see [[ADR-0009 Fuzzing with proptest]]) |
 | Coverage | `bash scripts/coverage.sh` (needs `cargo-llvm-cov`; separate from `check.sh`, the `coverage` job of `ci.yml`) | line coverage of each `src/` module within 0.5 points of its value in `coverage-baseline.toml`; a rise is recorded with `scripts/coverage.sh --update` (T130) |
@@ -80,6 +80,10 @@ branch for its red and green states (T187,
   fails when the lists differ. Left out: `clippy-windows` (clippy on
   Windows already lints Windows), `compile-fail` (a bash script over
   Linux-only code) and the `systemd-run` caps ([[ADR-T187-6 Linux-only scope of the Linux decisions]]).
+- The `scripts/check.ps1` step of the `windows` job has
+  `timeout-minutes: 20` (the job keeps 60), so a hung test ends the run
+  after 20 minutes. Runs that finished took 3 to 5 minutes (`tests/ci.rs`
+  pins the limit).
 - Linux-only code and tests carry `cfg(target_os = "linux")`; a test file
   that is Linux-only starts with `#![cfg(target_os = "linux")]`. The
   source guards (`unsafe_levels`, `unsafe_refs`, `no_dyn`) run on Linux
