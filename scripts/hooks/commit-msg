@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Refuses a commit message with a co-author or "Generated with" line
+# (docs/process/Commit Convention.md, Authorship).
+# Install: scripts/install-hooks.sh
+set -euo pipefail
+
+if grep -v '^#' "$1" | grep -niE '^[[:space:]]*co-authored-by:|generated with \[?(claude|gemini|antigravity)'; then
+    echo "commit-msg: remove the line above: commits name the owner only." >&2
+    exit 1
+fi
