@@ -183,6 +183,11 @@ opens in Visual Studio or WinDbg.
   verifies signatures with `signtool verify /pa`, builds the portable zip,
   runs `cargo test --test packaging -- --ignored --test-threads=1`, and
   attaches the packages to the GitHub Release on `v*` tags.
+  Signing and the signature check run only on `v*` tags, where a missing
+  secret fails the run. A manual run (`gh workflow run release-windows.yml
+  --ref <branch>`) is an unsigned rehearsal ([[T215 Unsigned rehearsal of the Windows packages]]):
+  it skips only `release_artifacts_are_signed`, uploads the artifact as
+  `draw-windows-x86_64-unsigned` and publishes nothing.
 
 ## Limits
 
