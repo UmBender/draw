@@ -7,7 +7,7 @@ use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::OsStringExt as _;
 use std::os::windows::io::AsRawHandle as _;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError, TryLockError};
 
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::GetProcAddress;
@@ -73,6 +73,11 @@ static DBGHELP: OnceLock<Option<usize>> = OnceLock::new();
 
 /// `MiniDumpWriteDump`, found before any fault ([`minidump_proc`]).
 static MINIDUMP: OnceLock<Option<MiniDumpWriteDump>> = OnceLock::new();
+
+/// Held while a minidump is written. `MiniDumpWriteDump` suspends the other
+/// threads of the process, so two calls at once can suspend each other and
+/// hang; `dbghelp.dll` is single threaded anyway (T213).
+static DUMPING: Mutex<()> = Mutex::new(());
 
 /// The address of `name` in kernel32.
 fn kernel32(name: PCSTR) -> Result<RawProc, Win32Error> {
@@ -145,7 +150,7 @@ fn minidump_proc() -> Option<MiniDumpWriteDump> {
 }
 
 /// Writes the minidump of the current process, with `exception` when a
-/// fault is being handled.
+/// fault is being handled. The caller holds [`DUMPING`].
 fn write_dump(path: &Path, exception: Option<&DumpException>) -> Result<(), Win32Error> {
     // TEST: write_minidump_writes_an_mdmp_file
     let dump = minidump_proc()
@@ -205,7 +210,16 @@ unsafe extern "system" fn filter(pointers: *const ExceptionPointers) -> i32 {
         pointers,
         client_pointers: 0,
     };
-    if let Err(error) = write_dump(path, Some(&exception)) {
+    // Never waits: after a fault inside the dump itself, this thread already
+    // holds the lock.
+    let written = match DUMPING.try_lock() {
+        Err(TryLockError::WouldBlock) => Err(Win32Error::new(
+            "MiniDumpWriteDump",
+            &"another minidump is being written",
+        )),
+        _guard => write_dump(path, Some(&exception)),
+    };
+    if let Err(error) = written {
         use std::io::Write as _;
         // Best effort: says in a user's report why there is no dump.
         let _ = writeln!(std::io::stderr().lock(), "minidump failed: {error:?}");
@@ -246,13 +260,15 @@ pub fn install_filter(dump_path: PathBuf, on_fault: OnFault) -> bool {
 }
 
 /// Writes a minidump (`MiniDumpNormal`) of the current process to `path`,
-/// with `dbghelp.dll` loaded from System32 only.
+/// with `dbghelp.dll` loaded from System32 only. Waits for a dump that
+/// another thread is writing.
 ///
 /// # Errors
 ///
 /// When `dbghelp.dll` cannot be loaded, the file cannot be created or
 /// `MiniDumpWriteDump` fails.
 pub fn write_minidump(path: &Path) -> Result<(), Win32Error> {
+    let _guard = DUMPING.lock().unwrap_or_else(PoisonError::into_inner);
     write_dump(path, None)
 }
 
