@@ -2640,6 +2640,447 @@ mod tests {
         assert_eq!(frames.get(), 3);
     }
 
+    /// What the loop asks of a [`Paced`] platform about the frame's pace.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Pacing {
+        Handle(Option<usize>),
+        NextFrame,
+        NextIdle,
+    }
+
+    /// A pacing call and what the GPU was asked before it.
+    #[derive(Debug, Clone, Copy)]
+    struct Paces {
+        /// GPU calls made before it.
+        calls: usize,
+        /// Window calls (present, resize) made before it.
+        window: usize,
+        pacing: Pacing,
+    }
+
+    /// The pacing calls, oldest first.
+    type PacingLog = std::rc::Rc<std::cell::RefCell<Vec<Paces>>>;
+
+    /// A platform with one batch of events per turn that keeps the pacing
+    /// calls in order with the GPU calls (T218). The loop stays pending
+    /// once the batches are used up, so it runs one turn more than them.
+    struct Paced {
+        inner: crate::shell::recording::RecordingPlatform,
+        batches: std::collections::VecDeque<Vec<RawEvent>>,
+        gpu_calls: std::rc::Rc<std::cell::RefCell<Vec<crate::shell::recording::GpuCall>>>,
+        window_calls: std::rc::Rc<std::cell::RefCell<crate::shell::recording::WindowCalls>>,
+        log: PacingLog,
+    }
+
+    impl Paced {
+        fn note(&self, pacing: Pacing) {
+            self.log.borrow_mut().push(Paces {
+                calls: self.gpu_calls.borrow().len(),
+                window: self.window_calls.borrow().len(),
+                pacing,
+            });
+        }
+
+        fn end_turn(&mut self) -> impl std::future::Future<Output = ()> + use<> {
+            let batch = self.batches.pop_front();
+            let stop = batch.is_none();
+            for event in batch.into_iter().flatten() {
+                self.inner.queue(event);
+            }
+            async move {
+                if stop {
+                    std::future::pending::<()>().await;
+                }
+            }
+        }
+    }
+
+    impl Platform for Paced {
+        fn poll(&mut self, out: &mut Vec<RawEvent>) {
+            self.inner.poll(out);
+        }
+        fn window(&mut self) -> WindowMetrics {
+            self.inner.window()
+        }
+        fn clipboard_text(&mut self) -> Option<String> {
+            self.inner.clipboard_text()
+        }
+        fn set_clipboard_text(&mut self, text: &str) {
+            self.inner.set_clipboard_text(text);
+        }
+        fn set_clipboard_png(&mut self, png: &[u8]) {
+            self.inner.set_clipboard_png(png);
+        }
+        fn schedule_update(&mut self) {
+            self.inner.schedule_update();
+        }
+        fn skips_idle_swap(&self) -> bool {
+            self.inner.skips_idle_swap()
+        }
+        fn paused(&self) -> bool {
+            self.inner.paused()
+        }
+        fn pace_frames(&mut self, handle: Option<usize>) {
+            self.note(Pacing::Handle(handle));
+        }
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            self.note(Pacing::NextFrame);
+            self.end_turn()
+        }
+        fn next_idle(&mut self) -> impl std::future::Future<Output = ()> {
+            self.note(Pacing::NextIdle);
+            self.end_turn()
+        }
+    }
+
+    /// One turn of the loop: its GPU calls, how it waited and the latency
+    /// handle in force during that wait.
+    #[derive(Debug)]
+    struct Turn {
+        calls: Vec<crate::shell::recording::GpuCall>,
+        /// Each with the number of this turn's `calls` before it.
+        window: crate::shell::recording::WindowCalls,
+        wait: Pacing,
+        handle: Option<usize>,
+    }
+
+    impl Turn {
+        /// Positions in `calls` of the calls that `wanted` accepts.
+        fn at(&self, wanted: impl Fn(&crate::shell::recording::GpuCall) -> bool) -> Vec<usize> {
+            (0..self.calls.len())
+                .filter(|&i| wanted(&self.calls[i]))
+                .collect()
+        }
+
+        fn submits(&self) -> Vec<usize> {
+            self.at(|call| matches!(call, crate::shell::recording::GpuCall::Submit { .. }))
+        }
+
+        /// The number of calls of this turn before each present.
+        fn presents(&self) -> Vec<usize> {
+            self.window
+                .iter()
+                .filter(|(_, call)| *call == crate::shell::recording::WindowCall::Present)
+                .map(|(before, _)| *before)
+                .collect()
+        }
+
+        /// The sizes asked, each after the number of calls before it.
+        fn resizes(&self) -> Vec<(usize, (u32, u32))> {
+            self.window
+                .iter()
+                .filter_map(|(before, call)| match call {
+                    crate::shell::recording::WindowCall::Resize(size) => Some((*before, *size)),
+                    crate::shell::recording::WindowCall::Present => None,
+                })
+                .collect()
+        }
+
+        /// Whether a submit of this turn has a pass to the window.
+        fn drew_window(&self) -> bool {
+            self.calls.iter().any(|call| match call {
+                crate::shell::recording::GpuCall::Submit { commands } => {
+                    commands.iter().any(|command| {
+                        matches!(
+                            command,
+                            draw_gfx::gpu::Command::BeginPass { target: None, .. }
+                        )
+                    })
+                }
+                _ => false,
+            })
+        }
+
+        /// Whether the wait is on the swap chain's latency handle.
+        fn waits_on_handle(&self) -> bool {
+            self.wait == Pacing::NextFrame && self.handle.is_some()
+        }
+    }
+
+    /// What [`run_paced`] saw.
+    struct PacedRun {
+        turns: Vec<Turn>,
+        calls: Vec<crate::shell::recording::GpuCall>,
+        log: Vec<Paces>,
+    }
+
+    impl PacedRun {
+        /// The latency handles the platform got, without repeats in a row
+        /// and without the times the loop took the handle away.
+        fn handles(&self) -> Vec<usize> {
+            let mut handles: Vec<usize> = self
+                .log
+                .iter()
+                .filter_map(|paces| match paces.pacing {
+                    Pacing::Handle(handle) => handle,
+                    _ => None,
+                })
+                .collect();
+            handles.dedup();
+            handles
+        }
+    }
+
+    /// A 640 by 480 window that skips idle swaps or not.
+    fn paced_window(skips_idle: bool) -> crate::shell::recording::RecordingPlatform {
+        let mut inner = crate::shell::recording::RecordingPlatform::new(WindowMetrics {
+            width: 640.0,
+            height: 480.0,
+            scale: 1.0,
+        });
+        inner.set_skips_idle_swap(skips_idle);
+        inner
+    }
+
+    /// A GPU whose first device has the latency handle 11, and the one
+    /// after a loss 22.
+    fn paced_gpu() -> crate::shell::recording::RecordingGpu {
+        let mut gpu = crate::shell::recording::RecordingGpu::default();
+        gpu.set_latency_handles(vec![11, 22]);
+        gpu
+    }
+
+    /// Runs the loop for one turn more than `batches`.
+    fn run_paced(
+        inner: crate::shell::recording::RecordingPlatform,
+        gpu: crate::shell::recording::RecordingGpu,
+        options: Options,
+        batches: Vec<Vec<RawEvent>>,
+    ) -> PacedRun {
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let expected = batches.len() + 1;
+        let gpu_calls = gpu.calls_handle();
+        let window_calls = gpu.window_calls_handle();
+        let log = PacingLog::default();
+        let platform = Paced {
+            inner,
+            batches: batches.into(),
+            gpu_calls: std::rc::Rc::clone(&gpu_calls),
+            window_calls: std::rc::Rc::clone(&window_calls),
+            log: std::rc::Rc::clone(&log),
+        };
+        let mut run = pin!(run(
+            platform,
+            gpu,
+            options,
+            Backend::X11,
+            tablet::detect(crate::shell::options::TabletMode::Off)
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(run.as_mut().poll(&mut cx), Poll::Pending);
+
+        let (calls, log) = (gpu_calls.borrow().clone(), log.borrow().clone());
+        let window_calls = window_calls.borrow();
+        let (mut turns, mut from, mut window_from, mut handle) = (Vec::new(), 0, 0, None);
+        for paces in &log {
+            if let Pacing::Handle(new) = paces.pacing {
+                handle = new;
+                continue;
+            }
+            turns.push(Turn {
+                calls: calls[from..paces.calls].to_vec(),
+                window: window_calls[window_from..paces.window]
+                    .iter()
+                    .map(|(before, call)| (before - from, *call))
+                    .collect(),
+                wait: paces.pacing,
+                handle,
+            });
+            (from, window_from) = (paces.calls, paces.window);
+        }
+        assert_eq!(turns.len(), expected, "the loop ended early");
+        PacedRun { turns, calls, log }
+    }
+
+    #[test]
+    fn run_presents_each_drawn_frame_before_the_wait() {
+        for renderer in [Renderer::default(), Renderer::Retained] {
+            // Arrange: no idle skipping, as on Windows, so every turn draws.
+            let options = Options {
+                renderer,
+                ..Options::default()
+            };
+
+            // Act
+            let run = run_paced(
+                paced_window(false),
+                paced_gpu(),
+                options,
+                vec![Vec::new(); 3],
+            );
+
+            // Assert: one present per turn, after the last submit, and
+            // the turn ends in the paced wait.
+            for turn in &run.turns {
+                assert!(turn.drew_window(), "{renderer:?}: {turn:?}");
+                let presents = turn.presents();
+                assert_eq!(presents.len(), 1, "{renderer:?}: {turn:?}");
+                assert!(presents.first() > turn.submits().last(), "{turn:?}");
+                assert!(turn.waits_on_handle(), "{renderer:?}: {turn:?}");
+            }
+            assert_eq!(run.handles(), [11]);
+        }
+    }
+
+    #[test]
+    fn run_presents_nothing_when_idle_or_paused() {
+        // Arrange: a shown window that skips idle swaps, and a minimized
+        // one without and with the end-to-end hooks, which wait in
+        // `next_frame` on every turn.
+        let hooks = Options {
+            e2e: crate::shell::options::E2eFiles {
+                idle: Some(std::env::temp_dir().join("draw-T218-paused.idle")),
+                ..Default::default()
+            },
+            ..Options::default()
+        };
+        let mut paused = paced_window(false);
+        paused.set_paused(true);
+
+        // Act
+        let idle = run_paced(
+            paced_window(true),
+            paced_gpu(),
+            Options::default(),
+            vec![Vec::new(); 3],
+        );
+        let minimized = run_paced(
+            paused.clone(),
+            paced_gpu(),
+            Options::default(),
+            vec![Vec::new(); 2],
+        );
+        let hooked = run_paced(paused, paced_gpu(), hooks, vec![Vec::new(); 2]);
+
+        // Assert: only the first frame of the shown window is presented.
+        assert_eq!(idle.turns[0].presents().len(), 1);
+        let silent = idle.turns[1..]
+            .iter()
+            .chain(&minimized.turns)
+            .chain(&hooked.turns);
+        for turn in silent {
+            assert_eq!(turn.presents(), Vec::<usize>::new(), "{turn:?}");
+            assert!(!turn.drew_window(), "{turn:?}");
+            assert!(!turn.waits_on_handle(), "{turn:?}");
+        }
+        // The hooks need turns while paused, so the platform's timer runs
+        // them: `next_frame` with the handle taken away.
+        for turn in &hooked.turns {
+            assert_eq!((turn.wait, turn.handle), (Pacing::NextFrame, None));
+        }
+    }
+
+    #[test]
+    fn run_resizes_the_window_target_before_drawing() {
+        use crate::shell::recording::RecordingPlatform;
+
+        // Arrange: a fractional size, a resize with a new scale, and the
+        // zero size of a minimized window.
+        let window = |width, height, scale| WindowMetrics {
+            width,
+            height,
+            scale,
+        };
+        let batches = vec![
+            vec![RawEvent::Resize(window(800.0, 600.0, 1.25))],
+            vec![RawEvent::Resize(window(0.0, 0.0, 1.0))],
+        ];
+
+        // Act
+        let run = run_paced(
+            RecordingPlatform::new(window(640.4, 480.0, 1.5)),
+            paced_gpu(),
+            Options::default(),
+            batches,
+        );
+
+        // Assert: physical pixels, rounded, before anything is drawn.
+        for (turn, size) in run.turns.iter().zip([(961, 720), (1000, 750)]) {
+            let resizes = turn.resizes();
+            assert_eq!(resizes.len(), 1, "{turn:?}");
+            assert_eq!(resizes[0].1, size, "{turn:?}");
+            assert!(!turn.submits().is_empty(), "{turn:?}");
+            assert!(resizes[0].0 <= turn.submits()[0], "{turn:?}");
+        }
+        assert_eq!(run.turns[2].resizes(), []);
+    }
+
+    #[test]
+    fn run_paces_frames_and_again_after_a_device_loss() {
+        use crate::shell::recording::GpuCall;
+
+        // Arrange: the second submit, the last of the first frame, loses
+        // the device (as in `device_lost_rebuilds_the_gpu_caches`).
+        let mut gpu = paced_gpu();
+        gpu.lose_device_at_submit(2);
+
+        // Act
+        let run = run_paced(
+            paced_window(true),
+            gpu,
+            Options::default(),
+            vec![Vec::new(); 3],
+        );
+
+        // Assert: the first handle before any wait, the second before the
+        // new device draws.
+        assert_eq!(
+            run.log.first().map(|paces| paces.pacing),
+            Some(Pacing::Handle(Some(11)))
+        );
+        assert_eq!(run.handles(), [11, 22]);
+        let repaced = run
+            .log
+            .iter()
+            .find(|paces| paces.pacing == Pacing::Handle(Some(22)))
+            .map_or(usize::MAX, |paces| paces.calls);
+        let submits: Vec<usize> = (0..run.calls.len())
+            .filter(|&i| matches!(run.calls[i], GpuCall::Submit { .. }))
+            .collect();
+        assert!(submits[1] < repaced, "paced again before the loss");
+        assert!(repaced <= submits[2], "the new device drew unpaced");
+    }
+
+    #[test]
+    fn run_survives_a_failed_present() {
+        use crate::shell::recording::GpuCall;
+
+        // Arrange: every present fails, every resize fails, and a present
+        // that loses the device.
+        let mut no_present = paced_gpu();
+        no_present.fail_presents();
+        let mut no_resize = paced_gpu();
+        no_resize.fail_resizes();
+        let mut lost = paced_gpu();
+        lost.lose_device_at_present(1);
+        let turns = || vec![Vec::new(); 3];
+
+        // Act: `run_paced` checks that the loop goes on.
+        let unpresented = run_paced(paced_window(false), no_present, Options::default(), turns());
+        let unresized = run_paced(paced_window(false), no_resize, Options::default(), turns());
+        let rebuilt = run_paced(paced_window(true), lost, Options::default(), turns());
+
+        // Assert: a failed present is tried again with the next frame and
+        // nothing waits for it; a failed resize costs no frame.
+        for turn in &unpresented.turns {
+            assert_eq!(turn.presents().len(), 1, "{turn:?}");
+            assert!(!turn.waits_on_handle(), "{turn:?}");
+        }
+        for turn in &unresized.turns {
+            assert!(turn.drew_window(), "{turn:?}");
+            assert_eq!(turn.presents().len(), 1, "{turn:?}");
+        }
+        // The loss makes the layer again and shows it with no input.
+        let second = &rebuilt.turns[1];
+        let targets = |call: &GpuCall| matches!(call, GpuCall::CreateTarget { .. });
+        assert!(!second.at(targets).is_empty(), "{second:?}");
+        assert!(second.drew_window(), "{second:?}");
+        assert_eq!(second.presents().len(), 1, "{second:?}");
+        assert_eq!(rebuilt.handles(), [11, 22]);
+    }
+
     #[test]
     fn wm_class_is_draw() {
         assert_eq!(WM_CLASS, "draw");

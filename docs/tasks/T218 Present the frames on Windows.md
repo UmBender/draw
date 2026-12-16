@@ -1,7 +1,7 @@
 ---
 id: T218
 title: Present the frames on Windows
-status: ready
+status: in-progress
 wave: 93
 branch: task/T218-present-frames-on-windows
 depends_on: []
@@ -67,8 +67,8 @@ Acceptance criteria:
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T218): specify presenting the frames on Windows`
-- [ ] tests — `test(T218): pin present, resize and pacing in the frame loop`
+- [x] spec — `docs(T218): specify presenting the frames on Windows`
+- [x] tests — `test(T218): pin present, resize and pacing in the frame loop`
 - [ ] models — `feat(T218): add present, resize and pacing to the traits`
 - [ ] behaviour — `fix(T218): present the frames on Windows`
 - [ ] quality — `chore(T218): pass clippy and rustfmt`
@@ -77,3 +77,7 @@ Acceptance criteria:
 ## Log
 
 - 2026-12-16 — written from the blocker of T214. The cause was read from the code; the fix has not been tried.
+- 2026-12-16 — tests written; they do not compile until the models step adds the four trait methods. With temporary defaults the five `run_*` tests of AC-1 to AC-5 failed on their asserts and the tests of the recording doubles passed; the two Windows tests were only type-checked, not run.
+- 2026-12-16 — UNATTENDED CHOICE: a turn that presents nothing, or whose present failed, takes the latency handle away with `pace_frames(None)` before it waits; the next presented turn gives it back.
+- 2026-12-16 — UNATTENDED CHOICE: the log line of AC-6 is `first frame presented`, level info, once per session.
+- 2026-12-16 — UNATTENDED CHOICE: `RecordingGpu` keeps present and resize in their own list (`WindowCall`), because new `GpuCall` variants would break the exhaustive match in `tests/recorder.rs`, which this task does not own.

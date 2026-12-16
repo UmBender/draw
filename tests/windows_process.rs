@@ -56,7 +56,7 @@ mod process {
     use std::sync::{Mutex, MutexGuard, PoisonError};
     use std::time::{Duration, Instant, SystemTime};
 
-    /// The three tests share `%LOCALAPPDATA%\draw`: one runs at a time.
+    /// The process tests share `%LOCALAPPDATA%\draw`: one runs at a time.
     static STATE_DIR: Mutex<()> = Mutex::new(());
 
     /// How long `draw.exe` may take to show its window.
@@ -195,6 +195,38 @@ mod process {
 
         // Assert
         assert_eq!(status.code(), Some(0), "draw.exe exited with {status}");
+    }
+
+    /// `draw.log`, empty if there is none.
+    fn session_log() -> String {
+        std::fs::read_to_string(draw_dir().join("draw.log")).unwrap_or_default()
+    }
+
+    #[test]
+    fn draw_exe_presents_a_frame() {
+        // Arrange
+        let _guard = lock();
+        let before = session_log();
+        let mut draw = start("present");
+
+        // Act: the stroke makes more frames after the first one.
+        draw_stroke(&draw);
+        assert!(
+            send_simulated(draw.window, Simulated::Close),
+            "close refused"
+        );
+        let status = wait_exit(&mut draw);
+
+        // Assert: one line, however many frames were presented. A log that
+        // was rotated meanwhile does not start with the old text.
+        assert_eq!(status.code(), Some(0), "draw.exe exited with {status}");
+        let log = session_log();
+        let session = log.strip_prefix(before.as_str()).unwrap_or(&log);
+        let lines = session
+            .lines()
+            .filter(|line| line.ends_with("first frame presented"))
+            .count();
+        assert_eq!(lines, 1, "draw.log of the session: {session}");
     }
 
     #[test]
