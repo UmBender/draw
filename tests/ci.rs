@@ -763,6 +763,22 @@ fn gates_limit_threads() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn gates_stop_when_the_tests_fail() {
+    // Arrange, Act
+    let run = run_gates("tests-fail", &[("FAKE_CARGO_FAILS", "test")]);
+
+    // Assert
+    assert_ne!(run.code, Some(0), "{}", run.output);
+    assert_eq!(subcommands(&run), ["fmt", "clippy", "clippy", "test"]);
+    assert!(
+        arguments(&run.steps[3]).contains("--no-fail-fast"),
+        "{:?}",
+        run.steps
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn gates_stop_when_the_compile_fail_tests_fail() {
     // Arrange, Act
     let run = run_gates("compile-fail", &[("COMPILE_FAIL_CMD", "false")]);
@@ -1232,13 +1248,40 @@ fn ci_has_a_windows_job_with_the_gates() {
             "clippy",
             "cargo clippy --workspace --all-targets -- -D warnings",
         ),
-        ("tests", "cargo test --workspace --all-targets"),
+        (
+            "tests",
+            "cargo test --workspace --all-targets --no-fail-fast",
+        ),
     ] {
         assert!(
             gates.iter().any(|g| g.name == name && g.command == command),
             "{name}: {command} missing from {gates:?}"
         );
     }
+}
+
+/// T217 AC-3: the gates step of the Windows job ends a hung run after 20
+/// minutes, while the job keeps its 60.
+#[test]
+fn ci_windows_gates_have_a_time_limit() {
+    // Arrange
+    let ci = read(CI);
+
+    // Act
+    let windows = job(&ci, "windows");
+    let at = windows
+        .iter()
+        .position(|line| line.trim() == "- run: ./scripts/check.ps1")
+        .unwrap_or_else(|| panic!("no check.ps1 step: {windows:?}"));
+    let step: Vec<&str> = windows[at + 1..]
+        .iter()
+        .copied()
+        .take_while(|line| !line.trim_start().starts_with("- "))
+        .collect();
+
+    // Assert
+    assert_eq!(values(&step, "timeout-minutes"), ["20"], "{step:?}");
+    assert_eq!(values(&windows, "timeout-minutes").first(), Some(&"60"));
 }
 
 /// T187 AC-6: `check.ps1` runs the gates of `check.sh`, in the same order,
