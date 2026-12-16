@@ -1,7 +1,7 @@
 ---
 id: T217
 title: Test gates report every failure and stop hung runs
-status: review
+status: done
 wave: 93
 branch: task/T217-gates-report-every-failure
 depends_on: [T213]
@@ -62,3 +62,4 @@ No models step: no new types are expected.
 - 2026-12-16 — docs step done (`Quality Gates.md`); `scripts/check.sh` green. AC-4 (green Windows CI run, step time) is open: the batch must not push, so the owner pushes the branch and records the run URL and step time here.
 - 2026-12-16 — written from the review of the Windows CI failures. T213 (the hang and the fault test) is in `main`. T214 also edits `tests/ci.rs`, in other tests, so the two do not wait for each other.
 - 2026-12-16 — merged into `main`; stays in `review` until the CI run of `main` settles AC-4.
+- 2026-12-16 — AC-4: the CI run of `main` on `6be11b4` is green: https://github.com/UmBender/draw/actions/runs/49894346566. The `check.ps1` step of `windows (stable)` took 2m39s, so the limit stays at 20 minutes.

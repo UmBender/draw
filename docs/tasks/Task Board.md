@@ -696,5 +696,5 @@ flowchart TD
 | [[T214 Windows end-to-end suite runs green]] | done | T218 | `task/T214-windows-e2e-green` |
 | [[T215 Unsigned rehearsal of the Windows packages]] | done | — | `task/T215-windows-packages-rehearsal` |
 | [[T216 Open empty and new files from the command line]] | done | — | `task/T216-open-empty-and-new-files` |
-| [[T217 Test gates report every failure and stop hung runs]] | review | T213 | `task/T217-gates-report-every-failure` |
+| [[T217 Test gates report every failure and stop hung runs]] | done | T213 | `task/T217-gates-report-every-failure` |
 | [[T218 Present the frames on Windows]] | done | — | `task/T218-present-frames-on-windows` |
