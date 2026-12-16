@@ -413,7 +413,7 @@ mod tests {
             "--msaa",
             "--tablet",
             "--recover",
-            "--detach",
+            "-d, --detach",
         ] {
             assert!(text.contains(flag), "{flag} missing: {text}");
         }

@@ -2106,6 +2106,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn open_file_argument_reports_a_missing_folder() {
+        // Arrange: the folder of the file does not exist.
+        let path = std::env::temp_dir()
+            .join(format!("draw-app-{}-no-folder", std::process::id()))
+            .join("no/such/x.draw");
+        let mut editor = Editor::new();
+        let mut reported: Vec<(Level, String)> = Vec::new();
+
+        // Act
+        let target = open_file_argument(&mut editor, &path, &mut |level, message| {
+            reported.push((level, message.to_owned()));
+        });
+
+        // Assert: the window still opens on a blank canvas, the problem is
+        // told, and nothing is created.
+        assert_eq!(target, Some(path.clone()));
+        assert!(
+            reported
+                .iter()
+                .any(|(level, message)| *level == Level::Error && message.contains("x.draw")),
+            "{reported:?}"
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn open_file_argument_reports_nothing_for_an_empty_file() {
+        // Arrange
+        let dir = std::env::temp_dir().join(format!("draw-app-{}-empty", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{err}"));
+        let path = dir.join("e.draw");
+        std::fs::write(&path, "").unwrap_or_else(|err| panic!("{err}"));
+        let mut editor = Editor::new();
+        let mut reported: Vec<(Level, String)> = Vec::new();
+
+        // Act
+        let target = open_file_argument(&mut editor, &path, &mut |level, message| {
+            reported.push((level, message.to_owned()));
+        });
+
+        // Assert
+        assert_eq!(target, Some(path));
+        assert!(reported.iter().all(|(level, _)| *level != Level::Error));
+    }
+
+    #[test]
     fn view_wanted_arms_on_copy_view() {
         // Arrange
         let none = ViewWanted::default();

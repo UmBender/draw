@@ -365,6 +365,44 @@ fn detach_flag_sets_option() {
 }
 
 #[test]
+fn short_detach_flag_sets_option() {
+    // Arrange, Act
+    let options = run(&["-d", "a.draw"]);
+    let after = run(&["a.draw", "-d"]);
+
+    // Assert
+    assert!(options.detach);
+    assert_eq!(options.file, Some(PathBuf::from("a.draw")));
+    assert!(after.detach);
+    assert_eq!(after.file, Some(PathBuf::from("a.draw")));
+}
+
+#[test]
+fn short_detach_flag_refuses_value() {
+    // Arrange, Act
+    let inline = refused(&["-d=yes"]);
+    let other = refused(&["-x"]);
+    let grouped = refused(&["-dx"]);
+
+    // Assert
+    assert!(inline.contains("-d"), "{inline}");
+    assert!(other.contains("-x"), "{other}");
+    assert!(grouped.contains("-dx"), "{grouped}");
+}
+
+#[test]
+fn without_detach_removes_the_short_flag() {
+    // Arrange
+    let input = args(&["-d", "--log", "debug", "a.draw", "--detach", "-d"]);
+
+    // Act
+    let output = draw::shell::options::without_detach(input);
+
+    // Assert
+    assert_eq!(output, args(&["--log", "debug", "a.draw"]));
+}
+
+#[test]
 fn detach_flag_refuses_value() {
     // Arrange, Act
     let message = refused(&["--detach=yes"]);
