@@ -52,7 +52,7 @@ One red run shows every failing test program, not only the first, and a hung tes
 - [ ] spec — `docs(T217): specify full test reports and the Windows time limit`
 - [ ] tests — `test(T217): pin --no-fail-fast and the time limit`
 - [ ] behaviour — `fix(T217): report every failing test program and stop hung runs`
-- [ ] quality — `chore(T217): pass clippy and rustfmt`
+- [x] quality — `chore(T217): pass clippy and rustfmt`
 - [ ] docs — `docs(T217): describe the test gate`
 
 No models step: no new types are expected.
