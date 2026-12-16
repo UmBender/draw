@@ -90,9 +90,8 @@ pub fn open(path: &Path) -> Opened {
         Err(err) if err.kind() == ErrorKind::NotFound => return Opened::Missing,
         Err(err) => return Opened::Refused(format!("{} not opened: {err}", path.display())),
     };
-    let text = match String::from_utf8(text) {
-        Ok(text) => text,
-        Err(_) => return Opened::Refused(format!("{} not opened: not text", path.display())),
+    let Ok(text) = String::from_utf8(text) else {
+        return Opened::Refused(format!("{} not opened: not text", path.display()));
     };
     if text.trim().is_empty() {
         return Opened::Empty;
@@ -319,8 +318,7 @@ mod tests {
         let opened = open(&path);
         let target = save_target(&opened, Some(path.clone()));
 
-        write_atomic(target.as_deref().unwrap_or(&dir), GOOD)
-            .unwrap_or_else(|err| panic!("{err}"));
+        write_atomic(target.as_deref().unwrap_or(&dir), GOOD).unwrap_or_else(|err| panic!("{err}"));
 
         assert_eq!(target, Some(path.clone()));
         assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some(GOOD));

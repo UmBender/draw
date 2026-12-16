@@ -9,9 +9,7 @@ use std::process::Command;
 /// started cannot open a window on the machine that runs the tests.
 fn draw() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_draw"));
-    command
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY");
+    command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     command
 }
 

@@ -71,7 +71,7 @@ Acceptance criteria:
 - [x] tests — `test(T216): pin empty files, the detach check and -d`
 - [x] models — `feat(T216): add the empty case to Opened`
 - [x] behaviour — `feat(T216): open empty files and check the file before detaching`
-- [ ] quality — `chore(T216): pass clippy and rustfmt`
+- [x] quality — `chore(T216): pass clippy and rustfmt`
 - [ ] docs — `docs(T216): document -d and empty files`
 
 ## Log
