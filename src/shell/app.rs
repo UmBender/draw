@@ -1027,6 +1027,12 @@ fn open_file_argument(editor: &mut Editor, path: &Path) -> Option<PathBuf> {
                 ),
             );
         }
+        Opened::Empty => {
+            diag::log(
+                Level::Info,
+                &format!("{} is empty: the first Ctrl+S writes it", path.display()),
+            );
+        }
         Opened::Refused(message) => {
             eprintln!("draw: {message}");
             diag::log(Level::Error, &message);

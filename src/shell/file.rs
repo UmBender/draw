@@ -19,6 +19,10 @@ pub enum Opened {
     Loaded(Box<DocFile>),
     /// There is no such file: start empty, the first save creates it.
     Missing,
+    /// The file exists, is valid UTF-8 and has only whitespace (or no
+    /// bytes): start empty, the first save writes the drawing over it
+    /// (ADR-T216-1).
+    Empty,
     /// The file exists but cannot be read or is damaged or newer; the
     /// message names the file. It is never overwritten.
     Refused(String),
@@ -101,7 +105,7 @@ pub fn open(path: &Path) -> Opened {
 pub fn save_target(opened: &Opened, arg: Option<PathBuf>) -> Option<PathBuf> {
     match opened {
         Opened::Refused(_) => None,
-        Opened::Loaded(_) | Opened::Missing => arg,
+        Opened::Loaded(_) | Opened::Missing | Opened::Empty => arg,
     }
 }
 
