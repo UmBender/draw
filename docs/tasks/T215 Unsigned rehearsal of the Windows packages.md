@@ -1,7 +1,7 @@
 ---
 id: T215
 title: Unsigned rehearsal of the Windows packages
-status: ready
+status: in-progress
 wave: 92
 branch: task/T215-windows-packages-rehearsal
 depends_on: []
@@ -25,10 +25,12 @@ A manual run of `release-windows.yml` builds the MSI and the zip without signing
 
 ## Spec
 
-- **AC-1** — Signing and signature checks run only for `v*` tags, where a missing secret still fails the run. *Test:* `release_windows_signs_every_tag` in `tests/packaging.rs`.
-- **AC-2** — Outside a tag nothing is attached to a GitHub release, and the artifact name says `unsigned`. *Test:* `release_windows_rehearsal_publishes_nothing`.
-- **AC-3** — The rehearsal runs every Windows packaging test except `release_artifacts_are_signed`, which is skipped by name and only outside a tag. *Test:* `release_windows_rehearsal_skips_only_the_signature_test`.
-- **AC-4** — The hardening, size, icon, MSI install/uninstall and `.draw` association tests pass. *Test:* a green manual run on the branch head, with its URL in the *Log*.
+- **AC-1** — Signing and signature checks run only for `v*` tags, where a missing secret still fails the run. Concretely, in `release-windows.yml` the steps *Sign draw.exe and MSI via SignPath Foundation* and *Verify Authenticode signatures* each carry `if: startsWith(github.ref, 'refs/tags/v')`, and the signing script still throws when `SIGNPATH_API_TOKEN` is empty. *Test:* `release_windows_signs_every_tag` in `tests/packaging.rs` (reads the workflow text, step by step).
+- **AC-2** — Outside a tag nothing is attached to a GitHub release (the attach step keeps `if: startsWith(github.ref, 'refs/tags/v')` and is the only step that runs `gh release`), and the uploaded artifact is named `draw-windows-x86_64-unsigned` outside a tag and `draw-windows-x86_64` on a tag (an `if`-style expression on the same condition). *Test:* `release_windows_rehearsal_publishes_nothing`.
+- **AC-3** — The test step runs `cargo test --test packaging -- --ignored --test-threads=1` on a tag, and the same command plus `--skip release_artifacts_are_signed` outside a tag; no other `--skip` exists. *Test:* `release_windows_rehearsal_skips_only_the_signature_test`.
+- **AC-4** — The hardening, size, icon, MSI install/uninstall and `.draw` association tests pass. *Test:* a green manual run (`gh workflow run release-windows.yml --ref task/T215-windows-packages-rehearsal`) on the branch head, with its URL in the *Log*. Fixes for failures in those tests go in `tests/packaging.rs`, `packaging/windows/**`, `build.rs` or `.cargo/config.toml` (files owned).
+
+No new types, no ADR: this is a workflow condition change (the owner's decision of 2026-12-15 is the record). The existing test `release_windows_workflow_pins_shas_and_verifies_signatures` keeps passing: the signing/verify text stays in the file.
 
 ## Out of scope
 
@@ -47,7 +49,7 @@ A manual run of `release-windows.yml` builds the MSI and the zip without signing
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T215): …`
+- [x] spec — `docs(T215): specify the unsigned rehearsal acceptance criteria`
 - [ ] tests — `test(T215): pin the unsigned rehearsal`
 - [ ] behaviour — `fix(T215): …`
 - [ ] quality — `chore(T215): pass clippy and rustfmt`
