@@ -84,7 +84,7 @@ Windows-only behaviour, checked by `e2e_windows_every_case`:
 
 - [x] spec — `docs(T214): specify Windows end-to-end acceptance criteria`
 - [x] tests — `test(T214): pin the Windows checkout and the skip list`
-- [ ] behaviour — `fix(T214): …`
+- [x] behaviour — `fix(T214): …`
 - [ ] quality — `chore(T214): pass clippy and rustfmt`
 - [ ] docs — `docs(T214): …`
 
@@ -127,3 +127,6 @@ No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`
   - New `.d3d11.` goldens, **for the owner to look at**: `creation-tools` (303 pixels differ), `menus-palette` (1006), `menus-sheet` (510), `selection-move-undo`, `text-formula`, `toolbar-clicks` and `window-resize` (197 each). Each capture and its diff was looked at: every shape, colour and position is right. The differences are on the rounded corners of the interface and, in the two menus, on some edges of letters.
   - UNATTENDED CHOICE: the letter edges count as anti-aliasing. In `menus-palette` the largest difference is 57 of 255 and the mean is 0.06. The other cases were not measured.
   - Left: run 5 on the commit with the goldens (`gh run list --branch task/T214-windows-e2e-green`; if there is none, push and start `nightly.yml`). The fuzz job outlasts the Windows one by minutes; the log comes only when the whole run ends. When `end-to-end (Windows)` is green, write the URL here and tick the behaviour step. Then quality and docs.
+- 2026-12-16 — behaviour finished (batch). **CI run 5 of 8 is green**, on `ee85762`: https://github.com/UmBender/draw/actions/runs/49804393444. In `end-to-end (Windows)` 14 cases pass and 2 are skipped with their reason; the suite takes 37 s. The other nightly jobs and the `CI` run of the same commit (https://github.com/UmBender/draw/actions/runs/49804394514) are green too (AC-5).
+  - The `CI` run before it, on `4576ba5`, failed only in `coverage (ratchet)`, in `draw-sys --test x11_selection`. The next commit adds only goldens and this note, and passes: the failure is intermittent. Its cause was not looked for; the test is outside *Files owned*.
+  - Next: quality step. A code change there needs a new run of `nightly.yml` (6 of 8); a docs-only commit does not.
