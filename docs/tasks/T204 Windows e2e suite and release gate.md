@@ -1,7 +1,7 @@
 ---
 id: T204
 title: Windows e2e suite and release gate
-status: review
+status: done
 wave: 83
 branch: task/T204-windows-e2e-suite-and-release-gate
 depends_on: [T203]
@@ -94,3 +94,4 @@ The end-to-end suite passes on the Windows CI job against `draw.exe`, and
 - 2026-12-14 — docs: documented the Windows e2e harness, `--e2e-frame`, `scripts/e2e.ps1`, and per-backend goldens in `docs/features/End-to-end tests.md`; verified `scripts/check.sh` passes on Linux; set `status: review`.
 - 2026-12-14 — integrated into `main`.
 - 2026-12-15 — back to `review`: the Windows e2e job has never run and the release gate looks for the wrong job name. Done when [[T211 Release gate reads the right Windows job]] and [[T214 Windows end-to-end suite runs green]] are merged.
+- 2026-12-16 — T211 and T214 are merged, and the Windows end-to-end job was green on the branch of T214 (https://github.com/UmBender/draw/actions/runs/49804393444); set to `done`.

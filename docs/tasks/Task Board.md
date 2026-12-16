@@ -376,6 +376,8 @@ flowchart TD
   T216[T216 Open empty and new files from the command line]
   T213 --> T217[T217 Test gates report every failure and stop hung runs]
   T218[T218 Present the frames on Windows] --> T214[T214 Windows end-to-end suite runs green]
+  T219[T219 Crashes in the X11 tests]
+  T220[T220 Publish the Flatpak repository with the site]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -477,6 +479,7 @@ flowchart TD
 | 92 | [[T211 Release gate reads the right Windows job]] · [[T212 End-to-end export case follows the files folder]] · [[T213 Native fault exit code on Windows]] · [[T215 Unsigned rehearsal of the Windows packages]] |
 | 93 | [[T216 Open empty and new files from the command line]] · [[T217 Test gates report every failure and stop hung runs]] · [[T218 Present the frames on Windows]] |
 | 94 | [[T214 Windows end-to-end suite runs green]] |
+| 95 | [[T219 Crashes in the X11 tests]] · [[T220 Publish the Flatpak repository with the site]] |
 
 ## Status
 
@@ -673,8 +676,8 @@ flowchart TD
 | [[T191 Windows pen and clipboard]] | done | T190 | `task/T191-windows-pen-and-clipboard` |
 | [[T192 Windows platform in main and the e2e suite]] | done | T189, T191 | `task/T192-windows-platform-in-main-and-the-e2e-suite` |
 | [[T193 Windows installer, signing and packages]] | review | T204 | `task/T193-windows-installer-signing-and-packages` |
-| [[T203 Windows clean exit and crash dump]] | review | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
-| [[T204 Windows e2e suite and release gate]] | review | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
+| [[T203 Windows clean exit and crash dump]] | done | T192 | `task/T203-windows-clean-exit-and-crash-dump` |
+| [[T204 Windows e2e suite and release gate]] | done | T203 | `task/T204-windows-e2e-suite-and-release-gate` |
 | [[T194 Nightly Miri and X11 end-to-end jobs]] | done | — | `fix/nightly-miri-and-x11-e2e` |
 | [[T195 X11 GLX window is double-buffered]] | done | — | `fix/x11-glx-double-buffer` |
 | [[T196 Pen pressure on X11 through Xwayland]] | done | — | `fix/x11-pen-pressure-xwayland` |
@@ -698,3 +701,5 @@ flowchart TD
 | [[T216 Open empty and new files from the command line]] | done | — | `task/T216-open-empty-and-new-files` |
 | [[T217 Test gates report every failure and stop hung runs]] | done | T213 | `task/T217-gates-report-every-failure` |
 | [[T218 Present the frames on Windows]] | done | — | `task/T218-present-frames-on-windows` |
+| [[T219 Crashes in the X11 tests]] | ready | — | `task/T219-crashes-in-the-x11-tests` |
+| [[T220 Publish the Flatpak repository with the site]] | ready | — | `task/T220-publish-the-flatpak-repository` |
