@@ -1,11 +1,11 @@
 ---
 id: T214
 title: Windows end-to-end suite runs green
-status: ready
+status: in-progress
 wave: 92
 branch: task/T214-windows-e2e-green
 depends_on: []
-adrs: []
+adrs: [ADR-T214-1]
 feature: "[[Windows]]"
 tutorial: ""
 tags: [task, windows]
@@ -27,11 +27,39 @@ The `e2e-windows` job of the nightly workflow runs the suite against `draw.exe` 
 
 ## Spec
 
-- **AC-1** — The job checks the repository out on Windows. *Test:* `nightly_windows_job_checks_out_like_ci` in `tests/ci.rs`.
-- **AC-2** — Cases that cannot run on Windows are skipped by an explicit list with a reason each, printed by the run. *Test:* `windows_skips_are_listed_with_a_reason` (*all*): every name is an existing case, and the reason is not empty.
-- **AC-3** — Every other case passes against the shared `expected.snap`. *Test:* `e2e_windows_every_case` (Windows).
-- **AC-4** — A pixel golden `*.d3d11.*` is added only where D3D11 differs from the shared golden in anti-aliasing; each is listed in the *Log* for the owner to look at. *Test:* `e2e_windows_every_case`.
+Design: [[ADR-T214-1 Windows end-to-end runs capture the window and set the user folders aside]].
+Tests marked *all* run on Linux too. Except for AC-1 they are in `tests/e2e_windows.rs`.
+
+- **AC-1** — The job checks the repository out on Windows. *Test:* `nightly_windows_job_checks_out_like_ci` in `tests/ci.rs` (*all*): `e2e-windows` has the `core.protectNTFS false` step before its checkout, the same sparse checkout lines as the `windows` job of `ci.yml`, and a `timeout-minutes`.
+- **AC-2** — Cases that cannot run on Windows are skipped by an explicit list with a reason each, printed by the run. *Test:* `windows_skips_are_listed_with_a_reason` (*all*): every name is an existing case, the reason is not empty, and the list is exactly the cases whose `input` has `sigint` or `end-keyboard`.
+- **AC-3** — Every other case passes against the shared `expected.snap`. *Test:* `e2e_windows_every_case` (Windows). The harness defects found by reading it are pinned on their own (*all*):
+  - `every_windows_case_translates` — every step of every case not skipped goes through `step_to_simulated` without a panic. Red today: the parser writes `button1`, `button_bit` knows only `left`.
+  - `step_to_simulated_hold_repeats_then_releases` — `hold r 900` is key down, `Wait(900)`, key down (the auto-repeat), key up. Red today: `-P` and `-p` are typed as text.
+  - `case_filter_selects_by_exact_name` — no filter or an empty one selects every case, `text-formula` only that one.
+  - `e2e_script_passes_the_case_to_the_harness` — `scripts/e2e.ps1` sets `DRAW_E2E_CASE` from `-Case`. Today it adds a second libtest filter, which selects nothing more.
+  - `window_args_size_and_capture` — the arguments of the window mode of `scripts/e2e.ps1` (ADR-T214-1).
+  - `exported_png_needs_exactly_one_file` — none or two PNG files is an error.
+  - `set_aside_restores_the_folder`, `set_aside_without_a_folder_leaves_none`, `set_aside_refuses_an_existing_saved_folder` (the error names the saved folder, and both folders keep their files).
+- **AC-4** — A pixel golden `*.d3d11.*` is added only where D3D11 differs from the shared golden in anti-aliasing; each is listed in the *Log* for the owner to look at. *Tests:* `e2e_windows_every_case`; `update_writes_only_d3d11_images` (*all*): `expected.ppm` → `expected.d3d11.ppm`, any `.snap` → nothing. Today `-Update` overwrites the shared goldens.
 - **AC-5** — The `end-to-end (Windows)` job is green on the branch head, with the run URL in the *Log*.
+
+Names the tests pin, all in `tests/e2e_windows.rs`, outside `#[cfg(windows)]`:
+
+- `struct Skip { case: &'static str, reason: &'static str }` and `const WINDOWS_SKIPS: &[Skip]`: `launch-sigint` (Windows has no `SIGINT`; log-off is tested by `tests/windows_process.rs`) and `regression-T79-no-keymap` (a Wayland keymap event). `fn skip_reason(case: &str) -> Option<&'static str>`; the run prints `e2e-windows: skipped <case>: <reason>`.
+- `WinInput::Wait(u32)`, milliseconds. `button_bit` takes `button1` (left), `button2` (middle) and `button3` (right), as the parser writes them.
+- `fn case_selected(case: &str, filter: Option<&str>) -> bool`
+- `enum WindowAction { Resize(u32, u32), Capture(PathBuf) }` and `fn window_args(window: usize, action: &WindowAction) -> Vec<String>`: `-Window <handle>`, then `-Width <w> -Height <h>` or `-Capture <file>`.
+- `fn exported_png(dir: &Path) -> Result<PathBuf, String>`
+- `struct SetAside`, `fn SetAside::new(dir: &Path) -> Result<Self, String>`: renames `dir` to `<dir>.e2e-saved`; `Drop` removes what the run left and renames it back.
+- `fn update_target(case_dir: &Path, name: &str) -> Option<PathBuf>`
+
+Windows-only behaviour, checked by `e2e_windows_every_case`:
+
+- The window is 800×600 before the first step; `resize` sizes it and waits for `viewport <w>.0 <h>.0` in the dump.
+- The screenshot is the captured window, kept as `actual.ppm` in `target/e2e/<case>/`, with `actual.snap` and a copy of `draw.log`: the artifact of a failed run is where a `.d3d11.` golden comes from.
+- `export` compares the one PNG in `documents()\draw` with the captured window.
+- The state folder is emptied between cases. A missing `draw.log` is a failure, not an empty log.
+- `draw.exe` is killed when a case fails, so it cannot cover the next one.
 
 ## Out of scope
 
@@ -53,14 +81,20 @@ The `e2e-windows` job of the nightly workflow runs the suite against `draw.exe` 
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T214): …`
+- [x] spec — `docs(T214): specify Windows end-to-end acceptance criteria`
 - [ ] tests — `test(T214): pin the Windows checkout and the skip list`
 - [ ] behaviour — `fix(T214): …`
 - [ ] quality — `chore(T214): pass clippy and rustfmt`
 - [ ] docs — `docs(T214): …`
 
-No models step: no new types are expected (say so in the *Log* if that changes).
+No models step: the few types of the harness (`Skip`, `WindowAction`, `SetAside`) come with the behaviour.
 
 ## Log
 
 - 2026-12-15 — written from the review of the push to `main`; validates T204 AC-1.
+- 2026-12-16 — spec (batch): branch from `main`. No CI run yet (0 of 8): the defects pinned under AC-3 and AC-4 were found by reading the harness, and would hide each other in CI.
+  - UNATTENDED CHOICE: pixels come from a capture of the window, not from `--e2e-frame`, which has no toolbar or menus (ADR-T214-1).
+  - UNATTENDED CHOICE: the real state and files folders are set aside and restored, because the app does not read `LOCALAPPDATA` (ADR-T214-1).
+  - UNATTENDED CHOICE: `launch-sigint` is skipped although the harness maps it to a log-off: that path has its own test in `tests/windows_process.rs`.
+  - Not known until CI runs: whether the screen of `windows-latest` can be captured, and whether posted keys give the same text and modifiers as on Linux.
+  - Next: tests step.
