@@ -126,10 +126,13 @@ impl Default for Options {
     }
 }
 
-/// `args` without every `--detach`: what the detached copy is started with.
+/// `args` without every `--detach` and `-d`: what the detached copy is
+/// started with.
 #[must_use]
 pub fn without_detach(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
-    args.into_iter().filter(|arg| arg != "--detach").collect()
+    args.into_iter()
+        .filter(|arg| arg != "--detach" && arg != "-d")
+        .collect()
 }
 
 /// The command that starts the detached copy of `exe` with `args`: on Unix
@@ -247,6 +250,10 @@ fn read(args: &[OsString]) -> Result<Options, String> {
     let mut words = args.iter().peekable();
     while let Some(arg) = words.next() {
         let text = arg.to_string_lossy();
+        if text == "-d" {
+            options.detach = true;
+            continue;
+        }
         let Some(flag) = text.strip_prefix("--").filter(|name| !name.is_empty()) else {
             if text.starts_with('-') && text.len() > 1 {
                 return Err(format!("unknown option `{text}`"));

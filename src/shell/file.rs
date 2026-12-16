@@ -90,13 +90,49 @@ pub fn open(path: &Path) -> Opened {
         Err(err) if err.kind() == ErrorKind::NotFound => return Opened::Missing,
         Err(err) => return Opened::Refused(format!("{} not opened: {err}", path.display())),
     };
-    let parsed = String::from_utf8(text)
-        .map_err(|_| "not text".to_owned())
-        .and_then(|text| DocFile::parse(&text).map_err(|err| err.to_string()));
-    match parsed {
-        Ok(file) => Opened::Loaded(Box::new(file)),
-        Err(reason) => Opened::Refused(format!("{} not opened: {reason}", path.display())),
+    let text = match String::from_utf8(text) {
+        Ok(text) => text,
+        Err(_) => return Opened::Refused(format!("{} not opened: not text", path.display())),
+    };
+    if text.trim().is_empty() {
+        return Opened::Empty;
     }
+    match DocFile::parse(&text) {
+        Ok(file) => Opened::Loaded(Box::new(file)),
+        Err(err) => Opened::Refused(format!("{} not opened: {err}", path.display())),
+    }
+}
+
+/// Whether `path` can be opened and later saved, without writing anything:
+/// an error when [`open`] refuses it, or when it is missing and its folder
+/// does not exist (the save would fail). A bare name lives in the current
+/// folder.
+///
+/// # Errors
+///
+/// The message to print for the user, naming the file.
+pub fn check(path: &Path) -> Result<(), String> {
+    match open(path) {
+        Opened::Refused(message) => Err(message),
+        Opened::Missing => missing_folder(path).map_or(Ok(()), Err),
+        Opened::Loaded(_) | Opened::Empty => Ok(()),
+    }
+}
+
+/// The message when the folder that should hold the missing `path` does
+/// not exist.
+#[must_use]
+pub fn missing_folder(path: &Path) -> Option<String> {
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())?;
+    (!folder.is_dir()).then(|| {
+        format!(
+            "{} not saved yet: the folder {} does not exist",
+            path.display(),
+            folder.display()
+        )
+    })
 }
 
 /// The file `Ctrl+S` writes to after opening `arg` gave `opened`: the

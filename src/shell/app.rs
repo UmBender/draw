@@ -718,7 +718,8 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
     let state_dir = crate::shell::paths::state_dir();
     editor = restored_editor(editor, &launch, snapshot.as_deref(), state_dir.as_deref());
-    let mut save_path = file_arg.and_then(|path| open_file_argument(&mut editor, &path));
+    let mut save_path = file_arg
+        .and_then(|path| open_file_argument(&mut editor, &path, &mut report_to_terminal_and_log));
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
     let mut frame = CachedFrame::new(msaa_samples, frame_times);
     if renderer == Renderer::Retained {
@@ -1010,35 +1011,47 @@ fn serve_effects<P: Platform, G: Gpu>(
 /// Opens the file named on the command line into `editor` and returns the
 /// file `Ctrl+S` should write: the argument, unless it was refused, which
 /// leaves the canvas empty and the file untouched (ADR-T108-1).
-fn open_file_argument(editor: &mut Editor, path: &Path) -> Option<PathBuf> {
+fn open_file_argument(
+    editor: &mut Editor,
+    path: &Path,
+    report: &mut impl FnMut(Level, &str),
+) -> Option<PathBuf> {
     let opened = file::open(path);
     let target = file::save_target(&opened, Some(path.to_path_buf()));
     match opened {
         Opened::Loaded(loaded) => {
             editor.apply_file(*loaded);
-            diag::log(Level::Info, &format!("opened {}", path.display()));
+            report(Level::Info, &format!("opened {}", path.display()));
         }
         Opened::Missing => {
-            diag::log(
+            report(
                 Level::Info,
                 &format!(
                     "{} does not exist yet: the first Ctrl+S creates it",
                     path.display()
                 ),
             );
+            if let Some(message) = file::missing_folder(path) {
+                report(Level::Error, &message);
+            }
         }
         Opened::Empty => {
-            diag::log(
+            report(
                 Level::Info,
                 &format!("{} is empty: the first Ctrl+S writes it", path.display()),
             );
         }
-        Opened::Refused(message) => {
-            eprintln!("draw: {message}");
-            diag::log(Level::Error, &message);
-        }
+        Opened::Refused(message) => report(Level::Error, &message),
     }
     target
+}
+
+/// Prints errors on stderr and writes every line to the log.
+fn report_to_terminal_and_log(level: Level, message: &str) {
+    if level == Level::Error {
+        eprintln!("draw: {message}");
+    }
+    diag::log(level, message);
 }
 
 /// Writes the document to `target`, or to a new `<files folder>/draw-<date>-<time>.draw`
