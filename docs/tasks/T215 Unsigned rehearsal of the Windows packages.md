@@ -52,7 +52,7 @@ No new types, no ADR: this is a workflow condition change (the owner's decision 
 - [x] spec — `docs(T215): specify the unsigned rehearsal acceptance criteria`
 - [x] tests — `test(T215): pin the unsigned rehearsal`
 - [x] behaviour — `fix(T215): rehearse the Windows release unsigned outside tags`
-- [ ] quality — `chore(T215): pass clippy and rustfmt`
+- [x] quality — `chore(T215): pass clippy and rustfmt`
 - [ ] docs — `docs(T215): …`
 
 No models step: no new types are expected (say so in the *Log* if that changes).
@@ -62,3 +62,4 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 - 2026-12-15 — written from the review of the push to `main`; validates T193 AC-1 to AC-3 and AC-6. AC-4 (signature) waits for the SignPath secrets.
 - 2026-12-16 — tests step: the three workflow tests are red as designed (no `if:` yet). Shape the behaviour step must produce: the sign and verify steps carry `if: startsWith(github.ref, 'refs/tags/v')`; the upload step's `name:` is an expression using `startsWith(...)`, `'draw-windows-x86_64'` and `'draw-windows-x86_64-unsigned'`; two test steps named `Run Windows packaging verification tests…`, one with `if: startsWith(github.ref, 'refs/tags/v')` running the plain command, one with `if: ${{ !startsWith(github.ref, 'refs/tags/v') }}` adding `--skip release_artifacts_are_signed`. No new types (no models step).
 - 2026-12-16 — behaviour step: sign and verify steps gated on tags, two test steps (signed release / unsigned rehearsal with `--skip release_artifacts_are_signed`), artifact name by expression. The three workflow tests and `cargo test --test packaging` are green. AC-4 (a green manual run on the branch head) needs the branch pushed and `gh workflow run`; the batch may not push, so the owner runs `gh workflow run release-windows.yml --ref task/T215-windows-packages-rehearsal` and records the URL here.
+- 2026-12-16 — quality step: `scripts/check.sh` is green (fmt, clippy, clippy-windows, tests, compile-fail, docs); no code change needed. The `unused dependency` warnings in `draw-core` and `draw-gfx` manifests predate this task and are outside its files.
