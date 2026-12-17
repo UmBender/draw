@@ -7,6 +7,8 @@
 //! repository path. The token figures below are worked out by hand from
 //! the `usage` of each API message.
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,7 +35,9 @@ impl Fixture {
         let _ = fs::remove_dir_all(&root);
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/files/agent-audit");
         let repo = root.join("repo");
-        copy_tree(&source, &root, &repo.display().to_string());
+        // The fixtures are JSON: a Windows path needs its `\` escaped.
+        let repo_json = repo.display().to_string().replace('\\', "\\\\");
+        copy_tree(&source, &root, &repo_json);
         Self { root }
     }
 
@@ -49,8 +53,17 @@ impl Fixture {
         self.root.join("out")
     }
 
-    /// Runs the script on the fixture; `None` when `python3` cannot start.
+    /// Runs the script on the fixture; `None` when `python3` cannot run
+    /// (missing, or a stub that only points to an installer).
     fn audit(&self, args: &[&str]) -> Option<Output> {
+        let works = Command::new("python3")
+            .args(["-c", "import sys; sys.exit(sys.version_info < (3, 8))"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !works {
+            eprintln!("python3 not found: skipping");
+            return None;
+        }
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/agent-audit.py");
         let result = Command::new("python3")
             .arg(script)
@@ -147,7 +160,6 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
                 chars.next();
             }
             (true, '"') => quoted = false,
-            (true, _) => field.push(c),
             (false, '"') => quoted = true,
             (false, ',') => row.push(std::mem::take(&mut field)),
             (false, '\r') => {}
@@ -155,7 +167,7 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
                 row.push(std::mem::take(&mut field));
                 rows.push(std::mem::take(&mut row));
             }
-            (false, _) => field.push(c),
+            (_, _) => field.push(c),
         }
     }
     if !field.is_empty() || !row.is_empty() {
@@ -175,8 +187,7 @@ fn read_csv(path: &Path) -> Vec<BTreeMap<String, String>> {
 
 fn col<'a>(row: &'a BTreeMap<String, String>, name: &str) -> &'a str {
     row.get(name)
-        .map(String::as_str)
-        .unwrap_or_else(|| panic!("no column {name} in {row:?}"))
+        .map_or_else(|| panic!("no column {name} in {row:?}"), String::as_str)
 }
 
 fn num(row: &BTreeMap<String, String>, name: &str) -> i64 {
