@@ -1,7 +1,7 @@
 ---
 id: T223
 title: Audit what agent sessions read
-status: ready
+status: in-progress
 wave: 96
 branch: task/T223-audit-agent-sessions
 depends_on: []
@@ -38,7 +38,14 @@ Design:
 - Reason: a Bash call's `description`, else the last text the agent wrote before the call.
 - Outputs: `events.csv`, `sessions.csv` and `report.md`, with the columns and sections of the draft (totals, fixed overhead, tool calls by kind, files ranked by tokens added with re-reads and whole-file reads, what was looked for in the costliest files, repeated searches, other shell commands, largest results, per task, per session).
 
-Acceptance criteria (fixtures in `tests/files/agent-audit/`: two small Claude transcripts, one with a subagent, a runner `.json` and an agy `.jsonl`):
+Fixtures in `tests/files/agent-audit/`, hand-written so every number can be checked by hand:
+
+- `repo/` — a stand-in repository root (`--repo`): `notes.md` (3 lines), `src/lib.rs`, and `.batch/logs/T900-1.json` (`session_id` `aaaa…`, `total_cost_usd` `0.5`) and `.batch/logs/T901-1.jsonl` (agy).
+- `project/` — the transcript folder (`--project`): `aaaa….jsonl`, a batch session (`sdk-cli`) for T900 with a Read, a Grep, a shell `sed`, a shell `ls | grep`, a `git commit -m`, one API message split over two records, two parallel tool calls in one message, and one malformed line; `aaaa…/subagents/agent-1.jsonl` with one Read; `bbbb….jsonl`, an interactive session (`cli`) whose first prompt names T902 and that starts on a later day.
+
+Each test copies the fixtures to a temporary folder, runs `python3 scripts/agent-audit.py --repo <tmp>/repo --project <tmp>/project --out <tmp>/out …`, and reads the CSV files and the report. The helper `audit(args) -> Option<Output>` returns `None`, and the test returns early after printing `python3 not found: skipping`, when `python3` cannot be started.
+
+Acceptance criteria:
 
 - **AC-1** — Every tool call becomes one row of `events.csv` with session, task, tool, kind, files and detail; a Read keeps its line range and the file's total lines. *Test:* `tests/agent_audit.rs` `each_tool_call_is_one_event`.
 - **AC-2** — Usage is counted once per API message, and *added* is the context growth shared by result size; the numbers match hand-computed values for the fixture. *Test:* `added_tokens_follow_the_context_growth`.
@@ -49,7 +56,7 @@ Acceptance criteria (fixtures in `tests/files/agent-audit/`: two small Claude tr
 - **AC-7** — `--since`, `--task` and `--batch-only` filter sessions; no match exits `1` with a message. *Test:* `filters_select_sessions`.
 - **AC-8** — `report.md` has every section, and re-reads and whole-file reads are counted per file. *Test:* `report_has_every_section`.
 - **AC-9** — The script writes only to `--out`, and a malformed line in a transcript is skipped. *Test:* `inputs_are_untouched_and_bad_lines_skipped`.
-- **AC-10** — The tests skip with a message when `python3` is missing. *Test:* the helper in `tests/agent_audit.rs`.
+- **AC-10** — The tests skip with a message when `python3` is missing. *Test:* the `audit` helper in `tests/agent_audit.rs`, used by every test above.
 
 ## Out of scope
 
@@ -67,7 +74,7 @@ Acceptance criteria (fixtures in `tests/files/agent-audit/`: two small Claude tr
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T223): specify the agent session audit` (on `main`)
+- [x] spec — `docs(T223): specify the agent session audit` (on `main`)
 - [ ] tests — `test(T223): pin the agent session audit`
 - [ ] models — skipped: a standalone script with no types shared with the crates
 - [ ] behaviour — `feat(T223): audit what agent sessions read and cost`
@@ -77,3 +84,4 @@ Acceptance criteria (fixtures in `tests/files/agent-audit/`: two small Claude tr
 ## Log
 
 - 2026-12-17 — written from the owner's request: before proposing changes to notes, skills, code style or quality gates, a simple tool to measure which files agents read, what they looked for, why, and what it cost. A working draft of `scripts/agent-audit.py` exists, uncommitted; the behaviour step starts from it once the tests are in.
+- 2026-12-17 — spec step on `task/T223-audit-agent-sessions`: fixtures and the test helper settled. The draft is kept outside the tree until the behaviour step, so the tests commit stays red.
