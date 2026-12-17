@@ -378,6 +378,7 @@ flowchart TD
   T218[T218 Present the frames on Windows] --> T214[T214 Windows end-to-end suite runs green]
   T219[T219 Crashes in the X11 tests]
   T220[T220 Publish the Flatpak repository with the site]
+  T221[T221 Inline styles in text blocks] --> T222[T222 Full Markdown in the converter]
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -480,6 +481,8 @@ flowchart TD
 | 93 | [[T216 Open empty and new files from the command line]] · [[T217 Test gates report every failure and stop hung runs]] · [[T218 Present the frames on Windows]] |
 | 94 | [[T214 Windows end-to-end suite runs green]] |
 | 95 | [[T219 Crashes in the X11 tests]] · [[T220 Publish the Flatpak repository with the site]] |
+| 96 | [[T221 Bold, italic, code and strikethrough in text blocks]] |
+| 97 | [[T222 Full Markdown in the converter]] |
 
 ## Status
 
@@ -703,3 +706,5 @@ flowchart TD
 | [[T218 Present the frames on Windows]] | done | — | `task/T218-present-frames-on-windows` |
 | [[T219 Crashes in the X11 tests]] | ready | — | `task/T219-crashes-in-the-x11-tests` |
 | [[T220 Publish the Flatpak repository with the site]] | ready | — | `task/T220-publish-the-flatpak-repository` |
+| [[T221 Bold, italic, code and strikethrough in text blocks]] | ready | — | `task/T221-inline-styles-in-text-blocks` |
+| [[T222 Full Markdown in the converter]] | ready | T221 | `task/T222-full-markdown-in-the-converter` |
