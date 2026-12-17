@@ -312,7 +312,8 @@ fn programs_started_by_tests() -> Vec<String> {
 /// every runner has.
 fn package_of_test_program(program: &str) -> Option<&'static str> {
     match program {
-        "bash" | "sh" | "kill" | "sleep" | "true" | "git" => None,
+        // python3: on every GitHub runner; the T223 tests skip where it cannot run.
+        "bash" | "sh" | "kill" | "sleep" | "true" | "git" | "python3" => None,
         built if built.starts_with("CARGO_BIN_EXE_") => None,
         "sway" | "swaymsg" => Some("sway"),
         "wtype" => Some("wtype"),
