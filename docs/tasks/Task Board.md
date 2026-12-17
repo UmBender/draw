@@ -709,4 +709,4 @@ flowchart TD
 | [[T220 Publish the Flatpak repository with the site]] | ready | — | `task/T220-publish-the-flatpak-repository` |
 | [[T221 Bold, italic, code and strikethrough in text blocks]] | ready | — | `task/T221-inline-styles-in-text-blocks` |
 | [[T222 Full Markdown in the converter]] | ready | T221 | `task/T222-full-markdown-in-the-converter` |
-| [[T223 Audit what agent sessions read]] | ready | — | `task/T223-audit-agent-sessions` |
+| [[T223 Audit what agent sessions read]] | done | — | `task/T223-audit-agent-sessions` |

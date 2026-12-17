@@ -45,6 +45,10 @@ All notable changes to draw are listed here. The format follows
 - User documentation site in `site/` built with mdBook and published to
   GitHub Pages on `v*` tags (and `workflow_dispatch`), with generated
   shortcut tables and CLI flags checked against `draw --help`.
+- `scripts/agent-audit.py` measures agent sessions from their transcripts:
+  the files read and searched, what was looked for and why, the context
+  each result added and what each session re-sent
+  (`docs/process/Agent Audit.md`).
 
 ### Changed
 

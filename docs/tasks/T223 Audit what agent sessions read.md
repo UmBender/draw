@@ -1,7 +1,7 @@
 ---
 id: T223
 title: Audit what agent sessions read
-status: review
+status: done
 wave: 96
 branch: task/T223-audit-agent-sessions
 depends_on: []
@@ -90,3 +90,4 @@ Acceptance criteria:
 - 2026-12-17 — models step skipped, as planned. Behaviour step: the draft with `--repo` (also the default for `--project` and `--out`); the 9 tests pass, and a run on the real batch sessions still gives 62 sessions and 2046 tool calls.
 - 2026-12-17 — quality step: clippy wanted `#![allow(clippy::expect_used)]` (as in `tests/detach_cli.rs`) and merged match arms; `regression_T194_ci_test_jobs_install_every_test_program` needed `python3` in `package_of_test_program`, so `tests/ci.rs` was added to *Files owned* for that function. The helper now runs `python3 -c …` first and skips when it fails (a Windows installer stub), and the fixture path is JSON-escaped for Windows. `scripts/check.sh` green.
 - 2026-12-17 — docs step: `docs/process/Agent Audit.md` explains how to run the script and read the report. No feature or tutorial note: the task has no `feature` and changes nothing in the app. Status set to `review`.
+- 2026-12-17 — integrated into `main`.

@@ -19,7 +19,7 @@ No files to manage: draw, think, throw away. An autosave covers crashes
 
 | Area | Entry point |
 |------|-------------|
-| How we work | [[Workflow]] · [[Commit Convention]] · [[Quality Gates]] · [[Parallel Execution]] |
+| How we work | [[Workflow]] · [[Commit Convention]] · [[Quality Gates]] · [[Parallel Execution]] · [[Agent Audit]] |
 | What to build | [[Task Board]] |
 | Why it is built this way | [[Decision Log]] · [[Decision Protocol]] |
 | How it is built | [[Architecture]] · [[Keymap]] · [[Theme]] |
