@@ -77,7 +77,7 @@ Acceptance criteria:
 - [x] spec — `docs(T223): specify the agent session audit` (on `main`)
 - [x] tests — `test(T223): pin the agent session audit`
 - [ ] models — skipped: a standalone script with no types shared with the crates
-- [ ] behaviour — `feat(T223): audit what agent sessions read and cost`
+- [x] behaviour — `feat(T223): audit what agent sessions read and cost`
 - [ ] quality — `chore(T223): pass clippy and rustfmt`
 - [ ] docs — `docs(T223): document the agent session audit`
 
@@ -86,3 +86,4 @@ Acceptance criteria:
 - 2026-12-17 — written from the owner's request: before proposing changes to notes, skills, code style or quality gates, a simple tool to measure which files agents read, what they looked for, why, and what it cost. A working draft of `scripts/agent-audit.py` exists, uncommitted; the behaviour step starts from it once the tests are in.
 - 2026-12-17 — spec step on `task/T223-audit-agent-sessions`: fixtures and the test helper settled. The draft is kept outside the tree until the behaviour step, so the tests commit stays red.
 - 2026-12-17 — tests step: 9 tests in `tests/agent_audit.rs`, red because the script is missing. UNATTENDED CHOICE: the fixtures hold `@REPO@`, replaced by the copy's repository path, so absolute paths in transcripts resolve inside the temporary copy. AC-10 has no test of its own: every test goes through the `audit` helper that skips without `python3`.
+- 2026-12-17 — models step skipped, as planned. Behaviour step: the draft with `--repo` (also the default for `--project` and `--out`); the 9 tests pass, and a run on the real batch sessions still gives 62 sessions and 2046 tool calls.
