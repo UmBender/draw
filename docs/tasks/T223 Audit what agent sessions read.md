@@ -1,7 +1,7 @@
 ---
 id: T223
 title: Audit what agent sessions read
-status: in-progress
+status: review
 wave: 96
 branch: task/T223-audit-agent-sessions
 depends_on: []
@@ -77,10 +77,10 @@ Acceptance criteria:
 
 - [x] spec — `docs(T223): specify the agent session audit` (on `main`)
 - [x] tests — `test(T223): pin the agent session audit`
-- [ ] models — skipped: a standalone script with no types shared with the crates
+- [x] models — skipped: a standalone script with no types shared with the crates
 - [x] behaviour — `feat(T223): audit what agent sessions read and cost`
 - [x] quality — `chore(T223): pass clippy and the CI program list`
-- [ ] docs — `docs(T223): document the agent session audit`
+- [x] docs — `docs(T223): document the agent session audit`
 
 ## Log
 
@@ -89,3 +89,4 @@ Acceptance criteria:
 - 2026-12-17 — tests step: 9 tests in `tests/agent_audit.rs`, red because the script is missing. UNATTENDED CHOICE: the fixtures hold `@REPO@`, replaced by the copy's repository path, so absolute paths in transcripts resolve inside the temporary copy. AC-10 has no test of its own: every test goes through the `audit` helper that skips without `python3`.
 - 2026-12-17 — models step skipped, as planned. Behaviour step: the draft with `--repo` (also the default for `--project` and `--out`); the 9 tests pass, and a run on the real batch sessions still gives 62 sessions and 2046 tool calls.
 - 2026-12-17 — quality step: clippy wanted `#![allow(clippy::expect_used)]` (as in `tests/detach_cli.rs`) and merged match arms; `regression_T194_ci_test_jobs_install_every_test_program` needed `python3` in `package_of_test_program`, so `tests/ci.rs` was added to *Files owned* for that function. The helper now runs `python3 -c …` first and skips when it fails (a Windows installer stub), and the fixture path is JSON-escaped for Windows. `scripts/check.sh` green.
+- 2026-12-17 — docs step: `docs/process/Agent Audit.md` explains how to run the script and read the report. No feature or tutorial note: the task has no `feature` and changes nothing in the app. Status set to `review`.
