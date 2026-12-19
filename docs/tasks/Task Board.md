@@ -378,7 +378,9 @@ flowchart TD
   T218[T218 Present the frames on Windows] --> T214[T214 Windows end-to-end suite runs green]
   T219[T219 Crashes in the X11 tests]
   T220[T220 Publish the Flatpak repository with the site]
-  T221[T221 Inline styles in text blocks] --> T222[T222 Full Markdown in the converter]
+  T221[T221 Inline styles in text blocks] --> T224[T224 Fenced code blocks in text blocks]
+  T224 --> T222[T222 Full Markdown in the converter]
+  T222 --> T225[T225 Markdown containers, links, images and tables]
   T223[T223 Audit what agent sessions read]
 ```
 
@@ -483,7 +485,9 @@ flowchart TD
 | 94 | [[T214 Windows end-to-end suite runs green]] |
 | 95 | [[T219 Crashes in the X11 tests]] · [[T220 Publish the Flatpak repository with the site]] |
 | 96 | [[T221 Bold, italic, code and strikethrough in text blocks]] · [[T223 Audit what agent sessions read]] |
-| 97 | [[T222 Full Markdown in the converter]] |
+| 97 | [[T224 Fenced code blocks in text blocks]] |
+| 98 | [[T222 Full Markdown in the converter]] |
+| 99 | [[T225 Markdown containers, links, images and tables in the converter]] |
 
 ## Status
 
@@ -708,5 +712,7 @@ flowchart TD
 | [[T219 Crashes in the X11 tests]] | ready | — | `task/T219-crashes-in-the-x11-tests` |
 | [[T220 Publish the Flatpak repository with the site]] | ready | — | `task/T220-publish-the-flatpak-repository` |
 | [[T221 Bold, italic, code and strikethrough in text blocks]] | ready | — | `task/T221-inline-styles-in-text-blocks` |
-| [[T222 Full Markdown in the converter]] | ready | T221 | `task/T222-full-markdown-in-the-converter` |
+| [[T222 Full Markdown in the converter]] | ready | T221, T224 | `task/T222-full-markdown-in-the-converter` |
 | [[T223 Audit what agent sessions read]] | done | — | `task/T223-audit-agent-sessions` |
+| [[T224 Fenced code blocks in text blocks]] | ready | T221 | `task/T224-fenced-code-blocks-in-text-blocks` |
+| [[T225 Markdown containers, links, images and tables in the converter]] | ready | T222 | `task/T225-markdown-containers-links-images-tables` |

@@ -15,7 +15,7 @@ tags: [task, core, text, gfx]
 
 ## Goal
 
-A text block shows `**bold**`, `*italic*`, `***bold italic***`, `` `code` ``, `~~struck~~` and fenced code blocks with real styles, the way `$…$` already shows a formula: the markers are part of the text, the committed block draws the styled result, and edit mode shows the source. Code spans and code blocks are where text is code: nothing inside them is styled or typeset, so `*` in code is always a plain `*`, as it is in `$…$`. It is what [[T222 Full Markdown in the converter]] needs to keep emphasis and code instead of dropping them.
+A text block shows `**bold**`, `*italic*`, `***bold italic***`, `` `code` `` and `~~struck~~` with real styles, the way `$…$` already shows a formula: the markers are part of the text, the committed block draws the styled result, and edit mode shows the source. Code spans are where text is code: nothing inside them is styled or typeset, so `*` in code is always a plain `*`, as it is in `$…$`. Fenced code blocks are [[T224 Fenced code blocks in text blocks]]. It is what [[T222 Full Markdown in the converter]] needs to keep emphasis and code instead of dropping them.
 
 ## Known facts (2026-12-17)
 
@@ -32,10 +32,9 @@ Read from the code, not yet run:
 Proposed design (to settle in the spec step, with an ADR):
 
 - **Syntax** — the CommonMark inline rules for `*`, `_`, `**`, `__`, `` ` `` (any run length), plus `~~` from GFM, on one line, with left- and right-flanking delimiter runs. `\*`, `\_`, `` \` ``, `\~` are literal. Nothing inside `$…$` or a code span is styled. A marker with no partner is plain text.
-- **Code blocks** — a line that is only ` ``` ` (three or more backticks, or `~~~`, optionally followed by an info string such as `cpp`) opens a code block; the next line with a fence of the same character and at least the same length closes it, and an unclosed block runs to the end of the text. The lines between are code: no styles, no formulas, no escapes. The fence lines are hidden in the committed block. The info string is kept in the layout run (`lang`) so syntax highlighting can be added later; for now it changes nothing.
 - **Layout** — `typeset` gives each run a style (`regular`, `bold`, `italic`, `bold italic`, `code`, plus a `struck` flag). Markers take no cells in the committed block, so `bounds` shrinks with them; `source_bounds` is unchanged.
 - **Fonts** — Adwaita Mono Bold, Italic and Bold Italic subsets, cut with the same script as the regular face. Every glyph keeps the 0.6 em advance, so the grid does not change.
-- **Drawing** — code spans get the theme's code colour and a background band one cell tall; a code block gets one background box as wide as its longest line and as tall as its lines; struck runs get a line through the middle of the x-height. Screen, SVG and PNG draw the same thing.
+- **Drawing** — code spans get the theme's code colour and a background band one cell tall; struck runs get a line through the middle of the x-height. Screen, SVG and PNG draw the same thing.
 - **Editing** — edit mode shows the source, as with formulas. No shortcut to add styles.
 
 Acceptance criteria:
@@ -46,9 +45,7 @@ Acceptance criteria:
 - **AC-4** — A committed block's bounds leave out the markers; edit mode measures the source. *Test:* `text_layout` `bounds_skip_markers_source_bounds_keep_them`.
 - **AC-5** — The three new faces are loaded and every glyph of each has the same advance as the regular face. *Test:* `font_faces_share_the_advance`.
 - **AC-6** — SVG and PNG exports draw bold, italic, code and struck runs. *Tests:* `svg` `exports_inline_styles`, `snapshot_image` `draws_inline_styles`.
-- **AC-7** — A fenced code block keeps every character of its lines as written, `*`, `_`, `$` and `\` included; its fence lines take no cells; an unclosed block runs to the end; the info string is kept and changes nothing. *Tests:* `text_layout` `code_blocks_are_literal`, `unclosed_code_block_runs_to_the_end`, `code_block_keeps_its_info_string`.
-- **AC-8** — A code block is drawn with one background box on screen, in SVG and in PNG. *Tests:* `svg` `exports_code_blocks`, `snapshot_image` `draws_code_blocks`.
-- **AC-9** — Layout stays total: any text gives runs whose bytes cover the text once. *Test:* proptest `inline_runs_cover_the_text`.
+- **AC-7** — Layout stays total: any text gives runs whose bytes cover the text once. *Test:* proptest `inline_runs_cover_the_text`.
 
 ## Decided with the owner (2026-12-17)
 
@@ -59,7 +56,7 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 - Headings, lists and links inside a text block: they belong to the converter ([[T222 Full Markdown in the converter]]).
 - Proportional fonts and other font sizes inside one block.
 - Shortcuts or toolbar buttons that add styles.
-- Syntax highlighting in code blocks (the info string is kept for it).
+- Fenced code blocks: [[T224 Fenced code blocks in text blocks]].
 
 ## Files owned
 
@@ -86,3 +83,4 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 
 - 2026-12-17 — written from the owner's request: the Markdown converter must keep bold, italic and code with proper support, not drop them.
 - 2026-12-17 — the owner accepts the CommonMark rule for `*` and adds fenced code blocks inside text blocks, so code and math keep a plain `*`; highlighting maybe later.
+- 2026-12-19 — split in the batch plan (more than 7 ACs): fenced code blocks (old AC-7, AC-8) move to [[T224 Fenced code blocks in text blocks]]; old AC-9 is now AC-7.
