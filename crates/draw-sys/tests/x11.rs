@@ -152,6 +152,37 @@ fn x11_egl_fallback_swaps_on_the_window() {
     assert_eq!(gl.swap_buffers(), Ok(()));
 }
 
+/// T219: an X11 `EGLDisplay` was never terminated, so Mesa kept it, still
+/// initialized, keyed by the native `Display*`. After `XCloseDisplay` another
+/// thread's `XOpenDisplay` could get the same address and Mesa reused the
+/// freed xcb connection (`SIGSEGV`, glibc heap corruption or
+/// `EGL_BAD_ALLOC`). Threads opening and dropping EGL windows at once make
+/// that address reuse frequent.
+#[test]
+#[allow(non_snake_case)] // `regression_<ID>_<slug>` (Workflow)
+fn regression_T219_egl_display_outlives_x_connection() {
+    const THREADS: usize = 8;
+    const ROUNDS: usize = 40;
+
+    let workers: Vec<_> = (0..THREADS)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let server = xvfb::Xvfb::start();
+                for _ in 0..ROUNDS {
+                    let platform = open(&server, GlBackend::Egl);
+                    let gl = platform.gl();
+                    assert_eq!(gl.make_current(), Ok(()));
+                    assert_eq!(gl.swap_buffers(), Ok(()));
+                }
+            })
+        })
+        .collect();
+
+    for worker in workers {
+        assert!(worker.join().is_ok(), "an EGL open, swap or drop failed");
+    }
+}
+
 #[test]
 fn x11_missing_display_is_an_error_value() {
     let err = X11Platform::open(Some(":9999"), "t", "c", 10, 10, GlBackend::Glx).err();
