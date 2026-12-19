@@ -83,19 +83,14 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 - `crates/draw-core/src/core/snapshot_image.rs`
 - `crates/draw-gfx/` (glyph faces only)
 - `src/shell/app.rs` (font loading only)
+- `crates/draw-core/src/core/tex/glyphs.rs` (the three `Face` variants and their arms in `math_glyph_metrics` only)
+- `src/shell/glyphs.rs` (one font per face in the atlas and the export outlines, regular fallback)
+- `src/shell/render.rs` (drawing the code band mesh of a text chunk only)
+- any file with an exhaustive `match` on `Face` that stops compiling (new arms that behave like `Face::Text` only)
 - `assets/fonts/` (the three new subsets and their licence)
 - `site/src/text-and-formulas.md`
 - `docs/decisions/ADR-T221-1 Inline styles as markup in the text.md`
 - this note
-
-### Needed beyond this list (owner approval required)
-
-The spec step found that the faces, the atlas and the screen drawing live outside the files above. The implementation also needs:
-
-- `crates/draw-core/src/core/tex/glyphs.rs` — the three `Face` variants and their arms in `math_glyph_metrics` (no other change).
-- `src/shell/glyphs.rs` — one font per face in the atlas and in the export outlines, regular fallback.
-- `src/shell/render.rs` — draw the code band mesh of a text chunk (no other change).
-- any exhaustive `match` on `Face` that stops compiling (only new arms that behave like `Face::Text`).
 
 ## Subtasks (one commit each)
 
@@ -114,3 +109,4 @@ The spec step found that the faces, the atlas and the screen drawing live outsid
 - 2026-12-19 — spec step (batch, phase 1): contract, signatures and test names written; [[ADR-T221-1 Inline styles as markup in the text]] proposed.
 - 2026-12-19 — UNATTENDED CHOICE: code colour is the block's text colour at 12 % opacity for the band, code glyphs keep the text colour (no new theme colour). Recorded in ADR-T221-1.
 - 2026-12-19 — BLOCKED (batch): the implementation needs files outside *Files owned*: `crates/draw-core/src/core/tex/glyphs.rs` (`Face` variants), `src/shell/glyphs.rs` (font per face in the atlas and outlines) and `src/shell/render.rs` (draw the code band mesh); listed under *Needed beyond this list*. The note's "`crates/draw-gfx/` (glyph faces only)" assumed the faces lived there. Tried: keeping styles outside `tex::Face`, but the atlas, the export outlines and `Ink::Glyph` are keyed by `Face`, so a bold glyph cannot reach a bold font without it. Recommended fix: the owner approves the extra files (add them to *Files owned*) and the batch resumes at step 3 (failing tests), which fit in the owned files.
+- 2026-12-19 — the owner approves the extra files: `tex/glyphs.rs`, `src/shell/glyphs.rs`, `src/shell/render.rs` and exhaustive `match` arms on `Face` are now in *Files owned*. Unblocked; the batch resumes at step 2 (failing tests).
