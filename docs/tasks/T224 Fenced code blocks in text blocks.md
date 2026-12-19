@@ -54,6 +54,7 @@ Acceptance criteria:
 - `crates/draw-core/src/core/svg.rs`
 - `crates/draw-core/src/core/snapshot_image.rs`
 - `crates/draw-gfx/` (drawing the code block box only)
+- `src/shell/render.rs` (drawing the code block box mesh only; T221 found the screen's band mesh lives there)
 - `site/src/text-and-formulas.md`
 - `docs/features/Text blocks.md`
 - `docs/decisions/ADR-T224-1 Fenced code blocks in text blocks.md`
