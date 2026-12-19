@@ -1,7 +1,7 @@
 ---
 id: T219
 title: Crashes in the X11 tests
-status: in-progress
+status: review
 wave: 95
 branch: task/T219-crashes-in-the-x11-tests
 depends_on: []
@@ -41,6 +41,15 @@ Not known: whether the two crashes have one cause, and whether it is in `draw-sy
 - **AC-4** — `x11_platform_schedule_update_ends_the_wait` (in `crates/draw-sys/tests/x11.rs`) compares the two waits with each other instead of with 8 ms: it measures `K = 5` scheduled waits and `K` idle waits in the same process and asserts `2 × min(scheduled) < min(idle)` (and `min(idle) >= FRAME_WAIT / 2`, so an idle wait that ends at once is still caught). Taking the minimum of several waits removes the spikes of a busy machine; a scheduled update that does not end the wait gives `min(scheduled) ≈ FRAME_WAIT ≈ min(idle)` and fails. The *Log* records one mutation check: with the `schedule_update` call removed from the test, the test fails.
 - **AC-5** — The AC-1 command passes 500 times in a row for each program after the fix (chunks and counts in the *Log*), and `scripts/check.sh` is green.
 
+## Result
+
+Two causes, both in `draw-sys`, both seen only when several threads of one process open and close X11 connections at once (the parallel tests; the app opens one `X11Platform` on its main thread):
+
+1. **Never-terminated X11 `EGLDisplay`** — `egl.rs` terminated only Wayland EGL displays. Mesa keeps each `EGLDisplay` in a global list keyed by the native `Display*`; after `XCloseDisplay`, a new `Display` at the same address got the old, still-initialized EGL display with a freed xcb connection (stack: `xcb_get_geometry` ← `libEGL_mesa` ← `eglCreatePlatformWindowSurface`). Fixed by `eglTerminate` on X11 too, before `XCloseDisplay`. Regression test: `regression_T219_egl_display_outlives_x_connection` (`x11.rs`).
+2. **libXi's display list raced from several threads** — libXi/libXext keep one unlocked process-wide list of displays that used XInput, added to on the first XI call and removed from by the `XCloseDisplay` hook (stack: `XextAddDisplay` ← `XInput_find_display` ← `XIQueryVersion` ← `XiApi::open`). This gave the `SIGSEGV`s and the glibc heap-corruption aborts (CI and local). Fixed by a process-wide `XI_LOCK` around the libXi calls and `XCloseDisplay`, and libXi kept loaded for the life of the process. Regression test: `regression_T219_xinput_display_list_race` (`x11_selection.rs`).
+
+The late frames were the fixed 8 ms bounds of the two wait tests, now compared with idle waits (AC-4). After the fixes, both programs ran more than 500 times in a row under load with no failure (*Log*, docs session).
+
 ## Out of scope
 
 - Retrying or ignoring failed tests: it would hide a memory error.
@@ -63,7 +72,7 @@ Not known: whether the two crashes have one cause, and whether it is in `draw-sy
 - [x] tests-repro-xi — `test(T219): reproduce the XInput display list race` (multi-threaded `regression_T219_xinput_display_list_race` in `x11_selection.rs`, fails before the fix)
 - [x] behaviour-xi — `fix(T219): serialize the libXi calls across threads` (`XI_LOCK` around the libXi calls and `XCloseDisplay`, libXi kept loaded)
 - [x] quality — `chore(T219): pass clippy and rustfmt`
-- [ ] docs — `docs(T219): record the cause of the X11 crashes`
+- [x] docs — `docs(T219): record the cause of the X11 crashes`
 
 No models step: no new types are expected (say so in the *Log* if that changes).
 
@@ -128,6 +137,16 @@ No models step: no new types are expected (say so in the *Log* if that changes).
 - 2026-12-19 — behaviour-xi. `src/x11/xlib.rs`: a process-wide `static XI_LOCK: Mutex<()>` (taken by `xi_lock()`, poison ignored) is held around every call that reaches libXi's display list: `XIQueryVersion`, `XISelectEvents`, `XIQueryDevice`, `XGetEventData`, `XFreeEventData`, `XPending` and `XNextEvent` (reading an XI event off the wire runs libXi's `XInputWireToCookie`, which looks the display up; `XNextEvent` is only called with an event pending, so it never blocks under the lock) and `XCloseDisplay` (its close hook removes the display). `XIFreeDeviceInfo` only frees memory and is left out. libXi is pinned once per process (`static XI_PINNED: Once`, a second `Library::open` that is `mem::forget`-ten; `Library` is not `Send`/`Sync`, so no `OnceLock<Library>`), so it is never unloaded and reloaded. Not covered: Xlib calls that read replies (`XSync`, `XGetWindowProperty`, …) can also convert a queued XI event; only the platform's own event loop selects XI events, so that path stays on one thread per display. No new type (no models step). Whole files with `--test-threads=8`: `x11` 15 passed, `x11_selection` 16 passed (the regression test now takes about 5 s instead of 17).
   - Under load (`stress-ng --cpu 0 --timeout 590s` in the background, `timeout 580 bash target/t219/sigloop.sh 500 <x11_selection binary> regression_T219 --test-threads=8`), chunk 1: 37 green, 0 failed, no signal (`timeout` exit 124); chunk 2: 35 green, 0 failed, no signal. 72 green runs after the fix where the unpatched code hit a `SIGSEGV` on run 41 (P(72 green) at 1/40 ≈ 0.16: good, not proof; the AC-5 chunks of both programs are the real check). Next: quality, then docs with the AC-5 counts.
 - 2026-12-19 — quality. `scripts/check.sh`: one clippy `doc_markdown` error (`XInput` without backticks in the doc of `regression_T219_xinput_display_list_race`), fixed; rustfmt was already clean. `scripts/check.sh` green after it. Next: docs (cause of the crashes, AC-5 counts for both programs).
+- 2026-12-19 — docs, session 1 (AC-5 counts). Binaries rebuilt with both fixes: `target/debug/build/draw-sys/97301e6826c97446/out/x11-97301e6826c97446`, `target/debug/build/draw-sys/fac8ae260b72e003/out/x11_selection-fac8ae260b72e003`. Each chunk: `stress-ng --cpu 0 --timeout 590s` in the background, then `timeout 580 bash target/t219/loop.sh 500 <binary> --test-threads=8` (stops at the first failure; green count in `target/t219/count`).
+  - AC-5 chunk 1, `x11_selection` (whole file), under load: 34 green runs, 0 failed, no signal (`timeout` exit 124). The two regression tests make one run about 15 times longer than the runs the AC-1 rate (about 1 crash in 200 to 350 runs) was measured on, so 500 whole-file runs would take about 15 chunks per program.
+  - UNATTENDED CHOICE (owner to review): the 500-run count of AC-5 is taken with `--skip regression_T219` (the same tests as when the crash was measured, so 500 green runs still beat a 1-in-250 rate), and the whole files, regression tests included, are run green under load besides (chunk 1 above, plus `x11` below). No test is skipped from the suite itself.
+  - AC-5 chunk 2, `x11_selection --skip regression_T219`, under load: 424 green runs in a row, 0 failed, no signal (`timeout` exit 124).
+  - AC-5 chunk 3, `x11 --skip regression_T219`, under load: 315 green runs in a row, 0 failed, no signal (`timeout` exit 124).
+  - AC-5 chunk 4, `x11_selection --skip regression_T219`, under load: 281 green runs, 0 failed, no signal. With chunk 2: **705 green runs in a row for `x11_selection`** (AC-5 met for this program).
+  - AC-5 chunk 5, `x11 --skip regression_T219`, under load: 340 green runs, 0 failed, no signal. With chunk 3: **655 green runs in a row for `x11`** (AC-5 met for this program).
+  - AC-5 chunk 6, whole `x11` file (regression tests included), under load: 33 green runs, 0 failed, no signal. With chunk 1, both whole files ran green under load (34 + 33 runs).
+  - The stash `batch-T219-2026-12-19-handler` (the temporary signal handler of session 8) is still there for the owner to drop; it is never to be committed.
+  - Docs: no feature or tutorial note (a bug fix inside `draw-sys`, no user-visible change) and no ADR (the fixes stay in `draw-sys`; no test lock or test structure was added). The cause is summed up in *Result* above. `scripts/check.sh` green. Status → `review`.
 - *What is left* (session 7 on): next is `residual` (item (c) below: the crash of about 1 in 250 runs shared by GLX and EGL); then quality, docs, and the AC-5 counts. Older notes (session 5): next was `tests-repro-egl`, item (b) below; `residual` is item (c). (c) the residual crash shared by GLX and EGL: `grep` for EGL or GLX use in `src/x11/xlib.rs` (`open_context`, `Connection`) on the GLX path; process-wide Xlib state used from several threads (`XSetErrorHandler`, the `X_ERROR` static at `xlib.rs:110`). Regression test for the EGL defect (b): multi-threaded, fails before the `terminate` fix (e.g. 8 threads × open EGL → swap → drop on their own Xvfb; the unpatched EGL build failed within 10 runs, so a few seconds per thread should be enough).
 - *What was left before session 4*: confirm the cause by comparison, not with a single-thread test: (a) a temporary local change of `egl.rs:517` to `terminate = true` for X11 too (under `display_lock`, before `XCloseDisplay`; check in `xlib.rs` that the context is dropped before the connection), then the temporary EGL build of `x11_selection.rs` with `bash target/t219/sigloop.sh 500 <binary> --test-threads=8` under load: unpatched it hit a signal by run 10, so about 300 runs without a signal confirm the cause. (b) If it is confirmed, the regression test has to be multi-threaded: e.g. `regression_T219_egl_display_outlives_x_connection` with 8 threads, each running open EGL → swap → drop in a loop for a few seconds on its own Xvfb, which fails (signal) before the fix. (c) Then find out why the GLX build crashes too (about 1 in 200 runs): `grep` for EGL use on the GLX path in `src/x11/xlib.rs` (`open_context`, `Connection`). Earlier plan: two or three more `--test-threads=1` chunks; helgrind on 2 or 3 tests at once; or ask the owner to set `Storage=external` in `/etc/systemd/coredump.conf`.
 - *What was left before session 3*: tests-repro
