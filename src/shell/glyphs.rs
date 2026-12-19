@@ -590,7 +590,7 @@ impl ttf_parser::OutlineBuilder for PathBuilder {
 impl Outlines for FontOutlines<'_> {
     fn outline(&self, face: Face, ch: char) -> Option<Outline> {
         let font = match face {
-            Face::Text => &self.text,
+            Face::Text | Face::TextBold | Face::TextItalic | Face::TextBoldItalic => &self.text,
             Face::Math => &self.math,
         };
         let id = font.glyph_index(ch)?;

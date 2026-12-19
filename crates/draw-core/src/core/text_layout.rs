@@ -35,6 +35,102 @@ pub struct Glyph {
     pub pos: Vec2,
 }
 
+/// The look of a run of text (ADR-T221-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum InlineStyle {
+    /// Plain text.
+    #[default]
+    Regular,
+    /// `**bold**` or `__bold__`.
+    Bold,
+    /// `*italic*` or `_italic_`.
+    Italic,
+    /// `***both***`.
+    BoldItalic,
+    /// A backtick code span: drawn with the regular face, over a band.
+    Code,
+}
+
+/// What the bytes of a run are (ADR-T221-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RunKind {
+    /// Characters drawn as written.
+    #[default]
+    Text,
+    /// Markup with no ink and no cells: a delimiter run that pairs or an
+    /// escape backslash.
+    Marker,
+    /// A `$…$` formula, dollars included.
+    Formula,
+}
+
+/// One run of a text with a single look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InlineRun {
+    /// First byte of the run.
+    pub start: usize,
+    /// Byte after the last of the run.
+    pub end: usize,
+    /// The style of the run.
+    pub style: InlineStyle,
+    /// Whether the run is inside `~~…~~`.
+    pub struck: bool,
+    /// What the bytes are.
+    pub kind: RunKind,
+}
+
+/// Ink of a styled block that is not a glyph, in em from the block's
+/// top-left corner, like [`Layout`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Decoration {
+    /// The band behind a code span, one line tall.
+    CodeBand {
+        /// Top-left corner.
+        min: Vec2,
+        /// Bottom-right corner.
+        max: Vec2,
+    },
+    /// The line through struck text.
+    Strike {
+        /// Left end.
+        a: Vec2,
+        /// Right end.
+        b: Vec2,
+        /// Line width.
+        width: f32,
+    },
+}
+
+/// Height of a strike above the baseline, per unit of font size: half the
+/// x-height of the text font (530/1000 em).
+pub const STRIKE_RISE: f32 = 0.265;
+
+/// Width of a strike, per unit of font size.
+pub const STRIKE_WIDTH: f32 = 0.06;
+
+/// The runs of `text` under the inline syntax of ADR-T221-1: in order,
+/// non-empty, contiguous from 0 to `text.len()`, every bound a `char`
+/// boundary, adjacent [`RunKind::Text`] runs of one look merged. Empty text
+/// has none.
+#[must_use]
+pub fn inline_runs(text: &str) -> Vec<InlineRun> {
+    todo!("T221: parse {text:?}")
+}
+
+/// Whether `text` holds any inline markup: some run of [`inline_runs`] is a
+/// [`RunKind::Marker`].
+#[must_use]
+pub fn has_styles(text: &str) -> bool {
+    todo!("T221: look for markers in {text:?}")
+}
+
+/// The code bands and strikes of `text` (ADR-T221-1): one band per code
+/// span and one strike per struck run of each line.
+#[must_use]
+pub fn decorations(text: &str) -> Vec<Decoration> {
+    todo!("T221: decorate {text:?}")
+}
+
 /// The lines of `text`: always at least one, possibly empty.
 pub fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.split('\n')

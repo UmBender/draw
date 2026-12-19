@@ -111,9 +111,17 @@ pub struct TextChunk {
     key: Key,
     runs: Vec<Run>,
     rules: Mesh,
+    bands: Mesh,
 }
 
 impl TextChunk {
+    /// Untextured code span bands, drawn under the glyphs: one quad each,
+    /// the block's text colour at low alpha, world units (ADR-T221-1).
+    #[must_use]
+    pub fn bands(&self) -> &Mesh {
+        &self.bands
+    }
+
     /// Glyph quads by page, in draw order.
     #[must_use]
     pub fn runs(&self) -> &[Run] {
@@ -185,7 +193,16 @@ impl TextCache {
             return false;
         }
         let (runs, rules) = emit(spec, zoom, self.dpi, source);
-        self.chunks.insert(id, TextChunk { key, runs, rules });
+        let bands = Mesh::default();
+        self.chunks.insert(
+            id,
+            TextChunk {
+                key,
+                runs,
+                rules,
+                bands,
+            },
+        );
         self.emissions += 1;
         true
     }

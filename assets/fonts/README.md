@@ -16,6 +16,16 @@ pyftsubset AdwaitaMono-Regular.ttf \
 
 Every glyph is 600/1000 em wide; `core::text_layout` relies on that.
 
+## Bold, italic and bold italic
+
+`AdwaitaMono-{Bold,Italic,BoldItalic}-subset.ttf` draw the styled runs of
+text blocks (ADR-T221-1). They come from the same family under the same
+licence (`OFL.txt`), cut with the command above from
+`/usr/share/fonts/Adwaita/AdwaitaMono-{Bold,Italic,BoldItalic}.ttf`, with
+the output named `AdwaitaMono-<Style>-subset.ttf`. Their `head.fontRevision`
+is 34.08; the regular subset's is 34.01. Every glyph is 600/1000 em wide,
+which the `font_faces_share_the_advance` test checks.
+
 # Formula font
 
 `LatinModernMath-draw-subset.otf` is a subset of **Latin Modern Math**

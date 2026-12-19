@@ -610,6 +610,12 @@ pub enum Face {
     Text,
     /// The math font: formulas.
     Math,
+    /// The bold text font: `**bold**` runs (ADR-T221-1).
+    TextBold,
+    /// The italic text font: `*italic*` runs (ADR-T221-1).
+    TextItalic,
+    /// The bold italic text font: `***both***` runs (ADR-T221-1).
+    TextBoldItalic,
 }
 
 /// A kind of character that a math alphabet maps (ADR-T54-1).

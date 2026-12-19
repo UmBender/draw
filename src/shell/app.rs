@@ -79,6 +79,19 @@ pub const DEFAULT_MSAA_SAMPLES: i32 = 4;
 /// The embedded monospaced font for text blocks and labels (ADR-T29-1).
 pub const TEXT_FONT: &[u8] = include_bytes!("../../assets/fonts/AdwaitaMono-Regular-subset.ttf");
 
+/// The bold face of the text font, for `**bold**` runs (ADR-T221-1).
+pub const TEXT_BOLD_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/AdwaitaMono-Bold-subset.ttf");
+
+/// The italic face of the text font, for `*italic*` runs (ADR-T221-1).
+pub const TEXT_ITALIC_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/AdwaitaMono-Italic-subset.ttf");
+
+/// The bold italic face of the text font, for `***both***` runs
+/// (ADR-T221-1).
+pub const TEXT_BOLD_ITALIC_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/AdwaitaMono-BoldItalic-subset.ttf");
+
 /// The embedded formula font: a Latin Modern Math subset (ADR-T33-1).
 pub const MATH_FONT: &[u8] = include_bytes!("../../assets/fonts/LatinModernMath-draw-subset.otf");
 
