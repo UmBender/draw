@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::core::geom::{Aabb, Vec2};
@@ -114,21 +115,434 @@ pub const STRIKE_WIDTH: f32 = 0.06;
 /// has none.
 #[must_use]
 pub fn inline_runs(text: &str) -> Vec<InlineRun> {
-    todo!("T221: parse {text:?}")
+    let mut marks = vec![Mark::default(); text.len()];
+    let mut start = 0;
+    for line in text.split('\n') {
+        let end = start + line.len();
+        if let Some(part) = marks.get_mut(start..end) {
+            mark_line(line, part);
+        }
+        start = end + 1;
+    }
+    let mut runs: Vec<InlineRun> = Vec::new();
+    let mut last_piece = 0;
+    for (i, mark) in marks.iter().enumerate() {
+        let style = mark.style;
+        match runs.last_mut() {
+            // Text merges by its look; a marker or formula by its piece.
+            Some(run)
+                if run.kind == mark.kind
+                    && if mark.kind == RunKind::Text {
+                        run.style == style && run.struck == mark.struck
+                    } else {
+                        last_piece == mark.piece
+                    } =>
+            {
+                run.end = i + 1;
+            }
+            _ => runs.push(InlineRun {
+                start: i,
+                end: i + 1,
+                style,
+                struck: mark.struck,
+                kind: mark.kind,
+            }),
+        }
+        last_piece = mark.piece;
+    }
+    runs
 }
 
 /// Whether `text` holds any inline markup: some run of [`inline_runs`] is a
 /// [`RunKind::Marker`].
 #[must_use]
 pub fn has_styles(text: &str) -> bool {
-    todo!("T221: look for markers in {text:?}")
+    text.contains(['*', '_', '~', '`', '\\'])
+        && inline_runs(text)
+            .iter()
+            .any(|run| run.kind == RunKind::Marker)
 }
 
 /// The code bands and strikes of `text` (ADR-T221-1): one band per code
 /// span and one strike per struck run of each line.
 #[must_use]
 pub fn decorations(text: &str) -> Vec<Decoration> {
-    todo!("T221: decorate {text:?}")
+    if !has_styles(text) {
+        return Vec::new();
+    }
+    MACROS.with(|macros| styled_layout(text, &macros.borrow()).1)
+}
+
+/// What [`inline_runs`] knows about one byte of the text.
+#[derive(Debug, Clone, Copy, Default)]
+struct Mark {
+    kind: RunKind,
+    /// Tells apart adjacent markers or formulas of one line.
+    piece: usize,
+    style: InlineStyle,
+    struck: bool,
+}
+
+impl Mark {
+    /// Adds bold to the style; code stays code.
+    fn embolden(&mut self) {
+        self.style = match self.style {
+            InlineStyle::Regular | InlineStyle::Bold => InlineStyle::Bold,
+            InlineStyle::Italic | InlineStyle::BoldItalic => InlineStyle::BoldItalic,
+            InlineStyle::Code => InlineStyle::Code,
+        };
+    }
+
+    /// Adds italic to the style; code stays code.
+    fn slant(&mut self) {
+        self.style = match self.style {
+            InlineStyle::Regular | InlineStyle::Italic => InlineStyle::Italic,
+            InlineStyle::Bold | InlineStyle::BoldItalic => InlineStyle::BoldItalic,
+            InlineStyle::Code => InlineStyle::Code,
+        };
+    }
+}
+
+/// Changes every mark of `range`.
+fn mark_range(marks: &mut [Mark], range: Range<usize>, change: impl Fn(&mut Mark)) {
+    if let Some(part) = marks.get_mut(range) {
+        part.iter_mut().for_each(change);
+    }
+}
+
+/// Makes `range` a marker or formula, the one `piece` names.
+fn mark_piece(marks: &mut [Mark], range: Range<usize>, kind: RunKind, piece: usize) {
+    mark_range(marks, range, |mark| {
+        mark.kind = kind;
+        mark.piece = piece;
+    });
+}
+
+/// A run of `*`, `_` or `~~` that may open or close a style.
+struct Delimiter {
+    ch: u8,
+    /// The bytes not yet paired.
+    start: usize,
+    end: usize,
+    /// Where the run started and how long it was.
+    origin: usize,
+    len: usize,
+    opens: bool,
+    closes: bool,
+}
+
+impl Delimiter {
+    /// The run of `len` bytes `ch` at `start` of `line`, with the flanking
+    /// rules of `CommonMark` 0.31.
+    fn new(line: &str, start: usize, len: usize, ch: u8) -> Self {
+        let prev = line.get(..start).and_then(|s| s.chars().next_back());
+        let next = line.get(start + len..).and_then(|s| s.chars().next());
+        let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+        let punct = |c: Option<char>| c.is_some_and(is_punctuation);
+        let left = !space(next) && (!punct(next) || space(prev) || punct(prev));
+        let right = !space(prev) && (!punct(prev) || space(next) || punct(next));
+        // `_` does not work inside a word.
+        let (opens, closes) = if ch == b'_' {
+            (
+                left && (!right || punct(prev)),
+                right && (!left || punct(next)),
+            )
+        } else {
+            (left, right)
+        };
+        Self {
+            ch,
+            start,
+            end: start + len,
+            origin: start,
+            len,
+            opens,
+            closes,
+        }
+    }
+
+    /// Whether this run can open what `closer` closes (with the rule of 3).
+    fn pairs_with(&self, closer: &Self) -> bool {
+        let of_three = (closer.opens || self.closes)
+            && (self.len + closer.len).is_multiple_of(3)
+            && !(self.len.is_multiple_of(3) && closer.len.is_multiple_of(3));
+        self.opens && self.ch == closer.ch && !of_three
+    }
+}
+
+/// Whether `ch` is punctuation or a symbol, as far as `std` can tell.
+fn is_punctuation(ch: char) -> bool {
+    ch.is_ascii_punctuation()
+        || (!ch.is_ascii() && !ch.is_alphanumeric() && !ch.is_whitespace() && !ch.is_control())
+}
+
+/// How many bytes equal to the one at `start` are there.
+fn run_len(bytes: &[u8], start: usize) -> usize {
+    let first = bytes.get(start);
+    bytes
+        .iter()
+        .skip(start)
+        .take_while(|&b| Some(b) == first)
+        .count()
+}
+
+/// The byte after the formula opened by the `$` at `open`, found as
+/// [`tex::parse`] finds it.
+fn formula_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let next_dollar = |mut i: usize| {
+        while let Some(&byte) = bytes.get(i) {
+            match byte {
+                b'$' => return Some(i),
+                b'\\' => i += 2,
+                _ => i += 1,
+            }
+        }
+        None
+    };
+    if bytes.get(open + 1) == Some(&b'$')
+        && let Some(close) = next_dollar(open + 2)
+        && close > open + 2
+        && bytes.get(close + 1) == Some(&b'$')
+    {
+        return Some(close + 2);
+    }
+    next_dollar(open + 1)
+        .filter(|&close| close > open + 1)
+        .map(|close| close + 1)
+}
+
+/// Where the next run of exactly `len` backticks starts, from `from` on.
+fn closing_backticks(bytes: &[u8], from: usize, len: usize) -> Option<usize> {
+    let mut i = from;
+    while let Some(&byte) = bytes.get(i) {
+        if byte == b'`' {
+            let found = run_len(bytes, i);
+            if found == len {
+                return Some(i);
+            }
+            i += found;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Marks the escapes, formulas, code spans and styles of one line. Markers
+/// get the piece `2 × start` on the opening side and `2 × start + 1` on the
+/// closing one.
+fn mark_line(line: &str, marks: &mut [Mark]) {
+    let bytes = line.as_bytes();
+    let mut delimiters = Vec::new();
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
+        match byte {
+            b'\\' => match bytes.get(i + 1) {
+                Some(b'*' | b'_' | b'`' | b'~') => {
+                    mark_piece(marks, i..i + 1, RunKind::Marker, 2 * i);
+                    i += 2;
+                }
+                // `\$` stays text but opens no formula.
+                Some(b'$') => i += 2,
+                _ => i += 1,
+            },
+            b'$' => {
+                if let Some(end) = formula_end(bytes, i) {
+                    mark_piece(marks, i..end, RunKind::Formula, 2 * i);
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            b'`' => {
+                let len = run_len(bytes, i);
+                if let Some(close) = closing_backticks(bytes, i + len, len) {
+                    let (mut from, mut to) = (i + len, close);
+                    let inside = bytes.get(from..to).unwrap_or_default();
+                    if inside.first() == Some(&b' ')
+                        && inside.last() == Some(&b' ')
+                        && inside.iter().any(|&b| b != b' ')
+                    {
+                        from += 1;
+                        to -= 1;
+                    }
+                    mark_piece(marks, i..from, RunKind::Marker, 2 * i);
+                    mark_range(marks, from..to, |mark| mark.style = InlineStyle::Code);
+                    mark_piece(marks, to..close + len, RunKind::Marker, 2 * close + 1);
+                    i = close + len;
+                } else {
+                    i += len;
+                }
+            }
+            b'*' | b'_' | b'~' => {
+                let len = run_len(bytes, i);
+                if byte != b'~' || len == 2 {
+                    delimiters.push(Delimiter::new(line, i, len, byte));
+                }
+                i += len;
+            }
+            _ => i += 1,
+        }
+    }
+    pair_delimiters(delimiters, marks);
+}
+
+/// The emphasis pass of `CommonMark`: each closer takes the nearest opener.
+fn pair_delimiters(mut delimiters: Vec<Delimiter>, marks: &mut [Mark]) {
+    let mut c = 0;
+    while c < delimiters.len() {
+        while let Some((before, [closer, ..])) = delimiters.split_at_mut_checked(c)
+            && closer.closes
+            && closer.end > closer.start
+            && let Some(o) = before.iter().rposition(|d| d.pairs_with(closer))
+            && let Some(opener) = before.get_mut(o)
+        {
+            let pairs_two = opener.end - opener.start >= 2 && closer.end - closer.start >= 2;
+            let used = if pairs_two { 2 } else { 1 };
+            let ch = closer.ch;
+            mark_range(marks, opener.end..closer.start, |mark| match ch {
+                b'~' => mark.struck = true,
+                _ if pairs_two => mark.embolden(),
+                _ => mark.slant(),
+            });
+            opener.end -= used;
+            closer.start += used;
+            mark_piece(
+                marks,
+                opener.end..opener.end + used,
+                RunKind::Marker,
+                2 * opener.origin,
+            );
+            mark_piece(
+                marks,
+                closer.start - used..closer.start,
+                RunKind::Marker,
+                2 * closer.origin + 1,
+            );
+            // What lies between can pair no more, nor a used-up opener.
+            let keep = if opener.end > opener.start { o + 1 } else { o };
+            delimiters.drain(keep..c);
+            c = keep;
+        }
+        c += 1;
+    }
+}
+
+/// The layout of a text with inline styles, its decorations and the macro
+/// names its formulas mention.
+fn styled_layout(text: &str, macros: &tex::MacroTable) -> (Layout, Vec<Decoration>, Vec<String>) {
+    let mut segments = Vec::new();
+    let mut names = Vec::new();
+    // What the layout holds without any formula.
+    let mut shown = String::new();
+    // Each run with its number of glyphs and rules.
+    let mut pieces = Vec::new();
+    for run in inline_runs(text) {
+        let source = text.get(run.start..run.end).unwrap_or_default();
+        let count = match run.kind {
+            RunKind::Marker => continue,
+            RunKind::Formula => {
+                let expanded = tex::expand_macros(source, macros);
+                names.extend(expanded.names);
+                let parsed = tex::parse(&expanded.source);
+                let count = parsed.iter().map(ink_count).sum();
+                segments.extend(parsed);
+                count
+            }
+            RunKind::Text => {
+                let chars = if run.style == InlineStyle::Code {
+                    source.to_owned()
+                } else {
+                    source.replace("\\$", "$")
+                };
+                shown.push_str(&chars);
+                let count = chars.chars().filter(|&ch| ch != '\n').count();
+                segments.push(tex::Segment::Text(chars));
+                count
+            }
+        };
+        pieces.push((run, count));
+    }
+    let mut layout = if text.contains('$') {
+        tex::layout(&segments)
+    } else {
+        plain_layout(&shown)
+    };
+    let decorations = style_ink(text, &pieces, &mut layout.ink);
+    (layout, decorations, names)
+}
+
+/// How many glyphs and rules [`tex::layout`] makes of `segment`.
+fn ink_count(segment: &tex::Segment) -> usize {
+    match segment {
+        tex::Segment::Text(text) => text.chars().filter(|&ch| ch != '\n').count(),
+        tex::Segment::Dollar => 1,
+        tex::Segment::Math(nodes) => tex::layout_math(nodes, 1.0).ink.len(),
+        tex::Segment::Display(nodes) => tex::layout_display(nodes, 1.0).ink.len(),
+    }
+}
+
+/// Gives the glyphs of each text run its face and returns the decorations.
+/// `ink` is in the order of `pieces`.
+fn style_ink(text: &str, pieces: &[(InlineRun, usize)], ink: &mut [Ink]) -> Vec<Decoration> {
+    let mut decorations = Vec::new();
+    let mut rest = ink;
+    for &(run, count) in pieces {
+        let Some((own, after)) = rest.split_at_mut_checked(count) else {
+            break;
+        };
+        rest = after;
+        if run.kind != RunKind::Text {
+            continue;
+        }
+        let styled = match run.style {
+            InlineStyle::Regular | InlineStyle::Code => Face::Text,
+            InlineStyle::Bold => Face::TextBold,
+            InlineStyle::Italic => Face::TextItalic,
+            InlineStyle::BoldItalic => Face::TextBoldItalic,
+        };
+        for item in &mut *own {
+            if let Ink::Glyph { face, .. } = item {
+                *face = styled;
+            }
+        }
+        let code = run.style == InlineStyle::Code;
+        if !code && !run.struck {
+            continue;
+        }
+        let source = text.get(run.start..run.end).unwrap_or_default();
+        let mut glyphs = own.iter();
+        for line in source.split('\n') {
+            // A `\$` outside code is one glyph.
+            let escapes = if code { 0 } else { line.matches("\\$").count() };
+            let len = line.chars().count() - escapes;
+            let mut cells = glyphs.by_ref().take(len).filter_map(|item| match item {
+                Ink::Glyph { pos, .. } => Some(*pos),
+                Ink::Rule { .. } => None,
+            });
+            let Some(first) = cells.next() else {
+                continue;
+            };
+            let last = cells.last().unwrap_or(first);
+            let right = last.x + ADVANCE;
+            if code {
+                let top = first.y - BASELINE;
+                decorations.push(Decoration::CodeBand {
+                    min: Vec2::new(first.x, top),
+                    max: Vec2::new(right, top + LINE_HEIGHT),
+                });
+            }
+            if run.struck {
+                let y = first.y - STRIKE_RISE;
+                decorations.push(Decoration::Strike {
+                    a: Vec2::new(first.x, y),
+                    b: Vec2::new(right, y),
+                    width: STRIKE_WIDTH,
+                });
+            }
+        }
+    }
+    decorations
 }
 
 /// The lines of `text`: always at least one, possibly empty.
@@ -165,11 +579,11 @@ thread_local! {
     static MACROS: RefCell<tex::MacroTable> = RefCell::new(tex::MacroTable::default());
 }
 
-/// Whether `text` may hold TeX markup (`$…$` or `\$`); text without a `$`
-/// lays out exactly on the cell grid.
+/// Whether `text` may hold TeX markup (`$…$` or `\$`) or inline styles;
+/// text without either lays out exactly on the cell grid.
 #[must_use]
 pub fn has_markup(text: &str) -> bool {
-    text.contains('$')
+    text.contains('$') || has_styles(text)
 }
 
 /// The box of a block: `origin` to `origin + (columns × ADVANCE,
@@ -278,20 +692,25 @@ pub fn typeset(text: &str) -> Rc<Layout> {
             {
                 return Rc::clone(&cached.layout);
             }
-            let (layout, deps) = if has_markup(text) {
+            let (layout, names) = if has_styles(text) {
+                let (layout, _, names) = styled_layout(text, &macros);
+                (layout, names)
+            } else if text.contains('$') {
                 let expanded = tex::expand_macros(text, &macros);
-                let deps = expanded
-                    .names
-                    .into_iter()
-                    .map(|name| {
-                        let hash = macros.hash_of(&name);
-                        (name, hash)
-                    })
-                    .collect();
-                (tex::layout(&tex::parse(&expanded.source)), deps)
+                (
+                    tex::layout(&tex::parse(&expanded.source)),
+                    expanded.names.into_iter().collect(),
+                )
             } else {
                 (plain_layout(text), Vec::new())
             };
+            let deps = names
+                .into_iter()
+                .map(|name| {
+                    let hash = macros.hash_of(&name);
+                    (name, hash)
+                })
+                .collect();
             let layout = Rc::new(layout);
             let mut cache = cache.borrow_mut();
             if cache.len() >= TYPESET_CACHE_MAX {
