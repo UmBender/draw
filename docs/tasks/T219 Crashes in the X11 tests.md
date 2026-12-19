@@ -59,7 +59,9 @@ Not known: whether the two crashes have one cause, and whether it is in `draw-sy
 - [x] tests-waits — `test(T219): compare the X11 waits with each other`
 - [x] tests-repro-egl — `test(T219): reproduce the X11 crash` (multi-threaded `regression_T219_egl_display_outlives_x_connection` in `x11.rs`, fails before the fix)
 - [x] behaviour-egl — `fix(T219): terminate the X11 EGL display before closing the connection`
-- [ ] residual — the crash left (about 1 in 250 runs, GLX and EGL): stack, cause, its own `regression_T219_<slug>` and fix, or the Mesa path of AC-3
+- [x] residual (search) — the crash left (about 1 in 250 runs, GLX and EGL): stack and likely cause found (libXi's display list raced from several threads, *Log* session 8)
+- [ ] tests-repro-xi — `test(T219): reproduce the XInput display list race` (multi-threaded `regression_T219_xinput_display_list_race` in `x11_selection.rs`, fails before the fix)
+- [ ] behaviour-xi — `fix(T219): serialize the libXi calls across threads` (`XI_LOCK` around the libXi calls and `XCloseDisplay`, libXi kept loaded)
 - [ ] quality — `chore(T219): pass clippy and rustfmt`
 - [ ] docs — `docs(T219): record the cause of the X11 crashes`
 
