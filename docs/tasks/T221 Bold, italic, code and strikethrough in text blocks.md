@@ -1,11 +1,11 @@
 ---
 id: T221
 title: Bold, italic, code and strikethrough in text blocks
-status: ready
+status: in-progress
 wave: 96
 branch: task/T221-inline-styles-in-text-blocks
 depends_on: []
-adrs: []
+adrs: ["[[ADR-T221-1 Inline styles as markup in the text]]"]
 feature: "[[Text blocks]]"
 tutorial: ""
 tags: [task, core, text, gfx]
@@ -29,7 +29,25 @@ Read from the code, not yet run:
 
 ## Spec
 
-Proposed design (to settle in the spec step, with an ADR):
+Settled in [[ADR-T221-1 Inline styles as markup in the text]]. Contract for the implementation:
+
+- **Files and signatures** — in `text_layout.rs`:
+  - `pub enum InlineStyle { Regular, Bold, Italic, BoldItalic, Code }` (`Debug, Clone, Copy, PartialEq, Eq, Hash, Default`, default `Regular`).
+  - `pub enum RunKind { Text, Marker, Formula }` (same derives, default `Text`).
+  - `pub struct InlineRun { pub start: usize, pub end: usize, pub style: InlineStyle, pub struck: bool, pub kind: RunKind }` (`Debug, Clone, Copy, PartialEq, Eq`): byte range `start..end` of the text.
+  - `pub fn inline_runs(text: &str) -> Vec<InlineRun>`: total, the runs in order, non-empty, contiguous from 0 to `text.len()`, every bound a `char` boundary. Each delimiter run that pairs (`**`, `*`, `~~`, a backtick run) and each escape backslash is its own `Marker` run; each `$…$` formula is one `Formula` run with the dollars, carrying the enclosing style; every other byte is `Text`; adjacent `Text` runs with equal `(style, struck)` merge. Empty text gives no runs.
+  - `pub fn has_styles(text: &str) -> bool`: some run is a `Marker`.
+  - `pub enum Decoration { CodeBand { min: Vec2, max: Vec2 }, Strike { a: Vec2, b: Vec2, width: f32 } }` (`Debug, Clone, Copy, PartialEq`), em, from the block's top-left like `tex::Layout`.
+  - `pub fn decorations(text: &str) -> Vec<Decoration>`: one `CodeBand` per code span (its cells, one line tall: `y` from the line top to line top + `LINE_HEIGHT`), one `Strike` per struck run of each line (`y` = line top + `BASELINE - STRIKE_RISE`, from the left of its first cell to the right of its last).
+  - `pub const STRIKE_RISE: f32 = 0.265;` (half the x-height of Adwaita Mono, 530/1000 em) and `pub const STRIKE_WIDTH: f32 = 0.06;`.
+  - `has_markup(text)` becomes `text.contains('$') || has_styles(text)`, so `bounds`, `fit`, `typeset` take the styled path; `source_bounds` and `fit_source` do not change.
+  - `typeset(text)` of styled text: marker runs give no ink and no cells; a text glyph in a `Bold`, `Italic`, `BoldItalic` run gets `Face::TextBold`, `Face::TextItalic`, `Face::TextBoldItalic`; `Code` and `Regular` glyphs keep `Face::Text`; formulas are laid out as before, wherever they are.
+- **`tex::Face`** (`crates/draw-core/src/core/tex/glyphs.rs`) gains `TextBold`, `TextItalic`, `TextBoldItalic`; `math_glyph_metrics` treats them like `Text`.
+- **Fonts** — `assets/fonts/AdwaitaMono-{Bold,Italic,BoldItalic}-subset.ttf`, cut with the README's `pyftsubset` command; the shell atlas (`src/shell/glyphs.rs`) and the export outlines draw each face with its font, falling back to the regular face when one is missing. `src/shell/app.rs` loads them like the math face.
+- **Exports** — `svg.rs` writes a `<rect>` per `CodeBand` (text colour, `fill-opacity="0.12"`) before the glyphs and a `<line>` per `Strike` (text colour, `stroke-width` = `STRIKE_WIDTH × size`) after them; glyph defs are keyed by face, so a bold `a` and a regular `a` are two defs. `snapshot_image.rs` paints the same bands and strikes. The screen (`crates/draw-gfx/src/text.rs` and `src/shell/render.rs`) adds strikes to the chunk's rules and draws bands in a mesh of their own, under the glyphs.
+- **Syntax rules pinned by the tests** — CommonMark 0.31 delimiter runs (left/right flanking, `_` not intraword, the rule of 3), per line; `~~` pairs only with `~~` (a single `~` is plain); a backtick run closes on the next run of the same length on the line, with one leading and trailing space stripped when both are there (as in CommonMark), and nothing inside is styled, escaped or typeset; `\*`, `\_`, `` \` ``, `\~` are a `Marker` backslash and a plain character; any other backslash (including `\$`) is `Text`; a `$` opens a formula only outside code spans, as `tex::parse` finds them (unescaped `$` to the next unescaped `$`).
+
+Original proposal (kept for reference):
 
 - **Syntax** — the CommonMark inline rules for `*`, `_`, `**`, `__`, `` ` `` (any run length), plus `~~` from GFM, on one line, with left- and right-flanking delimiter runs. `\*`, `\_`, `` \` ``, `\~` are literal. Nothing inside `$…$` or a code span is styled. A marker with no partner is plain text.
 - **Layout** — `typeset` gives each run a style (`regular`, `bold`, `italic`, `bold italic`, `code`, plus a `struck` flag). Markers take no cells in the committed block, so `bounds` shrinks with them; `source_bounds` is unchanged.
@@ -39,13 +57,13 @@ Proposed design (to settle in the spec step, with an ADR):
 
 Acceptance criteria:
 
-- **AC-1** — Each marker kind gives the expected runs, and unmatched or escaped markers stay plain text. *Tests:* `text_layout` `inline_styles_give_runs`, `unmatched_and_escaped_markers_are_plain`.
-- **AC-2** — Common contest text does not turn styled by accident: `a*b`, `2 * 3`, `x_1`, `snake_case_name` and `a ** b` stay plain. *Test:* `text_layout` `arithmetic_and_identifiers_stay_plain`.
-- **AC-3** — Markers inside `$…$` and code spans are kept as written, and a formula inside bold text is still typeset. *Test:* `text_layout` `styles_and_formulas_do_not_mix`.
-- **AC-4** — A committed block's bounds leave out the markers; edit mode measures the source. *Test:* `text_layout` `bounds_skip_markers_source_bounds_keep_them`.
-- **AC-5** — The three new faces are loaded and every glyph of each has the same advance as the regular face. *Test:* `font_faces_share_the_advance`.
-- **AC-6** — SVG and PNG exports draw bold, italic, code and struck runs. *Tests:* `svg` `exports_inline_styles`, `snapshot_image` `draws_inline_styles`.
-- **AC-7** — Layout stays total: any text gives runs whose bytes cover the text once. *Test:* proptest `inline_runs_cover_the_text`.
+- **AC-1** — Each marker kind gives the expected runs (`**b**`, `__b__`, `*i*`, `_i_`, `***bi***`, `` `c` ``, ``` ``a`b`` ```, `~~s~~`, `**~~bs~~**`), `typeset` gives the matching faces with markers taking no cells, and unmatched (`**a`, `` `a ``, `~a~`) or escaped (`\*a\*`) markers stay plain text. *Tests:* `text_layout::tests` `inline_styles_give_runs`, `typeset_gives_styled_faces_without_marker_cells`, `unmatched_and_escaped_markers_are_plain`.
+- **AC-2** — Common contest text does not turn styled by accident: `a*b`, `2 * 3`, `x_1`, `snake_case_name`, `a ** b` and `a ~ b` give one `Text` run and `has_styles` is false. *Test:* `text_layout::tests` `arithmetic_and_identifiers_stay_plain`.
+- **AC-3** — Markers inside `$…$` (`$a*b*c$`) and code spans (`` `*a*` ``, `` `$x$` ``) are kept as written, and a formula inside bold text (`**a $x$ b**`) is one `Formula` run with style `Bold` and is still typeset (math-face ink). *Test:* `text_layout::tests` `styles_and_formulas_do_not_mix`.
+- **AC-4** — A committed block's bounds leave out the markers (`**ab**` is 2 cells wide, `` a `b` `` 3, two lines keep two lines); edit mode measures the source (6 and 5 cells). *Test:* `text_layout::tests` `bounds_skip_markers_source_bounds_keep_them`.
+- **AC-5** — The three new faces load and every glyph of each has the regular face's 600/1000 advance (read with `ttf_parser` from the embedded bytes). *Test:* `src/shell/app.rs` `tests::font_faces_share_the_advance`.
+- **AC-6** — SVG and PNG exports draw bold, italic, code and struck runs: the SVG has distinct glyph defs per face, one band `<rect>` and one strike `<line>`; the PNG of `` `ab` `` has band-tinted pixels where the plain `ab` has none, and `~~ab~~` has ink across the middle that `ab` lacks. Decorations are pinned in `decorations_place_bands_and_strikes`. *Tests:* `svg::tests` `exports_inline_styles`, `snapshot_image::tests` `draws_inline_styles`, `text_layout::tests` `decorations_place_bands_and_strikes`.
+- **AC-7** — Layout stays total: any text gives runs that are non-empty, contiguous, on `char` boundaries and cover the text once, and `bounds` is finite. *Test:* `text_layout::tests` proptest `inline_runs_cover_the_text`.
 
 ## Decided with the owner (2026-12-17)
 
@@ -70,9 +88,18 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 - `docs/decisions/ADR-T221-1 Inline styles as markup in the text.md`
 - this note
 
+### Needed beyond this list (owner approval required)
+
+The spec step found that the faces, the atlas and the screen drawing live outside the files above. The implementation also needs:
+
+- `crates/draw-core/src/core/tex/glyphs.rs` — the three `Face` variants and their arms in `math_glyph_metrics` (no other change).
+- `src/shell/glyphs.rs` — one font per face in the atlas and in the export outlines, regular fallback.
+- `src/shell/render.rs` — draw the code band mesh of a text chunk (no other change).
+- any exhaustive `match` on `Face` that stops compiling (only new arms that behave like `Face::Text`).
+
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T221): specify inline styles in text blocks` (on `main`)
+- [x] spec — `docs(T221): specify inline styles in text blocks`
 - [ ] tests — `test(T221): pin inline styles`
 - [ ] models — `feat(T221): add styled runs to the text layout`
 - [ ] behaviour — `feat(T221): draw bold, italic, code and struck text`
@@ -84,3 +111,6 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 - 2026-12-17 — written from the owner's request: the Markdown converter must keep bold, italic and code with proper support, not drop them.
 - 2026-12-17 — the owner accepts the CommonMark rule for `*` and adds fenced code blocks inside text blocks, so code and math keep a plain `*`; highlighting maybe later.
 - 2026-12-19 — split in the batch plan (more than 7 ACs): fenced code blocks (old AC-7, AC-8) move to [[T224 Fenced code blocks in text blocks]]; old AC-9 is now AC-7.
+- 2026-12-19 — spec step (batch, phase 1): contract, signatures and test names written; [[ADR-T221-1 Inline styles as markup in the text]] proposed.
+- 2026-12-19 — UNATTENDED CHOICE: code colour is the block's text colour at 12 % opacity for the band, code glyphs keep the text colour (no new theme colour). Recorded in ADR-T221-1.
+- 2026-12-19 — BLOCKED (batch): the implementation needs files outside *Files owned*: `crates/draw-core/src/core/tex/glyphs.rs` (`Face` variants), `src/shell/glyphs.rs` (font per face in the atlas and outlines) and `src/shell/render.rs` (draw the code band mesh); listed under *Needed beyond this list*. The note's "`crates/draw-gfx/` (glyph faces only)" assumed the faces lived there. Tried: keeping styles outside `tex::Face`, but the atlas, the export outlines and `Ink::Glyph` are keyed by `Face`, so a bold glyph cannot reach a bold font without it. Recommended fix: the owner approves the extra files (add them to *Files owned*) and the batch resumes at step 3 (failing tests), which fit in the owned files.
