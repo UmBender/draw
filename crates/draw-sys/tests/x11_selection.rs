@@ -304,3 +304,40 @@ fn regression_t115_new_text_replaces_png() {
     assert!(ok);
     assert!(!String::from_utf8(targets).unwrap().contains("image/png"));
 }
+
+/// T219: libXi keeps one process-wide list of the displays that used
+/// XInput (libXext's `XExtensionInfo`), with no lock: `XIQueryVersion` adds
+/// a display to it and the close hook of `XCloseDisplay` removes it. Threads
+/// that open and close connections at once corrupted that list (`SIGSEGV`
+/// in `XextAddDisplay`, or a glibc heap-corruption abort later). Each
+/// thread opens a window, opens and closes connections through
+/// `send_close_request` while it is open, and drops it, in a loop; when no
+/// connection is open anywhere, libXi is unloaded and its list made again.
+#[test]
+#[allow(non_snake_case)] // `regression_<ID>_<slug>` (Workflow)
+fn regression_T219_xinput_display_list_race() {
+    const THREADS: usize = 8;
+    const ROUNDS: usize = 30;
+    const CONNECTIONS: usize = 30;
+
+    let workers: Vec<_> = (0..THREADS)
+        .map(|_| {
+            thread::spawn(|| {
+                let server = xvfb::Xvfb::start();
+                for _ in 0..ROUNDS {
+                    let platform = open(&server);
+                    for _ in 0..CONNECTIONS {
+                        send_close_request(Some(&server.display), platform.window_id()).unwrap();
+                    }
+                }
+            })
+        })
+        .collect();
+
+    for worker in workers {
+        assert!(
+            worker.join().is_ok(),
+            "an X11 connection open or close failed"
+        );
+    }
+}
