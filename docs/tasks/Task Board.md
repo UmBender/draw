@@ -382,6 +382,17 @@ flowchart TD
   T224 --> T222[T222 Full Markdown in the converter]
   T222 --> T225[T225 Markdown containers, links, images and tables]
   T223[T223 Audit what agent sessions read]
+  T226[T226 Tablet interaction proposal]
+  T227[T227 Android build and CI] --> T229[T229 Android platform]
+  T228[T228 Background image layer]
+  T229 --> T230[T230 Touch and pen input on Android]
+  T226 --> T230
+  T230 --> T231[T231 Touch interface]
+  T226 --> T231
+  T228 --> T232[T232 Stroke times and session mode]
+  T229 --> T232
+  T228 --> T233[T233 PDF pages as backgrounds]
+  T227 --> T233
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -488,6 +499,13 @@ flowchart TD
 | 97 | [[T224 Fenced code blocks in text blocks]] |
 | 98 | [[T222 Full Markdown in the converter]] |
 | 99 | [[T225 Markdown containers, links, images and tables in the converter]] |
+| 100 | [[T226 Tablet interaction proposal]] |
+| 101 | [[T227 Android build and CI]] · [[T228 Background image layer]] |
+| 102 | [[T229 Android platform]] |
+| 103 | [[T230 Touch and pen input on Android]] |
+| 104 | [[T231 Touch interface]] |
+| 105 | [[T232 Stroke times and session mode]] |
+| 106 | [[T233 PDF pages as backgrounds]] |
 
 ## Status
 
@@ -716,3 +734,11 @@ flowchart TD
 | [[T223 Audit what agent sessions read]] | done | — | `task/T223-audit-agent-sessions` |
 | [[T224 Fenced code blocks in text blocks]] | ready | T221 | `task/T224-fenced-code-blocks-in-text-blocks` |
 | [[T225 Markdown containers, links, images and tables in the converter]] | ready | T222 | `task/T225-markdown-containers-links-images-tables` |
+| [[T226 Tablet interaction proposal]] | todo | — | `task/T226-tablet-interaction-proposal` |
+| [[T227 Android build and CI]] | todo | — | `task/T227-android-build-and-ci` |
+| [[T228 Background image layer]] | todo | — | `task/T228-background-image-layer` |
+| [[T229 Android platform]] | todo | T227 | `task/T229-android-platform` |
+| [[T230 Touch and pen input on Android]] | todo | T229, T226 | `task/T230-touch-and-pen-input-on-android` |
+| [[T231 Touch interface]] | todo | T230, T226 | `task/T231-touch-interface` |
+| [[T232 Stroke times and session mode]] | todo | T228, T229 | `task/T232-stroke-times-and-session-mode` |
+| [[T233 PDF pages as backgrounds]] | todo | T228, T227 | `task/T233-pdf-pages-as-backgrounds` |
