@@ -2234,6 +2234,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn font_faces_share_the_advance() {
+        // Arrange: the regular face's advance, 600/1000 em.
+        let Ok(regular) = ttf_parser::Face::parse(TEXT_FONT, 0) else {
+            panic!("the regular face parses");
+        };
+        let Some(advance) = regular
+            .glyph_index('a')
+            .and_then(|a| regular.glyph_hor_advance(a))
+        else {
+            panic!("the regular face has `a`");
+        };
+        assert_eq!(u32::from(advance) * 1000, 600 * u32::from(regular.units_per_em()));
+        let faces = [
+            ("bold", TEXT_BOLD_FONT),
+            ("italic", TEXT_ITALIC_FONT),
+            ("bold italic", TEXT_BOLD_ITALIC_FONT),
+        ];
+        for (name, bytes) in faces {
+            // Act
+            let Ok(face) = ttf_parser::Face::parse(bytes, 0) else {
+                panic!("the {name} face parses");
+            };
+
+            // Assert: same em, every glyph one cell wide, same letters.
+            assert_eq!(face.units_per_em(), regular.units_per_em(), "{name}");
+            for id in 0..face.number_of_glyphs() {
+                let got = face.glyph_hor_advance(ttf_parser::GlyphId(id));
+                assert_eq!(got, Some(advance), "{name} glyph {id}");
+            }
+            for ch in ['a', 'Z', '0', '*', '`', '~', 'é', 'β'] {
+                assert!(
+                    regular.glyph_index(ch).is_none() || face.glyph_index(ch).is_some(),
+                    "{name} lacks {ch:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn open_file_argument_reports_a_missing_folder() {
         // Arrange: the folder of the file does not exist.
         let path = std::env::temp_dir()

@@ -956,6 +956,33 @@ mod tests {
     }
 
     #[test]
+    fn exports_inline_styles() {
+        // Arrange
+        let plain = render(&[text(v(0.0, 0.0), "a a a a ab ab")]);
+
+        // Act: regular, bold, italic, bold italic `a`; a code span; a strike.
+        let svg = render(&[text(v(0.0, 0.0), "a **a** *a* ***a*** `ab` ~~ab~~")]);
+
+        // Assert: one glyph def per (face, char), markers draw nothing.
+        assert!(is_well_formed(&svg), "{svg}");
+        assert_eq!(count(&plain, "<path id="), 2, "{plain}");
+        assert_eq!(count(&svg, "<path id="), 5, "{svg}");
+        assert_eq!(count(&svg, "<use"), count(&plain, "<use"), "{svg}");
+        // One band before the glyphs, one strike after them.
+        assert_eq!(count(&svg, "<rect"), count(&plain, "<rect") + 1, "{svg}");
+        assert_eq!(count(&svg, "<line"), count(&plain, "<line") + 1, "{svg}");
+        assert!(svg.contains("fill-opacity=\"0.12\""), "{svg}");
+        let band = svg.rfind("fill-opacity=\"0.12\"").unwrap_or(0);
+        let strike = svg.rfind("<line").unwrap_or(0);
+        let first_use = svg.find("<use").unwrap_or(0);
+        let last_use = svg.rfind("<use").unwrap_or(0);
+        assert!(band < first_use && strike > last_use, "{svg}");
+        // `STRIKE_WIDTH` × size 20.
+        let width = number(text_layout::STRIKE_WIDTH * 20.0);
+        assert!(svg.contains(&format!("stroke-width=\"{width}\"")), "{svg}");
+    }
+
+    #[test]
     fn text_spaces_draw_nothing() {
         let svg = render(&[text(v(0.0, 0.0), "a b")]);
 

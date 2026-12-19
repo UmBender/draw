@@ -568,6 +568,355 @@ mod tests {
         }
     }
 
+    // ---- T221 inline styles --------------------------------------------------
+
+    use InlineStyle::{Bold, BoldItalic, Code, Italic, Regular};
+
+    /// One projected run: its slice, kind, style and struck flag.
+    type R<'a> = (&'a str, RunKind, InlineStyle, bool);
+
+    /// The runs of `text` as slices; adjacent markers merge into one and
+    /// carry `(Regular, false)`, so a marker's own style is not pinned.
+    fn runs(text: &str) -> Vec<R<'_>> {
+        let mut out: Vec<R<'_>> = Vec::new();
+        for run in inline_runs(text) {
+            let slice = &text[run.start..run.end];
+            match (run.kind, out.last_mut()) {
+                (RunKind::Marker, Some(last)) if last.1 == RunKind::Marker => {
+                    let start = run.end - slice.len() - last.0.len();
+                    last.0 = &text[start..run.end];
+                }
+                (RunKind::Marker, _) => out.push((slice, RunKind::Marker, Regular, false)),
+                (kind, _) => out.push((slice, kind, run.style, run.struck)),
+            }
+        }
+        out
+    }
+
+    fn m(s: &str) -> R<'_> {
+        (s, RunKind::Marker, Regular, false)
+    }
+
+    fn t(s: &str, style: InlineStyle, struck: bool) -> R<'_> {
+        (s, RunKind::Text, style, struck)
+    }
+
+    /// The glyphs of a layout as `(ch, face, pos)`.
+    fn glyph_ink(layout: &Layout) -> Vec<(char, Face, Vec2)> {
+        layout
+            .ink
+            .iter()
+            .filter_map(|ink| match *ink {
+                tex::Ink::Glyph { ch, face, pos, .. } => Some((ch, face, pos)),
+                tex::Ink::Rule { .. } => None,
+            })
+            .collect()
+    }
+
+    /// `typeset(styled)` is `typeset(plain)` with the glyph faces `faces`:
+    /// same box, same glyphs at the same cells, no other ink.
+    fn assert_styled(styled: &str, plain: &str, faces: &[Face]) {
+        let got = typeset(styled);
+        let want = plain_layout(plain);
+        assert!(approx_eq(got.width, want.width, EPS), "{styled:?}");
+        assert!(approx_eq(got.height, want.height, EPS), "{styled:?}");
+        let want_ink = glyph_ink(&want);
+        assert_eq!(got.ink.len(), want_ink.len(), "{styled:?}: {got:?}");
+        assert_eq!(want_ink.len(), faces.len(), "{plain:?}");
+        for ((ch, face, pos), ((want_ch, _, want_pos), want_face)) in
+            glyph_ink(&got).into_iter().zip(want_ink.into_iter().zip(faces))
+        {
+            assert_eq!((ch, face), (want_ch, *want_face), "{styled:?}");
+            assert!(pos.approx_eq(want_pos, EPS), "{styled:?}: {pos:?}");
+        }
+    }
+
+    #[test]
+    fn inline_styles_give_runs() {
+        // Arrange / Act / Assert: each marker kind, alone and in context.
+        let cases: &[(&str, Vec<R<'_>>)] = &[
+            ("**b**", vec![m("**"), t("b", Bold, false), m("**")]),
+            ("__b__", vec![m("__"), t("b", Bold, false), m("__")]),
+            ("*i*", vec![m("*"), t("i", Italic, false), m("*")]),
+            ("_i_", vec![m("_"), t("i", Italic, false), m("_")]),
+            ("***bi***", vec![m("***"), t("bi", BoldItalic, false), m("***")]),
+            ("`c`", vec![m("`"), t("c", Code, false), m("`")]),
+            ("``a`b``", vec![m("``"), t("a`b", Code, false), m("``")]),
+            ("` a `", vec![m("` "), t("a", Code, false), m(" `")]),
+            ("~~s~~", vec![m("~~"), t("s", Regular, true), m("~~")]),
+            ("**~~bs~~**", vec![m("**~~"), t("bs", Bold, true), m("~~**")]),
+            (
+                "a **b** c",
+                vec![
+                    t("a ", Regular, false),
+                    m("**"),
+                    t("b", Bold, false),
+                    m("**"),
+                    t(" c", Regular, false),
+                ],
+            ),
+            // Decided with the owner: CommonMark, so `b` is italic.
+            (
+                "a*b*c",
+                vec![
+                    t("a", Regular, false),
+                    m("*"),
+                    t("b", Italic, false),
+                    m("*"),
+                    t("c", Regular, false),
+                ],
+            ),
+            (
+                "**a**\n*b*",
+                vec![
+                    m("**"),
+                    t("a", Bold, false),
+                    m("**"),
+                    t("\n", Regular, false),
+                    m("*"),
+                    t("b", Italic, false),
+                    m("*"),
+                ],
+            ),
+        ];
+        for (text, want) in cases {
+            assert_eq!(&runs(text), want, "{text:?}");
+            assert!(has_styles(text), "{text:?}");
+        }
+        assert!(inline_runs("").is_empty());
+        assert!(!has_styles(""));
+    }
+
+    #[test]
+    fn typeset_gives_styled_faces_without_marker_cells() {
+        // Arrange / Act / Assert: the plain text's cells, styled faces.
+        let (r, b, i, bi) = (
+            Face::Text,
+            Face::TextBold,
+            Face::TextItalic,
+            Face::TextBoldItalic,
+        );
+        assert_styled("**ab**", "ab", &[b, b]);
+        assert_styled("__ab__", "ab", &[b, b]);
+        assert_styled("*ab*", "ab", &[i, i]);
+        assert_styled("***ab***", "ab", &[bi, bi]);
+        assert_styled("`ab`", "ab", &[r, r]);
+        assert_styled("~~ab~~", "ab", &[r, r]);
+        assert_styled("a **b** _c_", "a b c", &[r, r, b, r, i]);
+        assert_styled("**a**\n`b`", "a\nb", &[b, r]);
+        assert_styled("``a`b``", "a`b", &[r, r, r]);
+    }
+
+    #[test]
+    fn unmatched_and_escaped_markers_are_plain() {
+        // Arrange / Act / Assert: unmatched markers are one plain run.
+        for text in ["**a", "`a", "~a~", "a**", "``a`", "~~a", "\\$5"] {
+            assert_eq!(runs(text), vec![t(text, Regular, false)], "{text:?}");
+            assert!(!has_styles(text), "{text:?}");
+        }
+        // Escapes: the backslash is a marker, the character plain text.
+        assert_eq!(
+            runs("\\*a\\*"),
+            vec![m("\\"), t("*a", Regular, false), m("\\"), t("*", Regular, false)]
+        );
+        assert_eq!(
+            runs("\\_\\`\\~"),
+            vec![
+                m("\\"),
+                t("_", Regular, false),
+                m("\\"),
+                t("`", Regular, false),
+                m("\\"),
+                t("~", Regular, false),
+            ]
+        );
+        assert!(has_styles("\\*a\\*"));
+        // The escaped text takes the cells of what it shows.
+        assert_styled("\\*a\\*", "xax", &[Face::Text; 3]);
+        let chars: Vec<char> = glyph_ink(&typeset("\\*a\\*")).iter().map(|g| g.0).collect();
+        assert_eq!(chars, ['*', 'a', '*']);
+    }
+
+    #[test]
+    fn arithmetic_and_identifiers_stay_plain() {
+        // Arrange / Act / Assert
+        for text in ["a*b", "2 * 3", "x_1", "snake_case_name", "a ** b", "a ~ b"] {
+            assert_eq!(runs(text), vec![t(text, Regular, false)], "{text:?}");
+            assert!(!has_styles(text), "{text:?}");
+            assert_eq!(*typeset(text), plain_layout(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn styles_and_formulas_do_not_mix() {
+        // Arrange / Act / Assert: markers inside a formula are math.
+        let f = "$a*b*c$";
+        assert_eq!(runs(f), vec![(f, RunKind::Formula, Regular, false)]);
+        assert!(!has_styles(f));
+        assert_eq!(*typeset(f), tex::layout(&tex::parse(f)));
+
+        // Code spans keep markers and dollars as written.
+        assert_eq!(runs("`*a*`"), vec![m("`"), t("*a*", Code, false), m("`")]);
+        assert_eq!(runs("`$x$`"), vec![m("`"), t("$x$", Code, false), m("`")]);
+        assert_styled("`$x$`", "xxx", &[Face::Text; 3]);
+        let chars: Vec<char> = glyph_ink(&typeset("`$x$`")).iter().map(|g| g.0).collect();
+        assert_eq!(chars, ['$', 'x', '$']);
+
+        // A formula in bold text is one bold formula run, still typeset.
+        let text = "**a $x$ b**";
+        assert_eq!(
+            runs(text),
+            vec![
+                m("**"),
+                t("a ", Bold, false),
+                ("$x$", RunKind::Formula, Bold, false),
+                t(" b", Bold, false),
+                m("**"),
+            ]
+        );
+        let ink = glyph_ink(&typeset(text));
+        assert!(ink.iter().any(|g| g.1 == Face::Math), "{ink:?}");
+        assert!(ink.iter().any(|g| g.0 == 'a' && g.1 == Face::TextBold), "{ink:?}");
+        assert!(ink.iter().any(|g| g.0 == 'b' && g.1 == Face::TextBold), "{ink:?}");
+        assert!(!ink.iter().any(|g| g.0 == '*'), "{ink:?}");
+    }
+
+    #[test]
+    fn bounds_skip_markers_source_bounds_keep_them() {
+        // Arrange
+        let o = v(1.0, 2.0);
+        let cases = [
+            ("**ab**", (2.0, 1.0), (6.0, 1.0)),
+            ("a `b`", (3.0, 1.0), (5.0, 1.0)),
+            ("**a**\n**bc**", (2.0, 2.0), (6.0, 2.0)),
+        ];
+        for (text, (cols, rows), (src_cols, src_rows)) in cases {
+            // Act
+            let b = bounds(o, text, 10.0);
+            let s = source_bounds(o, text, 10.0);
+
+            // Assert: cells of 6 by lines of 12.5 at size 10.
+            assert!(b.min.approx_eq(o, EPS), "{text:?} {b:?}");
+            assert!(b.max.approx_eq(o + v(cols * 6.0, rows * 12.5), EPS), "{text:?} {b:?}");
+            assert!(
+                s.max.approx_eq(o + v(src_cols * 6.0, src_rows * 12.5), EPS),
+                "{text:?} {s:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn decorations_place_bands_and_strikes() {
+        // Arrange
+        let strike_y = BASELINE - STRIKE_RISE;
+        let band = |c0: f32, c1: f32, line: f32| Decoration::CodeBand {
+            min: v(c0 * ADVANCE, line * LINE_HEIGHT),
+            max: v(c1 * ADVANCE, (line + 1.0) * LINE_HEIGHT),
+        };
+        let strike = |c0: f32, c1: f32, line: f32| Decoration::Strike {
+            a: v(c0 * ADVANCE, line * LINE_HEIGHT + strike_y),
+            b: v(c1 * ADVANCE, line * LINE_HEIGHT + strike_y),
+            width: STRIKE_WIDTH,
+        };
+        let cases = [
+            ("ab", vec![]),
+            ("**ab**", vec![]),
+            ("`ab`", vec![band(0.0, 2.0, 0.0)]),
+            ("x `ab`", vec![band(2.0, 4.0, 0.0)]),
+            ("~~ab~~", vec![strike(0.0, 2.0, 0.0)]),
+            (
+                "~~a~~\n~~bc~~",
+                vec![strike(0.0, 1.0, 0.0), strike(0.0, 2.0, 1.0)],
+            ),
+            (
+                "`a` ~~b~~",
+                vec![band(0.0, 1.0, 0.0), strike(2.0, 3.0, 0.0)],
+            ),
+        ];
+        for (text, want) in cases {
+            // Act
+            let got = decorations(text);
+
+            // Assert
+            assert_eq!(got.len(), want.len(), "{text:?}: {got:?}");
+            for (g, w) in got.iter().zip(&want) {
+                let close = match (g, w) {
+                    (
+                        Decoration::CodeBand { min, max },
+                        Decoration::CodeBand { min: wmin, max: wmax },
+                    ) => min.approx_eq(*wmin, EPS) && max.approx_eq(*wmax, EPS),
+                    (
+                        Decoration::Strike { a, b, width },
+                        Decoration::Strike { a: wa, b: wb, width: ww },
+                    ) => a.approx_eq(*wa, EPS) && b.approx_eq(*wb, EPS) && approx_eq(*width, *ww, EPS),
+                    _ => false,
+                };
+                assert!(close, "{text:?}: {g:?} vs {w:?}");
+            }
+        }
+        assert!(approx_eq(STRIKE_RISE, 0.265, EPS));
+        assert!(approx_eq(STRIKE_WIDTH, 0.06, EPS));
+    }
+
+    fn arb_marked_text() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop_oneof![
+                Just('*'),
+                Just('_'),
+                Just('~'),
+                Just('`'),
+                Just('\\'),
+                Just('$'),
+                Just(' '),
+                Just('a'),
+                Just('\n'),
+                Just('é'),
+                any::<char>(),
+            ],
+            0..40,
+        )
+        .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    proptest! {
+        #[test]
+        fn inline_runs_cover_the_text(text in arb_marked_text()) {
+            // Act
+            let all = inline_runs(&text);
+
+            // Assert: non-empty, contiguous, on char boundaries, total.
+            let mut at = 0;
+            for run in &all {
+                prop_assert_eq!(run.start, at);
+                prop_assert!(run.start < run.end);
+                prop_assert!(text.is_char_boundary(run.start));
+                prop_assert!(text.is_char_boundary(run.end));
+                at = run.end;
+            }
+            prop_assert_eq!(at, text.len());
+            for pair in all.windows(2) {
+                let same = pair[0].kind == RunKind::Text
+                    && pair[1].kind == RunKind::Text
+                    && (pair[0].style, pair[0].struck) == (pair[1].style, pair[1].struck);
+                prop_assert!(!same, "unmerged text runs {:?}", pair);
+            }
+            prop_assert_eq!(
+                has_styles(&text),
+                all.iter().any(|r| r.kind == RunKind::Marker)
+            );
+            let b = bounds(Vec2::ZERO, &text, 10.0);
+            prop_assert!(b.min.x.is_finite() && b.min.y.is_finite(), "{:?}", b);
+            prop_assert!(b.max.x.is_finite() && b.max.y.is_finite(), "{:?}", b);
+            for d in decorations(&text) {
+                let (p, q) = match d {
+                    Decoration::CodeBand { min, max } => (min, max),
+                    Decoration::Strike { a, b, .. } => (a, b),
+                };
+                prop_assert!(p.x.is_finite() && p.y.is_finite() && q.x.is_finite() && q.y.is_finite());
+            }
+        }
+    }
+
     fn arb_text() -> impl Strategy<Value = String> {
         prop::collection::vec(
             prop_oneof![
