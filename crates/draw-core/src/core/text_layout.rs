@@ -1138,8 +1138,9 @@ mod tests {
         let want_ink = glyph_ink(&want);
         assert_eq!(got.ink.len(), want_ink.len(), "{styled:?}: {got:?}");
         assert_eq!(want_ink.len(), faces.len(), "{plain:?}");
-        for ((ch, face, pos), ((want_ch, _, want_pos), want_face)) in
-            glyph_ink(&got).into_iter().zip(want_ink.into_iter().zip(faces))
+        for ((ch, face, pos), ((want_ch, _, want_pos), want_face)) in glyph_ink(&got)
+            .into_iter()
+            .zip(want_ink.into_iter().zip(faces))
         {
             assert_eq!((ch, face), (want_ch, *want_face), "{styled:?}");
             assert!(pos.approx_eq(want_pos, EPS), "{styled:?}: {pos:?}");
@@ -1154,12 +1155,18 @@ mod tests {
             ("__b__", vec![m("__"), t("b", Bold, false), m("__")]),
             ("*i*", vec![m("*"), t("i", Italic, false), m("*")]),
             ("_i_", vec![m("_"), t("i", Italic, false), m("_")]),
-            ("***bi***", vec![m("***"), t("bi", BoldItalic, false), m("***")]),
+            (
+                "***bi***",
+                vec![m("***"), t("bi", BoldItalic, false), m("***")],
+            ),
             ("`c`", vec![m("`"), t("c", Code, false), m("`")]),
             ("``a`b``", vec![m("``"), t("a`b", Code, false), m("``")]),
             ("` a `", vec![m("` "), t("a", Code, false), m(" `")]),
             ("~~s~~", vec![m("~~"), t("s", Regular, true), m("~~")]),
-            ("**~~bs~~**", vec![m("**~~"), t("bs", Bold, true), m("~~**")]),
+            (
+                "**~~bs~~**",
+                vec![m("**~~"), t("bs", Bold, true), m("~~**")],
+            ),
             (
                 "a **b** c",
                 vec![
@@ -1232,7 +1239,12 @@ mod tests {
         // Escapes: the backslash is a marker, the character plain text.
         assert_eq!(
             runs("\\*a\\*"),
-            vec![m("\\"), t("*a", Regular, false), m("\\"), t("*", Regular, false)]
+            vec![
+                m("\\"),
+                t("*a", Regular, false),
+                m("\\"),
+                t("*", Regular, false)
+            ]
         );
         assert_eq!(
             runs("\\_\\`\\~"),
@@ -1291,8 +1303,14 @@ mod tests {
         );
         let ink = glyph_ink(&typeset(text));
         assert!(ink.iter().any(|g| g.1 == Face::Math), "{ink:?}");
-        assert!(ink.iter().any(|g| g.0 == 'a' && g.1 == Face::TextBold), "{ink:?}");
-        assert!(ink.iter().any(|g| g.0 == 'b' && g.1 == Face::TextBold), "{ink:?}");
+        assert!(
+            ink.iter().any(|g| g.0 == 'a' && g.1 == Face::TextBold),
+            "{ink:?}"
+        );
+        assert!(
+            ink.iter().any(|g| g.0 == 'b' && g.1 == Face::TextBold),
+            "{ink:?}"
+        );
         assert!(!ink.iter().any(|g| g.0 == '*'), "{ink:?}");
     }
 
@@ -1312,7 +1330,10 @@ mod tests {
 
             // Assert: cells of 6 by lines of 12.5 at size 10.
             assert!(b.min.approx_eq(o, EPS), "{text:?} {b:?}");
-            assert!(b.max.approx_eq(o + v(cols * 6.0, rows * 12.5), EPS), "{text:?} {b:?}");
+            assert!(
+                b.max.approx_eq(o + v(cols * 6.0, rows * 12.5), EPS),
+                "{text:?} {b:?}"
+            );
             assert!(
                 s.max.approx_eq(o + v(src_cols * 6.0, src_rows * 12.5), EPS),
                 "{text:?} {s:?}"
@@ -1358,12 +1379,23 @@ mod tests {
                 let close = match (g, w) {
                     (
                         Decoration::CodeBand { min, max },
-                        Decoration::CodeBand { min: wmin, max: wmax },
+                        Decoration::CodeBand {
+                            min: wmin,
+                            max: wmax,
+                        },
                     ) => min.approx_eq(*wmin, EPS) && max.approx_eq(*wmax, EPS),
                     (
                         Decoration::Strike { a, b, width },
-                        Decoration::Strike { a: wa, b: wb, width: ww },
-                    ) => a.approx_eq(*wa, EPS) && b.approx_eq(*wb, EPS) && approx_eq(*width, *ww, EPS),
+                        Decoration::Strike {
+                            a: wa,
+                            b: wb,
+                            width: ww,
+                        },
+                    ) => {
+                        a.approx_eq(*wa, EPS)
+                            && b.approx_eq(*wb, EPS)
+                            && approx_eq(*width, *ww, EPS)
+                    }
                     _ => false,
                 };
                 assert!(close, "{text:?}: {g:?} vs {w:?}");

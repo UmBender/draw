@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use draw_core::core::document::ShapeId;
 use draw_core::core::geom::{Aabb, Vec2};
 use draw_core::core::tex::{Face, Ink};
-use draw_core::core::text_layout::{glyphs, has_markup, typeset};
+use draw_core::core::text_layout::{Decoration, decorations, glyphs, has_markup, typeset};
 
 use crate::gpu::Vertex;
 use crate::tessellate::Mesh;
@@ -142,6 +142,7 @@ impl TextChunk {
             .iter()
             .flat_map(|r| r.vertices.iter())
             .chain(self.rules.vertices.iter())
+            .chain(self.bands.vertices.iter())
             .map(|v| Vec2::new(v.pos[0], v.pos[1]))
             .collect();
         Aabb::from_points(&points)
@@ -192,17 +193,8 @@ impl TextCache {
         if self.chunks.get(&id).is_some_and(|c| c.key == key) {
             return false;
         }
-        let (runs, rules) = emit(spec, zoom, self.dpi, source);
-        let bands = Mesh::default();
-        self.chunks.insert(
-            id,
-            TextChunk {
-                key,
-                runs,
-                rules,
-                bands,
-            },
-        );
+        let chunk = emit(key, spec, zoom, self.dpi, source);
+        self.chunks.insert(id, chunk);
         self.emissions += 1;
         true
     }
@@ -293,12 +285,19 @@ fn quantize(size: f32) -> f32 {
 }
 
 /// The text of a block as `(ch, face, world pen, scale, warn)` glyphs and
-/// `(a, b, width)` rules in world units.
-type Laid = (Vec<(char, Face, Vec2, f32, bool)>, Vec<(Vec2, Vec2, f32)>);
+/// A text block laid out in world units.
+#[derive(Default)]
+struct Laid {
+    /// `(ch, face, pen, scale, warn)` per glyph.
+    glyphs: Vec<(char, Face, Vec2, f32, bool)>,
+    /// `(a, b, width)` rules: fraction bars, root signs and strikes.
+    rules: Vec<(Vec2, Vec2, f32)>,
+    /// `(min, max)` of the code span bands.
+    bands: Vec<(Vec2, Vec2)>,
+}
 
 fn lay_out(text: &str, origin: Vec2, size: f32) -> Laid {
-    let mut glyph_list = Vec::new();
-    let mut rules = Vec::new();
+    let mut laid = Laid::default();
     if has_markup(text) {
         let at = |p: Vec2| origin + p * size;
         for ink in &typeset(text).ink {
@@ -309,15 +308,23 @@ fn lay_out(text: &str, origin: Vec2, size: f32) -> Laid {
                     pos,
                     scale,
                     warn,
-                } => glyph_list.push((ch, face, at(pos), scale, warn)),
-                Ink::Rule { a, b, width } => rules.push((at(a), at(b), width * size)),
+                } => laid.glyphs.push((ch, face, at(pos), scale, warn)),
+                Ink::Rule { a, b, width } => laid.rules.push((at(a), at(b), width * size)),
+            }
+        }
+        for decoration in decorations(text) {
+            match decoration {
+                Decoration::CodeBand { min, max } => laid.bands.push((at(min), at(max))),
+                Decoration::Strike { a, b, width } => {
+                    laid.rules.push((at(a), at(b), width * size));
+                }
             }
         }
     } else {
-        glyph_list
+        laid.glyphs
             .extend(glyphs(origin, text, size).map(|g| (g.ch, Face::Text, g.pos, 1.0, false)));
     }
-    (glyph_list, rules)
+    laid
 }
 
 /// The key parts that depend on the spec and the zoom: raster steps (and
@@ -329,7 +336,11 @@ fn plan(spec: &TextSpec<'_>, zoom: f32, dpi: f32) -> Key {
         TextSpec::Block {
             text, origin, size, ..
         } => {
-            let (list, rules) = lay_out(text, origin, size);
+            let Laid {
+                glyphs: list,
+                rules,
+                ..
+            } = lay_out(text, origin, size);
             for &(_, _, _, scale, _) in &list {
                 let bits = scale.to_bits();
                 if steps.iter().all(|s| s.0 != bits) {
@@ -448,8 +459,7 @@ pub fn for_each_glyph(
         TextSpec::Block {
             text, origin, size, ..
         } => {
-            let (list, _) = lay_out(text, origin, size);
-            for (ch, face, _, scale, _) in list {
+            for (ch, face, _, scale, _) in lay_out(text, origin, size).glyphs {
                 if !drawable(ch) {
                     continue;
                 }
@@ -471,11 +481,24 @@ pub fn for_each_glyph(
     }
 }
 
-/// The quads and rules of `spec` at `zoom`.
-fn emit(spec: &TextSpec<'_>, zoom: f32, dpi: f32, source: &impl GlyphSource) -> (Vec<Run>, Mesh) {
+/// The colour of a code span band: the text colour at 12 % of its alpha.
+fn band_color([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    let alpha = u8::try_from(u16::from(a) * 12 / 100).unwrap_or(u8::MAX);
+    [r, g, b, alpha]
+}
+
+/// The quads, rules and bands of `spec` at `zoom`, stored under `key`.
+fn emit(
+    key: Key,
+    spec: &TextSpec<'_>,
+    zoom: f32,
+    dpi: f32,
+    source: &impl GlyphSource,
+) -> TextChunk {
     let side = source.page_side();
     let mut runs = Vec::new();
     let mut rules = Mesh::default();
+    let mut bands = Mesh::default();
     match *spec {
         TextSpec::Block {
             text,
@@ -484,8 +507,8 @@ fn emit(spec: &TextSpec<'_>, zoom: f32, dpi: f32, source: &impl GlyphSource) -> 
             color,
             warn,
         } => {
-            let (list, rule_list) = lay_out(text, origin, size);
-            for (ch, face, pen, scale, warned) in list {
+            let laid = lay_out(text, origin, size);
+            for (ch, face, pen, scale, warned) in laid.glyphs {
                 let Some(rpx) = block_rpx(size * scale, zoom, dpi) else {
                     continue;
                 };
@@ -503,9 +526,20 @@ fn emit(spec: &TextSpec<'_>, zoom: f32, dpi: f32, source: &impl GlyphSource) -> 
                 );
             }
             if text_screen_px(size, zoom).is_some() {
-                for (a, b, width) in rule_list {
+                for (a, b, width) in laid.rules {
                     let world = width.max(MIN_RULE_PX / zoom);
                     push_rule(&mut rules, a, b, world, color);
+                }
+                // A band is a horizontal rule as tall as its line.
+                for (min, max) in laid.bands {
+                    let mid = f32::midpoint(min.y, max.y);
+                    push_rule(
+                        &mut bands,
+                        Vec2::new(min.x, mid),
+                        Vec2::new(max.x, mid),
+                        max.y - min.y,
+                        band_color(color),
+                    );
                 }
             }
         }
@@ -517,7 +551,12 @@ fn emit(spec: &TextSpec<'_>, zoom: f32, dpi: f32, source: &impl GlyphSource) -> 
         } => {
             let em = quantize(world_size);
             let Some(rpx) = label_rpx(em, zoom, dpi) else {
-                return (runs, rules);
+                return TextChunk {
+                    key,
+                    runs,
+                    rules,
+                    bands,
+                };
             };
             let k = em / f32::from(rpx);
             let entries = || {
@@ -535,5 +574,10 @@ fn emit(spec: &TextSpec<'_>, zoom: f32, dpi: f32, source: &impl GlyphSource) -> 
             }
         }
     }
-    (runs, rules)
+    TextChunk {
+        key,
+        runs,
+        rules,
+        bands,
+    }
 }

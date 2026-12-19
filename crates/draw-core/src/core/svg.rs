@@ -15,7 +15,7 @@ use crate::core::shape::{
     GRID_MAX_CELLS, Shape, TextSlot, arrow_head, grid_axis_labels, grid_cell_rect, grid_lines,
 };
 use crate::core::tex::{Face, Ink};
-use crate::core::text_layout;
+use crate::core::text_layout::{self, Decoration};
 use crate::theme;
 
 /// The outline of one character, as an SVG path.
@@ -213,6 +213,23 @@ impl<'o, O: Outlines> Writer<'o, O> {
         }
         let layout = text_layout::typeset(text);
         let warn = warn_color(color);
+        let decorations = text_layout::decorations(text);
+        // Bands go under the glyphs, strikes over them (ADR-T221-1).
+        for decoration in &decorations {
+            if let Decoration::CodeBand { min, max } = *decoration {
+                let at = origin + min * size;
+                let span = (max - min) * size;
+                self.emit(format_args!(
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" \
+                     fill-opacity=\"0.12\"/>\n",
+                    number(at.x),
+                    number(at.y),
+                    number(span.x),
+                    number(span.y),
+                    hex(color),
+                ));
+            }
+        }
         for item in &layout.ink {
             match *item {
                 Ink::Glyph {
@@ -235,6 +252,17 @@ impl<'o, O: Outlines> Writer<'o, O> {
                         "butt",
                     );
                 }
+            }
+        }
+        for decoration in &decorations {
+            if let Decoration::Strike { a, b, width } = *decoration {
+                self.line(
+                    origin + a * size,
+                    origin + b * size,
+                    width * size,
+                    color,
+                    "butt",
+                );
             }
         }
     }

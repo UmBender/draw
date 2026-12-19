@@ -106,7 +106,10 @@ fn draws_inline_styles() {
     let xs: Vec<f32> = chunk(2).bands().vertices.iter().map(|v| v.pos[0]).collect();
     let lo = xs.iter().copied().fold(f32::INFINITY, f32::min);
     let hi = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    assert!(approx_eq(lo, 10.0, EPS) && approx_eq(hi, 34.0, EPS), "{xs:?}");
+    assert!(
+        approx_eq(lo, 10.0, EPS) && approx_eq(hi, 34.0, EPS),
+        "{xs:?}"
+    );
 }
 
 // AC-1

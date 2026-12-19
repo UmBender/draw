@@ -29,7 +29,7 @@ use crate::core::shape::{
 };
 use crate::core::snap::GRID_STEP;
 use crate::core::tex::{Face, Ink};
-use crate::core::text_layout::{bounds, glyphs, has_markup, typeset};
+use crate::core::text_layout::{Decoration, bounds, decorations, glyphs, has_markup, typeset};
 use crate::core::tools::select;
 use crate::shell::glyphs::{
     GlyphAtlas, GlyphQuad, GlyphTextures, PAGE_SIDE, WHITE_UV, glyph_quad, glyph_scale, raster_px,
@@ -932,6 +932,26 @@ pub fn push_text_block<S: MeshSink>(
     }
     let warn = warn_color(color);
     let at = |p: Vec2| camera.world_to_screen(origin + p * size);
+    let visible = text_screen_px(size, camera.zoom()).is_some();
+    let decorations = if visible {
+        decorations(text)
+    } else {
+        Vec::new()
+    };
+    // Bands go under the glyphs, strikes over them (ADR-T221-1).
+    for decoration in &decorations {
+        if let Decoration::CodeBand { min, max } = *decoration {
+            let mid = f32::midpoint(min.y, max.y);
+            let px = screen_width((max.y - min.y) * size, camera.zoom());
+            let band = Color::new(color.r, color.g, color.b, color.a * 0.12);
+            batch.line(
+                at(Vec2::new(min.x, mid)),
+                at(Vec2::new(max.x, mid)),
+                px,
+                band,
+            );
+        }
+    }
     for ink in &typeset(text).ink {
         match *ink {
             Ink::Glyph {
@@ -957,6 +977,12 @@ pub fn push_text_block<S: MeshSink>(
                     batch.line(at(a), at(b), px, color);
                 }
             }
+        }
+    }
+    for decoration in &decorations {
+        if let Decoration::Strike { a, b, width } = *decoration {
+            let px = screen_width(width * size, camera.zoom());
+            batch.line(at(a), at(b), px, color);
         }
     }
 }
