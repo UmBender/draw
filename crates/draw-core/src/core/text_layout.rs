@@ -1247,7 +1247,7 @@ mod tests {
         );
         assert!(has_styles("\\*a\\*"));
         // The escaped text takes the cells of what it shows.
-        assert_styled("\\*a\\*", "xax", &[Face::Text; 3]);
+        assert_styled("\\*a\\*", "*a*", &[Face::Text; 3]);
         let chars: Vec<char> = glyph_ink(&typeset("\\*a\\*")).iter().map(|g| g.0).collect();
         assert_eq!(chars, ['*', 'a', '*']);
     }
@@ -1273,7 +1273,7 @@ mod tests {
         // Code spans keep markers and dollars as written.
         assert_eq!(runs("`*a*`"), vec![m("`"), t("*a*", Code, false), m("`")]);
         assert_eq!(runs("`$x$`"), vec![m("`"), t("$x$", Code, false), m("`")]);
-        assert_styled("`$x$`", "xxx", &[Face::Text; 3]);
+        assert_styled("`$x$`", "$x$", &[Face::Text; 3]);
         let chars: Vec<char> = glyph_ink(&typeset("`$x$`")).iter().map(|g| g.0).collect();
         assert_eq!(chars, ['$', 'x', '$']);
 
