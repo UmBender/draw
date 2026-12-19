@@ -306,7 +306,7 @@ fn regression_t115_new_text_replaces_png() {
 }
 
 /// T219: libXi keeps one process-wide list of the displays that used
-/// XInput (libXext's `XExtensionInfo`), with no lock: `XIQueryVersion` adds
+/// `XInput` (libXext's `XExtensionInfo`), with no lock: `XIQueryVersion` adds
 /// a display to it and the close hook of `XCloseDisplay` removes it. Threads
 /// that open and close connections at once corrupted that list (`SIGSEGV`
 /// in `XextAddDisplay`, or a glibc heap-corruption abort later). Each
