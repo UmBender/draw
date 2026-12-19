@@ -147,8 +147,13 @@ so and names yours); each phase is several one-step sessions.
   commit each. You write the contract for another session: every AC names
   its tests, the tests pin the behaviour (edge cases included), and the
   task note names every file, type and signature to create. Settle every
-  open choice now (ADR or `UNATTENDED CHOICE:`). Then write the status
-  file with `spec-done`. Do not start the implementation.
+  open choice now (ADR or `UNATTENDED CHOICE:`). Phase 2 may not touch a
+  test, so a test that no code can pass blocks the whole task: before the
+  tests commit, read each test once against the helpers it calls and
+  check that one input is never asked for two different results (for
+  example a helper that compares glyphs with an expected text, followed
+  by an assertion of other glyphs for the same input). Then write the
+  status file with `spec-done`. Do not start the implementation.
 - **Phase 2 (impl):** the spec and the failing tests are committed.
   Switch to the task branch and do the remaining steps. The committed spec
   and tests are fixed: never change, weaken or skip a test, and never edit

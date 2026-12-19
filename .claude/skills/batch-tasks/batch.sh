@@ -419,7 +419,7 @@ phase_note() { # phase_note ID: what a session may do in its phase
     step_note "$1"
     case $(task_phase "$1") in
         spec)
-            printf '\n\nSplit run, phase 1 of 2 (spec): do only steps 1-3 of the workflow (branch, spec, failing tests), one commit each, and stop. A second session on another model does the remaining steps against your tests and the task note, so leave it nothing to decide: every AC names its tests, the tests pin the behaviour, and the note names every file, type and signature the implementation needs. Then write .batch/out/%s.status with the single line `spec-done` (or `blocked`, as usual). See "Split runs" in your rules.\n' "$1"
+            printf '\n\nSplit run, phase 1 of 2 (spec): do only steps 1-3 of the workflow (branch, spec, failing tests), one commit each, and stop. A second session on another model does the remaining steps against your tests and the task note, so leave it nothing to decide: every AC names its tests, the tests pin the behaviour, and the note names every file, type and signature the implementation needs. Check that no test asks one input for two different results (phase 2 cannot fix a test). Then write .batch/out/%s.status with the single line `spec-done` (or `blocked`, as usual). See "Split runs" in your rules.\n' "$1"
             ;;
         impl)
             printf '\n\nSplit run, phase 2 of 2 (impl): an earlier session committed the spec and the failing tests on %s. Switch to that branch and do the remaining steps. The committed spec and tests are the contract: never change, weaken or skip a test; if one is wrong or the spec leaves a decision open, block the task. See "Split runs" in your rules.\n' "$(task_branch "$1")"
