@@ -20,9 +20,15 @@ file you can open directly. It keeps:
 - `**bold**`, `*italic*`, `` `code` `` and `~~strikethrough~~`;
 - fenced and indented code blocks, exactly as written;
 - `$...$` / `$$...$$` TeX;
+- blockquotes, indented beside a vertical line;
+- lists, bulleted or numbered, indented level by level;
+- task lists, with `□` for open and `■` for done;
+- links, as their text followed by the address: `text (url)`;
+- images, as a rectangle holding the alt text and the file name (the file
+  itself is not loaded);
+- tables, as a grid with the header row filled;
 - `---`, `***` or `___` as a page break (a horizontal line on the sixth
-  page).
+  page, or inside a quote or a list).
 
-Lists and tables come out as plain lines, blockquotes as their contents,
-links as their text and images as their alt text. HTML tags are removed.
-Text is not wrapped, so a long paragraph is one long line.
+HTML tags are removed. Text is not wrapped, so a long paragraph is one long
+line.
