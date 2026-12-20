@@ -17,4 +17,6 @@
   (`~/.local/state/draw/`), and only works with the same version of draw.
 - Text is one monospaced font with no wrapping; styling is limited to
   [Markdown marks and code blocks](text-and-formulas.md). No IME input.
+- A wide table converted from Markdown is not wrapped: its grid is as wide as
+  its cells need. A table with more than 64 rows or columns stays text.
 - Shortcuts cannot be remapped.
