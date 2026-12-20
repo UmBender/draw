@@ -9,6 +9,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use crate::core::background::BackgroundImage;
+use crate::core::document::Document;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::palette::{ColorId, Rgba, palette};
 use crate::core::shape::{
@@ -89,6 +91,25 @@ pub fn to_svg<'a>(
     out.push_str(&writer.body);
     out.push_str("</svg>\n");
     out
+}
+
+/// `shapes`, bottom to top, with an optional locked `image` underneath them,
+/// as an SVG document on a `background` canvas (T228, ADR-T228-1).
+#[must_use]
+pub fn to_svg_with_background<'a>(
+    _shapes: impl IntoIterator<Item = &'a Shape>,
+    _background: Rgba,
+    _image: Option<&BackgroundImage>,
+    _outlines: &impl Outlines,
+) -> String {
+    todo!("T228: to_svg_with_background")
+}
+
+/// `doc` (its optional background image and shapes, bottom to top) as an SVG
+/// document on a `background` canvas (T228, ADR-T228-1).
+#[must_use]
+pub fn document_to_svg(_doc: &Document, _background: Rgba, _outlines: &impl Outlines) -> String {
+    todo!("T228: document_to_svg")
 }
 
 /// World units of canvas around the shapes.

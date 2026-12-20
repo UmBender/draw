@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 
+use crate::core::background::BackgroundImage;
 use crate::core::shape::Shape;
 use crate::core::tex::MacroTable;
 use crate::core::text_layout::set_macros;
@@ -95,6 +96,13 @@ pub enum Edit {
         /// The flag after the edit.
         locked: bool,
     },
+    /// Replace the page's optional background image layer (T228, ADR-T228-1).
+    SetBackground {
+        /// Background expected before the edit.
+        before: Option<BackgroundImage>,
+        /// Background after the edit; must have finite geometry if `Some`.
+        after: Option<BackgroundImage>,
+    },
 }
 
 impl Edit {
@@ -121,6 +129,7 @@ impl Edit {
                 id: *id,
                 locked: !*locked,
             },
+            Self::SetBackground { .. } => todo!("T228: Edit::SetBackground inverse"),
         }
     }
 }
@@ -159,6 +168,7 @@ impl Transaction {
                 Edit::Insert { shape, .. } | Edit::Remove { shape, .. } => shape.heap_bytes(),
                 Edit::Replace { before, after, .. } => before.heap_bytes() + after.heap_bytes(),
                 Edit::Lock { .. } => 0,
+                Edit::SetBackground { .. } => todo!("T228: Transaction::heap_bytes SetBackground"),
             })
             .sum();
         self.0.capacity() * std::mem::size_of::<Edit>() + shapes
@@ -197,6 +207,10 @@ pub enum ApplyError {
     NonFiniteShape(ShapeId),
     /// A `Remove` names a locked shape; unlock it first (ADR-T107-1).
     Locked(ShapeId),
+    /// A `SetBackground` edit's `before` does not match the current background.
+    BackgroundMismatch,
+    /// A `SetBackground` edit carries non-finite or non-positive geometry.
+    NonFiniteBackground,
 }
 
 impl fmt::Display for ApplyError {
@@ -210,6 +224,10 @@ impl fmt::Display for ApplyError {
             Self::Mismatch(id) => write!(f, "shape {} does not match the edit", id.0),
             Self::NonFiniteShape(id) => write!(f, "shape {} has non-finite geometry", id.0),
             Self::Locked(id) => write!(f, "shape {} is locked", id.0),
+            Self::BackgroundMismatch => write!(f, "document background does not match the edit"),
+            Self::NonFiniteBackground => {
+                write!(f, "background image has non-finite or non-positive geometry")
+            }
         }
     }
 }
@@ -232,6 +250,9 @@ pub struct Document {
     positions: OnceCell<HashMap<ShapeId, usize, IdBuildHasher>>,
     /// The macros the text blocks define (ADR-T112-1).
     macros: MacroTable,
+    /// Optional per-page locked background image drawn behind all shapes
+    /// (T228, ADR-T228-1).
+    background: Option<BackgroundImage>,
 }
 
 /// Whether `shape` is a text block that may define macros.
@@ -246,7 +267,7 @@ fn edit_touches_macros(edit: &Edit) -> bool {
         Edit::Replace { before, after, .. } => {
             text_defines_macros(before) || text_defines_macros(after)
         }
-        Edit::Lock { .. } => false,
+        Edit::Lock { .. } | Edit::SetBackground { .. } => false,
     }
 }
 
@@ -266,11 +287,17 @@ impl Run {
     fn at(edits: &[Edit]) -> Self {
         let remove_index = |edit: &Edit| match edit {
             Edit::Remove { index, .. } => Some(*index),
-            Edit::Insert { .. } | Edit::Replace { .. } | Edit::Lock { .. } => None,
+            Edit::Insert { .. }
+            | Edit::Replace { .. }
+            | Edit::Lock { .. }
+            | Edit::SetBackground { .. } => None,
         };
         let insert_index = |edit: &Edit| match edit {
             Edit::Insert { index, .. } => Some(*index),
-            Edit::Remove { .. } | Edit::Replace { .. } | Edit::Lock { .. } => None,
+            Edit::Remove { .. }
+            | Edit::Replace { .. }
+            | Edit::Lock { .. }
+            | Edit::SetBackground { .. } => None,
         };
         let removes = run_length(edits, remove_index, |prev, next| next < prev);
         if removes > 1 {
@@ -320,7 +347,10 @@ fn run_length(
 /// and the same next id; the lookup cache does not count.
 impl PartialEq for Document {
     fn eq(&self, other: &Self) -> bool {
-        self.next_id == other.next_id && self.shapes == other.shapes && self.locked == other.locked
+        self.next_id == other.next_id
+            && self.shapes == other.shapes
+            && self.locked == other.locked
+            && self.background == other.background
     }
 }
 
@@ -352,6 +382,7 @@ impl Document {
             locked,
             positions: OnceCell::new(),
             macros: MacroTable::default(),
+            background: None,
         };
         doc.macros = doc.build_macros();
         set_macros(doc.macros.clone());
@@ -399,6 +430,12 @@ impl Document {
     #[must_use]
     pub fn macros(&self) -> &MacroTable {
         &self.macros
+    }
+
+    /// The page's optional locked background image (T228, ADR-T228-1).
+    #[must_use]
+    pub fn background(&self) -> Option<&BackgroundImage> {
+        self.background.as_ref()
     }
 
     /// Allocate a fresh id, larger than every id handed out or inserted so far.
@@ -519,7 +556,10 @@ impl Document {
         let mut doomed = vec![false; len];
         let edits = run.iter().filter_map(|edit| match edit {
             Edit::Remove { index, id, shape } => Some((index, id, shape)),
-            Edit::Insert { .. } | Edit::Replace { .. } | Edit::Lock { .. } => None,
+            Edit::Insert { .. }
+            | Edit::Replace { .. }
+            | Edit::Lock { .. }
+            | Edit::SetBackground { .. } => None,
         });
         for (done, (index, id, shape)) in edits.enumerate() {
             let Some((stored_id, stored)) = self.shapes.get(*index) else {
@@ -561,7 +601,10 @@ impl Document {
         let mut inserts = Vec::with_capacity(run.len());
         let edits = run.iter().filter_map(|edit| match edit {
             Edit::Insert { index, id, shape } => Some((index, id, shape)),
-            Edit::Remove { .. } | Edit::Replace { .. } | Edit::Lock { .. } => None,
+            Edit::Remove { .. }
+            | Edit::Replace { .. }
+            | Edit::Lock { .. }
+            | Edit::SetBackground { .. } => None,
         });
         for (done, (index, id, shape)) in edits.enumerate() {
             let current = len + done;
@@ -670,6 +713,7 @@ impl Document {
                     self.locked.remove(id);
                 }
             }
+            Edit::SetBackground { .. } => todo!("T228: Document::apply_edit SetBackground"),
         }
         Ok(())
     }
@@ -790,6 +834,13 @@ pub fn tx_restack(doc: &Document, ids: &[ShapeId], below: usize) -> Transaction 
 #[must_use]
 pub fn tx_clear(doc: &Document) -> Transaction {
     removals_top_down(doc, |_| true)
+}
+
+/// Transaction replacing `doc`'s background image with `after` (T228,
+/// ADR-T228-1). Empty when the background would not change.
+#[must_use]
+pub fn tx_set_background(_doc: &Document, _after: Option<BackgroundImage>) -> Transaction {
+    todo!("T228: tx_set_background")
 }
 
 /// `Remove` edits for every unlocked shape whose id satisfies `keep`, top
@@ -1505,6 +1556,7 @@ mod tests {
                 // The model keeps no locks: the edit strategy never makes
                 // lock edits, which have their own tests (T107).
                 Edit::Lock { id, .. } => return Err(ApplyError::Mismatch(*id)),
+                Edit::SetBackground { .. } => return Err(ApplyError::BackgroundMismatch),
             }
         }
         Ok(shapes)

@@ -131,6 +131,7 @@ Design decisions are recorded in [[ADR-T228-1 Background image layer and draw fi
 
 - `crates/draw-core/src/core/background.rs` (new)
 - `crates/draw-core/src/core/mod.rs`
+- `crates/draw-core/src/core/clipboard.rs`
 - `crates/draw-core/src/core/document.rs`
 - `crates/draw-core/src/core/editor.rs`
 - `crates/draw-core/src/core/snapshot.rs`
@@ -150,7 +151,7 @@ Design decisions are recorded in [[ADR-T228-1 Background image layer and draw fi
 
 - [x] spec — `docs(T228): specify background image layer acceptance criteria`
 - [x] tests — `test(T228): add failing tests for background image layer`
-- [ ] models — `feat(T228): …`
+- [x] models — `feat(T228): add background image layer models and signatures`
 - [ ] behaviour — `feat(T228): …`
 - [ ] quality — `chore(T228): …`
 - [ ] docs — `docs(T228): …`
@@ -167,3 +168,5 @@ Tutorial `[[Background image layer]]` in `docs/tutorials/Background image layer.
 - 2026-12-20 — UNATTENDED CHOICE: Accepted both positional `draw <image.png>` and `draw --background <image.png>` (refusing their combination), leaving `save_path` unset on a positional PNG so `Ctrl+S` never overwrites the source PNG.
 - 2026-12-20 — Note: Direct3D 11 uses the existing `Gpu::create_texture` / `Command::Draw` / `Drop` release paths and shares top-down uploaded texture UV orientation with OpenGL ES 3.0; Windows D3D11 compilation and runtime verification remain for Windows CI / manual check.
 - 2026-12-20 — Added failing tests for AC-1..AC-6 across `draw-core`, `draw-gfx`, `src/shell`, and `tests/background.rs`; verified all targets fail to compile solely on the not-yet-declared T228 types and methods.
+- 2026-12-20 — UNATTENDED CHOICE: Added `crates/draw-core/src/core/clipboard.rs` (within `crates/draw-core` originally owned on `main`) to *Files owned* because adding `Edit::SetBackground` requires updating its exhaustive `Edit` match.
+- 2026-12-20 — Added T228 models, types, doc comments, and `todo!()` method stubs across `draw-core`, `draw-gfx`, and `src/shell`; `cargo build` and `cargo test --workspace --no-run` pass cleanly.

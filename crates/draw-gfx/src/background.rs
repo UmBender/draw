@@ -1,6 +1,108 @@
 //! GPU texture cache and textured quad helpers for the per-page background
 //! image layer (T228, ADR-T228-1).
 
+use std::sync::Arc;
+
+use draw_core::core::background::BackgroundImage;
+use draw_core::core::camera::Camera;
+use draw_core::core::geom::Aabb;
+
+use crate::gpu::{CommandOf, Gpu, GpuError, Vertex};
+
+/// One uploaded background texture and the RGBA buffer pointer that keyed it.
+struct CachedBackground<G: Gpu> {
+    /// Keyed by [`Arc::ptr_eq`] so clones of the same background never
+    /// re-upload.
+    rgba: Arc<[u8]>,
+    /// GPU texture uploaded with [`crate::gpu::Filter::Linear`].
+    texture: G::Texture,
+}
+
+/// GPU texture cache for the active page's locked background image (T228,
+/// ADR-T228-1).
+///
+/// Steady-state pan, zoom, stroke and overlay frames perform zero GPU uploads;
+/// replacing or clearing the background drops the previous texture.
+pub struct BackgroundLayer<G: Gpu> {
+    cached: Option<CachedBackground<G>>,
+    uploads: usize,
+}
+
+impl<G: Gpu> Default for BackgroundLayer<G> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<G: Gpu> BackgroundLayer<G> {
+    /// An empty texture cache with zero uploads.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            cached: None,
+            uploads: 0,
+        }
+    }
+
+    /// Ensures `background` is uploaded to `gpu`, reusing the cached texture
+    /// when its RGBA buffer matches by [`Arc::ptr_eq`], and drops the previous
+    /// texture when replaced or cleared.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`].
+    pub fn sync(
+        &mut self,
+        _gpu: &mut G,
+        _background: Option<&BackgroundImage>,
+    ) -> Result<Option<&G::Texture>, GpuError> {
+        todo!("T228: BackgroundLayer::sync")
+    }
+
+    /// Drops the cached GPU texture, if any.
+    pub fn clear(&mut self) {
+        todo!("T228: BackgroundLayer::clear")
+    }
+
+    /// Number of textures uploaded since this cache was created.
+    #[must_use]
+    pub const fn uploads(&self) -> usize {
+        self.uploads
+    }
+}
+
+/// Builds a two-triangle textured quad covering `bounds` with top-down UVs
+/// (`v = 0` top, `v = 1` bottom). Returns `None` if `bounds` is non-finite or
+/// empty.
+#[must_use]
+pub fn quad(_bounds: Aabb) -> Option<([Vertex; 4], [u32; 6])> {
+    todo!("T228: background::quad")
+}
+
+/// Builds the screen-space textured quad for `bg` mapped through `camera`.
+#[must_use]
+pub fn screen_quad(_bg: &BackgroundImage, _camera: &Camera) -> Option<([Vertex; 4], [u32; 6])> {
+    todo!("T228: background::screen_quad")
+}
+
+/// Builds the world-space textured quad for `bg` at its world bounds.
+#[must_use]
+pub fn world_quad(_bg: &BackgroundImage) -> Option<([Vertex; 4], [u32; 6])> {
+    todo!("T228: background::world_quad")
+}
+
+/// Builds a single inline textured [`crate::gpu::Command::Draw`] command for a
+/// background quad.
+#[must_use]
+pub fn draw_command<G: Gpu>(
+    _pipeline: G::Pipeline,
+    _texture: G::Texture,
+    _vertices: [Vertex; 4],
+    _indices: [u32; 6],
+) -> CommandOf<G> {
+    todo!("T228: background::draw_command")
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

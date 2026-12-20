@@ -1212,6 +1212,7 @@ fn write_edit(w: &mut Writer, edit: &Edit) {
         Edit::Lock { id, locked } => w.record(if *locked { "lock" } else { "unlock" }, |l| {
             l.put(id);
         }),
+        Edit::SetBackground { .. } => todo!("T228: snapshot write SetBackground"),
     }
 }
 

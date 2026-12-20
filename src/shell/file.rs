@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::core::background::BackgroundImage;
 use crate::core::file::DocFile;
 use crate::shell::diag::{self, Level};
 
@@ -151,6 +152,23 @@ pub fn save_log_line(result: &Result<PathBuf, String>) -> (Level, String) {
         Ok(path) => (Level::Info, format!("drawing saved to {}", path.display())),
         Err(err) => (Level::Error, format!("drawing not saved: {err}")),
     }
+}
+
+/// Whether `path` has a `.png` extension (case-insensitive, T228).
+#[must_use]
+pub fn is_png_path(_path: &Path) -> bool {
+    todo!("T228: is_png_path")
+}
+
+/// Reads and decodes `path` as a locked [`BackgroundImage`] at world origin
+/// `(0, 0)` and scale `1.0` (T228, ADR-T228-1).
+///
+/// # Errors
+///
+/// A user-facing message naming `path` when the file cannot be read or is not
+/// a valid supported PNG.
+pub fn open_background(_path: &Path) -> Result<BackgroundImage, String> {
+    todo!("T228: open_background")
 }
 
 #[cfg(test)]

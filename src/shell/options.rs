@@ -98,6 +98,9 @@ pub struct Options {
     pub trace_export: Option<(PathBuf, PathBuf)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
+    /// A PNG image to load as the active page's background layer
+    /// (`--background`, T228).
+    pub background: Option<PathBuf>,
     /// Whether to start the window in a detached background process and
     /// return to the shell at once (`--detach`).
     pub detach: bool,
@@ -121,6 +124,7 @@ impl Default for Options {
             report: None,
             trace_export: None,
             file: None,
+            background: None,
             detach: false,
         }
     }

@@ -15,6 +15,7 @@
 //! and editing keys go to it and no key reaches the keymap; `Esc`, a press
 //! outside the block or any applied command commits it as one undo step.
 
+use crate::core::background::BackgroundImage;
 use crate::core::camera::Camera;
 use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::core::clipboard::{self, Clipboard};
@@ -1237,6 +1238,25 @@ impl Editor {
     #[must_use]
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    /// The active page's optional locked background image (T228, ADR-T228-1).
+    #[must_use]
+    pub fn background(&self) -> Option<&BackgroundImage> {
+        self.doc.background()
+    }
+
+    /// Replaces the active page's background image as an undoable edit and
+    /// advances both document revisions (T228, ADR-T228-1). Returns whether
+    /// the background changed.
+    pub fn set_background(&mut self, _background: Option<BackgroundImage>) -> bool {
+        todo!("T228: Editor::set_background")
+    }
+
+    /// Sets an initial background image on the active page without adding an
+    /// undo entry (T228, ADR-T228-1).
+    pub fn load_background(&mut self, _background: BackgroundImage) {
+        todo!("T228: Editor::load_background")
     }
 
     /// A counter that grows whenever the document may have changed and stays

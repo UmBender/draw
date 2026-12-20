@@ -1,6 +1,212 @@
 //! Per-page locked background image layer and pure-Rust RFC 4648 base64
 //! helpers (T228, ADR-T228-1).
 
+use std::fmt;
+use std::sync::Arc;
+
+use crate::core::geom::{Aabb, Vec2};
+
+/// Maximum accepted width or height of a background image, in pixels.
+pub const MAX_BACKGROUND_SIDE: u32 = 8192;
+
+/// Maximum accepted pixel count (`width * height`) of a background image.
+pub const MAX_BACKGROUND_PIXELS: u64 = 16_777_216;
+
+/// Why a background image or its base64 encoding was rejected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackgroundError {
+    /// The input bytes are not a valid supported PNG.
+    InvalidPng(String),
+    /// The PNG declared a zero width or height.
+    ZeroSize,
+    /// The PNG exceeds [`MAX_BACKGROUND_SIDE`] or [`MAX_BACKGROUND_PIXELS`].
+    TooLarge {
+        /// Declared width in pixels.
+        width: u32,
+        /// Declared height in pixels.
+        height: u32,
+    },
+    /// Origin, scale, or derived world bounds are non-finite or non-positive.
+    NonFiniteGeometry,
+    /// The input string is not valid RFC 4648 base64.
+    InvalidBase64(String),
+}
+
+impl fmt::Display for BackgroundError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPng(msg) => write!(f, "invalid PNG background: {msg}"),
+            Self::ZeroSize => write!(f, "background image has zero size"),
+            Self::TooLarge { width, height } => write!(
+                f,
+                "background image {width}x{height} exceeds limit ({MAX_BACKGROUND_SIDE}px side, {MAX_BACKGROUND_PIXELS} pixels)"
+            ),
+            Self::NonFiniteGeometry => {
+                write!(f, "background image has non-finite or non-positive geometry")
+            }
+            Self::InvalidBase64(msg) => write!(f, "invalid base64 background data: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for BackgroundError {}
+
+/// A per-page image drawn beneath all shapes (T228, ADR-T228-1).
+///
+/// Both the original validated PNG bytes and the decoded RGBA8 pixels are
+/// reference-counted so cloning a [`crate::core::document::Document`] or an
+/// undo transaction is O(1) and the GPU layer can cache textures by
+/// [`Arc::ptr_eq`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackgroundImage {
+    /// Validated PNG bytes, preserved verbatim for canonical `.draw` and SVG
+    /// output.
+    png: Arc<[u8]>,
+    /// Decoded 8-bit RGBA pixels in top-down row-major order
+    /// (`width * height * 4` bytes).
+    rgba: Arc<[u8]>,
+    /// Image width in pixels (`1..=MAX_BACKGROUND_SIDE`).
+    width: u32,
+    /// Image height in pixels (`1..=MAX_BACKGROUND_SIDE`).
+    height: u32,
+    /// World-space top-left corner of the image.
+    origin: Vec2,
+    /// World units per image pixel (strictly positive and finite).
+    scale: f32,
+    /// Whether the background layer is locked (default `true`).
+    locked: bool,
+}
+
+impl BackgroundImage {
+    /// Decodes a locked background image from `png` at world `origin` and
+    /// `scale`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if geometry is invalid, dimensions exceed
+    /// the limits, or `png` is not a valid supported PNG.
+    pub fn from_png(png: Vec<u8>, origin: Vec2, scale: f32) -> Result<Self, BackgroundError> {
+        Self::from_png_with_locked(png, origin, scale, true)
+    }
+
+    /// Decodes a background image from `png` with an explicit `locked` flag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if geometry is invalid, dimensions exceed
+    /// the limits, or `png` is not a valid supported PNG.
+    pub fn from_png_with_locked(
+        _png: Vec<u8>,
+        _origin: Vec2,
+        _scale: f32,
+        _locked: bool,
+    ) -> Result<Self, BackgroundError> {
+        todo!("T228: BackgroundImage::from_png_with_locked")
+    }
+
+    /// Image width in pixels.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Image height in pixels.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// World-space top-left corner of the image.
+    #[must_use]
+    pub const fn origin(&self) -> Vec2 {
+        self.origin
+    }
+
+    /// World units per image pixel.
+    #[must_use]
+    pub const fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// Whether the background layer is locked.
+    #[must_use]
+    pub const fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Axis-aligned world bounds covered by the image.
+    #[must_use]
+    pub fn bounds(&self) -> Aabb {
+        todo!("T228: BackgroundImage::bounds")
+    }
+
+    /// Whether `origin`, `scale`, and the resulting world bounds are finite
+    /// and `scale` is strictly positive.
+    #[must_use]
+    pub fn is_finite(&self) -> bool {
+        todo!("T228: BackgroundImage::is_finite")
+    }
+
+    /// Validated PNG bytes.
+    #[must_use]
+    pub fn png_bytes(&self) -> &[u8] {
+        &self.png
+    }
+
+    /// Decoded 8-bit RGBA pixels in top-down row-major order.
+    #[must_use]
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    /// Shared handle to the decoded RGBA pixels for `Arc::ptr_eq` texture
+    /// cache keys.
+    #[must_use]
+    pub fn rgba_arc(&self) -> Arc<[u8]> {
+        Arc::clone(&self.rgba)
+    }
+
+    /// Estimated heap bytes held by the PNG and RGBA buffers.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.png.len().saturating_add(self.rgba.len())
+    }
+
+    /// Test helper to construct a copy with unchecked (e.g. non-finite)
+    /// geometry for validation tests.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_geometry_unchecked(&self, origin: Vec2, scale: f32) -> Self {
+        Self {
+            png: Arc::clone(&self.png),
+            rgba: Arc::clone(&self.rgba),
+            width: self.width,
+            height: self.height,
+            origin,
+            scale,
+            locked: self.locked,
+        }
+    }
+}
+
+/// Encodes `bytes` as standard RFC 4648 base64 (`A-Za-z0-9+/=`, no line
+/// breaks).
+#[must_use]
+pub fn encode_base64(_bytes: &[u8]) -> String {
+    todo!("T228: encode_base64")
+}
+
+/// Decodes standard RFC 4648 base64 (`A-Za-z0-9+/=`, strict padding, no
+/// whitespace).
+///
+/// # Errors
+///
+/// Returns [`BackgroundError::InvalidBase64`] on bad length, invalid
+/// characters, misplaced padding, or non-zero trailing pad bits.
+pub fn decode_base64(_input: &str) -> Result<Vec<u8>, BackgroundError> {
+    todo!("T228: decode_base64")
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
