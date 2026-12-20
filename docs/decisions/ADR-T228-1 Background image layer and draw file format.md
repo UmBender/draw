@@ -1,7 +1,7 @@
 ---
 id: ADR-T228-1
 title: Background image layer and draw file format
-status: proposed
+status: accepted
 kind: decision
 date: 2026-12-20
 task: T228
