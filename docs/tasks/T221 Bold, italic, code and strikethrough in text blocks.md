@@ -98,8 +98,8 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 - [x] spec — `docs(T221): specify inline styles in text blocks`
 - [x] tests — `test(T221): pin inline styles`
 - [x] models — `feat(T221): add styled runs to the text layout`
-- [ ] behaviour — `feat(T221): draw bold, italic, code and struck text`
-- [ ] quality — `chore(T221): pass clippy and rustfmt`
+- [x] behaviour — `feat(T221): draw bold, italic, code and struck text`
+- [x] quality — `chore(T221): pass clippy and rustfmt`
 - [ ] docs — `docs(T221): document inline styles`
 
 ## Log
@@ -124,3 +124,4 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
   3. clippy `-D warnings` fails on the committed test `draws_inline_styles` (`crates/draw-gfx/tests/text.rs`, six `assert!(….is_empty())`, lint `assert_is_empty`). Fix: `assert_eq!(….len(), 0)`, the same strength.
   - State: in `cargo test --workspace` only the test of point 2 fails; clippy is clean apart from point 3. rustfmt also reformatted the committed tests (whitespace only). `git stash list` holds `batch-T221-2026-12-19`, a scratch diagnostic test, safe to drop.
 - 2026-12-20 — the owner resolves the three points: `src/shell/retained.rs` is in *Files owned* and pushes `tc.bands()` before the rules; `font_faces_share_the_advance` compares, per character both faces map, the advance with the regular face (more than 1000 shared characters per face); the committed `is_empty` asserts in `crates/draw-gfx/tests/text.rs` (six) and `text_layout::tests` (one) are `assert_eq!(….len(), 0)`. `scripts/check.sh` green. Unblocked; the batch resumes at the quality step. The docs step still corrects "Every glyph is 600/1000 em wide" in `assets/fonts/README.md`.
+- 2026-12-20 — quality step (batch, phase 2): `scripts/check.sh` green (fmt, clippy `-D warnings`, tests, compile-fail, docs) with no code change needed. Left: the docs step. Manual check for the owner: bold, italic, struck text and a code span with its band on screen, in SVG and in PNG.
