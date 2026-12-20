@@ -152,7 +152,7 @@ Tests are unit tests in `markdown.rs`; `texts(doc, page)` is a test helper retur
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T222): specify full Markdown conversion`
-- [ ] tests — `test(T222): pin Markdown headings, breaks, emphasis and code`
+- [x] tests — `test(T222): pin Markdown headings, breaks, emphasis and code`
 - [ ] models — `feat(T222): parse Markdown into blocks and inlines`
 - [ ] behaviour — `feat(T222): convert headings, breaks, emphasis and code blocks`
 - [ ] quality — `chore(T222): pass clippy and rustfmt`
@@ -163,3 +163,4 @@ Tests are unit tests in `markdown.rs`; `texts(doc, page)` is a test helper retur
 - 2026-12-17 — written from the owner's request: the converter should support basically everything in plain Markdown, plus GFM tables, task lists and strikethrough.
 - 2026-12-19 — split in the batch plan (13 ACs): old AC-4, 5, 7, 8, 9, 11 and 13 move to [[T225 Markdown containers, links, images and tables in the converter]]; the rest are renumbered AC-1 to AC-6. Now depends on [[T224 Fenced code blocks in text blocks]] for code blocks.
 - 2026-12-20 — spec (batch, branched from T224). UNATTENDED CHOICE: two-pass parser (`parse_blocks` tree + `inline_markup`), ADR-T222-1. Escaped or entity-made `*` `_` `` ` `` `~` `$` are written escaped (`\*`) because text blocks would style them; `&nbsp;` becomes a plain space (the font subset may lack U+00A0); unknown or invalid entities stay as written; a fenced block keeps its opening fence run; the rule past the last page is 640 long, 7 below the cursor. Added AC-7 (parser tree for T225) and replaced `unsupported_markdown_is_ignored_or_unwrapped` (it pinned T225 rows) by `html_comments_and_tags_are_dropped`. Next: tests step, inputs and expected outputs are in the ACs.
+- 2026-12-20 — tests (batch): AC-1..AC-5, AC-7 and `html_comments_and_tags_are_dropped` written in `markdown.rs` with helpers `page_shapes`, `texts`, `texts_of`, `body`, `para`; `headings_map_to_distinct_sizes_and_keep_tex` updated; the two old tests removed. Red by design: the only compile errors are the missing `Block`, `ListItem`, `parse_blocks`, `inline_markup`. Note for the implementation: `inline_markup` follows CommonMark at line ends, so spaces at the start of a line are dropped (`"a\n   b"` → `"a b"`) and trailing spaces before a soft break too; two or more trailing spaces (or `\`) before a `'\n'` make a hard break, and at the end of the source they are trimmed. Next: models step.

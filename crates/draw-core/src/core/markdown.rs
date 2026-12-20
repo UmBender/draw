@@ -519,73 +519,245 @@ mod tests {
 
         assert_eq!(t0, "Title");
         assert_eq!(t1, "Subtitle");
-        assert_eq!(t2, "Some bold and italic with $x_i^2 + \\frac{a}{b}$.");
+        assert_eq!(t2, "Some **bold** and *italic* with $x_i^2 + \\frac{a}{b}$.");
         assert!(s0 > s1);
         assert!(s1 > s2);
     }
 
+    /// Every shape on `page` of `doc`, after a round trip through the file
+    /// format.
+    fn page_shapes(doc: &DocFile, page: usize) -> Vec<Shape> {
+        let Ok(mut parsed) = DocFile::parse(&doc.to_text()) else {
+            panic!("generated doc must parse");
+        };
+        if page != 0 {
+            assert!(parsed.0.apply(Command::GoToPage(page)));
+        }
+        parsed.0.document().shapes().map(|(_, s)| s.clone()).collect()
+    }
+
+    /// `(text, size)` of every text block on `page` of `doc`.
+    fn texts(doc: &DocFile, page: usize) -> Vec<(String, f32)> {
+        page_shapes(doc, page)
+            .into_iter()
+            .filter_map(|s| match s {
+                Shape::Text { text, size, .. } => Some((text, size)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of every text block on page 0 of `markdown_to_doc(md)`.
+    fn texts_of(md: &str) -> Vec<String> {
+        texts(&markdown_to_doc(md), 0)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect()
+    }
+
+    fn body(text: &str) -> (String, f32) {
+        (text.to_owned(), BODY_SIZE_PX)
+    }
+
+    fn para(text: &str) -> Block {
+        Block::Paragraph(text.to_owned())
+    }
+
     #[test]
-    fn unsupported_markdown_is_ignored_or_unwrapped() {
-        let md = "\
-![diagram](img.png)
-
-Check [this **link**](https://example.com) and `code` and ~~old~~.
-
-```rust
-let ignored = 1;
-```
-
-<!-- hidden comment -->
-
-> Quoted *text* with `a_b`.
-";
+    fn setext_headings() {
+        let md = "Title\n=====\n\nSub\n---\n\nTwo\nlines\n===\n\nbody\n";
         let doc = markdown_to_doc(md);
-        let shapes: Vec<_> = doc.0.document().shapes().map(|(_, s)| s).collect();
-        let texts: Vec<&str> = shapes
+        assert_eq!(
+            texts(&doc, 0),
+            [
+                ("Title".to_owned(), heading_size(1)),
+                ("Sub".to_owned(), heading_size(2)),
+                ("Two lines".to_owned(), heading_size(1)),
+                body("body"),
+            ]
+        );
+        assert!(page_shapes(&doc, 1).is_empty());
+    }
+
+    #[test]
+    fn line_breaks_escapes_and_entities() {
+        let cases: [(&str, &str); 9] = [
+            ("a  \nb", "a\nb"),
+            ("a\\\nb", "a\nb"),
+            ("a\n   b", "a b"),
+            ("a   ", "a"),
+            ("a\\", "a\\"),
+            (r"\# h \[x\] \q \\", r"# h [x] \q \"),
+            (r"\*a\* \_ \` \~ \$", r"\*a\* \_ \` \~ \$"),
+            (
+                "&amp; &lt;b&gt; &quot;q&quot; &apos;s&apos; x&nbsp;y &#35; &#x41; &#42; &copy; &#0; & z",
+                r#"& <b> "q" 's' x y # A \* &copy; &#0; & z"#,
+            ),
+            (r"`&amp; \*` <b>x</b> $\{a\}$", r"`&amp; \*` x $\{a\}$"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(inline_markup(source), expected, "inline_markup({source:?})");
+            assert_eq!(
+                texts(&markdown_to_doc(source), 0),
+                [body(expected)],
+                "markdown_to_doc({source:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn emphasis_is_kept_as_markup() {
+        let line = "Some **bold**, *it*, _it_, __b__, `c*d`, ~~s~~, ***bi***, 2 * 3, a*b.";
+        assert_eq!(inline_markup(line), line);
+        assert_eq!(texts(&markdown_to_doc(line), 0), [body(line)]);
+
+        assert_eq!(
+            texts(&markdown_to_doc("# A **b** title"), 0),
+            [("A **b** title".to_owned(), heading_size(1))]
+        );
+
+        assert_eq!(inline_markup("**a\nb**"), "**a b**");
+        assert_eq!(texts(&markdown_to_doc("**a\nb**"), 0), [body("**a b**")]);
+    }
+
+    #[test]
+    fn code_blocks_keep_their_text() {
+        let cases: [(&str, &str); 6] = [
+            (
+                "```cpp\nint *p = $x;\n  a\\*b &amp;\n```",
+                "```cpp\nint *p = $x;\n  a\\*b &amp;\n```",
+            ),
+            ("~~~  py  \nx\n~~~~", "~~~py\nx\n~~~"),
+            ("````\n```\n````", "````\n```\n````"),
+            ("```\nx", "```\nx\n```"),
+            ("  ```\n  a\n   b\n  ```", "```\na\n b\n```"),
+            ("```\n$$\n```", "```\n$$\n```"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(
+                texts(&markdown_to_doc(source), 0),
+                [body(expected)],
+                "markdown_to_doc({source:?})"
+            );
+        }
+
+        let doc = markdown_to_doc("para\n\n    let *a = $1;\n\n      b\n");
+        assert_eq!(
+            texts(&doc, 0),
+            [body("para"), body("```\nlet *a = $1;\n\n  b\n```")]
+        );
+
+        assert_eq!(texts_of("p\n    q"), ["p q"]);
+    }
+
+    #[test]
+    fn thematic_breaks_split_pages_then_draw_lines() {
+        let md = "# P0\n\n$$\n\\sum_{i=1}^n i\n$$\n\n***\n\n# P1\n\n___\n\n# P2\n\n---\n\n\
+                  # P3\n\n---\n\n# P4\n\n---\n\n# P5\n\n---\n\nafter\n";
+        let doc = markdown_to_doc(md);
+        let h1 = |t: &str| (t.to_owned(), heading_size(1));
+
+        let expected_pages = [
+            vec![h1("P0"), body("$\\sum_{i=1}^n i$")],
+            vec![h1("P1")],
+            vec![h1("P2")],
+            vec![h1("P3")],
+            vec![h1("P4")],
+        ];
+        for (page, expected) in expected_pages.iter().enumerate() {
+            assert_eq!(&texts(&doc, page), expected, "page {page}");
+            assert!(
+                !page_shapes(&doc, page)
+                    .iter()
+                    .any(|s| matches!(s, Shape::Line { .. })),
+                "page {page} has no line"
+            );
+        }
+
+        let shapes = page_shapes(&doc, 5);
+        assert_eq!(
+            texts(&doc, 5),
+            [h1("P5"), body("after")],
+            "page 5 texts"
+        );
+        let origin_y = |wanted: &str| {
+            shapes
+                .iter()
+                .find_map(|s| match s {
+                    Shape::Text { origin, text, .. } if text == wanted => Some(origin.y),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing text {wanted:?}"))
+        };
+        let lines: Vec<(Vec2, Vec2)> = shapes
             .iter()
             .filter_map(|s| match s {
-                Shape::Text { text, .. } => Some(text.as_str()),
+                Shape::Line { a, b, .. } => Some((*a, *b)),
                 _ => None,
             })
             .collect();
-
-        assert_eq!(
-            texts,
-            ["Check this link and code and old.", "Quoted text with a_b.",]
+        assert_eq!(lines.len(), 1, "page 5 has one line");
+        let (a, b) = lines[0];
+        assert!((a.y - b.y).abs() < 1e-3, "line is horizontal");
+        assert!((a.x - MARGIN_X).abs() < 1e-3, "line starts at the margin");
+        assert!(b.x > a.x, "line goes right");
+        assert!(
+            origin_y("P5") < a.y && a.y < origin_y("after"),
+            "line is between P5 and after"
         );
     }
 
     #[test]
-    fn display_math_becomes_inline_tex_and_thematic_break_splits_pages() {
-        let md = "# Page 1\n\n$$\n\\sum_{i=1}^n i\n$$\n\n---\n\n# Page 2\n";
-        let doc = markdown_to_doc(md);
-        let text = doc.to_text();
-        let Ok(mut parsed) = DocFile::parse(&text) else {
-            panic!("generated doc must parse");
-        };
+    fn containers_are_parsed_as_blocks() {
+        let md = "> q\n> > n\n\n- a\n- [x] b\n  - c\n\n3. d\n\n\
+                  | h | i |\n|---|---|\n| 1 | 2 \\| 3 |\n\n[ref]: https://x.org \"T\"\n";
+        let row = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let expected = vec![
+            Block::Quote(vec![para("q"), Block::Quote(vec![para("n")])]),
+            Block::List {
+                start: None,
+                items: vec![
+                    ListItem {
+                        task: None,
+                        blocks: vec![para("a")],
+                    },
+                    ListItem {
+                        task: Some(true),
+                        blocks: vec![
+                            para("b"),
+                            Block::List {
+                                start: None,
+                                items: vec![ListItem {
+                                    task: None,
+                                    blocks: vec![para("c")],
+                                }],
+                            },
+                        ],
+                    },
+                ],
+            },
+            Block::List {
+                start: Some(3),
+                items: vec![ListItem {
+                    task: None,
+                    blocks: vec![para("d")],
+                }],
+            },
+            Block::Table {
+                rows: vec![row(&["h", "i"]), row(&["1", "2 | 3"])],
+            },
+            Block::LinkDefinition {
+                label: "ref".to_owned(),
+                url: "https://x.org".to_owned(),
+            },
+        ];
+        assert_eq!(parse_blocks(md), expected);
+    }
 
-        let p0: Vec<_> = parsed
-            .0
-            .document()
-            .shapes()
-            .filter_map(|(_, s)| match s {
-                Shape::Text { text, .. } => Some(text.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(p0, ["Page 1", "$\\sum_{i=1}^n i$"]);
-
-        assert!(parsed.0.apply(Command::GoToPage(1)));
-        let p1: Vec<_> = parsed
-            .0
-            .document()
-            .shapes()
-            .filter_map(|(_, s)| match s {
-                Shape::Text { text, .. } => Some(text.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(p1, ["Page 2"]);
+    #[test]
+    fn html_comments_and_tags_are_dropped() {
+        let md = "<!-- hidden -->\n\nA <b>bold</b> <span class=\"x\">tag</span>.\n";
+        assert_eq!(texts_of(md), ["A bold tag."]);
     }
 
     proptest! {
