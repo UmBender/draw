@@ -340,18 +340,64 @@ impl<G: Gpu> RenderCtx<G> {
 
     /// Draws `background` in screen space through `camera` into the current
     /// pass (or the window), uploading its texture on first use (T228).
-    pub fn draw_background(&mut self, _background: Option<&BackgroundImage>, _camera: &Camera) {
-        todo!("T228: RenderCtx::draw_background")
+    pub fn draw_background(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
+        let texture = match self.background.sync(&mut self.gpu, background) {
+            Ok(Some(tex)) => tex.clone(),
+            Ok(None) => return,
+            Err(err) => {
+                eprintln!("background texture: {err}");
+                return;
+            }
+        };
+        let Some(bg) = background else {
+            return;
+        };
+        let Some((vertices, indices)) = draw_gfx::background::screen_quad(bg, camera) else {
+            return;
+        };
+        let pipeline = self.alpha_pipeline();
+        let draw = draw_gfx::background::draw_command::<G>(pipeline, texture, vertices, indices);
+        if let Some(open) = self.scope.as_mut() {
+            open.push(draw);
+        } else {
+            let list = wrap_pass::<G>(None, self.window, None, vec![draw]);
+            self.submit(&list);
+        }
     }
 
     /// Draws `background` in world space through `camera` into the current
     /// pass (or the window), uploading its texture on first use (T228).
-    pub fn draw_background_world(
-        &mut self,
-        _background: Option<&BackgroundImage>,
-        _camera: &Camera,
-    ) {
-        todo!("T228: RenderCtx::draw_background_world")
+    pub fn draw_background_world(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
+        let texture = match self.background.sync(&mut self.gpu, background) {
+            Ok(Some(tex)) => tex.clone(),
+            Ok(None) => return,
+            Err(err) => {
+                eprintln!("background texture: {err}");
+                return;
+            }
+        };
+        let Some(bg) = background else {
+            return;
+        };
+        let Some((vertices, indices)) = draw_gfx::background::world_quad(bg) else {
+            return;
+        };
+        let pipeline = self.alpha_pipeline();
+        let gfx = GfxCamera {
+            origin: [camera.offset().x, camera.offset().y],
+            scale: camera.zoom(),
+        };
+        let draws = vec![
+            Command::SetCamera(gfx),
+            draw_gfx::background::draw_command::<G>(pipeline, texture, vertices, indices),
+            Command::SetCamera(GfxCamera::IDENTITY),
+        ];
+        if let Some(open) = self.scope.as_mut() {
+            open.extend(draws);
+        } else {
+            let list = wrap_pass::<G>(None, self.window, None, draws);
+            self.submit(&list);
+        }
     }
 }
 

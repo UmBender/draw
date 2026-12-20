@@ -145,6 +145,7 @@ Design decisions are recorded in [[ADR-T228-1 Background image layer and draw fi
 - `src/shell/render_ctx.rs`
 - `src/shell/app.rs`
 - `src/main.rs`
+- `site/src/configuration.md`
 - `tests/background.rs` (new)
 
 ## Subtasks (one commit each)
@@ -152,7 +153,7 @@ Design decisions are recorded in [[ADR-T228-1 Background image layer and draw fi
 - [x] spec — `docs(T228): specify background image layer acceptance criteria`
 - [x] tests — `test(T228): add failing tests for background image layer`
 - [x] models — `feat(T228): add background image layer models and signatures`
-- [ ] behaviour — `feat(T228): …`
+- [x] behaviour — `feat(T228): implement background image layer`
 - [ ] quality — `chore(T228): …`
 - [ ] docs — `docs(T228): …`
 
@@ -170,3 +171,5 @@ Tutorial `[[Background image layer]]` in `docs/tutorials/Background image layer.
 - 2026-12-20 — Added failing tests for AC-1..AC-6 across `draw-core`, `draw-gfx`, `src/shell`, and `tests/background.rs`; verified all targets fail to compile solely on the not-yet-declared T228 types and methods.
 - 2026-12-20 — UNATTENDED CHOICE: Added `crates/draw-core/src/core/clipboard.rs` (within `crates/draw-core` originally owned on `main`) to *Files owned* because adding `Edit::SetBackground` requires updating its exhaustive `Edit` match.
 - 2026-12-20 — Added T228 models, types, doc comments, and `todo!()` method stubs across `draw-core`, `draw-gfx`, and `src/shell`; `cargo build` and `cargo test --workspace --no-run` pass cleanly.
+- 2026-12-20 — UNATTENDED CHOICE: Added `site/src/configuration.md` to *Files owned* because `tests/site.rs` (`configuration_page_documents_every_help_flag`) requires every flag listed in `draw --help` (`--background`) to be documented there.
+- 2026-12-20 — Implemented T228 behaviour across `draw-core` (PNG decode, RFC 4648 base64, transactional `Document`/`Editor` background state, `.draw` v1 & snapshot round-trips, minimap & `FitView` bounds, SVG export), `draw-gfx` (`BackgroundLayer` texture cache and quads), and `src/shell` + `src/main.rs` (`RenderCtx` screen/world background draws, `Layers` & `Retained` rendering, CLI `.png` / `--background` flags, PNG & SVG export); all unit and integration tests pass.

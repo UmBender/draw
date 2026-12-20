@@ -1222,11 +1222,7 @@ impl Editor {
     /// whether the camera moved.
     fn fit_view(&mut self) -> bool {
         let before = self.view.camera;
-        let content = self
-            .doc
-            .shapes()
-            .map(|(_, shape)| shape.bounds())
-            .reduce(|a, b| a.union(&b));
+        let content = minimap::content_bounds(&self.doc);
         match content {
             Some(bounds) => self.view.camera.fit(bounds, self.viewport, FIT_MARGIN_PX),
             None => self.view.camera.reset(),
@@ -1249,14 +1245,22 @@ impl Editor {
     /// Replaces the active page's background image as an undoable edit and
     /// advances both document revisions (T228, ADR-T228-1). Returns whether
     /// the background changed.
-    pub fn set_background(&mut self, _background: Option<BackgroundImage>) -> bool {
-        todo!("T228: Editor::set_background")
+    pub fn set_background(&mut self, background: Option<BackgroundImage>) -> bool {
+        self.track_document(false, |ed| {
+            let tx = crate::core::document::tx_set_background(&ed.doc, background);
+            !tx.is_empty() && ed.history.commit(&mut ed.doc, tx).is_ok()
+        })
     }
 
     /// Sets an initial background image on the active page without adding an
     /// undo entry (T228, ADR-T228-1).
-    pub fn load_background(&mut self, _background: BackgroundImage) {
-        todo!("T228: Editor::load_background")
+    pub fn load_background(&mut self, background: BackgroundImage) {
+        if !background.is_finite() {
+            return;
+        }
+        self.doc.set_background_direct(Some(background));
+        self.doc_revision = self.doc_revision.wrapping_add(1);
+        self.doc_base_revision = self.doc_revision;
     }
 
     /// A counter that grows whenever the document may have changed and stays

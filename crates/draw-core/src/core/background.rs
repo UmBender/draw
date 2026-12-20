@@ -96,12 +96,120 @@ impl BackgroundImage {
     /// Returns [`BackgroundError`] if geometry is invalid, dimensions exceed
     /// the limits, or `png` is not a valid supported PNG.
     pub fn from_png_with_locked(
-        _png: Vec<u8>,
-        _origin: Vec2,
-        _scale: f32,
-        _locked: bool,
+        png: Vec<u8>,
+        origin: Vec2,
+        scale: f32,
+        locked: bool,
     ) -> Result<Self, BackgroundError> {
-        todo!("T228: BackgroundImage::from_png_with_locked")
+        if !(origin.is_finite() && scale.is_finite() && scale > 0.0) {
+            return Err(BackgroundError::NonFiniteGeometry);
+        }
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(&png));
+        let mut limits = png::Limits::default();
+        limits.bytes = 128 * 1024 * 1024;
+        decoder.set_limits(limits);
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder
+            .read_info()
+            .map_err(|err| BackgroundError::InvalidPng(err.to_string()))?;
+        let info = reader.info();
+        let width = info.width;
+        let height = info.height;
+        if width == 0 || height == 0 {
+            return Err(BackgroundError::ZeroSize);
+        }
+        if width > MAX_BACKGROUND_SIDE
+            || height > MAX_BACKGROUND_SIDE
+            || u64::from(width).saturating_mul(u64::from(height)) > MAX_BACKGROUND_PIXELS
+        {
+            return Err(BackgroundError::TooLarge { width, height });
+        }
+        let max_x = origin.x + (width as f32) * scale;
+        let max_y = origin.y + (height as f32) * scale;
+        if !(max_x.is_finite()
+            && max_y.is_finite()
+            && (max_x - origin.x).is_finite()
+            && (max_y - origin.y).is_finite())
+        {
+            return Err(BackgroundError::NonFiniteGeometry);
+        }
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let frame = reader
+            .next_frame(&mut buf)
+            .map_err(|err| BackgroundError::InvalidPng(err.to_string()))?;
+        if frame.bit_depth != png::BitDepth::Eight {
+            return Err(BackgroundError::InvalidPng(format!(
+                "unsupported bit depth {:?}",
+                frame.bit_depth
+            )));
+        }
+        let raw = &buf[..frame.buffer_size()];
+        let pixel_count = (width as usize)
+            .checked_mul(height as usize)
+            .ok_or(BackgroundError::TooLarge { width, height })?;
+        let rgba_len = pixel_count
+            .checked_mul(4)
+            .ok_or(BackgroundError::TooLarge { width, height })?;
+        let rgba = match frame.color_type {
+            png::ColorType::Rgba => {
+                if raw.len() != rgba_len {
+                    return Err(BackgroundError::InvalidPng(
+                        "unexpected RGBA buffer length".to_owned(),
+                    ));
+                }
+                raw.to_vec()
+            }
+            png::ColorType::Rgb => {
+                if raw.len() != pixel_count * 3 {
+                    return Err(BackgroundError::InvalidPng(
+                        "unexpected RGB buffer length".to_owned(),
+                    ));
+                }
+                let mut out = Vec::with_capacity(rgba_len);
+                for px in raw.chunks_exact(3) {
+                    out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+                out
+            }
+            png::ColorType::Grayscale => {
+                if raw.len() != pixel_count {
+                    return Err(BackgroundError::InvalidPng(
+                        "unexpected grayscale buffer length".to_owned(),
+                    ));
+                }
+                let mut out = Vec::with_capacity(rgba_len);
+                for &g in raw {
+                    out.extend_from_slice(&[g, g, g, 255]);
+                }
+                out
+            }
+            png::ColorType::GrayscaleAlpha => {
+                if raw.len() != pixel_count * 2 {
+                    return Err(BackgroundError::InvalidPng(
+                        "unexpected grayscale-alpha buffer length".to_owned(),
+                    ));
+                }
+                let mut out = Vec::with_capacity(rgba_len);
+                for px in raw.chunks_exact(2) {
+                    out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+                }
+                out
+            }
+            png::ColorType::Indexed => {
+                return Err(BackgroundError::InvalidPng(
+                    "unexpanded indexed PNG".to_owned(),
+                ));
+            }
+        };
+        Ok(Self {
+            png: Arc::from(png),
+            rgba: Arc::from(rgba),
+            width,
+            height,
+            origin,
+            scale,
+            locked,
+        })
     }
 
     /// Image width in pixels.
@@ -137,14 +245,25 @@ impl BackgroundImage {
     /// Axis-aligned world bounds covered by the image.
     #[must_use]
     pub fn bounds(&self) -> Aabb {
-        todo!("T228: BackgroundImage::bounds")
+        let max = Vec2::new(
+            self.origin.x + (self.width as f32) * self.scale,
+            self.origin.y + (self.height as f32) * self.scale,
+        );
+        Aabb::from_corners(self.origin, max)
     }
 
     /// Whether `origin`, `scale`, and the resulting world bounds are finite
     /// and `scale` is strictly positive.
     #[must_use]
     pub fn is_finite(&self) -> bool {
-        todo!("T228: BackgroundImage::is_finite")
+        let bounds = self.bounds();
+        self.origin.is_finite()
+            && self.scale.is_finite()
+            && self.scale > 0.0
+            && bounds.min.is_finite()
+            && bounds.max.is_finite()
+            && bounds.width().is_finite()
+            && bounds.height().is_finite()
     }
 
     /// Validated PNG bytes.
@@ -189,11 +308,53 @@ impl BackgroundImage {
     }
 }
 
+/// Standard RFC 4648 base64 alphabet.
+const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Decodes one non-padding RFC 4648 base64 ASCII byte into `0..64`.
+const fn base64_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
 /// Encodes `bytes` as standard RFC 4648 base64 (`A-Za-z0-9+/=`, no line
 /// breaks).
 #[must_use]
-pub fn encode_base64(_bytes: &[u8]) -> String {
-    todo!("T228: encode_base64")
+pub fn encode_base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut chunks = bytes.chunks_exact(3);
+    for chunk in &mut chunks {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
+        out.push(char::from(BASE64_TABLE[((n >> 18) & 0x3f) as usize]));
+        out.push(char::from(BASE64_TABLE[((n >> 12) & 0x3f) as usize]));
+        out.push(char::from(BASE64_TABLE[((n >> 6) & 0x3f) as usize]));
+        out.push(char::from(BASE64_TABLE[(n & 0x3f) as usize]));
+    }
+    match chunks.remainder() {
+        [] => {}
+        [b0] => {
+            let n = u32::from(*b0) << 16;
+            out.push(char::from(BASE64_TABLE[((n >> 18) & 0x3f) as usize]));
+            out.push(char::from(BASE64_TABLE[((n >> 12) & 0x3f) as usize]));
+            out.push('=');
+            out.push('=');
+        }
+        [b0, b1] => {
+            let n = (u32::from(*b0) << 16) | (u32::from(*b1) << 8);
+            out.push(char::from(BASE64_TABLE[((n >> 18) & 0x3f) as usize]));
+            out.push(char::from(BASE64_TABLE[((n >> 12) & 0x3f) as usize]));
+            out.push(char::from(BASE64_TABLE[((n >> 6) & 0x3f) as usize]));
+            out.push('=');
+        }
+        _ => unreachable!(),
+    }
+    out
 }
 
 /// Decodes standard RFC 4648 base64 (`A-Za-z0-9+/=`, strict padding, no
@@ -203,8 +364,76 @@ pub fn encode_base64(_bytes: &[u8]) -> String {
 ///
 /// Returns [`BackgroundError::InvalidBase64`] on bad length, invalid
 /// characters, misplaced padding, or non-zero trailing pad bits.
-pub fn decode_base64(_input: &str) -> Result<Vec<u8>, BackgroundError> {
-    todo!("T228: decode_base64")
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, BackgroundError> {
+    if input.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = input.as_bytes();
+    if bytes.len() % 4 != 0 {
+        return Err(BackgroundError::InvalidBase64(
+            "length must be a multiple of 4".to_owned(),
+        ));
+    }
+    let chunk_count = bytes.len() / 4;
+    let mut out = Vec::with_capacity(chunk_count * 3);
+    for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
+        let is_last = idx + 1 == chunk_count;
+        let v0 = base64_value(chunk[0]).ok_or_else(|| {
+            BackgroundError::InvalidBase64(format!("invalid character at offset {}", idx * 4))
+        })?;
+        let v1 = base64_value(chunk[1]).ok_or_else(|| {
+            BackgroundError::InvalidBase64(format!("invalid character at offset {}", idx * 4 + 1))
+        })?;
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                return Err(BackgroundError::InvalidBase64(
+                    "invalid base64 padding".to_owned(),
+                ));
+            }
+            if v1 & 0x0f != 0 {
+                return Err(BackgroundError::InvalidBase64(
+                    "non-zero trailing pad bits".to_owned(),
+                ));
+            }
+            out.push((v0 << 2) | (v1 >> 4));
+        } else if chunk[3] == b'=' {
+            if !is_last {
+                return Err(BackgroundError::InvalidBase64(
+                    "padding before end of base64 stream".to_owned(),
+                ));
+            }
+            let v2 = base64_value(chunk[2]).ok_or_else(|| {
+                BackgroundError::InvalidBase64(format!(
+                    "invalid character at offset {}",
+                    idx * 4 + 2
+                ))
+            })?;
+            if v2 & 0x03 != 0 {
+                return Err(BackgroundError::InvalidBase64(
+                    "non-zero trailing pad bits".to_owned(),
+                ));
+            }
+            out.push((v0 << 2) | (v1 >> 4));
+            out.push((v1 << 4) | (v2 >> 2));
+        } else {
+            let v2 = base64_value(chunk[2]).ok_or_else(|| {
+                BackgroundError::InvalidBase64(format!(
+                    "invalid character at offset {}",
+                    idx * 4 + 2
+                ))
+            })?;
+            let v3 = base64_value(chunk[3]).ok_or_else(|| {
+                BackgroundError::InvalidBase64(format!(
+                    "invalid character at offset {}",
+                    idx * 4 + 3
+                ))
+            })?;
+            out.push((v0 << 2) | (v1 >> 4));
+            out.push((v1 << 4) | (v2 >> 2));
+            out.push((v2 << 6) | v3);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

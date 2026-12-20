@@ -129,7 +129,10 @@ impl Edit {
                 id: *id,
                 locked: !*locked,
             },
-            Self::SetBackground { .. } => todo!("T228: Edit::SetBackground inverse"),
+            Self::SetBackground { before, after } => Self::SetBackground {
+                before: after.clone(),
+                after: before.clone(),
+            },
         }
     }
 }
@@ -168,7 +171,10 @@ impl Transaction {
                 Edit::Insert { shape, .. } | Edit::Remove { shape, .. } => shape.heap_bytes(),
                 Edit::Replace { before, after, .. } => before.heap_bytes() + after.heap_bytes(),
                 Edit::Lock { .. } => 0,
-                Edit::SetBackground { .. } => todo!("T228: Transaction::heap_bytes SetBackground"),
+                Edit::SetBackground { before, after } => before
+                    .as_ref()
+                    .map_or(0, BackgroundImage::heap_bytes)
+                    .saturating_add(after.as_ref().map_or(0, BackgroundImage::heap_bytes)),
             })
             .sum();
         self.0.capacity() * std::mem::size_of::<Edit>() + shapes
@@ -387,6 +393,20 @@ impl Document {
         doc.macros = doc.build_macros();
         set_macros(doc.macros.clone());
         doc
+    }
+
+    /// Attaches `background` to this document during snapshot/file loading
+    /// (T228, ADR-T228-1).
+    #[must_use]
+    pub(crate) fn with_background(mut self, background: Option<BackgroundImage>) -> Self {
+        self.background = background;
+        self
+    }
+
+    /// Replaces the background image directly without recording an undo edit
+    /// (used for initial CLI load, T228, ADR-T228-1).
+    pub(crate) fn set_background_direct(&mut self, background: Option<BackgroundImage>) {
+        self.background = background;
     }
 
     /// The table of the text blocks, bottom of the stacking order first.
@@ -713,7 +733,17 @@ impl Document {
                     self.locked.remove(id);
                 }
             }
-            Edit::SetBackground { .. } => todo!("T228: Document::apply_edit SetBackground"),
+            Edit::SetBackground { before, after } => {
+                if let Some(bg) = after
+                    && !bg.is_finite()
+                {
+                    return Err(ApplyError::NonFiniteBackground);
+                }
+                if self.background != *before {
+                    return Err(ApplyError::BackgroundMismatch);
+                }
+                self.background.clone_from(after);
+            }
         }
         Ok(())
     }
@@ -839,8 +869,14 @@ pub fn tx_clear(doc: &Document) -> Transaction {
 /// Transaction replacing `doc`'s background image with `after` (T228,
 /// ADR-T228-1). Empty when the background would not change.
 #[must_use]
-pub fn tx_set_background(_doc: &Document, _after: Option<BackgroundImage>) -> Transaction {
-    todo!("T228: tx_set_background")
+pub fn tx_set_background(doc: &Document, after: Option<BackgroundImage>) -> Transaction {
+    if doc.background == after {
+        return Transaction::default();
+    }
+    Transaction(vec![Edit::SetBackground {
+        before: doc.background.clone(),
+        after,
+    }])
 }
 
 /// `Remove` edits for every unlocked shape whose id satisfies `keep`, top

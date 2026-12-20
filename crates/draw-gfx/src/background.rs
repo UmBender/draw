@@ -7,7 +7,7 @@ use draw_core::core::background::BackgroundImage;
 use draw_core::core::camera::Camera;
 use draw_core::core::geom::Aabb;
 
-use crate::gpu::{CommandOf, Gpu, GpuError, Vertex};
+use crate::gpu::{Command, CommandOf, Filter, Geometry, Gpu, GpuError, TextureDesc, Vertex};
 
 /// One uploaded background texture and the RGBA buffer pointer that keyed it.
 struct CachedBackground<G: Gpu> {
@@ -53,15 +53,34 @@ impl<G: Gpu> BackgroundLayer<G> {
     /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`].
     pub fn sync(
         &mut self,
-        _gpu: &mut G,
-        _background: Option<&BackgroundImage>,
+        gpu: &mut G,
+        background: Option<&BackgroundImage>,
     ) -> Result<Option<&G::Texture>, GpuError> {
-        todo!("T228: BackgroundLayer::sync")
+        let Some(bg) = background else {
+            self.cached = None;
+            return Ok(None);
+        };
+        let rgba = bg.rgba_arc();
+        let reuse = self
+            .cached
+            .as_ref()
+            .is_some_and(|entry| Arc::ptr_eq(&entry.rgba, &rgba));
+        if !reuse {
+            let desc = TextureDesc {
+                width: bg.width(),
+                height: bg.height(),
+                filter: Filter::Linear,
+            };
+            let texture = gpu.create_texture(desc, bg.rgba())?;
+            self.uploads += 1;
+            self.cached = Some(CachedBackground { rgba, texture });
+        }
+        Ok(self.cached.as_ref().map(|entry| &entry.texture))
     }
 
     /// Drops the cached GPU texture, if any.
     pub fn clear(&mut self) {
-        todo!("T228: BackgroundLayer::clear")
+        self.cached = None;
     }
 
     /// Number of textures uploaded since this cache was created.
@@ -75,32 +94,70 @@ impl<G: Gpu> BackgroundLayer<G> {
 /// (`v = 0` top, `v = 1` bottom). Returns `None` if `bounds` is non-finite or
 /// empty.
 #[must_use]
-pub fn quad(_bounds: Aabb) -> Option<([Vertex; 4], [u32; 6])> {
-    todo!("T228: background::quad")
+pub fn quad(bounds: Aabb) -> Option<([Vertex; 4], [u32; 6])> {
+    let valid = bounds.min.is_finite()
+        && bounds.max.is_finite()
+        && bounds.width().is_finite()
+        && bounds.height().is_finite()
+        && bounds.width() > 0.0
+        && bounds.height() > 0.0;
+    if !valid {
+        return None;
+    }
+    let corner = |x: f32, y: f32, u: f32, v: f32| Vertex {
+        pos: [x, y],
+        uv: [u, v],
+        color: [255; 4],
+    };
+    Some((
+        [
+            corner(bounds.min.x, bounds.min.y, 0.0, 0.0),
+            corner(bounds.max.x, bounds.min.y, 1.0, 0.0),
+            corner(bounds.max.x, bounds.max.y, 1.0, 1.0),
+            corner(bounds.min.x, bounds.max.y, 0.0, 1.0),
+        ],
+        [0, 1, 2, 0, 2, 3],
+    ))
 }
 
 /// Builds the screen-space textured quad for `bg` mapped through `camera`.
 #[must_use]
-pub fn screen_quad(_bg: &BackgroundImage, _camera: &Camera) -> Option<([Vertex; 4], [u32; 6])> {
-    todo!("T228: background::screen_quad")
+pub fn screen_quad(bg: &BackgroundImage, camera: &Camera) -> Option<([Vertex; 4], [u32; 6])> {
+    if !bg.is_finite() {
+        return None;
+    }
+    let world = bg.bounds();
+    let min = camera.world_to_screen(world.min);
+    let max = camera.world_to_screen(world.max);
+    quad(Aabb::from_corners(min, max))
 }
 
 /// Builds the world-space textured quad for `bg` at its world bounds.
 #[must_use]
-pub fn world_quad(_bg: &BackgroundImage) -> Option<([Vertex; 4], [u32; 6])> {
-    todo!("T228: background::world_quad")
+pub fn world_quad(bg: &BackgroundImage) -> Option<([Vertex; 4], [u32; 6])> {
+    if !bg.is_finite() {
+        return None;
+    }
+    quad(bg.bounds())
 }
 
 /// Builds a single inline textured [`crate::gpu::Command::Draw`] command for a
 /// background quad.
 #[must_use]
 pub fn draw_command<G: Gpu>(
-    _pipeline: G::Pipeline,
-    _texture: G::Texture,
-    _vertices: [Vertex; 4],
-    _indices: [u32; 6],
+    pipeline: G::Pipeline,
+    texture: G::Texture,
+    vertices: [Vertex; 4],
+    indices: [u32; 6],
 ) -> CommandOf<G> {
-    todo!("T228: background::draw_command")
+    Command::Draw {
+        pipeline,
+        texture: Some(texture),
+        geometry: Geometry::Inline {
+            vertices: vertices.to_vec(),
+            indices: indices.to_vec(),
+        },
+    }
 }
 
 #[cfg(test)]

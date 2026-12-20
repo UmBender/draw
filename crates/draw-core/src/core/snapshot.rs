@@ -1196,8 +1196,28 @@ fn read_grid(tokens: &mut Tokens<'_>, style: Style) -> Result<Shape, SnapshotErr
     })
 }
 
-/// Writes `edit` as an `insert`, `remove`, `replace`, `lock` or `unlock`
-/// record.
+impl Snap for crate::core::background::BackgroundImage {
+    fn write(&self, line: &mut Line<'_>) {
+        line.put(&self.origin())
+            .f32(self.scale())
+            .bool(self.is_locked())
+            .word(crate::core::background::encode_base64(self.png_bytes()));
+    }
+
+    fn read(t: &mut Tokens<'_>) -> Result<Self, SnapshotError> {
+        let origin: Vec2 = t.get()?;
+        let scale = t.f32("scale")?;
+        let locked = t.bool("locked")?;
+        let encoded = t.word("background png")?;
+        let png = crate::core::background::decode_base64(encoded)
+            .map_err(|err| t.error(err.to_string()))?;
+        Self::from_png_with_locked(png, origin, scale, locked)
+            .map_err(|err| t.error(err.to_string()))
+    }
+}
+
+/// Writes `edit` as an `insert`, `remove`, `replace`, `lock`, `unlock` or
+/// `set-background` record.
 fn write_edit(w: &mut Writer, edit: &Edit) {
     match edit {
         Edit::Insert { index, id, shape } => w.record("insert", |l| {
@@ -1212,7 +1232,9 @@ fn write_edit(w: &mut Writer, edit: &Edit) {
         Edit::Lock { id, locked } => w.record(if *locked { "lock" } else { "unlock" }, |l| {
             l.put(id);
         }),
-        Edit::SetBackground { .. } => todo!("T228: snapshot write SetBackground"),
+        Edit::SetBackground { before, after } => w.record("set-background", |l| {
+            l.opt(before.as_ref()).opt(after.as_ref());
+        }),
     }
 }
 
@@ -1238,6 +1260,10 @@ fn read_edit(r: &mut Reader<'_>) -> Result<Edit, SnapshotError> {
         "lock" | "unlock" => Edit::Lock {
             id: t.get()?,
             locked: key == "lock",
+        },
+        "set-background" => Edit::SetBackground {
+            before: t.opt()?,
+            after: t.opt()?,
         },
         other => return Err(t.error(format!("unknown key `{other}` (expected an edit)"))),
     };
@@ -1303,6 +1329,12 @@ pub(crate) fn write_document(w: &mut Writer, doc: &Document) {
             }
         });
     }
+    // Optional locked background image (T228, ADR-T228-1).
+    if let Some(bg) = doc.background() {
+        w.record("background", |l| {
+            l.put(bg);
+        });
+    }
 }
 
 /// Reads the `[document]` section: ids unique and below `next-id`, locked
@@ -1343,7 +1375,15 @@ pub(crate) fn read_document(r: &mut Reader<'_>) -> Result<Document, SnapshotErro
             return Err(t.error("empty locked record"));
         }
     }
-    Ok(Document::from_parts(shapes, locked, next_id))
+    let background = if r.peek_key() == Some("background") {
+        let mut t = r.record("background")?;
+        let bg: crate::core::background::BackgroundImage = t.get()?;
+        t.end()?;
+        Some(bg)
+    } else {
+        None
+    };
+    Ok(Document::from_parts(shapes, locked, next_id).with_background(background))
 }
 
 /// Writes the `[clipboard]` section.

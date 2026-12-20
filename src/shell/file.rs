@@ -139,6 +139,9 @@ pub fn missing_folder(path: &Path) -> Option<String> {
 /// argument, unless it was refused (a damaged file is never overwritten).
 #[must_use]
 pub fn save_target(opened: &Opened, arg: Option<PathBuf>) -> Option<PathBuf> {
+    if arg.as_deref().is_some_and(is_png_path) {
+        return None;
+    }
     match opened {
         Opened::Refused(_) => None,
         Opened::Loaded(_) | Opened::Missing | Opened::Empty => arg,
@@ -156,8 +159,10 @@ pub fn save_log_line(result: &Result<PathBuf, String>) -> (Level, String) {
 
 /// Whether `path` has a `.png` extension (case-insensitive, T228).
 #[must_use]
-pub fn is_png_path(_path: &Path) -> bool {
-    todo!("T228: is_png_path")
+pub fn is_png_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
 }
 
 /// Reads and decodes `path` as a locked [`BackgroundImage`] at world origin
@@ -167,8 +172,11 @@ pub fn is_png_path(_path: &Path) -> bool {
 ///
 /// A user-facing message naming `path` when the file cannot be read or is not
 /// a valid supported PNG.
-pub fn open_background(_path: &Path) -> Result<BackgroundImage, String> {
-    todo!("T228: open_background")
+pub fn open_background(path: &Path) -> Result<BackgroundImage, String> {
+    let bytes =
+        std::fs::read(path).map_err(|err| format!("{} not opened: {err}", path.display()))?;
+    BackgroundImage::from_png(bytes, crate::core::geom::Vec2::ZERO, 1.0)
+        .map_err(|err| format!("{} not opened: {err}", path.display()))
 }
 
 #[cfg(test)]

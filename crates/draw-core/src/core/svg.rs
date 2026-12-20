@@ -49,8 +49,21 @@ pub fn to_svg<'a>(
     background: Rgba,
     outlines: &impl Outlines,
 ) -> String {
+    to_svg_with_background(shapes, background, None, outlines)
+}
+
+/// `shapes`, bottom to top, with an optional locked `image` underneath them,
+/// as an SVG document on a `background` canvas (T228, ADR-T228-1).
+#[must_use]
+pub fn to_svg_with_background<'a>(
+    shapes: impl IntoIterator<Item = &'a Shape>,
+    background: Rgba,
+    image: Option<&BackgroundImage>,
+    outlines: &impl Outlines,
+) -> String {
     let mut writer = Writer::new(outlines);
-    let mut bounds: Option<Aabb> = None;
+    let image = image.filter(|img| img.is_finite());
+    let mut bounds: Option<Aabb> = image.map(BackgroundImage::bounds);
     for shape in shapes {
         if !shape.is_finite() {
             continue;
@@ -88,28 +101,34 @@ pub fn to_svg<'a>(
         number(h),
         hex(background),
     ));
+    if let Some(img) = image {
+        let b = img.bounds();
+        let encoded = crate::core::background::encode_base64(img.png_bytes());
+        let _ = out.write_fmt(format_args!(
+            "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" \
+             href=\"data:image/png;base64,{}\" preserveAspectRatio=\"none\"/>\n",
+            number(b.min.x),
+            number(b.min.y),
+            number(b.width()),
+            number(b.height()),
+            encoded,
+        ));
+    }
     out.push_str(&writer.body);
     out.push_str("</svg>\n");
     out
 }
 
-/// `shapes`, bottom to top, with an optional locked `image` underneath them,
-/// as an SVG document on a `background` canvas (T228, ADR-T228-1).
-#[must_use]
-pub fn to_svg_with_background<'a>(
-    _shapes: impl IntoIterator<Item = &'a Shape>,
-    _background: Rgba,
-    _image: Option<&BackgroundImage>,
-    _outlines: &impl Outlines,
-) -> String {
-    todo!("T228: to_svg_with_background")
-}
-
 /// `doc` (its optional background image and shapes, bottom to top) as an SVG
 /// document on a `background` canvas (T228, ADR-T228-1).
 #[must_use]
-pub fn document_to_svg(_doc: &Document, _background: Rgba, _outlines: &impl Outlines) -> String {
-    todo!("T228: document_to_svg")
+pub fn document_to_svg(doc: &Document, background: Rgba, outlines: &impl Outlines) -> String {
+    to_svg_with_background(
+        doc.shapes().map(|(_, shape)| shape),
+        background,
+        doc.background(),
+        outlines,
+    )
 }
 
 /// World units of canvas around the shapes.
