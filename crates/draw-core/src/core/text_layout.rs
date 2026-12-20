@@ -78,13 +78,17 @@ pub struct InlineRun {
     pub struck: bool,
     /// What the bytes are.
     pub kind: RunKind,
+    /// Bytes of the info string, on the content of a fenced code block that
+    /// has one (ADR-T224-1).
+    pub lang: Option<(usize, usize)>,
 }
 
 /// Ink of a styled block that is not a glyph, in em from the block's
 /// top-left corner, like [`Layout`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decoration {
-    /// The band behind a code span, one line tall.
+    /// The band behind a code span, one line tall, or the box behind a
+    /// fenced code block.
     CodeBand {
         /// Top-left corner.
         min: Vec2,
@@ -109,21 +113,19 @@ pub const STRIKE_RISE: f32 = 0.265;
 /// Width of a strike, per unit of font size.
 pub const STRIKE_WIDTH: f32 = 0.06;
 
-/// The runs of `text` under the inline syntax of ADR-T221-1: in order,
-/// non-empty, contiguous from 0 to `text.len()`, every bound a `char`
-/// boundary, adjacent [`RunKind::Text`] runs of one look merged. Empty text
-/// has none.
+/// The runs of `text` under the inline syntax of ADR-T221-1 and the fenced
+/// code blocks of ADR-T224-1: in order, non-empty, contiguous from 0 to
+/// `text.len()`, every bound a `char` boundary, adjacent [`RunKind::Text`]
+/// runs of one look merged. Empty text has none.
 #[must_use]
 pub fn inline_runs(text: &str) -> Vec<InlineRun> {
+    parse_runs(text).0
+}
+
+/// [`inline_runs`] and the fenced code blocks of `text`, in order.
+fn parse_runs(text: &str) -> (Vec<InlineRun>, Vec<CodeBlock>) {
     let mut marks = vec![Mark::default(); text.len()];
-    let mut start = 0;
-    for line in text.split('\n') {
-        let end = start + line.len();
-        if let Some(part) = marks.get_mut(start..end) {
-            mark_line(line, part);
-        }
-        start = end + 1;
-    }
+    let blocks = mark_text(text, &mut marks);
     let mut runs: Vec<InlineRun> = Vec::new();
     let mut last_piece = 0;
     for (i, mark) in marks.iter().enumerate() {
@@ -133,7 +135,7 @@ pub fn inline_runs(text: &str) -> Vec<InlineRun> {
             Some(run)
                 if run.kind == mark.kind
                     && if mark.kind == RunKind::Text {
-                        run.style == style && run.struck == mark.struck
+                        (run.style, run.struck, run.lang) == (style, mark.struck, mark.lang)
                     } else {
                         last_piece == mark.piece
                     } =>
@@ -146,11 +148,12 @@ pub fn inline_runs(text: &str) -> Vec<InlineRun> {
                 style,
                 struck: mark.struck,
                 kind: mark.kind,
+                lang: mark.lang,
             }),
         }
         last_piece = mark.piece;
     }
-    runs
+    (runs, blocks)
 }
 
 /// Whether `text` holds any inline markup: some run of [`inline_runs`] is a
@@ -164,7 +167,8 @@ pub fn has_styles(text: &str) -> bool {
 }
 
 /// The code bands and strikes of `text` (ADR-T221-1): one band per code
-/// span and one strike per struck run of each line.
+/// span, one per fenced code block with characters (ADR-T224-1) and one
+/// strike per struck run of each line.
 #[must_use]
 pub fn decorations(text: &str) -> Vec<Decoration> {
     if !has_styles(text) {
@@ -181,6 +185,7 @@ struct Mark {
     piece: usize,
     style: InlineStyle,
     struck: bool,
+    lang: Option<(usize, usize)>,
 }
 
 impl Mark {
@@ -428,6 +433,115 @@ fn pair_delimiters(mut delimiters: Vec<Delimiter>, marks: &mut [Mark]) {
     }
 }
 
+/// The fence that opened a code block (ADR-T224-1).
+struct Fence {
+    ch: u8,
+    len: usize,
+    /// Bytes of the info string, if it has one.
+    lang: Option<(usize, usize)>,
+}
+
+impl Fence {
+    /// The fence that `line`, at byte `start` of the text, opens.
+    fn open(line: &str, start: usize) -> Option<Self> {
+        let ch = *line.as_bytes().first()?;
+        let len = run_len(line.as_bytes(), 0);
+        if !matches!(ch, b'`' | b'~') || len < 3 {
+            return None;
+        }
+        let rest = line.get(len..)?;
+        let info = rest.trim();
+        if ch == b'`' && info.contains('`') {
+            return None;
+        }
+        let from = start + len + (rest.len() - rest.trim_start().len());
+        let lang = (!info.is_empty()).then(|| (from, from + info.len()));
+        Some(Self { ch, len, lang })
+    }
+
+    /// Whether `line` closes the block this fence opened.
+    fn closed_by(&self, line: &str) -> bool {
+        let len = run_len(line.as_bytes(), 0);
+        line.as_bytes().first() == Some(&self.ch)
+            && len >= self.len
+            && line.get(len..).is_some_and(|rest| rest.trim().is_empty())
+    }
+}
+
+/// The content of a fenced code block.
+struct CodeBlock {
+    /// First byte of the content.
+    start: usize,
+    /// Number of content lines.
+    lines: usize,
+    /// Length in `char`s of the longest one.
+    cols: usize,
+}
+
+/// Marks the code blocks of `text` and, outside them, the inline syntax of
+/// each line.
+fn mark_text(text: &str, marks: &mut [Mark]) -> Vec<CodeBlock> {
+    let mut blocks = Vec::new();
+    let mut open: Option<(Fence, CodeBlock)> = None;
+    let mut start = 0;
+    for (number, line) in text.split('\n').enumerate() {
+        let end = start + line.len();
+        if let Some((fence, mut block)) = open.take() {
+            if fence.closed_by(line) {
+                mark_fence(marks, start..end, number);
+                blocks.push(block);
+            } else {
+                // The line with the newline after it.
+                mark_range(marks, start..(end + 1).min(text.len()), |mark| {
+                    mark.style = InlineStyle::Code;
+                    mark.lang = fence.lang;
+                });
+                block.lines += 1;
+                block.cols = block.cols.max(line.chars().count());
+                open = Some((fence, block));
+            }
+        } else if let Some(fence) = Fence::open(line, start) {
+            mark_fence(marks, start..end, number);
+            let block = CodeBlock {
+                start: end + 1,
+                lines: 0,
+                cols: 0,
+            };
+            open = Some((fence, block));
+        } else if let Some(part) = marks.get_mut(start..end) {
+            mark_line(line, part);
+        }
+        start = end + 1;
+    }
+    blocks.extend(open.map(|(_, block)| block));
+    blocks
+}
+
+/// Makes the fence line at `line`, the `number`th of the text, a marker with
+/// no cells: it takes the newline after it or, as the last line, the one
+/// before it if no other fence line did.
+fn mark_fence(marks: &mut [Mark], line: Range<usize>, number: usize) {
+    let mut range = line;
+    if range.end < marks.len() {
+        range.end += 1;
+    } else if let Some(before) = range.start.checked_sub(1)
+        && marks
+            .get(before)
+            .is_some_and(|mark| mark.kind != RunKind::Marker)
+    {
+        range.start = before;
+    }
+    // Counted down, so that no inline marker has the same piece.
+    let piece = usize::MAX - number;
+    mark_range(marks, range, |mark| {
+        *mark = Mark {
+            kind: RunKind::Marker,
+            piece,
+            ..Mark::default()
+        };
+    });
+}
+
 /// The layout of a text with inline styles, its decorations and the macro
 /// names its formulas mention.
 fn styled_layout(text: &str, macros: &tex::MacroTable) -> (Layout, Vec<Decoration>, Vec<String>) {
@@ -437,7 +551,8 @@ fn styled_layout(text: &str, macros: &tex::MacroTable) -> (Layout, Vec<Decoratio
     let mut shown = String::new();
     // Each run with its number of glyphs and rules.
     let mut pieces = Vec::new();
-    for run in inline_runs(text) {
+    let (runs, blocks) = parse_runs(text);
+    for run in runs {
         let source = text.get(run.start..run.end).unwrap_or_default();
         let count = match run.kind {
             RunKind::Marker => continue,
@@ -468,7 +583,7 @@ fn styled_layout(text: &str, macros: &tex::MacroTable) -> (Layout, Vec<Decoratio
     } else {
         plain_layout(&shown)
     };
-    let decorations = style_ink(text, &pieces, &mut layout.ink);
+    let decorations = style_ink(text, &pieces, &blocks, &mut layout.ink);
     (layout, decorations, names)
 }
 
@@ -484,7 +599,12 @@ fn ink_count(segment: &tex::Segment) -> usize {
 
 /// Gives the glyphs of each text run its face and returns the decorations.
 /// `ink` is in the order of `pieces`.
-fn style_ink(text: &str, pieces: &[(InlineRun, usize)], ink: &mut [Ink]) -> Vec<Decoration> {
+fn style_ink(
+    text: &str,
+    pieces: &[(InlineRun, usize)],
+    blocks: &[CodeBlock],
+    ink: &mut [Ink],
+) -> Vec<Decoration> {
     let mut decorations = Vec::new();
     let mut rest = ink;
     for &(run, count) in pieces {
@@ -511,6 +631,10 @@ fn style_ink(text: &str, pieces: &[(InlineRun, usize)], ink: &mut [Ink]) -> Vec<
             continue;
         }
         let source = text.get(run.start..run.end).unwrap_or_default();
+        if let Some(block) = blocks.iter().find(|block| block.start == run.start) {
+            decorations.extend(block_band(block, source, own));
+            continue;
+        }
         let mut glyphs = own.iter();
         for line in source.split('\n') {
             // A `\$` outside code is one glyph.
@@ -543,6 +667,23 @@ fn style_ink(text: &str, pieces: &[(InlineRun, usize)], ink: &mut [Ink]) -> Vec<
         }
     }
     decorations
+}
+
+/// The box behind `block`, whose content `source` is drawn by `ink`; none
+/// without characters.
+fn block_band(block: &CodeBlock, source: &str, ink: &[Ink]) -> Option<Decoration> {
+    let first = ink.iter().find_map(|item| match item {
+        Ink::Glyph { pos, .. } => Some(*pos),
+        Ink::Rule { .. } => None,
+    })?;
+    // Code lines are all one line tall: count back over the blank ones.
+    let blank = source.chars().take_while(|&ch| ch == '\n').count();
+    let top = first.y - BASELINE - cell(1.0, 0, blank).y;
+    let size = cell(1.0, block.cols, block.lines);
+    Some(Decoration::CodeBand {
+        min: Vec2::new(0.0, top),
+        max: Vec2::new(size.x, top + size.y),
+    })
 }
 
 /// The lines of `text`: always at least one, possibly empty.
