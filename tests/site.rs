@@ -321,6 +321,46 @@ fn install_page_names_rust_version() {
 }
 
 #[test]
+fn recipes_list_the_markdown_conversion() {
+    // Arrange
+    let prose = |path: &str| {
+        read(path)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let recipes = prose("site/src/recipes.md");
+    let section = recipes
+        .split_once("## turning markdown notes into a drawing")
+        .map(|(_, rest)| rest.split(" ## ").next().unwrap_or(rest))
+        .unwrap_or_else(|| panic!("recipes.md lacks the Markdown section"));
+
+    // Act / Assert
+    for needle in [
+        "blockquotes",
+        "lists",
+        "task lists",
+        "links",
+        "images",
+        "tables",
+    ] {
+        assert!(section.contains(needle), "recipes.md lacks {needle}");
+    }
+    assert!(
+        !section.contains("plain lines"),
+        "recipes.md still says constructs come out as plain lines"
+    );
+    let limitations = prose("site/src/limitations.md");
+    for needle in ["wide table", "not wrapped"] {
+        assert!(
+            limitations.contains(needle),
+            "limitations.md lacks {needle}"
+        );
+    }
+}
+
+#[test]
 fn install_page_has_nixos_section() {
     // Arrange
     let page = read("site/src/install.md");

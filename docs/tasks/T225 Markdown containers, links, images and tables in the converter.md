@@ -73,7 +73,7 @@ Implementation notes (all in `markdown.rs`, private): `Layout` gains the left ed
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T225): specify Markdown containers, links, images and tables`
-- [ ] tests — `test(T225): pin quotes, lists, links, images and tables`
+- [x] tests — `test(T225): pin quotes, lists, links, images and tables`
 - [ ] behaviour — `feat(T225): lay out quotes, lists, links, images and tables`
 - [ ] quality — `chore(T225): pass clippy and rustfmt`
 - [ ] docs — `docs(T225): document the full Markdown conversion`

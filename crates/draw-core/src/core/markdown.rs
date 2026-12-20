@@ -1063,6 +1063,9 @@ fn is_html_tag(inner: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::geom::{Aabb, approx_eq};
+    use crate::core::shape::SHAPE_TEXT_FILL;
+    use crate::core::text_layout::{ADVANCE, LINE_HEIGHT};
     use proptest::prelude::*;
 
     #[test]
@@ -1342,12 +1345,397 @@ mod tests {
         assert_eq!(texts_of(md), ["A bold tag."]);
     }
 
+    /// Indent of one container level (ADR-T225-1).
+    const INDENT: f32 = 2.0 * ADVANCE * BODY_SIZE_PX;
+    const EPS: f32 = 1e-3;
+
+    /// `(origin, text)` of every text block, top to bottom.
+    fn placed(shapes: &[Shape]) -> Vec<(Vec2, String)> {
+        let mut found: Vec<(Vec2, String)> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Text { origin, text, .. } => Some((*origin, text.clone())),
+                _ => None,
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+        found
+    }
+
+    fn origin_of(shapes: &[Shape], wanted: &str) -> Vec2 {
+        placed(shapes)
+            .into_iter()
+            .find(|(_, text)| text == wanted)
+            .map_or_else(|| panic!("missing text {wanted:?}"), |(origin, _)| origin)
+    }
+
+    /// Every line as `(top-left end, bottom-right end)`, left to right.
+    fn lines(shapes: &[Shape]) -> Vec<(Vec2, Vec2)> {
+        let mut found: Vec<(Vec2, Vec2)> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Line { a, b, .. } => {
+                    let span = Aabb::from_corners(*a, *b);
+                    Some((span.min, span.max))
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        found
+    }
+
+    #[test]
+    fn nested_blockquotes() {
+        let shapes = page_shapes(&markdown_to_doc("> a\n> > b\n\nc"), 0);
+        let a = origin_of(&shapes, "a");
+        let b = origin_of(&shapes, "b");
+        let c = origin_of(&shapes, "c");
+        assert!(approx_eq(a.x, MARGIN_X + INDENT, EPS), "{a:?}");
+        assert!(approx_eq(b.x, MARGIN_X + 2.0 * INDENT, EPS), "{b:?}");
+        assert!(approx_eq(c.x, MARGIN_X, EPS), "{c:?}");
+
+        let quote_lines = lines(&shapes);
+        assert_eq!(quote_lines.len(), 2, "{quote_lines:?}");
+        let bottom = b.y + LINE_HEIGHT * BODY_SIZE_PX;
+        for ((top, end), (x, y)) in quote_lines
+            .into_iter()
+            .zip([(MARGIN_X, a.y), (MARGIN_X + INDENT, b.y)])
+        {
+            assert!(top.approx_eq(Vec2::new(x, y), EPS), "{top:?}");
+            assert!(end.approx_eq(Vec2::new(x, bottom), EPS), "{end:?}");
+        }
+        assert!(c.y > bottom);
+
+        let doc = markdown_to_doc("> x\n>\n> ---\n>\n> y");
+        assert_eq!(page_shapes(&doc, 1), Vec::<Shape>::new());
+        let shapes = page_shapes(&doc, 0);
+        let x = origin_of(&shapes, "x");
+        let y = origin_of(&shapes, "y");
+        let horizontal: Vec<(Vec2, Vec2)> = lines(&shapes)
+            .into_iter()
+            .filter(|(a, b)| approx_eq(a.y, b.y, EPS))
+            .collect();
+        assert_eq!(horizontal.len(), 1, "{horizontal:?}");
+        let (start, end) = horizontal[0];
+        assert!(approx_eq(start.x, MARGIN_X + INDENT, EPS), "{start:?}");
+        assert!(end.x > start.x);
+        assert!(x.y < start.y && start.y < y.y);
+
+        assert_eq!(page_shapes(&markdown_to_doc(">"), 0), Vec::<Shape>::new());
+    }
+
+    #[test]
+    fn lists_and_task_lists() {
+        let cases: [(&str, &str); 5] = [
+            (
+                "- a\n  - b\n    - c\n      - d\n- e",
+                "• a\n  ◦ b\n    ▪ c\n      ▪ d\n• e",
+            ),
+            ("3. a\n4. b\n   - c", "3. a\n4. b\n  ◦ c"),
+            ("- [ ] a\n- [x] b", "□ a\n■ b"),
+            ("1. [x] c", "1. ■ c"),
+            ("- a\\\n  b\n\n  c\n- d", "• a\n  b\n  c\n• d"),
+        ];
+        for (source, expected) in cases {
+            let shapes = page_shapes(&markdown_to_doc(source), 0);
+            assert_eq!(shapes.len(), 1, "{source:?}: {shapes:?}");
+            let origin = origin_of(&shapes, expected);
+            assert!(approx_eq(origin.x, MARGIN_X, EPS), "{source:?}");
+        }
+
+        let shapes = page_shapes(&markdown_to_doc("- a\n\n  ```\n  k\n  ```\n\n- b"), 0);
+        assert_eq!(shapes.len(), 3, "{shapes:?}");
+        let found = placed(&shapes);
+        let texts: Vec<&str> = found.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(texts, ["• a", "```\nk\n```", "• b"]);
+        for ((origin, text), x) in found.iter().zip([MARGIN_X, MARGIN_X + INDENT, MARGIN_X]) {
+            assert!(approx_eq(origin.x, x, EPS), "{text:?}: {origin:?}");
+        }
+    }
+
+    #[test]
+    fn links_show_their_target() {
+        let cases: [(&str, &str); 15] = [
+            (r#"[a](https://x.org/a_b "T")"#, "a (`https://x.org/a_b`)"),
+            ("[a](<u v>)", "a (`u v`)"),
+            ("[a]()", "a"),
+            ("[](u)", "`u`"),
+            ("<https://x.org>", "`https://x.org`"),
+            ("<me@x.org>", "`me@x.org`"),
+            ("[t][R]\n\n[r]: /p", "t (`/p`)"),
+            ("[r]: /p\n\n[r][]", "r (`/p`)"),
+            ("[r]\n\n> [r]: /p", "r (`/p`)"),
+            ("[r]\n\n[r]: /p\n\n[r]: /q", "r (`/p`)"),
+            ("[t][A   B]\n\n[a b]: /p", "t (`/p`)"),
+            ("[a][no]", "[a][no]"),
+            ("[a](u`v)", "a (`u%60v`)"),
+            ("- [a](u)", "• a (`u`)"),
+            ("- [r]\n\n[r]: /p", "• r (`/p`)"),
+        ];
+        for (source, expected) in cases {
+            let shapes = page_shapes(&markdown_to_doc(source), 0);
+            assert_eq!(shapes.len(), 1, "{source:?}: {shapes:?}");
+            assert_eq!(texts_of(source), [expected], "{source:?}");
+        }
+
+        assert_eq!(
+            texts(&markdown_to_doc("# [r]\n\n[r]: /p"), 0),
+            [("r (`/p`)".to_owned(), heading_size(1))]
+        );
+
+        let shapes = page_shapes(&markdown_to_doc("| [a](u) |\n|---|\n"), 0);
+        let [Shape::Grid { texts: cells, .. }] = shapes.as_slice() else {
+            panic!("expected one grid: {shapes:?}");
+        };
+        let cells: Vec<&str> = cells.iter().map(|c| c.content.text.as_str()).collect();
+        assert_eq!(cells, ["a (`u`)"]);
+    }
+
+    /// `true` if `SHAPE_TEXT_FILL` of a `width` × `height` box holds `text`.
+    fn fits(text: &str, width: f32, height: f32) -> bool {
+        let bounds = text_layout::bounds(Vec2::ZERO, text, BODY_SIZE_PX);
+        bounds.width() <= SHAPE_TEXT_FILL * width + EPS
+            && bounds.height() <= SHAPE_TEXT_FILL * height + EPS
+    }
+
+    /// The only rectangle among `shapes`, as `(min, max, text)`.
+    fn only_rect(shapes: &[Shape]) -> (Vec2, Vec2, String) {
+        let found: Vec<(Vec2, Vec2, String)> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Rect {
+                    a,
+                    b,
+                    style,
+                    fill,
+                    label,
+                    text: Some(text),
+                } => {
+                    assert_eq!(style.color, ColorId::INK);
+                    assert!(approx_eq(style.width, 2.0, EPS));
+                    assert_eq!((*fill, *label), (None, None));
+                    assert!(approx_eq(text.size, BODY_SIZE_PX, EPS));
+                    let span = Aabb::from_corners(*a, *b);
+                    Some((span.min, span.max, text.text.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let [rect] = found.as_slice() else {
+            panic!("expected one rectangle: {shapes:?}");
+        };
+        rect.clone()
+    }
+
+    #[test]
+    fn images_become_rectangles() {
+        let shapes = page_shapes(&markdown_to_doc("![A cat](img/cat.png?v=2)"), 0);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let (min, max, text) = only_rect(&shapes);
+        assert_eq!(text, "A cat\ncat.png");
+        assert!(min.approx_eq(Vec2::new(MARGIN_X, MARGIN_Y), EPS), "{min:?}");
+        assert!(fits(&text, max.x - min.x, max.y - min.y), "{max:?}");
+
+        let shapes = page_shapes(&markdown_to_doc("see ![d](d.png) here"), 0);
+        assert_eq!(shapes.len(), 2, "{shapes:?}");
+        let origin = origin_of(&shapes, "see d here");
+        let (min, _, text) = only_rect(&shapes);
+        assert_eq!(text, "d\nd.png");
+        assert!(min.y >= origin.y + LINE_HEIGHT * BODY_SIZE_PX, "{min:?}");
+
+        for (source, expected) in [("![](p/x.png)", "x.png"), ("![](a/y.svg#top)", "y.svg")] {
+            let shapes = page_shapes(&markdown_to_doc(source), 0);
+            assert_eq!(shapes.len(), 1, "{source:?}: {shapes:?}");
+            assert_eq!(only_rect(&shapes).2, expected, "{source:?}");
+        }
+        assert_eq!(
+            page_shapes(&markdown_to_doc("![]()"), 0),
+            Vec::<Shape>::new()
+        );
+
+        let shapes = page_shapes(&markdown_to_doc("- ![d](d.png)"), 0);
+        let (min, _, _) = only_rect(&shapes);
+        assert!(approx_eq(min.x, MARGIN_X + INDENT, EPS), "{min:?}");
+
+        let shapes = page_shapes(&markdown_to_doc("| ![d](d.png) |\n|---|\n"), 0);
+        let [Shape::Grid { texts: cells, .. }] = shapes.as_slice() else {
+            panic!("expected one grid: {shapes:?}");
+        };
+        let cells: Vec<&str> = cells.iter().map(|c| c.content.text.as_str()).collect();
+        assert_eq!(cells, ["d"]);
+    }
+
+    /// A table of `cols` columns and `rows` rows, header included, with a
+    /// different word in every cell.
+    fn table_source(cols: usize, rows: usize) -> (String, Vec<String>) {
+        let mut source = String::new();
+        let mut cells = Vec::new();
+        for row in 0..rows {
+            for col in 0..cols {
+                let cell = format!("r{row}c{col}");
+                source.push_str("| ");
+                source.push_str(&cell);
+                source.push(' ');
+                cells.push(cell);
+            }
+            source.push_str("|\n");
+            if row == 0 {
+                source.push_str(&"|---".repeat(cols));
+                source.push_str("|\n");
+            }
+        }
+        (source, cells)
+    }
+
+    #[test]
+    fn tables_become_grids() {
+        let md = "| h | **i** | j |\n|---|---|---|\n| 1 | a longer cell |\n\nafter\n";
+        let shapes = page_shapes(&markdown_to_doc(md), 0);
+        assert_eq!(shapes.len(), 2, "{shapes:?}");
+        let Some(Shape::Grid {
+            a,
+            b,
+            cols,
+            rows,
+            style,
+            axes,
+            fills,
+            texts: cells,
+        }) = shapes.first()
+        else {
+            panic!("expected a grid first: {shapes:?}");
+        };
+        assert_eq!((*cols, *rows, *axes), (3, 2, false));
+        assert_eq!(style.color, ColorId::INK);
+        assert!(approx_eq(style.width, 2.0, EPS));
+        assert!(a.approx_eq(Vec2::new(MARGIN_X, MARGIN_Y), EPS), "{a:?}");
+        assert!(b.x > a.x && b.y > a.y, "{b:?}");
+
+        let filled: Vec<(u32, u32, Option<ColorId>)> = fills
+            .iter()
+            .map(|f| (f.col, f.row, Some(f.color)))
+            .collect();
+        let blue = ColorId::new(3);
+        assert_eq!(filled, [(0, 0, blue), (1, 0, blue), (2, 0, blue)]);
+
+        let found: Vec<(u32, u32, &str)> = cells
+            .iter()
+            .map(|c| (c.col, c.row, c.content.text.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (0, 0, "h"),
+                (1, 0, "**i**"),
+                (2, 0, "j"),
+                (0, 1, "1"),
+                (1, 1, "a longer cell"),
+            ]
+        );
+        for cell in cells {
+            assert!(approx_eq(cell.content.size, BODY_SIZE_PX, EPS));
+            assert!(
+                fits(&cell.content.text, (b.x - a.x) / 3.0, (b.y - a.y) / 2.0),
+                "{:?} in {a:?}..{b:?}",
+                cell.content.text
+            );
+        }
+        assert!(origin_of(&shapes, "after").y > b.y);
+
+        for (cols, rows) in [(64, 1), (1, 64)] {
+            let (source, _) = table_source(cols, rows);
+            let shapes = page_shapes(&markdown_to_doc(&source), 0);
+            assert!(
+                matches!(shapes.as_slice(), [Shape::Grid { .. }]),
+                "{cols}x{rows}"
+            );
+        }
+        for (cols, rows) in [(65, 1), (1, 65)] {
+            let (source, wanted) = table_source(cols, rows);
+            let shapes = page_shapes(&markdown_to_doc(&source), 0);
+            assert!(
+                !shapes.iter().any(|s| matches!(s, Shape::Grid { .. })),
+                "{cols}x{rows}"
+            );
+            let all: String = placed(&shapes)
+                .into_iter()
+                .map(|(_, text)| text + "\n")
+                .collect();
+            let words: Vec<&str> = all.split_whitespace().collect();
+            for cell in &wanted {
+                assert!(words.contains(&cell.as_str()), "{cols}x{rows}: {cell}");
+            }
+        }
+    }
+
+    /// Puts `first` before the first line of `block` and `rest` before the
+    /// others.
+    fn prefixed(block: &str, first: &str, rest: &str) -> String {
+        let lines: Vec<String> = block
+            .split('\n')
+            .enumerate()
+            .map(|(i, line)| format!("{}{line}", if i == 0 { first } else { rest }))
+            .collect();
+        lines.join("\n")
+    }
+
+    /// One Markdown block, containers nested up to three deep.
+    fn any_block() -> impl Strategy<Value = String> {
+        let leaf = prop::sample::select(vec![
+            "# heading",
+            "## Sub **b**",
+            "text with `code` and [a](u)",
+            "two\\\nlines",
+            "inline $\\frac{\\frac{a}{b}}{c}$ here",
+            "$$\n\\sum_{i=1}^{n} \\frac{a_i}{b}\n$$",
+            "```\ncode\n  more\n```",
+            "***",
+            "![alt](img/a_long_picture_name.png)",
+            "see ![d](d.png) here",
+            "| a | b |\n|---|---|\n| $\\frac{1}{2}$ | a longer cell |",
+        ])
+        .prop_map(str::to_owned);
+        leaf.prop_recursive(3, 16, 3, |inner| {
+            let blocks = prop::collection::vec(inner, 1..4).prop_map(|b| b.join("\n\n"));
+            (
+                blocks,
+                prop::sample::select(vec![
+                    ("> ", "> "),
+                    ("- ", "  "),
+                    ("1. ", "   "),
+                    ("- [x] ", "  "),
+                ]),
+            )
+                .prop_map(|(body, (first, rest))| prefixed(&body, first, rest))
+        })
+    }
+
     proptest! {
         #[test]
         fn any_markdown_produces_a_valid_doc_file(md in ".*") {
             let doc = markdown_to_doc(&md);
             let encoded = doc.to_text();
             prop_assert!(DocFile::parse(&encoded).is_ok());
+        }
+
+        #[test]
+        fn converted_shapes_do_not_overlap(
+            blocks in prop::collection::vec(any_block(), 1..6),
+        ) {
+            let md = blocks.join("\n\n");
+            let doc = markdown_to_doc(&md);
+            for page in 0..PAGE_COUNT {
+                let shapes = page_shapes(&doc, page);
+                for (i, first) in shapes.iter().enumerate() {
+                    for second in &shapes[i + 1..] {
+                        prop_assert!(
+                            !first.bounds().intersects(&second.bounds()),
+                            "page {page} of {md:?}: {first:?} / {second:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
