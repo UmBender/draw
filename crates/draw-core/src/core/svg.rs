@@ -1011,6 +1011,22 @@ mod tests {
     }
 
     #[test]
+    fn exports_code_blocks() {
+        // Arrange
+        let plain = render(&[text(v(0.0, 0.0), "ab\ncd")]);
+
+        // Act
+        let svg = render(&[text(v(0.0, 0.0), "```\nab\ncd\n```")]);
+
+        // Assert: one box before the glyphs; the fences draw nothing.
+        assert!(is_well_formed(&svg), "{svg}");
+        assert_eq!(count(&svg, "<rect"), count(&plain, "<rect") + 1, "{svg}");
+        assert_eq!(count(&svg, "<use"), count(&plain, "<use"), "{svg}");
+        let band = svg.find("fill-opacity=\"0.12\"");
+        assert!(band.is_some() && band < svg.find("<use"), "{svg}");
+    }
+
+    #[test]
     fn text_spaces_draw_nothing() {
         let svg = render(&[text(v(0.0, 0.0), "a b")]);
 

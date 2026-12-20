@@ -112,6 +112,29 @@ fn draws_inline_styles() {
     );
 }
 
+// T224 AC-4: one box over all the lines of a fenced code block.
+
+#[test]
+fn draws_code_blocks() {
+    // Arrange
+    let mut cache = TextCache::new(1.0);
+    let spec = block("```\nab\ncde\n```", 20.0);
+
+    // Act
+    cache.update(ShapeId(1), 0, &spec, 1.0, &fake());
+
+    // Assert: five glyph quads and one band of 3 cells by 2 lines.
+    assert_eq!(positions(&cache, 1).len(), 20);
+    let band = &cache.get(ShapeId(1)).unwrap().bands().vertices;
+    assert_eq!(band.len(), 4);
+    for (axis, lo, hi) in [(0, 10.0, 46.0), (1, 20.0, 70.0)] {
+        let at: Vec<f32> = band.iter().map(|v| v.pos[axis]).collect();
+        let min = at.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = at.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(approx_eq(min, lo, EPS) && approx_eq(max, hi, EPS), "{at:?}");
+    }
+}
+
 // AC-1
 
 #[test]

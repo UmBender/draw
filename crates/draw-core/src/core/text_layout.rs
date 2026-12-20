@@ -78,13 +78,17 @@ pub struct InlineRun {
     pub struck: bool,
     /// What the bytes are.
     pub kind: RunKind,
+    /// Bytes of the info string, on the content of a fenced code block that
+    /// has one (ADR-T224-1).
+    pub lang: Option<(usize, usize)>,
 }
 
 /// Ink of a styled block that is not a glyph, in em from the block's
 /// top-left corner, like [`Layout`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decoration {
-    /// The band behind a code span, one line tall.
+    /// The band behind a code span, one line tall, or the box behind a
+    /// fenced code block.
     CodeBand {
         /// Top-left corner.
         min: Vec2,
@@ -109,21 +113,19 @@ pub const STRIKE_RISE: f32 = 0.265;
 /// Width of a strike, per unit of font size.
 pub const STRIKE_WIDTH: f32 = 0.06;
 
-/// The runs of `text` under the inline syntax of ADR-T221-1: in order,
-/// non-empty, contiguous from 0 to `text.len()`, every bound a `char`
-/// boundary, adjacent [`RunKind::Text`] runs of one look merged. Empty text
-/// has none.
+/// The runs of `text` under the inline syntax of ADR-T221-1 and the fenced
+/// code blocks of ADR-T224-1: in order, non-empty, contiguous from 0 to
+/// `text.len()`, every bound a `char` boundary, adjacent [`RunKind::Text`]
+/// runs of one look merged. Empty text has none.
 #[must_use]
 pub fn inline_runs(text: &str) -> Vec<InlineRun> {
+    parse_runs(text).0
+}
+
+/// [`inline_runs`] and the fenced code blocks of `text`, in order.
+fn parse_runs(text: &str) -> (Vec<InlineRun>, Vec<CodeBlock>) {
     let mut marks = vec![Mark::default(); text.len()];
-    let mut start = 0;
-    for line in text.split('\n') {
-        let end = start + line.len();
-        if let Some(part) = marks.get_mut(start..end) {
-            mark_line(line, part);
-        }
-        start = end + 1;
-    }
+    let blocks = mark_text(text, &mut marks);
     let mut runs: Vec<InlineRun> = Vec::new();
     let mut last_piece = 0;
     for (i, mark) in marks.iter().enumerate() {
@@ -133,7 +135,7 @@ pub fn inline_runs(text: &str) -> Vec<InlineRun> {
             Some(run)
                 if run.kind == mark.kind
                     && if mark.kind == RunKind::Text {
-                        run.style == style && run.struck == mark.struck
+                        (run.style, run.struck, run.lang) == (style, mark.struck, mark.lang)
                     } else {
                         last_piece == mark.piece
                     } =>
@@ -146,11 +148,12 @@ pub fn inline_runs(text: &str) -> Vec<InlineRun> {
                 style,
                 struck: mark.struck,
                 kind: mark.kind,
+                lang: mark.lang,
             }),
         }
         last_piece = mark.piece;
     }
-    runs
+    (runs, blocks)
 }
 
 /// Whether `text` holds any inline markup: some run of [`inline_runs`] is a
@@ -164,7 +167,8 @@ pub fn has_styles(text: &str) -> bool {
 }
 
 /// The code bands and strikes of `text` (ADR-T221-1): one band per code
-/// span and one strike per struck run of each line.
+/// span, one per fenced code block with characters (ADR-T224-1) and one
+/// strike per struck run of each line.
 #[must_use]
 pub fn decorations(text: &str) -> Vec<Decoration> {
     if !has_styles(text) {
@@ -181,6 +185,7 @@ struct Mark {
     piece: usize,
     style: InlineStyle,
     struck: bool,
+    lang: Option<(usize, usize)>,
 }
 
 impl Mark {
@@ -428,6 +433,115 @@ fn pair_delimiters(mut delimiters: Vec<Delimiter>, marks: &mut [Mark]) {
     }
 }
 
+/// The fence that opened a code block (ADR-T224-1).
+struct Fence {
+    ch: u8,
+    len: usize,
+    /// Bytes of the info string, if it has one.
+    lang: Option<(usize, usize)>,
+}
+
+impl Fence {
+    /// The fence that `line`, at byte `start` of the text, opens.
+    fn open(line: &str, start: usize) -> Option<Self> {
+        let ch = *line.as_bytes().first()?;
+        let len = run_len(line.as_bytes(), 0);
+        if !matches!(ch, b'`' | b'~') || len < 3 {
+            return None;
+        }
+        let rest = line.get(len..)?;
+        let info = rest.trim();
+        if ch == b'`' && info.contains('`') {
+            return None;
+        }
+        let from = start + len + (rest.len() - rest.trim_start().len());
+        let lang = (!info.is_empty()).then(|| (from, from + info.len()));
+        Some(Self { ch, len, lang })
+    }
+
+    /// Whether `line` closes the block this fence opened.
+    fn closed_by(&self, line: &str) -> bool {
+        let len = run_len(line.as_bytes(), 0);
+        line.as_bytes().first() == Some(&self.ch)
+            && len >= self.len
+            && line.get(len..).is_some_and(|rest| rest.trim().is_empty())
+    }
+}
+
+/// The content of a fenced code block.
+struct CodeBlock {
+    /// First byte of the content.
+    start: usize,
+    /// Number of content lines.
+    lines: usize,
+    /// Length in `char`s of the longest one.
+    cols: usize,
+}
+
+/// Marks the code blocks of `text` and, outside them, the inline syntax of
+/// each line.
+fn mark_text(text: &str, marks: &mut [Mark]) -> Vec<CodeBlock> {
+    let mut blocks = Vec::new();
+    let mut open: Option<(Fence, CodeBlock)> = None;
+    let mut start = 0;
+    for (number, line) in text.split('\n').enumerate() {
+        let end = start + line.len();
+        if let Some((fence, mut block)) = open.take() {
+            if fence.closed_by(line) {
+                mark_fence(marks, start..end, number);
+                blocks.push(block);
+            } else {
+                // The line with the newline after it.
+                mark_range(marks, start..(end + 1).min(text.len()), |mark| {
+                    mark.style = InlineStyle::Code;
+                    mark.lang = fence.lang;
+                });
+                block.lines += 1;
+                block.cols = block.cols.max(line.chars().count());
+                open = Some((fence, block));
+            }
+        } else if let Some(fence) = Fence::open(line, start) {
+            mark_fence(marks, start..end, number);
+            let block = CodeBlock {
+                start: end + 1,
+                lines: 0,
+                cols: 0,
+            };
+            open = Some((fence, block));
+        } else if let Some(part) = marks.get_mut(start..end) {
+            mark_line(line, part);
+        }
+        start = end + 1;
+    }
+    blocks.extend(open.map(|(_, block)| block));
+    blocks
+}
+
+/// Makes the fence line at `line`, the `number`th of the text, a marker with
+/// no cells: it takes the newline after it or, as the last line, the one
+/// before it if no other fence line did.
+fn mark_fence(marks: &mut [Mark], line: Range<usize>, number: usize) {
+    let mut range = line;
+    if range.end < marks.len() {
+        range.end += 1;
+    } else if let Some(before) = range.start.checked_sub(1)
+        && marks
+            .get(before)
+            .is_some_and(|mark| mark.kind != RunKind::Marker)
+    {
+        range.start = before;
+    }
+    // Counted down, so that no inline marker has the same piece.
+    let piece = usize::MAX - number;
+    mark_range(marks, range, |mark| {
+        *mark = Mark {
+            kind: RunKind::Marker,
+            piece,
+            ..Mark::default()
+        };
+    });
+}
+
 /// The layout of a text with inline styles, its decorations and the macro
 /// names its formulas mention.
 fn styled_layout(text: &str, macros: &tex::MacroTable) -> (Layout, Vec<Decoration>, Vec<String>) {
@@ -437,7 +551,8 @@ fn styled_layout(text: &str, macros: &tex::MacroTable) -> (Layout, Vec<Decoratio
     let mut shown = String::new();
     // Each run with its number of glyphs and rules.
     let mut pieces = Vec::new();
-    for run in inline_runs(text) {
+    let (runs, blocks) = parse_runs(text);
+    for run in runs {
         let source = text.get(run.start..run.end).unwrap_or_default();
         let count = match run.kind {
             RunKind::Marker => continue,
@@ -468,7 +583,7 @@ fn styled_layout(text: &str, macros: &tex::MacroTable) -> (Layout, Vec<Decoratio
     } else {
         plain_layout(&shown)
     };
-    let decorations = style_ink(text, &pieces, &mut layout.ink);
+    let decorations = style_ink(text, &pieces, &blocks, &mut layout.ink);
     (layout, decorations, names)
 }
 
@@ -484,7 +599,12 @@ fn ink_count(segment: &tex::Segment) -> usize {
 
 /// Gives the glyphs of each text run its face and returns the decorations.
 /// `ink` is in the order of `pieces`.
-fn style_ink(text: &str, pieces: &[(InlineRun, usize)], ink: &mut [Ink]) -> Vec<Decoration> {
+fn style_ink(
+    text: &str,
+    pieces: &[(InlineRun, usize)],
+    blocks: &[CodeBlock],
+    ink: &mut [Ink],
+) -> Vec<Decoration> {
     let mut decorations = Vec::new();
     let mut rest = ink;
     for &(run, count) in pieces {
@@ -511,6 +631,10 @@ fn style_ink(text: &str, pieces: &[(InlineRun, usize)], ink: &mut [Ink]) -> Vec<
             continue;
         }
         let source = text.get(run.start..run.end).unwrap_or_default();
+        if let Some(block) = blocks.iter().find(|block| block.start == run.start) {
+            decorations.extend(block_band(block, source, own));
+            continue;
+        }
         let mut glyphs = own.iter();
         for line in source.split('\n') {
             // A `\$` outside code is one glyph.
@@ -543,6 +667,23 @@ fn style_ink(text: &str, pieces: &[(InlineRun, usize)], ink: &mut [Ink]) -> Vec<
         }
     }
     decorations
+}
+
+/// The box behind `block`, whose content `source` is drawn by `ink`; none
+/// without characters.
+fn block_band(block: &CodeBlock, source: &str, ink: &[Ink]) -> Option<Decoration> {
+    let first = ink.iter().find_map(|item| match item {
+        Ink::Glyph { pos, .. } => Some(*pos),
+        Ink::Rule { .. } => None,
+    })?;
+    // Code lines are all one line tall: count back over the blank ones.
+    let blank = source.chars().take_while(|&ch| ch == '\n').count();
+    let top = first.y - BASELINE - cell(1.0, 0, blank).y;
+    let size = cell(1.0, block.cols, block.lines);
+    Some(Decoration::CodeBand {
+        min: Vec2::new(0.0, top),
+        max: Vec2::new(size.x, top + size.y),
+    })
 }
 
 /// The lines of `text`: always at least one, possibly empty.
@@ -1405,24 +1546,166 @@ mod tests {
         assert!(approx_eq(STRIKE_WIDTH, 0.06, EPS));
     }
 
+    // ---- T224 fenced code blocks -------------------------------------------
+
+    /// `typeset(text)` has the box, glyphs and faces of the plain layout of
+    /// `shown`, all in the text face.
+    fn assert_shown(text: &str, shown: &str) {
+        let faces = vec![Face::Text; glyph_ink(&plain_layout(shown)).len()];
+        assert_styled(text, shown, &faces);
+    }
+
+    /// The text of the runs of `text` that carry an info string, trailing
+    /// newlines dropped, and the info strings they carry.
+    fn lang_runs(text: &str) -> (String, Vec<&str>) {
+        let mut shown = String::new();
+        let mut langs = Vec::new();
+        for run in inline_runs(text) {
+            if let Some((start, end)) = run.lang {
+                assert_eq!(run.kind, RunKind::Text, "{text:?}");
+                assert_eq!((run.style, run.struck), (Code, false), "{text:?}");
+                shown.push_str(&text[run.start..run.end]);
+                langs.push(&text[start..end]);
+            }
+        }
+        (shown.trim_end_matches('\n').to_owned(), langs)
+    }
+
+    #[test]
+    fn code_blocks_are_literal() {
+        // Arrange / Act / Assert: content as written, fences take no cells.
+        let literal = "a*b* _c_ $x$ \\$ \\*\n**d** `e` ~~f~~";
+        assert_shown(&format!("```\n{literal}\n```"), literal);
+        assert!(
+            !decorations(&format!("```\n{literal}\n```"))
+                .iter()
+                .any(|d| matches!(d, Decoration::Strike { .. }))
+        );
+        for (text, shown) in [
+            ("x\n```\na\n```\ny", "x\na\ny"),
+            ("x\n```\na\n```", "x\na"),
+            ("```\na\n```\n", "a\n"),
+            ("```\n\n a\n```", "\n a"),
+            ("x\n```", "x"),
+        ] {
+            assert_shown(text, shown);
+        }
+        let empty = typeset("```\n```");
+        assert!(empty.ink.is_empty(), "{empty:?}");
+        assert!(approx_eq(empty.width, 0.0, EPS), "{empty:?}");
+        assert_styled("**a**\n```\nb\n```", "a\nb", &[Face::TextBold, Face::Text]);
+    }
+
+    #[test]
+    fn unclosed_code_block_runs_to_the_end() {
+        // Arrange / Act / Assert: closing rules.
+        for (text, shown) in [
+            ("```\n*a*", "*a*"),
+            ("~~~\n```\n~~~", "```"),
+            ("````\n```\n````", "```"),
+            ("```\na\n`````  \nb", "a\nb"),
+            ("```\na\n~~~\n```x", "a\n~~~\n```x"),
+        ] {
+            assert_shown(text, shown);
+        }
+
+        // Not fences: plain text as before.
+        for text in [" ```", "x ```", "``` a`b", "``"] {
+            assert_eq!(runs(text), vec![t(text, Regular, false)], "{text:?}");
+            assert!(inline_runs(text).iter().all(|r| r.lang.is_none()));
+        }
+        assert_eq!(
+            runs("```a```"),
+            vec![m("```"), t("a", Code, false), m("```")]
+        );
+        assert!(inline_runs("```a```").iter().all(|r| r.lang.is_none()));
+    }
+
+    #[test]
+    fn code_block_keeps_its_info_string() {
+        // Arrange / Act / Assert: the content runs carry the trimmed info.
+        for text in ["```cpp\nint a;\n```", "~~~  cpp  \nint a;"] {
+            let (shown, langs) = lang_runs(text);
+            assert_eq!(shown, "int a;", "{text:?}");
+            assert!(langs.iter().all(|&l| l == "cpp"), "{text:?}: {langs:?}");
+        }
+        let (shown, langs) = lang_runs("`a`\n```py\nb\n```\nc");
+        assert_eq!(shown, "b");
+        assert!(langs.iter().all(|&l| l == "py"), "{langs:?}");
+        let plain = inline_runs("```\nint a;\n```");
+        assert!(plain.iter().all(|r| r.lang.is_none()));
+
+        // It changes nothing shown.
+        let (with, without) = ("```cpp\nint a;\n```", "```\nint a;\n```");
+        assert_eq!(*typeset(with), *typeset(without));
+        assert_eq!(
+            bounds(Vec2::ZERO, with, 10.0),
+            bounds(Vec2::ZERO, without, 10.0)
+        );
+    }
+
+    /// The decorations of `text` are code bands over the cells
+    /// `[c0, c1, l0, l1]`, in that order.
+    fn assert_bands(text: &str, want: &[[f32; 4]]) {
+        let got = decorations(text);
+        assert_eq!(got.len(), want.len(), "{text:?}: {got:?}");
+        for (d, &[c0, c1, l0, l1]) in got.iter().zip(want) {
+            let Decoration::CodeBand { min, max } = *d else {
+                panic!("{text:?}: not a band: {d:?}");
+            };
+            assert!(
+                min.approx_eq(v(c0 * ADVANCE, l0 * LINE_HEIGHT), EPS)
+                    && max.approx_eq(v(c1 * ADVANCE, l1 * LINE_HEIGHT), EPS),
+                "{text:?}: {d:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn code_blocks_have_one_box() {
+        // Arrange / Act / Assert
+        assert_bands("```\nab\ncde\n```", &[[0.0, 3.0, 0.0, 2.0]]);
+        assert_bands("```\n\nab\n\n```", &[[0.0, 2.0, 0.0, 3.0]]);
+        assert_bands(
+            "x\n```\nab\n```\n~~~\nc\n~~~",
+            &[[0.0, 2.0, 1.0, 2.0], [0.0, 1.0, 2.0, 3.0]],
+        );
+        assert_bands("```\n```", &[]);
+        assert_bands("```\n\n```", &[]);
+        assert_bands(
+            "`a`\n```\nbb\n```",
+            &[[0.0, 1.0, 0.0, 1.0], [0.0, 2.0, 1.0, 2.0]],
+        );
+
+        // Below a tall formula line the box follows its line.
+        let text = "$\\frac{a}{b}$\n```\nx\n```";
+        let x = glyph_ink(&typeset(text))
+            .into_iter()
+            .find(|g| g.0 == 'x' && g.1 == Face::Text)
+            .map(|g| g.2);
+        let got = decorations(text);
+        let (Some(x), [Decoration::CodeBand { min, max }]) = (x, got.as_slice()) else {
+            panic!("want the `x` glyph and one band: {x:?} {got:?}");
+        };
+        assert!(min.approx_eq(v(0.0, x.y - BASELINE), EPS), "{min:?}");
+        assert!(
+            max.approx_eq(v(ADVANCE, x.y - BASELINE + LINE_HEIGHT), EPS),
+            "{max:?}"
+        );
+    }
+
     fn arb_marked_text() -> impl Strategy<Value = String> {
+        let pieces = vec![
+            "*", "_", "~", "`", "\\", "$", " ", "a", "\n", "é", "```", "~~~", "```cpp",
+        ];
         prop::collection::vec(
             prop_oneof![
-                Just('*'),
-                Just('_'),
-                Just('~'),
-                Just('`'),
-                Just('\\'),
-                Just('$'),
-                Just(' '),
-                Just('a'),
-                Just('\n'),
-                Just('é'),
-                any::<char>(),
+                13 => prop::sample::select(pieces).prop_map(str::to_owned),
+                1 => any::<char>().prop_map(String::from),
             ],
             0..40,
         )
-        .prop_map(|chars| chars.into_iter().collect())
+        .prop_map(|parts| parts.concat())
     }
 
     proptest! {

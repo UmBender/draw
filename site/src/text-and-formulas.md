@@ -62,6 +62,30 @@ edit, it shows the source. No key adds the markers: you type them.
 
 SVG and PNG exports show the same styles.
 
+## Code blocks
+
+Put code between two fence lines, in a text block, a shape or a grid cell:
+
+````text
+```cpp
+dp[i] = max(dp[i-1], a*b);  // $x$ stays as typed
+```
+````
+
+The finished text hides the fence lines and draws the code on one tinted
+box, exactly as written: no styles, no formulas, no `\` escapes.
+
+- A fence is a line that starts, with no indent, with three or more
+  backticks or `~`. The line that closes it uses the same character, at
+  least as many times, and nothing else.
+- A block that is never closed runs to the end of the text.
+- A word after the opening fence, such as `cpp`, is kept but not shown;
+  there is no syntax highlighting.
+- To show a fence inside a block, use a longer fence or the other
+  character around it.
+
+SVG and PNG exports show the same box.
+
 ## Formulas in text blocks
 
 Write `$…$` inside a text block for a formula in a small TeX subset. It is

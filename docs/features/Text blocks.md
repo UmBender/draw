@@ -1,7 +1,7 @@
 ---
 title: Text blocks
 task: "[[T29 Text blocks]]"
-adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]"]
+adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]"]
 tutorial: "[[29 Typing on a canvas without losing the shortcuts]]"
 shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V"]
 tags: [feature]
@@ -74,11 +74,21 @@ is part of the edit, so `Ctrl+Z` during it throws it away. Outside an edit
 While typing, only the overlay is redrawn and the caret does not blink, so
 the app stays idle between keys.
 
+## Markup
+
+The text is stored as written. The finished block shows Markdown inline
+styles ([[T221 Bold, italic, code and strikethrough in text blocks]]) and
+fenced code blocks ([[T224 Fenced code blocks in text blocks]]); edit mode
+shows the source. `text_layout::typeset` turns a fenced block into `Code`
+runs taken as written, with `InlineRun::lang` holding the info string, and
+one `Decoration::CodeBand` over all its content lines
+([[ADR-T224-1 Fenced code blocks in text blocks]]).
+
 ## Limits
 
 - The remembered size lasts for the session only.
-- One monospaced font, one style; no word wrap, alignment, rich text or
-  font choice.
+- One monospaced font family; no word wrap, alignment or font choice.
+- Code blocks have no syntax highlighting and no indented form.
 - No IME composition (dead keys work through the keyboard layout).
 - `Ctrl+V` reads only `UTF8_STRING` text, and waits for the app that owns
   the clipboard; each paste holds at most 64 KiB.
