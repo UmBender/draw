@@ -49,6 +49,15 @@ All notable changes to draw are listed here. The format follows
   the files read and searched, what was looked for and why, the context
   each result added and what each session re-sent
   (`docs/process/Agent Audit.md`).
+- Text blocks render inline Markdown styles (`**bold**`, `*italic*`,
+  `***bold italic***`, `` `code` `` with a subtle band, and `~~struck~~`)
+  and fenced code blocks (` ``` ` / `~~~`), on screen and in PNG/SVG
+  exports.
+- `draw --from-md` converts full CommonMark + GFM: ATX and setext
+  headings, hard/soft line breaks, inline styles, fenced and indented code
+  blocks, blockquotes, ordered/unordered/task lists (`□` / `■`), links
+  with code-styled URLs, image placeholders, GFM tables (as filled-header
+  grids), and thematic breaks (new page, or a line inside containers).
 
 ### Changed
 
@@ -72,6 +81,9 @@ All notable changes to draw are listed here. The format follows
   and a file holding one is refused with the line number.
 - `.draw` files and snapshots with Windows (CRLF) line endings open like
   any other; draw still writes LF.
+- X11 EGL fallback terminates its `EGLDisplay` before closing the X11
+  connection, and `libXi` calls are serialized across threads, fixing
+  crashes in the X11 test suite.
 
 ## [2.0.2] - 2026-11-27
 

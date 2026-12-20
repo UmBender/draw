@@ -1,7 +1,7 @@
 ---
 id: T222
 title: Full Markdown in the converter
-status: review
+status: done
 wave: 98
 branch: task/T222-full-markdown-in-the-converter
 depends_on: [T221, T224]

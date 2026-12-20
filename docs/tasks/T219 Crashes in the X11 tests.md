@@ -1,7 +1,7 @@
 ---
 id: T219
 title: Crashes in the X11 tests
-status: review
+status: done
 wave: 95
 branch: task/T219-crashes-in-the-x11-tests
 depends_on: []

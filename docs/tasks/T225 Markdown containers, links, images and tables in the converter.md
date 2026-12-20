@@ -1,12 +1,12 @@
 ---
 id: T225
 title: Markdown containers, links, images and tables in the converter
-status: review
+status: done
 wave: 99
 branch: task/T225-markdown-containers-links-images-tables
 depends_on: [T222]
 adrs: [ADR-T225-1]
-feature: ""
+feature: "[[Markdown conversion]]"
 tutorial: ""
 tags: [task, core, markdown, cli]
 ---

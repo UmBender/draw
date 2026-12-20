@@ -727,13 +727,13 @@ flowchart TD
 | [[T216 Open empty and new files from the command line]] | done | — | `task/T216-open-empty-and-new-files` |
 | [[T217 Test gates report every failure and stop hung runs]] | done | T213 | `task/T217-gates-report-every-failure` |
 | [[T218 Present the frames on Windows]] | done | — | `task/T218-present-frames-on-windows` |
-| [[T219 Crashes in the X11 tests]] | ready | — | `task/T219-crashes-in-the-x11-tests` |
+| [[T219 Crashes in the X11 tests]] | done | — | `task/T219-crashes-in-the-x11-tests` |
 | [[T220 Publish the Flatpak repository with the site]] | ready | — | `task/T220-publish-the-flatpak-repository` |
-| [[T221 Bold, italic, code and strikethrough in text blocks]] | ready | — | `task/T221-inline-styles-in-text-blocks` |
-| [[T222 Full Markdown in the converter]] | ready | T221, T224 | `task/T222-full-markdown-in-the-converter` |
+| [[T221 Bold, italic, code and strikethrough in text blocks]] | done | — | `task/T221-inline-styles-in-text-blocks` |
+| [[T222 Full Markdown in the converter]] | done | T221, T224 | `task/T222-full-markdown-in-the-converter` |
 | [[T223 Audit what agent sessions read]] | done | — | `task/T223-audit-agent-sessions` |
-| [[T224 Fenced code blocks in text blocks]] | ready | T221 | `task/T224-fenced-code-blocks-in-text-blocks` |
-| [[T225 Markdown containers, links, images and tables in the converter]] | ready | T222 | `task/T225-markdown-containers-links-images-tables` |
+| [[T224 Fenced code blocks in text blocks]] | done | T221 | `task/T224-fenced-code-blocks-in-text-blocks` |
+| [[T225 Markdown containers, links, images and tables in the converter]] | done | T222 | `task/T225-markdown-containers-links-images-tables` |
 | [[T226 Tablet interaction proposal]] | todo | — | `task/T226-tablet-interaction-proposal` |
 | [[T227 Android build and CI]] | todo | — | `task/T227-android-build-and-ci` |
 | [[T228 Background image layer]] | todo | — | `task/T228-background-image-layer` |

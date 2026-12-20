@@ -213,3 +213,7 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 202 | [[ADR-T216-1 An empty file opens as a new drawing]] | accepted | decision | — | amends T108-1 |
 | 203 | [[ADR-T214-1 Windows end-to-end runs capture the window and set the user folders aside]] | accepted | decision | T75-1, T80-1, T92-2, T187-5 | — |
 | 204 | [[ADR-T214-2 The Windows capture comes from the compositor, not the screen]] | accepted | decision | T214-1 | amends T214-1 |
+| 205 | [[ADR-T221-1 Inline styles as markup in the text]] | accepted | decision | T29-1, T30-1, T33-1 | — |
+| 206 | [[ADR-T224-1 Fenced code blocks in text blocks]] | accepted | decision | T221-1 | — |
+| 207 | [[ADR-T222-1 Markdown blocks to shapes]] | accepted | decision | 0014, T224-1 | — |
+| 208 | [[ADR-T225-1 Markdown containers to shapes]] | accepted | decision | 0014 | amends T222-1 |

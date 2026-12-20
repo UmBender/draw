@@ -1,7 +1,7 @@
 ---
 id: T224
 title: Fenced code blocks in text blocks
-status: review
+status: done
 wave: 97
 branch: task/T224-fenced-code-blocks-in-text-blocks
 depends_on: [T221]

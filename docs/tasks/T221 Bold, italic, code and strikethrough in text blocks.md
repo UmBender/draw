@@ -1,7 +1,7 @@
 ---
 id: T221
 title: Bold, italic, code and strikethrough in text blocks
-status: review
+status: done
 wave: 96
 branch: task/T221-inline-styles-in-text-blocks
 depends_on: []
