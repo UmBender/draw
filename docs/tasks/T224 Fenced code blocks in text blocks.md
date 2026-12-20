@@ -1,7 +1,7 @@
 ---
 id: T224
 title: Fenced code blocks in text blocks
-status: in-progress
+status: review
 wave: 97
 branch: task/T224-fenced-code-blocks-in-text-blocks
 depends_on: [T221]
@@ -104,7 +104,7 @@ Spec note: the proposed `snapshot_image` `draws_code_blocks` moved to `draw-gfx`
 - [x] tests — `test(T224): pin fenced code blocks`
 - [x] behaviour — `feat(T224): lay out and draw fenced code blocks`
 - [x] quality — `chore(T224): pass clippy and rustfmt`
-- [ ] docs — `docs(T224): document fenced code blocks`
+- [x] docs — `docs(T224): document fenced code blocks`
 
 No models step: the `code` run and its `lang` field come from T221, or are added in the behaviour step (say so in the *Log* if a new type appears).
 
@@ -115,3 +115,4 @@ No models step: the `code` run and its `lang` field come from T221, or are added
 - 2026-12-20 — tests. Red as expected: the `draw-core` tests do not compile without `InlineRun::lang`, and `draws_code_blocks` draws the fence lines. `arb_marked_text` now yields string pieces.
 - 2026-12-20 — behaviour. All in `text_layout.rs`: SVG, `draw-gfx` and `render.rs` needed no change. `draw-core` and `draw-gfx` tests green.
 - 2026-12-20 — quality. `scripts/check.sh` green with no code change.
+- 2026-12-20 — docs. Site page and feature note; `scripts/check.sh` green. Left to check by hand: a code block on screen and in an SVG export.
