@@ -4,15 +4,20 @@
 //! (ADR-T222-1): headings get distinct text sizes; emphasis, inline code,
 //! fenced code blocks and `$…$` / `$$…$$` TeX math are kept for
 //! [`text_layout`] to draw; thematic breaks split pages (up to
-//! [`PAGE_COUNT`]); HTML tags and comments are dropped. Quotes, lists, links,
-//! images and tables are still flattened to plain text.
+//! [`PAGE_COUNT`]); HTML tags and comments are dropped. Quotes get a line on
+//! their left, lists become indented text blocks, links show their target,
+//! images become rectangles and tables grids (ADR-T225-1).
+
+use std::collections::HashMap;
 
 use crate::core::command::Command;
 use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::file::DocFile;
 use crate::core::geom::Vec2;
 use crate::core::palette::ColorId;
-use crate::core::shape::{Shape, Style};
+use crate::core::shape::{
+    CellFill, CellText, GRID_MAX_CELLS, SHAPE_TEXT_FILL, Shape, ShapeText, Style,
+};
 use crate::core::snapshot::MAX_TEXT_SIZE_PX;
 use crate::core::text_layout;
 use crate::core::tools::text::clean_paste;
@@ -27,6 +32,20 @@ const BLOCK_GAP: f32 = 14.0;
 const HEADING_TOP_GAP: f32 = 10.0;
 /// Body text size in world units (`text_size_px(3.0)`).
 pub const BODY_SIZE_PX: f32 = 18.0;
+/// Step to the right inside a quote or a list item: two cells of body text.
+const INDENT: f32 = 2.0 * text_layout::ADVANCE * BODY_SIZE_PX;
+/// Style of rules, quote lines, image boxes and tables.
+const LINE_STYLE: Style = Style {
+    color: ColorId::INK,
+    width: 2.0,
+};
+/// Fill of a table's header row: the palette's blue.
+const HEADER_FILL: ColorId = match ColorId::new(3) {
+    Some(blue) => blue,
+    None => ColorId::INK,
+};
+/// Longest reference label.
+const MAX_LABEL_BYTES: usize = 999;
 
 /// Font size in world units for ATX heading level `1..=6`.
 #[must_use]
@@ -137,21 +156,100 @@ pub fn parse_blocks(source: &str) -> Vec<Block> {
 /// and trailing whitespace of the result is trimmed.
 #[must_use]
 pub fn inline_markup(source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
-    push_inline(&mut out, source, 0);
-    out.trim().to_owned()
+    render_inline(source, &Links::new(), 0).markup()
+}
+
+/// Link targets by normalized label.
+type Links = HashMap<String, String>;
+
+/// The key under which a reference label is defined and looked up.
+fn normalize_label(label: &str) -> String {
+    let words: Vec<&str> = label.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+/// Adds every link definition of `blocks` to `links`; the first one wins.
+fn collect_links(blocks: &[Block], links: &mut Links) {
+    for block in blocks {
+        match block {
+            Block::LinkDefinition { label, url } => {
+                links
+                    .entry(normalize_label(label))
+                    .or_insert_with(|| unescape(url));
+            }
+            Block::Quote(inner) => collect_links(inner, links),
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_links(&item.blocks, links);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// An image met by the inline pass.
+struct Image {
+    /// The alt text as markup.
+    alt: String,
+    /// The last path segment of the target.
+    file: String,
+}
+
+/// The state of the inline pass.
+struct Inline<'a> {
+    links: &'a Links,
+    out: String,
+    images: Vec<Image>,
+    /// Characters of `out`, whitespace aside, that are image alts.
+    alt_chars: usize,
+}
+
+impl Inline<'_> {
+    fn markup(&self) -> String {
+        self.out.trim().to_owned()
+    }
+
+    /// Whether there are images and nothing else to show.
+    fn only_images(&self) -> bool {
+        !self.images.is_empty() && visible_chars(&self.out) == self.alt_chars
+    }
+}
+
+fn visible_chars(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+fn render_inline<'a>(source: &str, links: &'a Links, depth: usize) -> Inline<'a> {
+    let mut inline = Inline {
+        links,
+        out: String::with_capacity(source.len()),
+        images: Vec::new(),
+        alt_chars: 0,
+    };
+    push_inline(&mut inline, source, depth);
+    inline
 }
 
 /// Converts Markdown `source` into a validated [`DocFile`].
 #[must_use]
 pub fn markdown_to_doc(source: &str) -> DocFile {
+    let blocks = parse_blocks(source);
+    let mut links = Links::new();
+    collect_links(&blocks, &mut links);
     let mut layout = Layout {
         editor: Editor::new(),
+        links,
         page: 0,
+        x: MARGIN_X,
         y: MARGIN_Y,
+        bottom: MARGIN_Y,
+        drawn: 0,
+        lists: 0,
+        containers: 0,
         page_has_content: false,
     };
-    layout.blocks(&parse_blocks(source));
+    layout.blocks(&blocks);
     if layout.page != 0 {
         layout.editor.apply(Command::GoToPage(0));
     }
@@ -161,36 +259,247 @@ pub fn markdown_to_doc(source: &str) -> DocFile {
 /// The pages being filled, top to bottom.
 struct Layout {
     editor: Editor,
+    links: Links,
     page: usize,
+    /// Left edge of the next shape.
+    x: f32,
     y: f32,
+    /// Bottom of the last shape.
+    bottom: f32,
+    /// Shapes added so far.
+    drawn: usize,
+    /// Lists around the next block.
+    lists: usize,
+    /// Quotes and list items around the next block.
+    containers: usize,
     page_has_content: bool,
 }
 
 impl Layout {
     fn blocks(&mut self, blocks: &[Block]) {
         for block in blocks {
-            match block {
-                Block::Heading { level, text } => {
-                    self.text(
-                        &inline_markup(text),
-                        heading_size(usize::from(*level)),
-                        true,
-                    );
+            self.block(block);
+        }
+    }
+
+    fn block(&mut self, block: &Block) {
+        match block {
+            Block::Heading { level, text } => {
+                self.prose(text, heading_size(usize::from(*level)), true);
+            }
+            Block::Paragraph(source) => self.prose(source, BODY_SIZE_PX, false),
+            Block::Code { fence, info, text } => self.body(&fenced(fence, info, text)),
+            Block::Math(tex) => self.body(&format!("${tex}$")),
+            Block::ThematicBreak => self.thematic_break(),
+            Block::Quote(inner) => self.quote(inner),
+            Block::List { start, items } => {
+                let mut lines = Vec::new();
+                self.list(&mut lines, *start, items, 0);
+                self.flush(&mut lines);
+            }
+            Block::Table { rows } => self.table(rows),
+            Block::LinkDefinition { .. } => {}
+        }
+    }
+
+    fn inline(&self, source: &str) -> (String, bool, Vec<Image>) {
+        let inline = render_inline(source, &self.links, 0);
+        (inline.markup(), inline.only_images(), inline.images)
+    }
+
+    /// A heading or paragraph, and then its images.
+    fn prose(&mut self, source: &str, size: f32, is_heading: bool) {
+        let (markup, only_images, images) = self.inline(source);
+        if !only_images {
+            self.text(&markup, size, is_heading);
+        }
+        self.images(&images);
+    }
+
+    /// Lays out with the left edge `offset` further right, inside one more
+    /// container.
+    fn indented(&mut self, offset: f32, draw: impl FnOnce(&mut Self)) {
+        let x = self.x;
+        self.x += offset;
+        self.containers += 1;
+        draw(self);
+        self.containers -= 1;
+        self.x = x;
+    }
+
+    /// The inner blocks, with a line on their left.
+    fn quote(&mut self, inner: &[Block]) {
+        let (top, drawn) = (self.y, self.drawn);
+        self.indented(INDENT, |layout| layout.blocks(inner));
+        if self.drawn > drawn {
+            let line = Shape::Line {
+                a: Vec2::new(self.x, top),
+                b: Vec2::new(self.x, self.bottom),
+                style: LINE_STYLE,
+            };
+            self.add(line, self.bottom);
+        }
+    }
+
+    /// Adds the lines of a list, `level` lists below the first one of the
+    /// text block; blocks that are not text end that block.
+    fn list(
+        &mut self,
+        lines: &mut Vec<String>,
+        start: Option<u64>,
+        items: &[ListItem],
+        level: usize,
+    ) {
+        let bullet = match self.lists {
+            0 => '•',
+            1 => '◦',
+            _ => '▪',
+        };
+        self.lists += 1;
+        let pad = "  ".repeat(level);
+        // Where the items' other blocks go; `level` is at most `MAX_DEPTH`.
+        let offset = INDENT * f32::from(u8::try_from(level + 1).unwrap_or(u8::MAX));
+        for (number, item) in (start.unwrap_or(0)..).zip(items) {
+            let task = item.task.map(|done| if done { '■' } else { '□' });
+            let marker = match (start, task) {
+                (Some(_), None) => format!("{number}. "),
+                (Some(_), Some(task)) => format!("{number}. {task} "),
+                (None, task) => format!("{} ", task.unwrap_or(bullet)),
+            };
+            let rest = format!("{pad}{}", " ".repeat(marker.chars().count()));
+            // The marker, until the item's first line takes it.
+            let mut head = Some(format!("{pad}{marker}"));
+            for block in &item.blocks {
+                match block {
+                    Block::Heading { text, .. } | Block::Paragraph(text) => {
+                        let (markup, only_images, images) = self.inline(text);
+                        if !only_images && !markup.is_empty() {
+                            item_line(lines, &mut head, &rest, &markup);
+                        }
+                        if !images.is_empty() {
+                            marker_line(lines, &mut head);
+                            self.flush(lines);
+                            self.indented(offset, |layout| layout.images(&images));
+                        }
+                    }
+                    Block::Math(tex) => item_line(lines, &mut head, &rest, &format!("${tex}$")),
+                    Block::List { start, items } => {
+                        marker_line(lines, &mut head);
+                        self.list(lines, *start, items, level + 1);
+                    }
+                    Block::LinkDefinition { .. } => {}
+                    Block::Code { .. }
+                    | Block::Quote(_)
+                    | Block::Table { .. }
+                    | Block::ThematicBreak => {
+                        marker_line(lines, &mut head);
+                        self.flush(lines);
+                        self.indented(offset, |layout| layout.block(block));
+                    }
                 }
-                Block::Paragraph(source) => self.body(&inline_markup(source)),
-                Block::Code { fence, info, text } => self.body(&fenced(fence, info, text)),
-                Block::Math(tex) => self.body(&format!("${tex}$")),
-                Block::ThematicBreak => self.thematic_break(),
-                Block::Quote(inner) => self.blocks(inner),
-                Block::List { start, items } => {
-                    let mut lines = Vec::new();
-                    list_lines(&mut lines, *start, items, 0);
-                    self.body(&lines.join("\n"));
-                }
-                Block::Table { rows } => self.body(&table_lines(rows)),
-                Block::LinkDefinition { .. } => {}
+            }
+            marker_line(lines, &mut head);
+        }
+        self.lists -= 1;
+    }
+
+    /// Draws the collected list lines as one text block.
+    fn flush(&mut self, lines: &mut Vec<String>) {
+        self.body(&lines.join("\n"));
+        lines.clear();
+    }
+
+    /// One rectangle per image, holding its alt and file name.
+    fn images(&mut self, images: &[Image]) {
+        for image in images {
+            let mut file = String::new();
+            for c in image.file.chars() {
+                push_literal(&mut file, c);
+            }
+            let label = [image.alt.trim(), &file]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let Some(text) = ShapeText::new(clean_paste(&label), BODY_SIZE_PX) else {
+                continue;
+            };
+            let size = box_for(&text.text);
+            let a = Vec2::new(self.x, self.y);
+            let b = a + size;
+            let rect = Shape::Rect {
+                a,
+                b,
+                style: LINE_STYLE,
+                fill: None,
+                label: None,
+                text: Some(text),
+            };
+            self.add(rect, b.y);
+            self.y = b.y + BLOCK_GAP;
+        }
+    }
+
+    /// A grid with a filled header row, or plain lines if it has too many
+    /// cells for one.
+    fn table(&mut self, rows: &[Vec<String>]) {
+        let width = rows.first().map_or(0, Vec::len);
+        let most = 1..=GRID_MAX_CELLS;
+        let dimension = |n: usize| u32::try_from(n).ok().filter(|n| most.contains(n));
+        let (Some(cols), Some(row_count)) = (dimension(width), dimension(rows.len())) else {
+            let lines: Vec<String> = rows
+                .iter()
+                .map(|row| {
+                    let cells: Vec<String> =
+                        row.iter().map(|cell| self.inline(cell).0).collect();
+                    cells.join(" | ")
+                })
+                .collect();
+            self.body(&lines.join("\n"));
+            return;
+        };
+        let mut texts = Vec::new();
+        // An empty table still has cells the size of one character.
+        let mut cell = box_for("0");
+        for (row, cells) in (0..row_count).zip(rows) {
+            for (col, source) in (0..cols).zip(cells) {
+                let markup = clean_paste(&self.inline(source).0);
+                let Some(content) = ShapeText::new(markup, BODY_SIZE_PX) else {
+                    continue;
+                };
+                let needed = box_for(&content.text);
+                cell = Vec2::new(cell.x.max(needed.x), cell.y.max(needed.y));
+                texts.push(CellText { col, row, content });
             }
         }
+        let a = Vec2::new(self.x, self.y);
+        let b = a + Vec2::new(cell.x * cols as f32, cell.y * row_count as f32);
+        let fills = (0..cols)
+            .map(|col| CellFill {
+                col,
+                row: 0,
+                color: HEADER_FILL,
+            })
+            .collect();
+        let grid = Shape::Grid {
+            a,
+            b,
+            cols,
+            rows: row_count,
+            style: LINE_STYLE,
+            axes: false,
+            fills,
+            texts,
+        };
+        self.add(grid, b.y);
+        self.y = b.y + BLOCK_GAP;
+    }
+
+    fn add(&mut self, shape: Shape, bottom: f32) {
+        self.editor.insert_shape(shape);
+        self.bottom = bottom;
+        self.drawn += 1;
+        self.page_has_content = true;
     }
 
     fn body(&mut self, text: &str) {
@@ -206,9 +515,11 @@ impl Layout {
         if is_heading && self.page_has_content {
             self.y += HEADING_TOP_GAP;
         }
-        let origin = Vec2::new(MARGIN_X, self.y);
-        let bounds = text_layout::bounds(origin, &cleaned, size);
-        self.editor.insert_shape(Shape::Text {
+        let origin = Vec2::new(self.x, self.y);
+        let height = text_layout::bounds(origin, &cleaned, size)
+            .height()
+            .max(size);
+        let shape = Shape::Text {
             origin,
             text: cleaned,
             size,
@@ -216,34 +527,57 @@ impl Layout {
                 color: ColorId::INK,
                 width: 3.0,
             },
-        });
-        self.y += bounds.height().max(size) + BLOCK_GAP;
-        self.page_has_content = true;
+        };
+        self.add(shape, self.y + height);
+        self.y += height + BLOCK_GAP;
     }
 
-    /// Starts the next page; on the last one draws a horizontal rule. Does
-    /// nothing on an empty page.
+    /// At the top level, starts the next page, and on the last one draws a
+    /// horizontal rule; nothing on an empty page. Inside a container it is
+    /// always a rule.
     fn thematic_break(&mut self) {
-        if !self.page_has_content {
+        let top_level = self.containers == 0;
+        if top_level && !self.page_has_content {
             return;
         }
-        if self.page + 1 < PAGE_COUNT {
+        if top_level && self.page + 1 < PAGE_COUNT {
             self.page += 1;
             self.editor.apply(Command::GoToPage(self.page));
             self.y = MARGIN_Y;
             self.page_has_content = false;
         } else {
             let y = self.y + RULE_GAP;
-            self.editor.insert_shape(Shape::Line {
-                a: Vec2::new(MARGIN_X, y),
-                b: Vec2::new(MARGIN_X + RULE_LENGTH, y),
-                style: Style {
-                    color: ColorId::INK,
-                    width: 2.0,
-                },
-            });
+            let rule = Shape::Line {
+                a: Vec2::new(self.x, y),
+                b: Vec2::new(self.x + RULE_LENGTH, y),
+                style: LINE_STYLE,
+            };
+            self.add(rule, y);
             self.y += 2.0 * RULE_GAP;
         }
+    }
+}
+
+/// The box whose text frame holds `text` at [`BODY_SIZE_PX`].
+fn box_for(text: &str) -> Vec2 {
+    let bounds = text_layout::bounds(Vec2::ZERO, text, BODY_SIZE_PX);
+    Vec2::new(
+        (bounds.width() / SHAPE_TEXT_FILL).ceil(),
+        (bounds.height() / SHAPE_TEXT_FILL).ceil(),
+    )
+}
+
+/// Adds `markup` to a list item, behind its marker or else behind `rest`.
+fn item_line(lines: &mut Vec<String>, head: &mut Option<String>, rest: &str, markup: &str) {
+    let prefix = head.take().unwrap_or_else(|| rest.to_owned());
+    let markup = markup.replace('\n', &format!("\n{rest}"));
+    lines.push(prefix + &markup);
+}
+
+/// Puts a marker that no text has taken on its own line.
+fn marker_line(lines: &mut Vec<String>, head: &mut Option<String>) {
+    if let Some(marker) = head.take() {
+        lines.push(marker.trim_end().to_owned());
     }
 }
 
@@ -254,61 +588,6 @@ fn fenced(fence: &str, info: &str, text: &str) -> String {
     } else {
         format!("{fence}{info}\n{text}\n{fence}")
     }
-}
-
-/// One line per list item, nested lists indented two spaces per depth.
-fn list_lines(lines: &mut Vec<String>, start: Option<u64>, items: &[ListItem], depth: usize) {
-    for (number, item) in (start.unwrap_or(0)..).zip(items) {
-        let marker = if start.is_some() {
-            format!("{number}. ")
-        } else {
-            "- ".to_owned()
-        };
-        let task = match item.task {
-            Some(true) => "[x] ",
-            Some(false) => "[ ] ",
-            None => "",
-        };
-        let head = lines.len();
-        lines.push(format!("{}{marker}{task}", "  ".repeat(depth)));
-        item_lines(lines, head, &item.blocks, depth);
-    }
-}
-
-/// Adds the blocks of the list item whose first line is `lines[head]`.
-fn item_lines(lines: &mut Vec<String>, head: usize, blocks: &[Block], depth: usize) {
-    for block in blocks {
-        match block {
-            Block::Heading { text, .. } | Block::Paragraph(text) => {
-                append(&mut lines[head], &inline_markup(text));
-            }
-            Block::Math(tex) => append(&mut lines[head], &format!("${tex}$")),
-            Block::Code { fence, info, text } => lines.push(fenced(fence, info, text)),
-            Block::Quote(inner) => item_lines(lines, head, inner, depth),
-            Block::List { start, items } => list_lines(lines, *start, items, depth + 1),
-            Block::Table { rows } => append(&mut lines[head], &table_lines(rows)),
-            Block::ThematicBreak | Block::LinkDefinition { .. } => {}
-        }
-    }
-}
-
-fn append(line: &mut String, text: &str) {
-    if !line.is_empty() && !line.ends_with(' ') {
-        line.push(' ');
-    }
-    line.push_str(text);
-}
-
-/// One line per table row, cells separated by ` | `.
-fn table_lines(rows: &[Vec<String>]) -> String {
-    let lines: Vec<String> = rows
-        .iter()
-        .map(|row| {
-            let cells: Vec<String> = row.iter().map(|cell| inline_markup(cell)).collect();
-            cells.join(" | ")
-        })
-        .collect();
-    lines.join("\n")
 }
 
 /// Columns of leading whitespace (tab stops of 4) and the rest of the line.
@@ -817,20 +1096,21 @@ fn parse_atx_heading(trimmed: &str) -> Option<(u8, &str)> {
     Some((level, content))
 }
 
-/// Appends the text-block markup of `source` to `out`. Each helper takes the
-/// source from its first character on and returns the bytes it consumed.
-fn push_inline(out: &mut String, source: &str, depth: usize) {
+/// Appends the text-block markup of `source` to `inline`. Each helper takes
+/// the source from its first character on and returns the bytes it consumed.
+fn push_inline(inline: &mut Inline<'_>, source: &str, depth: usize) {
     let mut i = 0;
     while let Some(c) = source[i..].chars().next() {
         let tail = &source[i..];
+        let out = &mut inline.out;
         i += match c {
             ' ' | '\t' | '\n' => push_space(out, tail),
             '\\' => push_escape(out, tail),
             '`' => push_code_span(out, tail),
             '$' => push_math(out, tail),
             '&' => push_entity(out, tail),
-            '<' => skip_html(out, tail),
-            '[' | '!' => push_link(out, tail, depth),
+            '<' => push_angle(out, tail),
+            '[' | '!' => push_link(inline, tail, depth),
             _ => {
                 out.push(c);
                 c.len_utf8()
@@ -956,6 +1236,53 @@ fn entity(tail: &str) -> Option<(char, usize)> {
     Some((c, end + 1))
 }
 
+/// A link target as a code span, so it stands apart and stays literal.
+fn push_url(out: &mut String, url: &str) {
+    out.push('`');
+    for c in url.chars() {
+        match c {
+            '`' => out.push_str("%60"),
+            '\n' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out.push('`');
+}
+
+/// Whether `<inner>` is an autolink: `scheme:…` or an e-mail address.
+fn is_autolink(inner: &str) -> bool {
+    if inner.contains(|c: char| c.is_whitespace() || c.is_control() || c == '<') {
+        return false;
+    }
+    let is_uri = inner.split_once(':').is_some_and(|(scheme, _)| {
+        (2..=32).contains(&scheme.len())
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    let is_address = inner.split_once('@').is_some_and(|(user, host)| {
+        !user.is_empty()
+            && !user.contains(['/', ':', '\\'])
+            && !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+    });
+    is_uri || is_address
+}
+
+/// An autolink, or else HTML.
+fn push_angle(out: &mut String, tail: &str) -> usize {
+    if let Some(end) = tail.find('>')
+        && is_autolink(&tail[1..end])
+    {
+        push_url(out, &tail[1..end]);
+        return end + 1;
+    }
+    skip_html(out, tail)
+}
+
 /// Removes an HTML comment or tag; any other `<` is text.
 fn skip_html(out: &mut String, tail: &str) -> usize {
     if let Some(body) = tail.strip_prefix("<!--")
@@ -972,18 +1299,84 @@ fn skip_html(out: &mut String, tail: &str) -> usize {
     1
 }
 
-/// Links and images are flattened to their text or alt (laid out by T225).
-fn push_link(out: &mut String, tail: &str, depth: usize) -> usize {
+/// A link shows its text and target, an image its alt (and is recorded).
+/// A reference without a definition is text.
+fn push_link(inline: &mut Inline<'_>, tail: &str, depth: usize) -> usize {
     let open = usize::from(tail.starts_with('!'));
     if depth < MAX_DEPTH
         && tail[open..].starts_with('[')
-        && let Some((label, end)) = parse_link_end(tail, open)
+        && let Some(link) = parse_link(tail, open)
+        && let Some(url) = link_url(&link, inline.links)
     {
-        push_inline(out, label, depth + 1);
-        return end;
+        if open == 0 {
+            let start = inline.out.len();
+            push_inline(inline, link.label, depth + 1);
+            if !url.is_empty() {
+                if !inline.out[start..].trim().is_empty() {
+                    inline.out.push_str(" (");
+                    push_url(&mut inline.out, &url);
+                    inline.out.push(')');
+                } else {
+                    push_url(&mut inline.out, &url);
+                }
+            }
+        } else {
+            let alt = render_inline(link.label, inline.links, depth + 1).out;
+            inline.out.push_str(&alt);
+            inline.alt_chars += visible_chars(&alt);
+            let path = url.split(['?', '#']).next().unwrap_or_default();
+            let file = path.rsplit('/').next().unwrap_or_default().to_owned();
+            inline.images.push(Image { alt, file });
+        }
+        return link.end;
     }
-    out.push_str(&tail[..1]);
+    inline.out.push_str(&tail[..1]);
     1
+}
+
+/// The target of `link`; `None` if it refers to no definition.
+fn link_url(link: &Link<'_>, links: &Links) -> Option<String> {
+    let label = match link.target {
+        Target::Inline(inner) => return Some(destination(inner)),
+        Target::Reference(label) if !label.is_empty() => label,
+        Target::Reference(_) | Target::Shortcut => link.label,
+    };
+    // `CommonMark`'s limits on labels, which also bound the work here.
+    if links.is_empty() || label.len() > MAX_LABEL_BYTES || label.contains('[') {
+        return None;
+    }
+    links.get(&normalize_label(label)).cloned()
+}
+
+/// The URL inside the parentheses of a link, without its title.
+fn destination(inner: &str) -> String {
+    let inner = inner.trim();
+    let url = inner
+        .strip_prefix('<')
+        .and_then(|rest| rest.split_once('>'))
+        .map_or_else(
+            || inner.split_whitespace().next().unwrap_or_default(),
+            |(url, _)| url,
+        );
+    unescape(url)
+}
+
+/// `text` with its backslash escapes and entities resolved.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while let Some(c) = text[i..].chars().next() {
+        let tail = &text[i..];
+        let next = tail[c.len_utf8()..].chars().next();
+        let (shown, used) = match (c, next) {
+            ('\\', Some(next)) if next.is_ascii_punctuation() => (next, 2),
+            ('&', _) => entity(tail).unwrap_or(('&', 1)),
+            _ => (c, c.len_utf8()),
+        };
+        out.push(shown);
+        i += used;
+    }
+    out
 }
 
 fn find_unescaped(haystack: &str, needle: &str) -> Option<usize> {
@@ -1003,7 +1396,24 @@ fn find_unescaped(haystack: &str, needle: &str) -> Option<usize> {
     None
 }
 
-fn parse_link_end(input: &str, open_bracket: usize) -> Option<(&str, usize)> {
+/// What follows the `[label]` of a link.
+enum Target<'a> {
+    /// `(…)`: the source between the parentheses.
+    Inline(&'a str),
+    /// `[…]`: the label of a definition, empty for `[]`.
+    Reference(&'a str),
+    /// Nothing: the label names the definition.
+    Shortcut,
+}
+
+struct Link<'a> {
+    label: &'a str,
+    target: Target<'a>,
+    /// Bytes of the whole link.
+    end: usize,
+}
+
+fn parse_link(input: &str, open_bracket: usize) -> Option<Link<'_>> {
     let bytes = input.as_bytes();
     let mut i = open_bracket + 1;
     let mut depth = 1usize;
@@ -1040,13 +1450,28 @@ fn parse_link_end(input: &str, open_bracket: usize) -> Option<(&str, usize)> {
             }
             j += 1;
         }
-        (parens == 0).then_some((label, j))
-    } else if let Some(rest) = after.strip_prefix('[') {
-        let close = rest.find(']')?;
-        Some((label, i + 1 + close + 1))
-    } else {
-        None
+        if parens == 0 {
+            let target = Target::Inline(&input[i + 1..j - 1]);
+            return Some(Link {
+                label,
+                target,
+                end: j,
+            });
+        }
+    } else if let Some(rest) = after.strip_prefix('[')
+        && let Some(close) = rest.find(']')
+    {
+        return Some(Link {
+            label,
+            target: Target::Reference(&rest[..close]),
+            end: i + 1 + close + 1,
+        });
     }
+    Some(Link {
+        label,
+        target: Target::Shortcut,
+        end: i,
+    })
 }
 
 /// Whether `<inner>` is a tag; `<https://…>` is not.
