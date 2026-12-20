@@ -86,6 +86,7 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 - `crates/draw-core/src/core/tex/glyphs.rs` (the three `Face` variants and their arms in `math_glyph_metrics` only)
 - `src/shell/glyphs.rs` (one font per face in the atlas and the export outlines, regular fallback)
 - `src/shell/render.rs` (drawing the code band mesh of a text chunk only)
+- `src/shell/retained.rs` (pushing the code band mesh of a text chunk only)
 - any file with an exhaustive `match` on `Face` that stops compiling (new arms that behave like `Face::Text` only)
 - `assets/fonts/` (the three new subsets and their licence)
 - `site/src/text-and-formulas.md`
@@ -122,3 +123,4 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
   2. `tests::font_faces_share_the_advance` (`src/shell/app.rs`) fails: it wants every glyph 600 wide, but the family's zero-width format characters and unencoded glyphs are 0 (43 of 1423 in the embedded regular face too). Fix: replace the loop over glyph ids with a comparison per character: for every `char` that both `regular` and `face` map, `face.glyph_hor_advance` equals the regular's. Tried in a scratch test with more than 1000 shared characters per face: passes. The docs step must then correct "Every glyph is 600/1000 em wide" in `assets/fonts/README.md`.
   3. clippy `-D warnings` fails on the committed test `draws_inline_styles` (`crates/draw-gfx/tests/text.rs`, six `assert!(….is_empty())`, lint `assert_is_empty`). Fix: `assert_eq!(….len(), 0)`, the same strength.
   - State: in `cargo test --workspace` only the test of point 2 fails; clippy is clean apart from point 3. rustfmt also reformatted the committed tests (whitespace only). `git stash list` holds `batch-T221-2026-12-19`, a scratch diagnostic test, safe to drop.
+- 2026-12-20 — the owner resolves the three points: `src/shell/retained.rs` is in *Files owned* and pushes `tc.bands()` before the rules; `font_faces_share_the_advance` compares, per character both faces map, the advance with the regular face (more than 1000 shared characters per face); the committed `is_empty` asserts in `crates/draw-gfx/tests/text.rs` (six) and `text_layout::tests` (one) are `assert_eq!(….len(), 0)`. `scripts/check.sh` green. Unblocked; the batch resumes at the quality step. The docs step still corrects "Every glyph is 600/1000 em wide" in `assets/fonts/README.md`.
