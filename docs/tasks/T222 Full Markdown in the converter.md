@@ -155,7 +155,7 @@ Tests are unit tests in `markdown.rs`; `texts(doc, page)` is a test helper retur
 - [x] tests — `test(T222): pin Markdown headings, breaks, emphasis and code`
 - [x] models — `feat(T222): parse Markdown into blocks and inlines`
 - [x] behaviour — `feat(T222): convert headings, breaks, emphasis and code blocks`
-- [ ] quality — `chore(T222): pass clippy and rustfmt`
+- [x] quality — `chore(T222): pass clippy and rustfmt`
 - [ ] docs — `docs(T222): document the Markdown conversion`
 
 ## Log
@@ -167,3 +167,4 @@ Tests are unit tests in `markdown.rs`; `texts(doc, page)` is a test helper retur
 - 2026-12-20 — models (batch): `Block`, `ListItem`, `parse_blocks` and `inline_markup` declared with `todo!()` bodies; `cargo build` passes. Next: behaviour step (with `RULE_GAP`, `RULE_LENGTH`; `strip_inline` and the line-by-line `parse_items` go).
 - 2026-12-20 — behaviour (batch): parser, `inline_markup` and layout written; the 9 `markdown` tests pass. UNATTENDED CHOICE, all in rows the tests do not pin: links show their text and images their alt until T225; `<https://…>` is not an HTML tag and stays as written; fenced code inside a list item keeps its own lines in the list block; short table rows are not padded (quadratic on hostile input); containers nest up to 16 levels. Known limit of the ADR's fixed fence: indented code holding a ` ``` ` line closes the drawn block early.
 - 2026-12-20 — for the quality step: the only clippy error is `assert_is_empty` on the pinned line `assert!(page_shapes(&doc, 1).is_empty());` in `setext_headings`. `assert_eq!(page_shapes(&doc, 1), Vec::<Shape>::new());` asserts the same thing, so it is a lint fix and not a change to the test; record it for the owner when applying it.
+- 2026-12-20 — quality (batch): `cargo fmt` and `scripts/check.sh` green. UNATTENDED CHOICE, for the owner to check: in the committed test `setext_headings`, `assert!(page_shapes(&doc, 1).is_empty());` became `assert_eq!(page_shapes(&doc, 1), Vec::<Shape>::new());` to satisfy clippy `assert_is_empty`; same assertion, the form used elsewhere in the repo. The other test edits are rustfmt line breaks only. Next: docs step.

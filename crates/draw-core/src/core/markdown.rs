@@ -171,7 +171,11 @@ impl Layout {
         for block in blocks {
             match block {
                 Block::Heading { level, text } => {
-                    self.text(&inline_markup(text), heading_size(usize::from(*level)), true);
+                    self.text(
+                        &inline_markup(text),
+                        heading_size(usize::from(*level)),
+                        true,
+                    );
                 }
                 Block::Paragraph(source) => self.body(&inline_markup(source)),
                 Block::Code { fence, info, text } => self.body(&fenced(fence, info, text)),
@@ -484,7 +488,9 @@ fn opening_fence(rest: &str) -> Option<(&str, &str)> {
 fn is_closing_fence(line: &str, run: &str) -> bool {
     let (columns, rest) = indent(line);
     let rest = rest.trim_end();
-    columns < 4 && rest.len() >= run.len() && rest.bytes().all(|b| run.as_bytes().first() == Some(&b))
+    columns < 4
+        && rest.len() >= run.len()
+        && rest.bytes().all(|b| run.as_bytes().first() == Some(&b))
 }
 
 fn fenced_code(lines: &[&str], columns: usize, run: &str, info: &str) -> (Block, usize) {
@@ -633,7 +639,12 @@ fn list(lines: &[&str], first: &Marker<'_>, depth: usize) -> (Block, usize) {
 }
 
 /// The item starting at `lines[0]`, indented by `columns`.
-fn list_item(lines: &[&str], columns: usize, marker: &Marker<'_>, depth: usize) -> (ListItem, usize) {
+fn list_item(
+    lines: &[&str],
+    columns: usize,
+    marker: &Marker<'_>,
+    depth: usize,
+) -> (ListItem, usize) {
     let (spaces, text) = indent(marker.content);
     // Past 4 spaces the item starts with indented code.
     let (spaces, text) = if text.is_empty() || spaces > 4 {
@@ -1086,7 +1097,10 @@ mod tests {
 
         assert_eq!(t0, "Title");
         assert_eq!(t1, "Subtitle");
-        assert_eq!(t2, "Some **bold** and *italic* with $x_i^2 + \\frac{a}{b}$.");
+        assert_eq!(
+            t2,
+            "Some **bold** and *italic* with $x_i^2 + \\frac{a}{b}$."
+        );
         assert!(s0 > s1);
         assert!(s1 > s2);
     }
@@ -1100,7 +1114,12 @@ mod tests {
         if page != 0 {
             assert!(parsed.0.apply(Command::GoToPage(page)));
         }
-        parsed.0.document().shapes().map(|(_, s)| s.clone()).collect()
+        parsed
+            .0
+            .document()
+            .shapes()
+            .map(|(_, s)| s.clone())
+            .collect()
     }
 
     /// `(text, size)` of every text block on `page` of `doc`.
@@ -1143,7 +1162,7 @@ mod tests {
                 body("body"),
             ]
         );
-        assert!(page_shapes(&doc, 1).is_empty());
+        assert_eq!(page_shapes(&doc, 1), Vec::<Shape>::new());
     }
 
     #[test]
@@ -1242,11 +1261,7 @@ mod tests {
         }
 
         let shapes = page_shapes(&doc, 5);
-        assert_eq!(
-            texts(&doc, 5),
-            [h1("P5"), body("after")],
-            "page 5 texts"
-        );
+        assert_eq!(texts(&doc, 5), [h1("P5"), body("after")], "page 5 texts");
         let origin_y = |wanted: &str| {
             shapes
                 .iter()
