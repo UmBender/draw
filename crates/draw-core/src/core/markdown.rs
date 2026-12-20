@@ -51,6 +51,90 @@ enum Item {
     PageBreak,
 }
 
+/// One block of a Markdown document (`CommonMark` block structure and GFM
+/// tables), as built by [`parse_blocks`].
+///
+/// Inline text stays raw here; [`inline_markup`] turns it into text-block
+/// markup (ADR-T222-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    /// ATX or setext heading.
+    Heading {
+        /// Heading level, `1..=6`.
+        level: u8,
+        /// Raw inline source: setext lines joined with `'\n'`, ATX closing
+        /// `#`s removed, trimmed.
+        text: String,
+    },
+    /// Raw inline source: the lines joined with `'\n'`, each line with its
+    /// leading whitespace removed and trailing whitespace kept (hard breaks).
+    Paragraph(String),
+    /// Fenced or indented code.
+    Code {
+        /// The opening run as written (```` ``` ````, `~~~~`); ```` ``` ````
+        /// for indented code.
+        fence: String,
+        /// The trimmed info string, empty if none.
+        info: String,
+        /// The content lines joined with `'\n'`, without a trailing newline.
+        /// A fenced block's lines lose up to the fence's indent; an indented
+        /// block's lines lose 4 columns and its trailing blank lines.
+        text: String,
+    },
+    /// `$$` … `$$`: the non-empty trimmed lines joined with `' '`.
+    Math(String),
+    /// `---`, `***` or `___` that is not a setext underline.
+    ThematicBreak,
+    /// Blockquote with its inner blocks.
+    Quote(Vec<Block>),
+    /// Bullet or ordered list.
+    List {
+        /// `Some(n)` for an ordered list starting at `n`.
+        start: Option<u64>,
+        /// The items, in order.
+        items: Vec<ListItem>,
+    },
+    /// GFM table.
+    Table {
+        /// Header row first, separator row dropped; cells are trimmed raw
+        /// inline source with `\|` replaced by `|`.
+        rows: Vec<Vec<String>>,
+    },
+    /// `[label]: url "title"` on one line; the title is dropped.
+    LinkDefinition {
+        /// The label as written.
+        label: String,
+        /// The link target.
+        url: String,
+    },
+}
+
+/// One list item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListItem {
+    /// `Some(checked)` for a GFM task item (`[ ]`, `[x]`, `[X]`); the box is
+    /// removed from the item's first paragraph.
+    pub task: Option<bool>,
+    /// The item's blocks.
+    pub blocks: Vec<Block>,
+}
+
+/// Parses Markdown into blocks. Total: never panics; HTML comments are
+/// skipped.
+#[must_use]
+pub fn parse_blocks(source: &str) -> Vec<Block> {
+    todo!()
+}
+
+/// Turns raw inline source into text-block markup (ADR-T222-1): soft break →
+/// `' '`, hard break → `'\n'`, escapes and entities resolved, HTML tags
+/// removed, code spans, `$…$` and emphasis markers copied as written. Leading
+/// and trailing whitespace of the result is trimmed.
+#[must_use]
+pub fn inline_markup(source: &str) -> String {
+    todo!()
+}
+
 /// Converts Markdown `source` into a validated [`DocFile`].
 #[must_use]
 pub fn markdown_to_doc(source: &str) -> DocFile {
