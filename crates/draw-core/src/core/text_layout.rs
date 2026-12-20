@@ -1405,24 +1405,166 @@ mod tests {
         assert!(approx_eq(STRIKE_WIDTH, 0.06, EPS));
     }
 
+    // ---- T224 fenced code blocks -------------------------------------------
+
+    /// `typeset(text)` has the box, glyphs and faces of the plain layout of
+    /// `shown`, all in the text face.
+    fn assert_shown(text: &str, shown: &str) {
+        let faces = vec![Face::Text; glyph_ink(&plain_layout(shown)).len()];
+        assert_styled(text, shown, &faces);
+    }
+
+    /// The text of the runs of `text` that carry an info string, trailing
+    /// newlines dropped, and the info strings they carry.
+    fn lang_runs(text: &str) -> (String, Vec<&str>) {
+        let mut shown = String::new();
+        let mut langs = Vec::new();
+        for run in inline_runs(text) {
+            if let Some((start, end)) = run.lang {
+                assert_eq!(run.kind, RunKind::Text, "{text:?}");
+                assert_eq!((run.style, run.struck), (Code, false), "{text:?}");
+                shown.push_str(&text[run.start..run.end]);
+                langs.push(&text[start..end]);
+            }
+        }
+        (shown.trim_end_matches('\n').to_owned(), langs)
+    }
+
+    #[test]
+    fn code_blocks_are_literal() {
+        // Arrange / Act / Assert: content as written, fences take no cells.
+        let literal = "a*b* _c_ $x$ \\$ \\*\n**d** `e` ~~f~~";
+        assert_shown(&format!("```\n{literal}\n```"), literal);
+        assert!(
+            !decorations(&format!("```\n{literal}\n```"))
+                .iter()
+                .any(|d| matches!(d, Decoration::Strike { .. }))
+        );
+        for (text, shown) in [
+            ("x\n```\na\n```\ny", "x\na\ny"),
+            ("x\n```\na\n```", "x\na"),
+            ("```\na\n```\n", "a\n"),
+            ("```\n\n a\n```", "\n a"),
+            ("x\n```", "x"),
+        ] {
+            assert_shown(text, shown);
+        }
+        let empty = typeset("```\n```");
+        assert!(empty.ink.is_empty(), "{empty:?}");
+        assert!(approx_eq(empty.width, 0.0, EPS), "{empty:?}");
+        assert_styled("**a**\n```\nb\n```", "a\nb", &[Face::TextBold, Face::Text]);
+    }
+
+    #[test]
+    fn unclosed_code_block_runs_to_the_end() {
+        // Arrange / Act / Assert: closing rules.
+        for (text, shown) in [
+            ("```\n*a*", "*a*"),
+            ("~~~\n```\n~~~", "```"),
+            ("````\n```\n````", "```"),
+            ("```\na\n`````  \nb", "a\nb"),
+            ("```\na\n~~~\n```x", "a\n~~~\n```x"),
+        ] {
+            assert_shown(text, shown);
+        }
+
+        // Not fences: plain text as before.
+        for text in [" ```", "x ```", "``` a`b", "``"] {
+            assert_eq!(runs(text), vec![t(text, Regular, false)], "{text:?}");
+            assert!(inline_runs(text).iter().all(|r| r.lang.is_none()));
+        }
+        assert_eq!(
+            runs("```a```"),
+            vec![m("```"), t("a", Code, false), m("```")]
+        );
+        assert!(inline_runs("```a```").iter().all(|r| r.lang.is_none()));
+    }
+
+    #[test]
+    fn code_block_keeps_its_info_string() {
+        // Arrange / Act / Assert: the content runs carry the trimmed info.
+        for text in ["```cpp\nint a;\n```", "~~~  cpp  \nint a;"] {
+            let (shown, langs) = lang_runs(text);
+            assert_eq!(shown, "int a;", "{text:?}");
+            assert!(langs.iter().all(|&l| l == "cpp"), "{text:?}: {langs:?}");
+        }
+        let (shown, langs) = lang_runs("`a`\n```py\nb\n```\nc");
+        assert_eq!(shown, "b");
+        assert!(langs.iter().all(|&l| l == "py"), "{langs:?}");
+        let plain = inline_runs("```\nint a;\n```");
+        assert!(plain.iter().all(|r| r.lang.is_none()));
+
+        // It changes nothing shown.
+        let (with, without) = ("```cpp\nint a;\n```", "```\nint a;\n```");
+        assert_eq!(*typeset(with), *typeset(without));
+        assert_eq!(
+            bounds(Vec2::ZERO, with, 10.0),
+            bounds(Vec2::ZERO, without, 10.0)
+        );
+    }
+
+    /// The decorations of `text` are code bands over the cells
+    /// `[c0, c1, l0, l1]`, in that order.
+    fn assert_bands(text: &str, want: &[[f32; 4]]) {
+        let got = decorations(text);
+        assert_eq!(got.len(), want.len(), "{text:?}: {got:?}");
+        for (d, &[c0, c1, l0, l1]) in got.iter().zip(want) {
+            let Decoration::CodeBand { min, max } = *d else {
+                panic!("{text:?}: not a band: {d:?}");
+            };
+            assert!(
+                min.approx_eq(v(c0 * ADVANCE, l0 * LINE_HEIGHT), EPS)
+                    && max.approx_eq(v(c1 * ADVANCE, l1 * LINE_HEIGHT), EPS),
+                "{text:?}: {d:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn code_blocks_have_one_box() {
+        // Arrange / Act / Assert
+        assert_bands("```\nab\ncde\n```", &[[0.0, 3.0, 0.0, 2.0]]);
+        assert_bands("```\n\nab\n\n```", &[[0.0, 2.0, 0.0, 3.0]]);
+        assert_bands(
+            "x\n```\nab\n```\n~~~\nc\n~~~",
+            &[[0.0, 2.0, 1.0, 2.0], [0.0, 1.0, 2.0, 3.0]],
+        );
+        assert_bands("```\n```", &[]);
+        assert_bands("```\n\n```", &[]);
+        assert_bands(
+            "`a`\n```\nbb\n```",
+            &[[0.0, 1.0, 0.0, 1.0], [0.0, 2.0, 1.0, 2.0]],
+        );
+
+        // Below a tall formula line the box follows its line.
+        let text = "$\\frac{a}{b}$\n```\nx\n```";
+        let x = glyph_ink(&typeset(text))
+            .into_iter()
+            .find(|g| g.0 == 'x' && g.1 == Face::Text)
+            .map(|g| g.2);
+        let got = decorations(text);
+        let (Some(x), [Decoration::CodeBand { min, max }]) = (x, got.as_slice()) else {
+            panic!("want the `x` glyph and one band: {x:?} {got:?}");
+        };
+        assert!(min.approx_eq(v(0.0, x.y - BASELINE), EPS), "{min:?}");
+        assert!(
+            max.approx_eq(v(ADVANCE, x.y - BASELINE + LINE_HEIGHT), EPS),
+            "{max:?}"
+        );
+    }
+
     fn arb_marked_text() -> impl Strategy<Value = String> {
+        let pieces = vec![
+            "*", "_", "~", "`", "\\", "$", " ", "a", "\n", "é", "```", "~~~", "```cpp",
+        ];
         prop::collection::vec(
             prop_oneof![
-                Just('*'),
-                Just('_'),
-                Just('~'),
-                Just('`'),
-                Just('\\'),
-                Just('$'),
-                Just(' '),
-                Just('a'),
-                Just('\n'),
-                Just('é'),
-                any::<char>(),
+                13 => prop::sample::select(pieces).prop_map(str::to_owned),
+                1 => any::<char>().prop_map(String::from),
             ],
             0..40,
         )
-        .prop_map(|chars| chars.into_iter().collect())
+        .prop_map(|parts| parts.concat())
     }
 
     proptest! {
