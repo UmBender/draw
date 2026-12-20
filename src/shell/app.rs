@@ -741,17 +741,7 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
     let state_dir = crate::shell::paths::state_dir();
     editor = restored_editor(editor, &launch, snapshot.as_deref(), state_dir.as_deref());
-    let mut save_path = file_arg.and_then(|path| {
-        if file::is_png_path(&path) {
-            load_background_argument(&mut editor, &path, &mut report_to_terminal_and_log);
-            None
-        } else {
-            open_file_argument(&mut editor, &path, &mut report_to_terminal_and_log)
-        }
-    });
-    if let Some(bg_path) = background_arg {
-        load_background_argument(&mut editor, &bg_path, &mut report_to_terminal_and_log);
-    }
+    let mut save_path = open_startup_inputs(&mut editor, file_arg, background_arg);
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
     let mut frame = CachedFrame::new(msaa_samples, frame_times);
     if renderer == Renderer::Retained {
@@ -833,6 +823,27 @@ pub async fn run<P: Platform, G: Gpu>(
         }
         ctx = output.recover(&mut platform, ctx, &mut frame);
     }
+}
+
+/// Opens the startup file and optional `--background` PNG arguments, returning
+/// the active `.draw` save target when a document file was opened.
+fn open_startup_inputs(
+    editor: &mut Editor,
+    file_arg: Option<PathBuf>,
+    background_arg: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let save_path = file_arg.and_then(|path| {
+        if file::is_png_path(&path) {
+            load_background_argument(editor, &path, &mut report_to_terminal_and_log);
+            None
+        } else {
+            open_file_argument(editor, &path, &mut report_to_terminal_and_log)
+        }
+    });
+    if let Some(bg_path) = background_arg {
+        load_background_argument(editor, &bg_path, &mut report_to_terminal_and_log);
+    }
+    save_path
 }
 
 /// Handles a close or log-off request from the platform (ADR-T203-2);

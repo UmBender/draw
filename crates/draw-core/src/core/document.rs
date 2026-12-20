@@ -232,7 +232,10 @@ impl fmt::Display for ApplyError {
             Self::Locked(id) => write!(f, "shape {} is locked", id.0),
             Self::BackgroundMismatch => write!(f, "document background does not match the edit"),
             Self::NonFiniteBackground => {
-                write!(f, "background image has non-finite or non-positive geometry")
+                write!(
+                    f,
+                    "background image has non-finite or non-positive geometry"
+                )
             }
         }
     }

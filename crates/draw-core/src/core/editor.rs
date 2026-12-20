@@ -10662,12 +10662,12 @@ mod tests {
         ed.apply(Command::SetTool(Tool::Select));
         down(&mut ed, PointerButton::Left, 20.0, 20.0);
         up(&mut ed, PointerButton::Left, 20.0, 20.0);
-        assert!(ed.selection().is_empty());
+        assert_eq!(ed.selection(), []);
 
         down(&mut ed, PointerButton::Left, 5.0, 5.0);
         move_to(&mut ed, 60.0, 60.0);
         up(&mut ed, PointerButton::Left, 60.0, 60.0);
-        assert!(ed.selection().is_empty());
+        assert_eq!(ed.selection(), []);
 
         // Eraser across background leaves it intact
         ed.apply(Command::SetTool(Tool::Eraser));

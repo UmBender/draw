@@ -211,12 +211,14 @@ mod tests {
 
     /// Minimal valid RGBA8 PNG using an uncompressed stored deflate block.
     fn stored_rgba_png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
-        let mut raw = Vec::new();
+        let mut row = Vec::with_capacity(1 + (width as usize) * 4);
+        row.push(0); // filter type None
+        for _ in 0..width {
+            row.extend_from_slice(&fill);
+        }
+        let mut raw = Vec::with_capacity(row.len() * (height as usize));
         for _ in 0..height {
-            raw.push(0); // filter type None
-            for _ in 0..width {
-                raw.extend_from_slice(&fill);
-            }
+            raw.extend_from_slice(&row);
         }
         let len = u16::try_from(raw.len()).unwrap_or_else(|err| panic!("{err}"));
         let nlen = !len;

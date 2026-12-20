@@ -102,15 +102,15 @@ pub fn to_svg_with_background<'a>(
         hex(background),
     ));
     if let Some(img) = image {
-        let b = img.bounds();
+        let img_bounds = img.bounds();
         let encoded = crate::core::background::encode_base64(img.png_bytes());
         let _ = out.write_fmt(format_args!(
             "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" \
              href=\"data:image/png;base64,{}\" preserveAspectRatio=\"none\"/>\n",
-            number(b.min.x),
-            number(b.min.y),
-            number(b.width()),
-            number(b.height()),
+            number(img_bounds.min.x),
+            number(img_bounds.min.y),
+            number(img_bounds.width()),
+            number(img_bounds.height()),
             encoded,
         ));
     }

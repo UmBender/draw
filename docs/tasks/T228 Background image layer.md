@@ -154,7 +154,7 @@ Design decisions are recorded in [[ADR-T228-1 Background image layer and draw fi
 - [x] tests — `test(T228): add failing tests for background image layer`
 - [x] models — `feat(T228): add background image layer models and signatures`
 - [x] behaviour — `feat(T228): implement background image layer`
-- [ ] quality — `chore(T228): …`
+- [x] quality — `chore(T228): pass clippy and rustfmt`
 - [ ] docs — `docs(T228): …`
 
 ## Learning path
@@ -173,3 +173,4 @@ Tutorial `[[Background image layer]]` in `docs/tutorials/Background image layer.
 - 2026-12-20 — Added T228 models, types, doc comments, and `todo!()` method stubs across `draw-core`, `draw-gfx`, and `src/shell`; `cargo build` and `cargo test --workspace --no-run` pass cleanly.
 - 2026-12-20 — UNATTENDED CHOICE: Added `site/src/configuration.md` to *Files owned* because `tests/site.rs` (`configuration_page_documents_every_help_flag`) requires every flag listed in `draw --help` (`--background`) to be documented there.
 - 2026-12-20 — Implemented T228 behaviour across `draw-core` (PNG decode, RFC 4648 base64, transactional `Document`/`Editor` background state, `.draw` v1 & snapshot round-trips, minimap & `FitView` bounds, SVG export), `draw-gfx` (`BackgroundLayer` texture cache and quads), and `src/shell` + `src/main.rs` (`RenderCtx` screen/world background draws, `Layers` & `Retained` rendering, CLI `.png` / `--background` flags, PNG & SVG export); all unit and integration tests pass.
+- 2026-12-20 — Ran `scripts/check.sh` end to end: formatted workspace, extracted `expand_to_rgba` and `open_startup_inputs`, fixed clippy lints (`too_many_lines`, `field_reassign_with_default`, `chunks_exact_to_as_chunks`, `manual_is_multiple_of`, `many_single_char_names`, `same_item_push`, `similar_names`, `assert_is_empty`); all gates green (`format`, `clippy`, `clippy-windows`, `tests`, `compile-fail`, `docs`).

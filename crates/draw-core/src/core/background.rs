@@ -42,7 +42,10 @@ impl fmt::Display for BackgroundError {
                 "background image {width}x{height} exceeds limit ({MAX_BACKGROUND_SIDE}px side, {MAX_BACKGROUND_PIXELS} pixels)"
             ),
             Self::NonFiniteGeometry => {
-                write!(f, "background image has non-finite or non-positive geometry")
+                write!(
+                    f,
+                    "background image has non-finite or non-positive geometry"
+                )
             }
             Self::InvalidBase64(msg) => write!(f, "invalid base64 background data: {msg}"),
         }
@@ -105,9 +108,9 @@ impl BackgroundImage {
             return Err(BackgroundError::NonFiniteGeometry);
         }
         let mut decoder = png::Decoder::new(std::io::Cursor::new(&png));
-        let mut limits = png::Limits::default();
-        limits.bytes = 128 * 1024 * 1024;
-        decoder.set_limits(limits);
+        decoder.set_limits(png::Limits {
+            bytes: 128 * 1024 * 1024,
+        });
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder
             .read_info()
@@ -143,64 +146,7 @@ impl BackgroundImage {
                 frame.bit_depth
             )));
         }
-        let raw = &buf[..frame.buffer_size()];
-        let pixel_count = (width as usize)
-            .checked_mul(height as usize)
-            .ok_or(BackgroundError::TooLarge { width, height })?;
-        let rgba_len = pixel_count
-            .checked_mul(4)
-            .ok_or(BackgroundError::TooLarge { width, height })?;
-        let rgba = match frame.color_type {
-            png::ColorType::Rgba => {
-                if raw.len() != rgba_len {
-                    return Err(BackgroundError::InvalidPng(
-                        "unexpected RGBA buffer length".to_owned(),
-                    ));
-                }
-                raw.to_vec()
-            }
-            png::ColorType::Rgb => {
-                if raw.len() != pixel_count * 3 {
-                    return Err(BackgroundError::InvalidPng(
-                        "unexpected RGB buffer length".to_owned(),
-                    ));
-                }
-                let mut out = Vec::with_capacity(rgba_len);
-                for px in raw.chunks_exact(3) {
-                    out.extend_from_slice(&[px[0], px[1], px[2], 255]);
-                }
-                out
-            }
-            png::ColorType::Grayscale => {
-                if raw.len() != pixel_count {
-                    return Err(BackgroundError::InvalidPng(
-                        "unexpected grayscale buffer length".to_owned(),
-                    ));
-                }
-                let mut out = Vec::with_capacity(rgba_len);
-                for &g in raw {
-                    out.extend_from_slice(&[g, g, g, 255]);
-                }
-                out
-            }
-            png::ColorType::GrayscaleAlpha => {
-                if raw.len() != pixel_count * 2 {
-                    return Err(BackgroundError::InvalidPng(
-                        "unexpected grayscale-alpha buffer length".to_owned(),
-                    ));
-                }
-                let mut out = Vec::with_capacity(rgba_len);
-                for px in raw.chunks_exact(2) {
-                    out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
-                }
-                out
-            }
-            png::ColorType::Indexed => {
-                return Err(BackgroundError::InvalidPng(
-                    "unexpanded indexed PNG".to_owned(),
-                ));
-            }
-        };
+        let rgba = expand_to_rgba(&buf[..frame.buffer_size()], frame.color_type, width, height)?;
         Ok(Self {
             png: Arc::from(png),
             rgba: Arc::from(rgba),
@@ -308,6 +254,70 @@ impl BackgroundImage {
     }
 }
 
+/// Expands a decoded 8-bit PNG frame into tightly packed RGBA8 pixels.
+fn expand_to_rgba(
+    raw: &[u8],
+    color_type: png::ColorType,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, BackgroundError> {
+    let pixel_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(BackgroundError::TooLarge { width, height })?;
+    let rgba_len = pixel_count
+        .checked_mul(4)
+        .ok_or(BackgroundError::TooLarge { width, height })?;
+    match color_type {
+        png::ColorType::Rgba => {
+            if raw.len() != rgba_len {
+                return Err(BackgroundError::InvalidPng(
+                    "unexpected RGBA buffer length".to_owned(),
+                ));
+            }
+            Ok(raw.to_vec())
+        }
+        png::ColorType::Rgb => {
+            if raw.len() != pixel_count * 3 {
+                return Err(BackgroundError::InvalidPng(
+                    "unexpected RGB buffer length".to_owned(),
+                ));
+            }
+            let mut out = Vec::with_capacity(rgba_len);
+            for &[r, g, b] in raw.as_chunks::<3>().0 {
+                out.extend_from_slice(&[r, g, b, 255]);
+            }
+            Ok(out)
+        }
+        png::ColorType::Grayscale => {
+            if raw.len() != pixel_count {
+                return Err(BackgroundError::InvalidPng(
+                    "unexpected grayscale buffer length".to_owned(),
+                ));
+            }
+            let mut out = Vec::with_capacity(rgba_len);
+            for &g in raw {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            Ok(out)
+        }
+        png::ColorType::GrayscaleAlpha => {
+            if raw.len() != pixel_count * 2 {
+                return Err(BackgroundError::InvalidPng(
+                    "unexpected grayscale-alpha buffer length".to_owned(),
+                ));
+            }
+            let mut out = Vec::with_capacity(rgba_len);
+            for &[g, a] in raw.as_chunks::<2>().0 {
+                out.extend_from_slice(&[g, g, g, a]);
+            }
+            Ok(out)
+        }
+        png::ColorType::Indexed => Err(BackgroundError::InvalidPng(
+            "unexpanded indexed PNG".to_owned(),
+        )),
+    }
+}
+
 /// Standard RFC 4648 base64 alphabet.
 const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -328,15 +338,15 @@ const fn base64_value(byte: u8) -> Option<u8> {
 #[must_use]
 pub fn encode_base64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    let mut chunks = bytes.chunks_exact(3);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<3>();
+    for chunk in chunks {
         let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
         out.push(char::from(BASE64_TABLE[((n >> 18) & 0x3f) as usize]));
         out.push(char::from(BASE64_TABLE[((n >> 12) & 0x3f) as usize]));
         out.push(char::from(BASE64_TABLE[((n >> 6) & 0x3f) as usize]));
         out.push(char::from(BASE64_TABLE[(n & 0x3f) as usize]));
     }
-    match chunks.remainder() {
+    match remainder {
         [] => {}
         [b0] => {
             let n = u32::from(*b0) << 16;
@@ -369,14 +379,14 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, BackgroundError> {
         return Ok(Vec::new());
     }
     let bytes = input.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return Err(BackgroundError::InvalidBase64(
             "length must be a multiple of 4".to_owned(),
         ));
     }
     let chunk_count = bytes.len() / 4;
     let mut out = Vec::with_capacity(chunk_count * 3);
-    for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
+    for (idx, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let is_last = idx + 1 == chunk_count;
         let v0 = base64_value(chunk[0]).ok_or_else(|| {
             BackgroundError::InvalidBase64(format!("invalid character at offset {}", idx * 4))
@@ -529,13 +539,17 @@ mod tests {
         ));
 
         // Arrange / Act: RGB8 2x1
-        let rgb_png = encode_png(2, 1, png::ColorType::Rgb, &[12, 34, 56, 78, 90, 112]);
-        let rgb_bg = BackgroundImage::from_png_with_locked(rgb_png, Vec2::ZERO, 1.0, false)
-            .unwrap_or_else(|err| panic!("rgb decode: {err}"));
-        assert_eq!(rgb_bg.width(), 2);
-        assert_eq!(rgb_bg.height(), 1);
-        assert_eq!(rgb_bg.rgba(), &[12, 34, 56, 255, 78, 90, 112, 255]);
-        assert!(!rgb_bg.is_locked());
+        let three_channel_png = encode_png(2, 1, png::ColorType::Rgb, &[12, 34, 56, 78, 90, 112]);
+        let three_channel_bg =
+            BackgroundImage::from_png_with_locked(three_channel_png, Vec2::ZERO, 1.0, false)
+                .unwrap_or_else(|err| panic!("rgb decode: {err}"));
+        assert_eq!(three_channel_bg.width(), 2);
+        assert_eq!(three_channel_bg.height(), 1);
+        assert_eq!(
+            three_channel_bg.rgba(),
+            &[12, 34, 56, 255, 78, 90, 112, 255]
+        );
+        assert!(!three_channel_bg.is_locked());
 
         // Arrange / Act: Grayscale8 2x1
         let gray_png = encode_png(2, 1, png::ColorType::Grayscale, &[40, 200]);
