@@ -65,7 +65,7 @@ This task produces a proposal document and a standalone HTML visual prototype, w
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T226): specify tablet interaction proposal acceptance criteria`
-- [ ] proposal — `docs(T226): write tablet interaction proposal`
+- [x] proposal — `docs(T226): write tablet interaction proposal`
 - [ ] prototype — `docs(T226): add tablet UI visual prototype`
 - [ ] verify & review — `docs(T226): verify acceptance criteria and mark for review`
 
@@ -78,3 +78,4 @@ None: a docs-only proposal task (no user-facing code shipped; T230 and T231 add 
 ## Log
 
 - 2026-12-20 — Branched `task/T226-tablet-interaction-proposal` from `main`, refined spec into AC-1..AC-7 (incorporating owner's 2026-12-20 visual prototype requirement), set `status: in-progress`, and split remaining work into `proposal`, `prototype`, and `verify & review` commits (skipping code-only workflow steps per [[T72 Feature proposal]]).
+- 2026-12-20 — Wrote `docs/proposals/Tablet interaction proposal.md` covering the 13-app × 10-topic survey, Android/Material guidelines, full 44-variant `Command` plus non-`Command` inventory, 19 scored ideas (`Verdict: pending`), 5-item short list, and owner decisions; checked all wikilinks, template fields, command coverage, and ranking math. Next: `prototype` (`docs/proposals/tablet-prototype.html`).
