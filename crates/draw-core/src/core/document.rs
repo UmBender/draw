@@ -2059,4 +2059,96 @@ mod tests {
         assert_eq!(held, free);
         assert_ne!(held, crate::core::snap::Targets::default());
     }
+
+    fn test_background(
+        width: u32,
+        height: u32,
+        fill: [u8; 4],
+    ) -> crate::core::background::BackgroundImage {
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for _ in 0..(width * height) {
+            pixels.extend_from_slice(&fill);
+        }
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder
+                .write_header()
+                .unwrap_or_else(|err| panic!("png header: {err}"));
+            writer
+                .write_image_data(&pixels)
+                .unwrap_or_else(|err| panic!("png data: {err}"));
+            writer
+                .finish()
+                .unwrap_or_else(|err| panic!("png finish: {err}"));
+        }
+        crate::core::background::BackgroundImage::from_png(png, Vec2::ZERO, 1.0)
+            .unwrap_or_else(|err| panic!("background: {err}"))
+    }
+
+    #[test]
+    fn document_set_background_applies_and_inverts_in_history() {
+        // Arrange
+        let mut doc = Document::new();
+        let mut history = crate::core::history::History::new();
+        let bg1 = test_background(2, 2, [20, 40, 60, 255]);
+        let bg2 = test_background(1, 3, [200, 100, 50, 255]);
+
+        assert_eq!(doc.background(), None);
+        assert!(tx_set_background(&doc, None).is_empty());
+
+        // Act: set bg1, replace with bg2, clear to None
+        let tx1 = tx_set_background(&doc, Some(bg1.clone()));
+        assert!(!tx1.is_empty());
+        assert!(tx1.heap_bytes() >= bg1.heap_bytes());
+        assert_eq!(history.commit(&mut doc, tx1), Ok(()));
+        assert_eq!(doc.background(), Some(&bg1));
+        assert!(tx_set_background(&doc, Some(bg1.clone())).is_empty());
+
+        let tx2 = tx_set_background(&doc, Some(bg2.clone()));
+        assert_eq!(history.commit(&mut doc, tx2), Ok(()));
+        assert_eq!(doc.background(), Some(&bg2));
+
+        let tx3 = tx_set_background(&doc, None);
+        assert_eq!(history.commit(&mut doc, tx3), Ok(()));
+        assert_eq!(doc.background(), None);
+
+        // Assert: undo / redo round-trip
+        assert!(history.undo(&mut doc));
+        assert_eq!(doc.background(), Some(&bg2));
+        assert!(history.undo(&mut doc));
+        assert_eq!(doc.background(), Some(&bg1));
+        assert!(history.undo(&mut doc));
+        assert_eq!(doc.background(), None);
+
+        assert!(history.redo(&mut doc));
+        assert_eq!(doc.background(), Some(&bg1));
+        assert!(history.redo(&mut doc));
+        assert_eq!(doc.background(), Some(&bg2));
+        assert!(history.redo(&mut doc));
+        assert_eq!(doc.background(), None);
+    }
+
+    #[test]
+    fn document_set_background_rejects_mismatch_and_non_finite() {
+        // Arrange
+        let mut doc = Document::new();
+        let bg = test_background(2, 2, [10, 20, 30, 255]);
+        let mismatch = Transaction(vec![Edit::SetBackground {
+            before: Some(bg.clone()),
+            after: None,
+        }]);
+        let non_finite = Transaction(vec![Edit::SetBackground {
+            before: None,
+            after: Some(bg.with_geometry_unchecked(Vec2::new(f32::NAN, 0.0), 1.0)),
+        }]);
+
+        // Act / Assert
+        assert_eq!(doc.apply(&mismatch), Err(ApplyError::BackgroundMismatch));
+        assert_eq!(doc.background(), None);
+        assert_eq!(doc.apply(&non_finite), Err(ApplyError::NonFiniteBackground));
+        assert_eq!(doc.background(), None);
+    }
 }

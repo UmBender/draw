@@ -4,6 +4,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod background;
 pub mod chunks;
 pub mod gpu;
 pub mod tessellate;

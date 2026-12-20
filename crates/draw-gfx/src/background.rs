@@ -1,0 +1,403 @@
+//! GPU texture cache and textured quad helpers for the per-page background
+//! image layer (T228, ADR-T228-1).
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use draw_core::core::background::BackgroundImage;
+    use draw_core::core::camera::Camera;
+    use draw_core::core::geom::{Aabb, Vec2, approx_eq};
+
+    use super::*;
+    use crate::gpu::{
+        Command, CommandList, Filter, Geometry, Gpu, GpuError, PipelineDesc, TargetDesc,
+        TextureDesc, Vertex,
+    };
+
+    const EPS: f32 = 1e-4;
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn adler32(bytes: &[u8]) -> u32 {
+        let mut s1 = 1u32;
+        let mut s2 = 0u32;
+        for &byte in bytes {
+            s1 = (s1 + u32::from(byte)) % 65_521;
+            s2 = (s2 + s1) % 65_521;
+        }
+        (s2 << 16) | s1
+    }
+
+    fn png_chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + data.len());
+        let len = u32::try_from(data.len()).unwrap_or_else(|err| panic!("{err}"));
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(&kind);
+        out.extend_from_slice(data);
+        out.extend_from_slice(&crc32(&out[4..]).to_be_bytes());
+        out
+    }
+
+    /// Minimal valid RGBA8 PNG using an uncompressed stored deflate block.
+    fn stored_rgba_png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        for _ in 0..height {
+            raw.push(0); // filter type None
+            for _ in 0..width {
+                raw.extend_from_slice(&fill);
+            }
+        }
+        let len = u16::try_from(raw.len()).unwrap_or_else(|err| panic!("{err}"));
+        let nlen = !len;
+        let mut zlib = Vec::with_capacity(2 + 5 + raw.len() + 4);
+        zlib.extend_from_slice(&[0x78, 0x01]);
+        zlib.push(0x01); // final stored block
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&nlen.to_le_bytes());
+        zlib.extend_from_slice(&raw);
+        zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&png_chunk(*b"IHDR", &ihdr));
+        png.extend_from_slice(&png_chunk(*b"IDAT", &zlib));
+        png.extend_from_slice(&png_chunk(*b"IEND", &[]));
+        png
+    }
+
+    fn sample_bg(
+        width: u32,
+        height: u32,
+        origin: Vec2,
+        scale: f32,
+        fill: [u8; 4],
+    ) -> BackgroundImage {
+        BackgroundImage::from_png(stored_rgba_png(width, height, fill), origin, scale)
+            .unwrap_or_else(|err| panic!("sample bg: {err}"))
+    }
+
+    #[derive(Debug)]
+    struct TextureInner {
+        id: u32,
+        live: Rc<Cell<usize>>,
+    }
+
+    impl Drop for TextureInner {
+        fn drop(&mut self) {
+            self.live.set(self.live.get().saturating_sub(1));
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    struct MockTex(Rc<TextureInner>);
+
+    impl MockTex {
+        fn id(&self) -> u32 {
+            self.0.id
+        }
+    }
+
+    struct CountingGpu {
+        next_id: u32,
+        creates: usize,
+        live: Rc<Cell<usize>>,
+        last_desc: Option<TextureDesc>,
+    }
+
+    impl CountingGpu {
+        fn new() -> Self {
+            Self {
+                next_id: 1,
+                creates: 0,
+                live: Rc::new(Cell::new(0)),
+                last_desc: None,
+            }
+        }
+
+        fn live_textures(&self) -> usize {
+            self.live.get()
+        }
+    }
+
+    impl Gpu for CountingGpu {
+        type Buffer = u32;
+        type Texture = MockTex;
+        type Target = u32;
+        type Pipeline = u32;
+
+        fn create_buffer(
+            &mut self,
+            _vertices: &[Vertex],
+            _indices: &[u32],
+        ) -> Result<Self::Buffer, GpuError> {
+            Ok(0)
+        }
+
+        fn create_texture(
+            &mut self,
+            desc: TextureDesc,
+            rgba: &[u8],
+        ) -> Result<Self::Texture, GpuError> {
+            let expected = desc.byte_len().ok_or(GpuError::BadSize)?;
+            if expected == 0 {
+                return Err(GpuError::BadSize);
+            }
+            if rgba.len() != expected {
+                return Err(GpuError::BadPixelData {
+                    expected,
+                    got: rgba.len(),
+                });
+            }
+            let id = self.next_id;
+            self.next_id += 1;
+            self.creates += 1;
+            self.live.set(self.live.get() + 1);
+            self.last_desc = Some(desc);
+            Ok(MockTex(Rc::new(TextureInner {
+                id,
+                live: Rc::clone(&self.live),
+            })))
+        }
+
+        fn write_texture(
+            &mut self,
+            _texture: &Self::Texture,
+            _rect: [u32; 4],
+            _rgba: &[u8],
+        ) -> Result<(), GpuError> {
+            Ok(())
+        }
+
+        fn create_target(&mut self, _desc: TargetDesc) -> Result<Self::Target, GpuError> {
+            Ok(0)
+        }
+
+        fn target_texture(&self, _target: &Self::Target) -> Self::Texture {
+            MockTex(Rc::new(TextureInner {
+                id: 0,
+                live: Rc::clone(&self.live),
+            }))
+        }
+
+        fn set_filter(
+            &mut self,
+            _texture: &Self::Texture,
+            _filter: Filter,
+        ) -> Result<(), GpuError> {
+            Ok(())
+        }
+
+        fn read_texture(&mut self, _texture: &Self::Texture) -> Result<Vec<u8>, GpuError> {
+            Ok(Vec::new())
+        }
+
+        fn pipeline(&mut self, _desc: PipelineDesc) -> Self::Pipeline {
+            1
+        }
+
+        fn submit(&mut self, _list: &CommandList<Self>) -> Result<(), GpuError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn background_quad_has_expected_corners_and_top_down_uvs() {
+        // Arrange
+        let bounds = Aabb::from_corners(Vec2::new(10.0, 20.0), Vec2::new(50.0, 80.0));
+
+        // Act
+        let Some((verts, indices)) = quad(bounds) else {
+            panic!("finite non-empty bounds must build a quad");
+        };
+
+        // Assert
+        let expected_pos = [[10.0, 20.0], [50.0, 20.0], [50.0, 80.0], [10.0, 80.0]];
+        let expected_uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        for i in 0..4 {
+            assert!(approx_eq(verts[i].pos[0], expected_pos[i][0], EPS));
+            assert!(approx_eq(verts[i].pos[1], expected_pos[i][1], EPS));
+            assert!(approx_eq(verts[i].uv[0], expected_uv[i][0], EPS));
+            assert!(approx_eq(verts[i].uv[1], expected_uv[i][1], EPS));
+            assert_eq!(verts[i].color, [255, 255, 255, 255]);
+        }
+        assert_eq!(indices, [0, 1, 2, 0, 2, 3]);
+
+        // Non-finite or degenerate bounds return None
+        assert!(
+            quad(Aabb::from_corners(
+                Vec2::new(f32::NAN, 0.0),
+                Vec2::new(10.0, 10.0)
+            ))
+            .is_none()
+        );
+        assert!(
+            quad(Aabb::from_corners(
+                Vec2::new(5.0, 5.0),
+                Vec2::new(5.0, 10.0)
+            ))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn background_screen_quad_maps_through_camera() {
+        // Arrange: 4x2 image at origin (10, 20), scale 2.0 -> world (10, 20)..(18, 24)
+        let bg = sample_bg(4, 2, Vec2::new(10.0, 20.0), 2.0, [255, 0, 0, 255]);
+        let camera = Camera::new(Vec2::new(5.0, 10.0), 3.0);
+
+        // Act
+        let Some((screen_verts, screen_indices)) = screen_quad(&bg, &camera) else {
+            panic!("screen_quad must succeed");
+        };
+        let Some((world_verts, world_indices)) = world_quad(&bg) else {
+            panic!("world_quad must succeed");
+        };
+
+        // Assert: screen = (world - (5, 10)) * 3 => (15, 30)..(39, 42)
+        let expected_screen = [[15.0, 30.0], [39.0, 30.0], [39.0, 42.0], [15.0, 42.0]];
+        let expected_world = [[10.0, 20.0], [18.0, 20.0], [18.0, 24.0], [10.0, 24.0]];
+        for i in 0..4 {
+            assert!(approx_eq(
+                screen_verts[i].pos[0],
+                expected_screen[i][0],
+                EPS
+            ));
+            assert!(approx_eq(
+                screen_verts[i].pos[1],
+                expected_screen[i][1],
+                EPS
+            ));
+            assert!(approx_eq(world_verts[i].pos[0], expected_world[i][0], EPS));
+            assert!(approx_eq(world_verts[i].pos[1], expected_world[i][1], EPS));
+        }
+        assert_eq!(screen_indices, [0, 1, 2, 0, 2, 3]);
+        assert_eq!(world_indices, [0, 1, 2, 0, 2, 3]);
+    }
+
+    #[test]
+    fn background_layer_uploads_once_and_reuses_texture_across_frames() {
+        // Arrange
+        let mut gpu = CountingGpu::new();
+        let mut layer = BackgroundLayer::<CountingGpu>::new();
+        let bg = sample_bg(3, 2, Vec2::ZERO, 1.0, [10, 20, 30, 255]);
+
+        // Act / Assert: None uploads nothing
+        let none = layer
+            .sync(&mut gpu, None)
+            .unwrap_or_else(|err| panic!("sync none: {err}"));
+        assert!(none.is_none());
+        assert_eq!(layer.uploads(), 0);
+        assert_eq!(gpu.creates, 0);
+
+        // First sync uploads once with Filter::Linear
+        let first_id = layer
+            .sync(&mut gpu, Some(&bg))
+            .unwrap_or_else(|err| panic!("sync first: {err}"))
+            .map(MockTex::id);
+        assert_eq!(first_id, Some(1));
+        assert_eq!(layer.uploads(), 1);
+        assert_eq!(gpu.creates, 1);
+        assert_eq!(
+            gpu.last_desc,
+            Some(TextureDesc {
+                width: 3,
+                height: 2,
+                filter: Filter::Linear,
+            })
+        );
+
+        // Subsequent frames (including clones sharing the Arc) perform zero uploads
+        let cloned = bg.clone();
+        for _ in 0..5 {
+            let id = layer
+                .sync(&mut gpu, Some(&cloned))
+                .unwrap_or_else(|err| panic!("sync reuse: {err}"))
+                .map(MockTex::id);
+            assert_eq!(id, first_id);
+        }
+        assert_eq!(layer.uploads(), 1);
+        assert_eq!(gpu.creates, 1);
+        assert_eq!(gpu.live_textures(), 1);
+    }
+
+    #[test]
+    fn background_layer_replaces_and_releases_texture_on_change_or_clear() {
+        // Arrange
+        let mut gpu = CountingGpu::new();
+        let mut layer = BackgroundLayer::<CountingGpu>::new();
+        let bg1 = sample_bg(2, 2, Vec2::ZERO, 1.0, [255, 0, 0, 255]);
+        let bg2 = sample_bg(2, 2, Vec2::ZERO, 1.0, [0, 255, 0, 255]);
+
+        // Act: upload bg1
+        let id1 = layer
+            .sync(&mut gpu, Some(&bg1))
+            .unwrap_or_else(|err| panic!("{err}"))
+            .map(MockTex::id);
+        assert_eq!(id1, Some(1));
+        assert_eq!(gpu.live_textures(), 1);
+
+        // Replace with bg2 -> uploads new texture and drops the old one
+        let tex2 = layer
+            .sync(&mut gpu, Some(&bg2))
+            .unwrap_or_else(|err| panic!("{err}"))
+            .cloned()
+            .unwrap_or_else(|| panic!("expected texture"));
+        assert_eq!(tex2.id(), 2);
+        assert_eq!(layer.uploads(), 2);
+        assert_eq!(gpu.creates, 2);
+
+        // Verify draw_command constructs a textured inline draw
+        let Some((verts, indices)) = world_quad(&bg2) else {
+            panic!("world_quad");
+        };
+        let cmd = draw_command::<CountingGpu>(7, tex2, verts, indices);
+        assert!(matches!(
+            cmd,
+            Command::Draw {
+                pipeline: 7,
+                texture: Some(_),
+                geometry: Geometry::Inline { .. }
+            }
+        ));
+        drop(cmd);
+        assert_eq!(gpu.live_textures(), 1);
+
+        // Sync None drops the cached texture
+        assert!(
+            layer
+                .sync(&mut gpu, None)
+                .unwrap_or_else(|err| panic!("{err}"))
+                .is_none()
+        );
+        assert_eq!(gpu.live_textures(), 0);
+
+        // Re-upload and clear() drops it again
+        assert!(
+            layer
+                .sync(&mut gpu, Some(&bg1))
+                .unwrap_or_else(|err| panic!("{err}"))
+                .is_some()
+        );
+        assert_eq!(layer.uploads(), 3);
+        assert_eq!(gpu.live_textures(), 1);
+        layer.clear();
+        assert_eq!(gpu.live_textures(), 0);
+    }
+}

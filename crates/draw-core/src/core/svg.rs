@@ -1100,4 +1100,85 @@ mod tests {
         let rect = svg.rfind("<rect");
         assert!(line < rect, "{svg}");
     }
+
+    fn sample_background() -> crate::core::background::BackgroundImage {
+        let pixels = vec![255u8; 4 * 3 * 4];
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 4, 3);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder
+                .write_header()
+                .unwrap_or_else(|err| panic!("png header: {err}"));
+            writer
+                .write_image_data(&pixels)
+                .unwrap_or_else(|err| panic!("png data: {err}"));
+            writer
+                .finish()
+                .unwrap_or_else(|err| panic!("png finish: {err}"));
+        }
+        crate::core::background::BackgroundImage::from_png(png, v(10.0, 20.0), 10.0)
+            .unwrap_or_else(|err| panic!("background: {err}"))
+    }
+
+    #[test]
+    fn to_svg_with_background_embeds_data_uri_under_shapes_and_expands_viewbox() {
+        // Arrange: background (10,20)..(50,50) surrounds the line (15,25)..(30,35)
+        let bg = sample_background();
+        let shape = Shape::Line {
+            a: v(15.0, 25.0),
+            b: v(30.0, 35.0),
+            style: style(2.0),
+        };
+        let canvas = Rgba::from_hex(theme::CANVAS);
+        let b64 = crate::core::background::encode_base64(bg.png_bytes());
+
+        // Act
+        let svg = to_svg_with_background(std::slice::from_ref(&shape), canvas, Some(&bg), &Squares);
+
+        // Also check document_to_svg matches
+        let mut doc = crate::core::document::Document::new();
+        let tx_bg = crate::core::document::tx_set_background(&doc, Some(bg.clone()));
+        assert_eq!(doc.apply(&tx_bg), Ok(()));
+        let tx_shape = crate::core::document::tx_insert(&mut doc, vec![shape.clone()]);
+        assert_eq!(doc.apply(&tx_shape), Ok(()));
+        assert_eq!(document_to_svg(&doc, canvas, &Squares), svg);
+
+        // Without background matches to_svg byte-for-byte
+        assert_eq!(
+            to_svg_with_background(std::slice::from_ref(&shape), canvas, None, &Squares),
+            to_svg(std::slice::from_ref(&shape), canvas, &Squares)
+        );
+
+        // Assert: well-formed, expanded viewBox (-14 -4 88 78), data URI <image> between canvas <rect> and <line>
+        assert!(is_well_formed(&svg), "{svg}");
+        assert!(svg.contains("viewBox=\"-14 -4 88 78\""), "{svg}");
+        assert!(
+            svg.contains(&format!(
+                "<image x=\"10\" y=\"20\" width=\"40\" height=\"30\" href=\"data:image/png;base64,{b64}\" preserveAspectRatio=\"none\"/>"
+            )),
+            "{svg}"
+        );
+        let rect_pos = svg.find("<rect");
+        let image_pos = svg.find("<image");
+        let line_pos = svg.find("<line");
+        assert!(rect_pos < image_pos && image_pos < line_pos, "{svg}");
+    }
+
+    #[test]
+    fn to_svg_with_background_only_frames_background_and_is_well_formed() {
+        // Arrange
+        let bg = sample_background();
+        let canvas = Rgba::from_hex(theme::CANVAS);
+
+        // Act
+        let svg = to_svg_with_background(std::iter::empty(), canvas, Some(&bg), &Squares);
+
+        // Assert
+        assert!(is_well_formed(&svg), "{svg}");
+        assert!(svg.contains("viewBox=\"-14 -4 88 78\""), "{svg}");
+        assert!(svg.contains("<image "), "{svg}");
+        assert!(svg.contains("href=\"data:image/png;base64,"), "{svg}");
+    }
 }

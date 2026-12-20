@@ -1,5 +1,6 @@
 //! Pure editing logic: no macroquad, fully unit-tested and fuzzed.
 
+pub mod background;
 pub mod camera;
 pub mod clipboard;
 pub mod command;

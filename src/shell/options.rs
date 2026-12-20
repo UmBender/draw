@@ -426,4 +426,38 @@ mod tests {
         assert_eq!(a.e2e.frame, Some(PathBuf::from("/tmp/out.ppm")));
         assert_eq!(b.e2e.frame, Some(PathBuf::from("/tmp/eq.ppm")));
     }
+
+    #[test]
+    fn options_parse_accepts_background_flag_and_equals_form() {
+        assert_eq!(Options::default().background, None);
+
+        let Parsed::Run(a) = parsed(&["--background", "sheet.png"]) else {
+            panic!("refused --background");
+        };
+        let Parsed::Run(b) = parsed(&["--background=sheet.png", "notes.draw"]) else {
+            panic!("refused --background=...");
+        };
+
+        assert_eq!(a.background, Some(PathBuf::from("sheet.png")));
+        assert_eq!(a.file, None);
+        assert_eq!(b.background, Some(PathBuf::from("sheet.png")));
+        assert_eq!(b.file, Some(PathBuf::from("notes.draw")));
+    }
+
+    #[test]
+    fn options_parse_refuses_background_without_value_or_with_png_positional() {
+        let missing = parsed(&["--background"]);
+        assert!(
+            matches!(missing, Parsed::Refused(ref msg) if msg.contains("--background")),
+            "{missing:?}"
+        );
+        assert!(matches!(
+            parsed(&["--background", "a.png", "b.png"]),
+            Parsed::Refused(_)
+        ));
+        assert!(matches!(
+            parsed(&["--background=a.png", "B.PNG"]),
+            Parsed::Refused(_)
+        ));
+    }
 }

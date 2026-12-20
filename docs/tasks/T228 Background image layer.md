@@ -149,7 +149,7 @@ Design decisions are recorded in [[ADR-T228-1 Background image layer and draw fi
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T228): specify background image layer acceptance criteria`
-- [ ] tests — `test(T228): …`
+- [x] tests — `test(T228): add failing tests for background image layer`
 - [ ] models — `feat(T228): …`
 - [ ] behaviour — `feat(T228): …`
 - [ ] quality — `chore(T228): …`
@@ -166,3 +166,4 @@ Tutorial `[[Background image layer]]` in `docs/tutorials/Background image layer.
 - 2026-12-20 — UNATTENDED CHOICE: Kept `.draw` at `VERSION = 1` with an optional trailing `background` record inside `[document]` (same pattern as `locked`) so `tests/files/v1.draw` and `tests/files.rs` stay unchanged and green.
 - 2026-12-20 — UNATTENDED CHOICE: Accepted both positional `draw <image.png>` and `draw --background <image.png>` (refusing their combination), leaving `save_path` unset on a positional PNG so `Ctrl+S` never overwrites the source PNG.
 - 2026-12-20 — Note: Direct3D 11 uses the existing `Gpu::create_texture` / `Command::Draw` / `Drop` release paths and shares top-down uploaded texture UV orientation with OpenGL ES 3.0; Windows D3D11 compilation and runtime verification remain for Windows CI / manual check.
+- 2026-12-20 — Added failing tests for AC-1..AC-6 across `draw-core`, `draw-gfx`, `src/shell`, and `tests/background.rs`; verified all targets fail to compile solely on the not-yet-declared T228 types and methods.

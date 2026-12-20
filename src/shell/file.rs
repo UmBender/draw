@@ -370,4 +370,63 @@ mod tests {
         assert_eq!(level, Level::Error);
         assert!(line.contains("disk full"), "{line}");
     }
+
+    fn write_test_png(path: &Path, width: u32, height: u32) {
+        let pixels = vec![128u8; (width * height * 4) as usize];
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder
+                .write_header()
+                .unwrap_or_else(|err| panic!("png header: {err}"));
+            writer
+                .write_image_data(&pixels)
+                .unwrap_or_else(|err| panic!("png data: {err}"));
+            writer
+                .finish()
+                .unwrap_or_else(|err| panic!("png finish: {err}"));
+        }
+        std::fs::write(path, bytes).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    }
+
+    #[test]
+    fn open_png_argument_loads_background_and_leaves_save_target_none() {
+        // Arrange
+        let dir = temp_dir("png-ok");
+        let path = dir.join("worksheet.PNG");
+        write_test_png(&path, 3, 2);
+
+        // Act / Assert: extension matching is case-insensitive
+        assert!(is_png_path(&path));
+        assert!(is_png_path(Path::new("scan.png")));
+        assert!(!is_png_path(Path::new("notes.draw")));
+        assert!(!is_png_path(Path::new("noext")));
+
+        let bg = open_background(&path).unwrap_or_else(|err| panic!("open_background: {err}"));
+        assert_eq!(bg.width(), 3);
+        assert_eq!(bg.height(), 2);
+        assert!(bg.is_locked());
+
+        // Ctrl+S must never target the source PNG
+        assert_eq!(save_target(&Opened::Missing, Some(path)), None);
+    }
+
+    #[test]
+    fn open_png_argument_refuses_missing_or_corrupt_png() {
+        // Arrange
+        let dir = temp_dir("png-bad");
+        let missing = dir.join("nope.png");
+        let corrupt = dir.join("bad.png");
+        std::fs::write(&corrupt, b"not a valid png")
+            .unwrap_or_else(|err| panic!("{}: {err}", corrupt.display()));
+
+        // Act / Assert
+        let missing_err = open_background(&missing).err().unwrap_or_default();
+        assert!(missing_err.contains("nope.png"), "{missing_err}");
+
+        let corrupt_err = open_background(&corrupt).err().unwrap_or_default();
+        assert!(corrupt_err.contains("bad.png"), "{corrupt_err}");
+    }
 }
