@@ -326,6 +326,9 @@ impl<B> RetainedScene<B> {
                         if !tc.bounds().is_some_and(|b| b.intersects(&view)) {
                             continue;
                         }
+                        if !tc.bands().indices.is_empty() {
+                            draws.push(WorldDraw::Alpha(tc.bands()));
+                        }
                         if !tc.rules().indices.is_empty() {
                             draws.push(WorldDraw::Alpha(tc.rules()));
                         }
