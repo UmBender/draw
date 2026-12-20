@@ -152,6 +152,37 @@ fn x11_egl_fallback_swaps_on_the_window() {
     assert_eq!(gl.swap_buffers(), Ok(()));
 }
 
+/// T219: an X11 `EGLDisplay` was never terminated, so Mesa kept it, still
+/// initialized, keyed by the native `Display*`. After `XCloseDisplay` another
+/// thread's `XOpenDisplay` could get the same address and Mesa reused the
+/// freed xcb connection (`SIGSEGV`, glibc heap corruption or
+/// `EGL_BAD_ALLOC`). Threads opening and dropping EGL windows at once make
+/// that address reuse frequent.
+#[test]
+#[allow(non_snake_case)] // `regression_<ID>_<slug>` (Workflow)
+fn regression_T219_egl_display_outlives_x_connection() {
+    const THREADS: usize = 8;
+    const ROUNDS: usize = 40;
+
+    let workers: Vec<_> = (0..THREADS)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let server = xvfb::Xvfb::start();
+                for _ in 0..ROUNDS {
+                    let platform = open(&server, GlBackend::Egl);
+                    let gl = platform.gl();
+                    assert_eq!(gl.make_current(), Ok(()));
+                    assert_eq!(gl.swap_buffers(), Ok(()));
+                }
+            })
+        })
+        .collect();
+
+    for worker in workers {
+        assert!(worker.join().is_ok(), "an EGL open, swap or drop failed");
+    }
+}
+
 #[test]
 fn x11_missing_display_is_an_error_value() {
     let err = X11Platform::open(Some(":9999"), "t", "c", 10, 10, GlBackend::Glx).err();
@@ -240,17 +271,35 @@ fn x11_platform_schedule_update_ends_the_wait() {
     std::thread::sleep(Duration::from_millis(50));
     platform.poll(&mut Vec::new());
 
-    platform.schedule_update();
-    let started = Instant::now();
-    block_on(platform.next_frame());
-    let scheduled = started.elapsed();
-    let started = Instant::now();
-    block_on(platform.next_frame());
-    let idle = started.elapsed();
+    // T219 (AC-4): the two waits are compared with each other, not with a
+    // fixed time. The minimum of `K` waits drops the spikes of a busy machine.
+    let mut scheduled = Vec::with_capacity(K);
+    let mut idle = Vec::with_capacity(K);
+    for _ in 0..K {
+        platform.schedule_update();
+        let started = Instant::now();
+        block_on(platform.next_frame());
+        scheduled.push(started.elapsed());
+        let started = Instant::now();
+        block_on(platform.next_frame());
+        idle.push(started.elapsed());
+    }
+    let min_scheduled = scheduled.iter().min().copied().unwrap_or_default();
+    let min_idle = idle.iter().min().copied().unwrap_or_default();
 
-    assert!(scheduled < Duration::from_millis(8), "{scheduled:?}");
-    assert!(idle >= Duration::from_millis(8), "{idle:?}");
+    assert!(
+        min_scheduled * 2 < min_idle,
+        "scheduled {scheduled:?}, idle {idle:?}"
+    );
+    assert!(min_idle >= X11_FRAME_WAIT / 2, "idle {idle:?}");
 }
+
+/// The idle wait of `X11Platform::next_frame` (`FRAME_WAIT` in
+/// `src/x11/platform.rs`, private there).
+const X11_FRAME_WAIT: Duration = Duration::from_millis(16);
+
+/// T219 (AC-4): how many waits of each kind the wait tests measure.
+const K: usize = 5;
 
 /// T197: events that `X11Platform::poll` ignores (`Expose`, `PropertyNotify`
 /// outside `INCR`, same-size `ConfigureNotify`, swap side-effect events) must
@@ -338,21 +387,34 @@ fn x11_next_frame_wakes_immediately_on_actionable_event_without_dropping_it() {
     std::thread::sleep(Duration::from_millis(50));
     platform.poll(&mut Vec::new());
 
-    send_close_request(Some(&server.display), platform.window_id()).unwrap();
-    let started = Instant::now();
-    block_on(platform.next_frame());
-    let elapsed = started.elapsed();
-    let mut events = Vec::new();
-    platform.poll(&mut events);
+    // T219: the event wake is compared with an idle wait of the same process
+    // (minimum of `K` each), not with a fixed time, as in AC-4.
+    let mut woken = Vec::with_capacity(K);
+    let mut idle = Vec::with_capacity(K);
+    for _ in 0..K {
+        send_close_request(Some(&server.display), platform.window_id()).unwrap();
+        // The request reaches the window's connection through the server.
+        std::thread::sleep(Duration::from_millis(5));
+        let started = Instant::now();
+        block_on(platform.next_frame());
+        woken.push(started.elapsed());
+        platform.poll(&mut Vec::new());
+        assert!(
+            platform.close_requested(),
+            "next_frame dropped the pending WM_DELETE_WINDOW event"
+        );
+        let started = Instant::now();
+        block_on(platform.next_frame());
+        idle.push(started.elapsed());
+    }
+    let min_woken = woken.iter().min().copied().unwrap_or_default();
+    let min_idle = idle.iter().min().copied().unwrap_or_default();
 
     assert!(
-        elapsed < Duration::from_millis(8),
-        "WM_DELETE_WINDOW should wake next_frame immediately, got {elapsed:?}"
+        min_woken * 2 < min_idle,
+        "WM_DELETE_WINDOW should wake next_frame immediately: woken {woken:?}, idle {idle:?}"
     );
-    assert!(
-        platform.close_requested(),
-        "next_frame dropped the pending WM_DELETE_WINDOW event"
-    );
+    assert!(min_idle >= X11_FRAME_WAIT / 2, "idle {idle:?}");
 }
 
 #[test]

@@ -4,9 +4,9 @@
 //!
 //! The shared headless display is never terminated: EGL shares one display
 //! per platform in the process, and `eglTerminate` would pull it from under
-//! another context. A display made on a Wayland `wl_display` is private to
-//! that connection and is terminated on drop, before the connection is
-//! closed (ADR-T168-2).
+//! another context. A display made on a Wayland `wl_display` (ADR-T168-2) or
+//! an X11 `Display` (T219) is private to that connection and is terminated
+//! on drop, before the connection is closed.
 
 #![allow(unsafe_code)]
 
@@ -194,9 +194,10 @@ impl EglApi {
     fn terminate_if(&self, terminate: bool, display: Ptr) {
         if terminate {
             // TEST: wayland_many_connections_in_sequence_and_threads
+            // TEST: regression_T219_egl_display_outlives_x_connection
             // SAFETY: `display` came from `eglGetPlatformDisplay` on a live
-            // `wl_display`, whose contexts and surfaces are already gone;
-            // failure is not actionable.
+            // `wl_display` or X11 `Display`, whose contexts and surfaces are
+            // already gone; failure is not actionable.
             let _ = unsafe { (self.terminate)(display) };
         }
     }
@@ -360,7 +361,7 @@ pub struct EglContext {
     /// Null for a surfaceless context.
     surface: Ptr,
     /// Whether `Drop` calls `eglTerminate` (a display made on a Wayland
-    /// connection; ADR-T168-2).
+    /// connection, ADR-T168-2, or on an X11 `Display`, T219).
     terminate: bool,
 }
 
@@ -514,7 +515,11 @@ impl EglContext {
     {
         let api = EglApi::load(library)?;
         let display = api.display(platform, native)?;
-        let terminate = platform == EGL_PLATFORM_WAYLAND_KHR;
+        // A display on a native connection is terminated before that
+        // connection closes: Mesa caches it by the native pointer, and a
+        // later connection at the same address would get the stale one
+        // (T219).
+        let terminate = platform == EGL_PLATFORM_WAYLAND_KHR || platform == EGL_PLATFORM_X11_KHR;
         let config = match api.config(display, surface_type, samples) {
             Ok(config) => config,
             Err(error) => {

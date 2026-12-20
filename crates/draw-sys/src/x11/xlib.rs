@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::ptr::null;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 use crate::egl::{EglContext, Platform as EglPlatform};
 use crate::glx::GlxContext;
@@ -108,6 +109,23 @@ const INPUT_MASK: c_long = 1 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 6 | 1 << 21;
 
 /// Set by the error handler: an X request failed.
 static X_ERROR: AtomicBool = AtomicBool::new(false);
+
+/// Serializes the calls that reach libXi's process-wide display list.
+///
+/// libXi keeps one list of every `Display*` that used `XInput` (libXext's
+/// `extutil`), added to on a display's first XI call (and when an XI event
+/// is read off the wire) and removed from by the close hook of
+/// `XCloseDisplay`, without a lock of its own. Displays opened and closed
+/// on several threads at once race on it (T219).
+static XI_LOCK: Mutex<()> = Mutex::new(());
+
+/// Keeps one handle to libXi for the life of the process.
+static XI_PINNED: Once = Once::new();
+
+/// Takes [`XI_LOCK`]; a panic while it was held leaves no broken state.
+fn xi_lock() -> MutexGuard<'static, ()> {
+    XI_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[repr(C)]
 struct SetWindowAttributes {
@@ -433,6 +451,13 @@ impl XiApi {
     /// Loads `libXi` and negotiates `XInput2` 2.0; `None` if either fails.
     fn open(api: &XlibApi, display: Ptr) -> Option<Self> {
         let lib = Library::open("libXi.so.6").ok()?;
+        // Never unloaded: a reload would start a fresh display list while
+        // close hooks of the old copy may still be registered (T219).
+        XI_PINNED.call_once(|| {
+            if let Ok(pinned) = Library::open("libXi.so.6") {
+                std::mem::forget(pinned);
+            }
+        });
         let mut opcode: c_int = 0;
         let (mut event, mut error) = (0, 0);
         // TEST: x11_xi2_raw_motion_from_xtest_is_not_a_pen
@@ -470,8 +495,13 @@ impl XiApi {
         };
         let (mut major, mut minor) = XI_VERSION;
         // TEST: regression_t196_raw_motion_arrives_during_button_grab
-        // SAFETY: `display` is live and the version pointers are valid.
-        let status = unsafe { (xi.query_version)(display, &raw mut major, &raw mut minor) };
+        // TEST: regression_T219_xinput_display_list_race
+        // SAFETY: `display` is live and the version pointers are valid; the
+        // guard keeps other threads out of libXi's display list.
+        let status = unsafe {
+            let _guard = xi_lock();
+            (xi.query_version)(display, &raw mut major, &raw mut minor)
+        };
         (status == 0).then_some(xi)
     }
 }
@@ -515,8 +545,12 @@ impl Connection {
     /// motion if it is an `XInput2` one.
     fn fetch_generic(&self, event: &mut [c_long; 24]) -> Option<XiRaw> {
         // TEST: x11_xi2_raw_motion_from_xtest_is_not_a_pen
-        // SAFETY: `event` is the generic event `XNextEvent` just filled.
-        let got = unsafe { (self.api.get_event_data)(self.display, event.as_mut_ptr()) };
+        // SAFETY: `event` is the generic event `XNextEvent` just filled; the
+        // guard keeps other threads out of libXi's display list.
+        let got = unsafe {
+            let _guard = xi_lock();
+            (self.api.get_event_data)(self.display, event.as_mut_ptr())
+        };
         if got == 0 {
             return None;
         }
@@ -554,8 +588,12 @@ impl Connection {
             }
         }
         // TEST: x11_xi2_raw_motion_from_xtest_is_not_a_pen
-        // SAFETY: the data was fetched above and is freed once.
-        unsafe { (self.api.free_event_data)(self.display, event.as_mut_ptr()) };
+        // SAFETY: the data was fetched above and is freed once, under the
+        // libXi guard.
+        unsafe {
+            let _guard = xi_lock();
+            (self.api.free_event_data)(self.display, event.as_mut_ptr());
+        }
         raw
     }
 
@@ -583,8 +621,10 @@ impl Connection {
         };
         // TEST: x11_xi2_raw_motion_from_xtest_is_not_a_pen
         // SAFETY: `display` is live; the selection and its mask live
-        // through the call, which copies them.
+        // through the call, which copies them; the guard keeps other
+        // threads out of libXi's display list.
         unsafe {
+            let _guard = xi_lock();
             (xi.select_events)(self.display, self.root(), &raw mut selection, 1);
             (self.api.flush)(self.display);
         }
@@ -620,8 +660,12 @@ impl Connection {
         let label = self.atom(c"Abs Pressure");
         let mut count: c_int = 0;
         // TEST: x11_startup_queues_debug_lines_for_valuator_devices
-        // SAFETY: `display` is live and `count` is a valid out pointer.
-        let info = unsafe { (xi.query_device)(self.display, device, &raw mut count) };
+        // SAFETY: `display` is live and `count` is a valid out pointer; the
+        // guard keeps other threads out of libXi's display list.
+        let info = unsafe {
+            let _guard = xi_lock();
+            (xi.query_device)(self.display, device, &raw mut count)
+        };
         if info.is_null() {
             return Vec::new();
         }
@@ -946,8 +990,13 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         // TEST: x11_window_has_title_and_class
-        // SAFETY: the display was opened by `open` and is closed once.
-        let _ = unsafe { (self.api.close_display)(self.display) };
+        // TEST: regression_T219_xinput_display_list_race
+        // SAFETY: the display was opened by `open` and is closed once; its
+        // close hook removes it from libXi's display list, under the guard.
+        let _ = unsafe {
+            let _guard = xi_lock();
+            (self.api.close_display)(self.display)
+        };
     }
 }
 
@@ -1144,8 +1193,12 @@ impl Window<Mapped> {
     pub(super) fn has_pending(&self) -> bool {
         let conn = &self.handle.conn;
         // TEST: x11_platform_schedule_update_ends_the_wait
-        // SAFETY: the display is live.
-        unsafe { (conn.api.pending)(conn.display) > 0 }
+        // SAFETY: the display is live; reading XI events off the wire goes
+        // through libXi's display list, so under the guard.
+        unsafe {
+            let _guard = xi_lock();
+            (conn.api.pending)(conn.display) > 0
+        }
     }
 
     /// Flushes queued X requests and waits in `poll` until an X event
@@ -1189,8 +1242,12 @@ impl Window<Mapped> {
         let mut event = [0 as c_long; 24];
         // TEST: x11_platform_poll_reports_the_resize
         // SAFETY: `XEvent` is a union of 24 `long`s at most; the buffer has
-        // that size and alignment, and an event is pending.
-        unsafe { (conn.api.next_event)(conn.display, event.as_mut_ptr()) };
+        // that size and alignment, and an event is pending (so the call does
+        // not block while it holds the libXi guard).
+        unsafe {
+            let _guard = xi_lock();
+            (conn.api.next_event)(conn.display, event.as_mut_ptr());
+        }
         let mut bytes = [0u8; EVENT_BYTES];
         for (chunk, long) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(event) {
             *chunk = long.to_ne_bytes();
