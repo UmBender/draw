@@ -94,14 +94,14 @@ fn draws_inline_styles() {
     for (id, _) in texts {
         assert_eq!(positions(&cache, id).len(), 8, "{id}");
     }
-    assert!(chunk(1).bands().vertices.is_empty());
-    assert!(chunk(1).rules().vertices.is_empty());
+    assert_eq!(chunk(1).bands().vertices.len(), 0);
+    assert_eq!(chunk(1).rules().vertices.len(), 0);
     assert_eq!(chunk(2).bands().vertices.len(), 4);
-    assert!(chunk(2).rules().vertices.is_empty());
-    assert!(chunk(3).bands().vertices.is_empty());
+    assert_eq!(chunk(2).rules().vertices.len(), 0);
+    assert_eq!(chunk(3).bands().vertices.len(), 0);
     assert_eq!(chunk(3).rules().vertices.len(), 4);
-    assert!(chunk(4).bands().vertices.is_empty());
-    assert!(chunk(4).rules().vertices.is_empty());
+    assert_eq!(chunk(4).bands().vertices.len(), 0);
+    assert_eq!(chunk(4).rules().vertices.len(), 0);
     // The band covers the two cells of `ab`: x from 10 to 10 + 2 × 12.
     let xs: Vec<f32> = chunk(2).bands().vertices.iter().map(|v| v.pos[0]).collect();
     let lo = xs.iter().copied().fold(f32::INFINITY, f32::min);

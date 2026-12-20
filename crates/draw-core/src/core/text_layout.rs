@@ -1205,7 +1205,7 @@ mod tests {
             assert_eq!(&runs(text), want, "{text:?}");
             assert!(has_styles(text), "{text:?}");
         }
-        assert!(inline_runs("").is_empty());
+        assert_eq!(inline_runs("").len(), 0);
         assert!(!has_styles(""));
     }
 

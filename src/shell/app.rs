@@ -2285,12 +2285,22 @@ mod tests {
                 panic!("the {name} face parses");
             };
 
-            // Assert: same em, every glyph one cell wide, same letters.
+            // Assert: same em, every shared character as wide as in the
+            // regular face (zero-width format characters stay zero), same
+            // letters.
             assert_eq!(face.units_per_em(), regular.units_per_em(), "{name}");
-            for id in 0..face.number_of_glyphs() {
-                let got = face.glyph_hor_advance(ttf_parser::GlyphId(id));
-                assert_eq!(got, Some(advance), "{name} glyph {id}");
+            let mut shared = 0_u32;
+            for ch in (0..=0x2_FFFF).filter_map(char::from_u32) {
+                let width = |f: &ttf_parser::Face<'_>| {
+                    f.glyph_index(ch).and_then(|g| f.glyph_hor_advance(g))
+                };
+                let (Some(want), Some(got)) = (width(&regular), width(&face)) else {
+                    continue;
+                };
+                assert_eq!(got, want, "{name} {ch:?}");
+                shared += 1;
             }
+            assert!(shared > 1000, "{name} shares only {shared} characters");
             for ch in ['a', 'Z', '0', '*', '`', '~', 'é', 'β'] {
                 assert!(
                     regular.glyph_index(ch).is_none() || face.glyph_index(ch).is_some(),
