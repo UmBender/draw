@@ -103,7 +103,7 @@ Spec note: the proposed `snapshot_image` `draws_code_blocks` moved to `draw-gfx`
 - [x] spec — `docs(T224): specify fenced code blocks in text blocks`
 - [x] tests — `test(T224): pin fenced code blocks`
 - [x] behaviour — `feat(T224): lay out and draw fenced code blocks`
-- [ ] quality — `chore(T224): pass clippy and rustfmt`
+- [x] quality — `chore(T224): pass clippy and rustfmt`
 - [ ] docs — `docs(T224): document fenced code blocks`
 
 No models step: the `code` run and its `lang` field come from T221, or are added in the behaviour step (say so in the *Log* if a new type appears).
@@ -114,3 +114,4 @@ No models step: the `code` run and its `lang` field come from T221, or are added
 - 2026-12-20 — spec. UNATTENDED CHOICE: fences have no indent; a backtick in a backtick fence's info string makes it no fence; the box has no padding, like the code span band (ADR-T224-1). The new field `InlineRun::lang` is added in the behaviour step; T221's tests need no change for it.
 - 2026-12-20 — tests. Red as expected: the `draw-core` tests do not compile without `InlineRun::lang`, and `draws_code_blocks` draws the fence lines. `arb_marked_text` now yields string pieces.
 - 2026-12-20 — behaviour. All in `text_layout.rs`: SVG, `draw-gfx` and `render.rs` needed no change. `draw-core` and `draw-gfx` tests green.
+- 2026-12-20 — quality. `scripts/check.sh` green with no code change.
