@@ -11,6 +11,18 @@
 
 ## Turning Markdown notes into a drawing
 
-`draw --from-md notes.md [out.draw]` converts Markdown notes (headings,
-`$...$` / `$$...$$` TeX, `---` page breaks) into a `.draw` file you can
-open directly.
+`draw --from-md notes.md [out.draw]` converts Markdown notes into a `.draw`
+file you can open directly. It keeps:
+
+- headings, `#` or underlined, in six sizes;
+- paragraphs, with the lines joined; end a line with two spaces or `\` to
+  break it;
+- `**bold**`, `*italic*`, `` `code` `` and `~~strikethrough~~`;
+- fenced and indented code blocks, exactly as written;
+- `$...$` / `$$...$$` TeX;
+- `---`, `***` or `___` as a page break (a horizontal line on the sixth
+  page).
+
+Lists and tables come out as plain lines, blockquotes as their contents,
+links as their text and images as their alt text. HTML tags are removed.
+Text is not wrapped, so a long paragraph is one long line.

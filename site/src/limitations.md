@@ -5,8 +5,7 @@
   `~/Documents/draw/draw-<date>-<time>.draw` (the documents folder of
   `xdg-user-dirs`, so `~/Documentos/draw` on a Portuguese desktop), and
   `draw file.draw` opens it; `draw --from-md notes.md [out.draw]` converts
-  Markdown notes (headings, `$...$` / `$$...$$` TeX, `---` page breaks)
-  into a `.draw` file. A missing file starts empty and the first
+  Markdown notes into a `.draw` file ([what it keeps](recipes.md#turning-markdown-notes-into-a-drawing)). A missing file starts empty and the first
   `Ctrl+S` creates it. There is no file dialog, no undo history in the
   file, and files from newer versions or damaged ones are refused (never
   overwritten). Later versions keep reading today's files. `Ctrl+E`
@@ -16,5 +15,6 @@
   `draw --recover prev` the one before. It is written at most every 30 s,
   on input after a change, to the state directory
   (`~/.local/state/draw/`), and only works with the same version of draw.
-- Text is one monospaced font with no wrapping or styling; no IME input.
+- Text is one monospaced font with no wrapping; styling is limited to
+  [Markdown marks and code blocks](text-and-formulas.md). No IME input.
 - Shortcuts cannot be remapped.
