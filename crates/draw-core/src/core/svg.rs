@@ -15,7 +15,7 @@ use crate::core::shape::{
     GRID_MAX_CELLS, Shape, TextSlot, arrow_head, grid_axis_labels, grid_cell_rect, grid_lines,
 };
 use crate::core::tex::{Face, Ink};
-use crate::core::text_layout;
+use crate::core::text_layout::{self, Decoration};
 use crate::theme;
 
 /// The outline of one character, as an SVG path.
@@ -213,6 +213,23 @@ impl<'o, O: Outlines> Writer<'o, O> {
         }
         let layout = text_layout::typeset(text);
         let warn = warn_color(color);
+        let decorations = text_layout::decorations(text);
+        // Bands go under the glyphs, strikes over them (ADR-T221-1).
+        for decoration in &decorations {
+            if let Decoration::CodeBand { min, max } = *decoration {
+                let at = origin + min * size;
+                let span = (max - min) * size;
+                self.emit(format_args!(
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\" \
+                     fill-opacity=\"0.12\"/>\n",
+                    number(at.x),
+                    number(at.y),
+                    number(span.x),
+                    number(span.y),
+                    hex(color),
+                ));
+            }
+        }
         for item in &layout.ink {
             match *item {
                 Ink::Glyph {
@@ -235,6 +252,17 @@ impl<'o, O: Outlines> Writer<'o, O> {
                         "butt",
                     );
                 }
+            }
+        }
+        for decoration in &decorations {
+            if let Decoration::Strike { a, b, width } = *decoration {
+                self.line(
+                    origin + a * size,
+                    origin + b * size,
+                    width * size,
+                    color,
+                    "butt",
+                );
             }
         }
     }
@@ -953,6 +981,33 @@ mod tests {
 
         assert_eq!(count(&svg, "<path id="), 2, "{svg}");
         assert_eq!(count(&svg, "<use"), 4, "{svg}");
+    }
+
+    #[test]
+    fn exports_inline_styles() {
+        // Arrange
+        let plain = render(&[text(v(0.0, 0.0), "a a a a ab ab")]);
+
+        // Act: regular, bold, italic, bold italic `a`; a code span; a strike.
+        let svg = render(&[text(v(0.0, 0.0), "a **a** *a* ***a*** `ab` ~~ab~~")]);
+
+        // Assert: one glyph def per (face, char), markers draw nothing.
+        assert!(is_well_formed(&svg), "{svg}");
+        assert_eq!(count(&plain, "<path id="), 2, "{plain}");
+        assert_eq!(count(&svg, "<path id="), 5, "{svg}");
+        assert_eq!(count(&svg, "<use"), count(&plain, "<use"), "{svg}");
+        // One band before the glyphs, one strike after them.
+        assert_eq!(count(&svg, "<rect"), count(&plain, "<rect") + 1, "{svg}");
+        assert_eq!(count(&svg, "<line"), count(&plain, "<line") + 1, "{svg}");
+        assert!(svg.contains("fill-opacity=\"0.12\""), "{svg}");
+        let band = svg.rfind("fill-opacity=\"0.12\"").unwrap_or(0);
+        let strike = svg.rfind("<line").unwrap_or(0);
+        let first_use = svg.find("<use").unwrap_or(0);
+        let last_use = svg.rfind("<use").unwrap_or(0);
+        assert!(band < first_use && strike > last_use, "{svg}");
+        // `STRIKE_WIDTH` × size 20.
+        let width = number(text_layout::STRIKE_WIDTH * 20.0);
+        assert!(svg.contains(&format!("stroke-width=\"{width}\"")), "{svg}");
     }
 
     #[test]

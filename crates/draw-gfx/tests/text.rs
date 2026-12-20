@@ -75,6 +75,43 @@ fn positions(cache: &TextCache, id: u64) -> Vec<[f32; 2]> {
         .collect()
 }
 
+// T221 AC-6: the screen and the PNG (rendered by the same path) draw
+// code bands under the glyphs and strikes in the chunk's rules.
+
+#[test]
+fn draws_inline_styles() {
+    // Arrange
+    let mut cache = TextCache::new(1.0);
+    let texts = [(1, "ab"), (2, "`ab`"), (3, "~~ab~~"), (4, "**ab**")];
+
+    // Act
+    for (id, text) in texts {
+        cache.update(ShapeId(id), 0, &block(text, 20.0), 1.0, &fake());
+    }
+
+    // Assert: markers draw no quads; one band and one strike quad.
+    let chunk = |id| cache.get(ShapeId(id)).unwrap();
+    for (id, _) in texts {
+        assert_eq!(positions(&cache, id).len(), 8, "{id}");
+    }
+    assert_eq!(chunk(1).bands().vertices.len(), 0);
+    assert_eq!(chunk(1).rules().vertices.len(), 0);
+    assert_eq!(chunk(2).bands().vertices.len(), 4);
+    assert_eq!(chunk(2).rules().vertices.len(), 0);
+    assert_eq!(chunk(3).bands().vertices.len(), 0);
+    assert_eq!(chunk(3).rules().vertices.len(), 4);
+    assert_eq!(chunk(4).bands().vertices.len(), 0);
+    assert_eq!(chunk(4).rules().vertices.len(), 0);
+    // The band covers the two cells of `ab`: x from 10 to 10 + 2 × 12.
+    let xs: Vec<f32> = chunk(2).bands().vertices.iter().map(|v| v.pos[0]).collect();
+    let lo = xs.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        approx_eq(lo, 10.0, EPS) && approx_eq(hi, 34.0, EPS),
+        "{xs:?}"
+    );
+}
+
 // AC-1
 
 #[test]

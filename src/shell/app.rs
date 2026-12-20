@@ -79,6 +79,18 @@ pub const DEFAULT_MSAA_SAMPLES: i32 = 4;
 /// The embedded monospaced font for text blocks and labels (ADR-T29-1).
 pub const TEXT_FONT: &[u8] = include_bytes!("../../assets/fonts/AdwaitaMono-Regular-subset.ttf");
 
+/// The bold face of the text font, for `**bold**` runs (ADR-T221-1).
+pub const TEXT_BOLD_FONT: &[u8] = include_bytes!("../../assets/fonts/AdwaitaMono-Bold-subset.ttf");
+
+/// The italic face of the text font, for `*italic*` runs (ADR-T221-1).
+pub const TEXT_ITALIC_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/AdwaitaMono-Italic-subset.ttf");
+
+/// The bold italic face of the text font, for `***both***` runs
+/// (ADR-T221-1).
+pub const TEXT_BOLD_ITALIC_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/AdwaitaMono-BoldItalic-subset.ttf");
+
 /// The embedded formula font: a Latin Modern Math subset (ADR-T33-1).
 pub const MATH_FONT: &[u8] = include_bytes!("../../assets/fonts/LatinModernMath-draw-subset.otf");
 
@@ -509,14 +521,14 @@ pub fn on_fatal_signal(signal: FatalSignal) {
 /// Loads the embedded fonts into the renderer's glyph atlas.
 fn load_fonts<G: Gpu>(ctx: &mut RenderCtx<G>) {
     match GlyphAtlas::new(TEXT_FONT) {
-        // Unit tests prove both embedded fonts parse (ADR-T32-1, ADR-T33-1).
+        // Unit tests prove the embedded fonts parse (ADR-T32-1, ADR-T33-1).
         Ok(atlas) => match atlas.with_math(MATH_FONT) {
-            Ok(atlas) => ctx.set_glyph_atlas(atlas),
+            Ok(atlas) => set_text_atlas(ctx, atlas),
             Err(err) => {
                 eprintln!("draw: math font not loaded, formulas in the text font: {err}");
                 diag::log(Level::Error, &format!("math font not loaded: {err}"));
                 if let Ok(atlas) = GlyphAtlas::new(TEXT_FONT) {
-                    ctx.set_glyph_atlas(atlas);
+                    set_text_atlas(ctx, atlas);
                 }
             }
         },
@@ -525,6 +537,16 @@ fn load_fonts<G: Gpu>(ctx: &mut RenderCtx<G>) {
             diag::log(Level::Error, &format!("embedded font not loaded: {err}"));
         }
     }
+}
+
+/// Gives `atlas` the styled text faces (ADR-T221-1) and hands it to the
+/// renderer.
+fn set_text_atlas<G: Gpu>(ctx: &mut RenderCtx<G>, mut atlas: GlyphAtlas) {
+    if let Err(err) = atlas.add_styles(TEXT_BOLD_FONT, TEXT_ITALIC_FONT, TEXT_BOLD_ITALIC_FONT) {
+        eprintln!("draw: styled fonts not loaded, styles in the regular face: {err}");
+        diag::log(Level::Error, &format!("styled fonts not loaded: {err}"));
+    }
+    ctx.set_glyph_atlas(atlas);
 }
 
 /// The editor to start with: `editor`, unless `launch` or `--snapshot`
@@ -1265,7 +1287,10 @@ fn export_svg(editor: &Editor) -> mpsc::Receiver<Result<PathBuf, ExportError>> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let home = crate::shell::paths::files_dir().map(PathBuf::into_os_string);
-    let svg = FontOutlines::new(TEXT_FONT, MATH_FONT).map(|outlines| {
+    let outlines = FontOutlines::new(TEXT_FONT, MATH_FONT).and_then(|outlines| {
+        outlines.with_styles(TEXT_BOLD_FONT, TEXT_ITALIC_FONT, TEXT_BOLD_ITALIC_FONT)
+    });
+    let svg = outlines.map(|outlines| {
         to_svg(
             editor.document().shapes().map(|(_, shape)| shape),
             Rgba::from_hex(theme::CANVAS),
@@ -2232,6 +2257,58 @@ fn alpha_byte(alpha: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_faces_share_the_advance() {
+        // Arrange: the regular face's advance, 600/1000 em.
+        let Ok(regular) = ttf_parser::Face::parse(TEXT_FONT, 0) else {
+            panic!("the regular face parses");
+        };
+        let Some(advance) = regular
+            .glyph_index('a')
+            .and_then(|a| regular.glyph_hor_advance(a))
+        else {
+            panic!("the regular face has `a`");
+        };
+        assert_eq!(
+            u32::from(advance) * 1000,
+            600 * u32::from(regular.units_per_em())
+        );
+        let faces = [
+            ("bold", TEXT_BOLD_FONT),
+            ("italic", TEXT_ITALIC_FONT),
+            ("bold italic", TEXT_BOLD_ITALIC_FONT),
+        ];
+        for (name, bytes) in faces {
+            // Act
+            let Ok(face) = ttf_parser::Face::parse(bytes, 0) else {
+                panic!("the {name} face parses");
+            };
+
+            // Assert: same em, every shared character as wide as in the
+            // regular face (zero-width format characters stay zero), same
+            // letters.
+            assert_eq!(face.units_per_em(), regular.units_per_em(), "{name}");
+            let mut shared = 0_u32;
+            for ch in (0..=0x2_FFFF).filter_map(char::from_u32) {
+                let width = |f: &ttf_parser::Face<'_>| {
+                    f.glyph_index(ch).and_then(|g| f.glyph_hor_advance(g))
+                };
+                let (Some(want), Some(got)) = (width(&regular), width(&face)) else {
+                    continue;
+                };
+                assert_eq!(got, want, "{name} {ch:?}");
+                shared += 1;
+            }
+            assert!(shared > 1000, "{name} shares only {shared} characters");
+            for ch in ['a', 'Z', '0', '*', '`', '~', 'é', 'β'] {
+                assert!(
+                    regular.glyph_index(ch).is_none() || face.glyph_index(ch).is_some(),
+                    "{name} lacks {ch:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn open_file_argument_reports_a_missing_folder() {

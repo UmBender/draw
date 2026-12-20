@@ -196,7 +196,7 @@ pub const XARROW_HOOK_SEGMENTS: usize = 8;
 pub(super) fn math_glyph_metrics(face: Face, ch: char) -> Option<math_metrics::GlyphMetrics> {
     match face {
         Face::Math => math_metrics::get(ch),
-        Face::Text => None,
+        Face::Text | Face::TextBold | Face::TextItalic | Face::TextBoldItalic => None,
     }
 }
 

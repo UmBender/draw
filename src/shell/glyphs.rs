@@ -191,6 +191,9 @@ pub struct GlyphAtlas {
     font: fontdue::Font,
     /// The math font (ADR-T33-1); the text font stands in without it.
     math: Option<fontdue::Font>,
+    /// The bold, italic and bold italic text fonts (ADR-T221-1); the text
+    /// font stands in for a missing one.
+    styles: [Option<fontdue::Font>; 3],
     /// Every prepared `(face, char, raster px)`.
     entries: HashMap<(Face, char, u16), AtlasEntry, BuildHasherDefault<KeyHasher>>,
     /// One packer per page.
@@ -217,6 +220,7 @@ impl GlyphAtlas {
         Ok(Self {
             font,
             math: None,
+            styles: [None, None, None],
             entries: HashMap::default(),
             pages: Vec::new(),
             uploads: Vec::new(),
@@ -235,10 +239,39 @@ impl GlyphAtlas {
 
     /// The font that draws `face`.
     fn font(&self, face: Face) -> &fontdue::Font {
-        match (face, &self.math) {
-            (Face::Math, Some(math)) => math,
-            _ => &self.font,
-        }
+        let [bold, italic, bold_italic] = &self.styles;
+        let own = match face {
+            Face::Text => None,
+            Face::TextBold => bold.as_ref(),
+            Face::TextItalic => italic.as_ref(),
+            Face::TextBoldItalic => bold_italic.as_ref(),
+            Face::Math => self.math.as_ref(),
+        };
+        own.unwrap_or(&self.font)
+    }
+
+    /// Draws the styled text faces with the fonts in `bold`, `italic` and
+    /// `bold_italic` (ADR-T221-1).
+    ///
+    /// # Errors
+    ///
+    /// fontdue's message if a font cannot be parsed; the atlas is then left
+    /// as it was.
+    pub fn add_styles(
+        &mut self,
+        bold: &[u8],
+        italic: &[u8],
+        bold_italic: &[u8],
+    ) -> Result<(), String> {
+        let parse = |bytes| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default());
+        self.styles = [
+            Some(parse(bold)?),
+            Some(parse(italic)?),
+            Some(parse(bold_italic)?),
+        ];
+        // Entries of these faces drawn with the text font are stale.
+        self.clear();
+        Ok(())
     }
 
     /// This atlas with `font_bytes` drawing the math face (ADR-T33-1);
@@ -526,6 +559,9 @@ pub struct FontOutlines<'a> {
     text: ttf_parser::Face<'a>,
     /// The math font; the text font stands in without it.
     math: ttf_parser::Face<'a>,
+    /// The bold, italic and bold italic text fonts; the text font stands in
+    /// for a missing one.
+    styles: [Option<ttf_parser::Face<'a>>; 3],
 }
 
 impl<'a> FontOutlines<'a> {
@@ -539,7 +575,29 @@ impl<'a> FontOutlines<'a> {
         Ok(Self {
             text: parse(text)?,
             math: parse(math)?,
+            styles: [None, None, None],
         })
+    }
+
+    /// These outlines with `bold`, `italic` and `bold_italic` drawing the
+    /// styled text faces (ADR-T221-1).
+    ///
+    /// # Errors
+    ///
+    /// The parser's message if a font cannot be parsed.
+    pub fn with_styles(
+        mut self,
+        bold: &'a [u8],
+        italic: &'a [u8],
+        bold_italic: &'a [u8],
+    ) -> Result<Self, String> {
+        let parse = |bytes| ttf_parser::Face::parse(bytes, 0).map_err(|err| err.to_string());
+        self.styles = [
+            Some(parse(bold)?),
+            Some(parse(italic)?),
+            Some(parse(bold_italic)?),
+        ];
+        Ok(self)
     }
 }
 
@@ -589,8 +647,12 @@ impl ttf_parser::OutlineBuilder for PathBuilder {
 
 impl Outlines for FontOutlines<'_> {
     fn outline(&self, face: Face, ch: char) -> Option<Outline> {
+        let [bold, italic, bold_italic] = &self.styles;
         let font = match face {
             Face::Text => &self.text,
+            Face::TextBold => bold.as_ref().unwrap_or(&self.text),
+            Face::TextItalic => italic.as_ref().unwrap_or(&self.text),
+            Face::TextBoldItalic => bold_italic.as_ref().unwrap_or(&self.text),
             Face::Math => &self.math,
         };
         let id = font.glyph_index(ch)?;
