@@ -1,7 +1,7 @@
 ---
 id: ADR-T221-1
 title: Inline styles as markup in the text
-status: proposed
+status: accepted
 kind: decision
 date: 2026-12-19
 task: T221

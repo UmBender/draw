@@ -36,6 +36,32 @@ holds no text, its number is its content: clicking inside one with the
 Text tool starts a free text block there. Grids keep text in their cells
 even with indices on.
 
+## Bold, italic, code and strikethrough
+
+Mark up part of a line as in Markdown, in a text block, a shape or a grid
+cell. The finished text shows the style without its markers; while you
+edit, it shows the source. No key adds the markers: you type them.
+
+| Write | For |
+|-------|-----|
+| `**bold**`, `__bold__` | Bold |
+| `*italic*`, `_italic_` | Italic |
+| `***both***` | Bold italic |
+| `` `code` `` | Code, on a tinted band |
+| `~~struck~~` | A line through the text |
+
+- A pair of markers opens and closes on the same line. A marker with no
+  partner stays as written, so `2 * 3`, `x_1`, `snake_case_name` and
+  `a ~ b` are plain text.
+- The rules are Markdown's, so `a*b*c` makes `b` italic. To keep a `*`,
+  write `\*` (also `\_`, `` \` `` and `\~`), or put it in code or in a
+  `$…$` formula.
+- Nothing inside code is styled or typeset: `` `$x$` `` shows its dollars.
+  To put a backtick in code, use two around it: ``` ``a`b`` ```.
+- A formula keeps its own look; a `*` inside it is part of the formula.
+
+SVG and PNG exports show the same styles.
+
 ## Formulas in text blocks
 
 Write `$…$` inside a text block for a formula in a small TeX subset. It is

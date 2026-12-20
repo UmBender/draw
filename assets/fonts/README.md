@@ -14,7 +14,8 @@ pyftsubset AdwaitaMono-Regular.ttf \
   --output-file=AdwaitaMono-Regular-subset.ttf
 ```
 
-Every glyph is 600/1000 em wide; `core::text_layout` relies on that.
+Characters are 600/1000 em wide, and `core::text_layout` relies on that.
+The exceptions, zero-width format characters and unencoded glyphs, are 0.
 
 ## Bold, italic and bold italic
 
@@ -23,8 +24,9 @@ text blocks (ADR-T221-1). They come from the same family under the same
 licence (`OFL.txt`), cut with the command above from
 `/usr/share/fonts/Adwaita/AdwaitaMono-{Bold,Italic,BoldItalic}.ttf`, with
 the output named `AdwaitaMono-<Style>-subset.ttf`. Their `head.fontRevision`
-is 34.08; the regular subset's is 34.01. Every glyph is 600/1000 em wide,
-which the `font_faces_share_the_advance` test checks.
+is 34.08; the regular subset's is 34.01. Every character a face shares with
+the regular one has the same advance, which the
+`font_faces_share_the_advance` test checks.
 
 # Formula font
 

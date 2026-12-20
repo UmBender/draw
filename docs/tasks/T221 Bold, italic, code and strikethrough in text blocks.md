@@ -1,7 +1,7 @@
 ---
 id: T221
 title: Bold, italic, code and strikethrough in text blocks
-status: in-progress
+status: review
 wave: 96
 branch: task/T221-inline-styles-in-text-blocks
 depends_on: []
@@ -100,7 +100,7 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
 - [x] models — `feat(T221): add styled runs to the text layout`
 - [x] behaviour — `feat(T221): draw bold, italic, code and struck text`
 - [x] quality — `chore(T221): pass clippy and rustfmt`
-- [ ] docs — `docs(T221): document inline styles`
+- [x] docs — `docs(T221): document inline styles`
 
 ## Log
 
@@ -125,3 +125,4 @@ Under the CommonMark rules `a*b*c` outside a formula makes `b` italic. This is a
   - State: in `cargo test --workspace` only the test of point 2 fails; clippy is clean apart from point 3. rustfmt also reformatted the committed tests (whitespace only). `git stash list` holds `batch-T221-2026-12-19`, a scratch diagnostic test, safe to drop.
 - 2026-12-20 — the owner resolves the three points: `src/shell/retained.rs` is in *Files owned* and pushes `tc.bands()` before the rules; `font_faces_share_the_advance` compares, per character both faces map, the advance with the regular face (more than 1000 shared characters per face); the committed `is_empty` asserts in `crates/draw-gfx/tests/text.rs` (six) and `text_layout::tests` (one) are `assert_eq!(….len(), 0)`. `scripts/check.sh` green. Unblocked; the batch resumes at the quality step. The docs step still corrects "Every glyph is 600/1000 em wide" in `assets/fonts/README.md`.
 - 2026-12-20 — quality step (batch, phase 2): `scripts/check.sh` green (fmt, clippy `-D warnings`, tests, compile-fail, docs) with no code change needed. Left: the docs step. Manual check for the owner: bold, italic, struck text and a code span with its band on screen, in SVG and in PNG.
+- 2026-12-20 — docs step (batch, phase 2): the site page *Text & Formulas* and `assets/fonts/README.md` updated, ADR-T221-1 accepted, status `review`. No tutorial (the frontmatter names none). The feature note [[Text blocks]] is not in *Files owned* and is left for the integrator, with `CHANGELOG.md` and the indexes. Manual check, as in the batch plan: each style on screen in light and dark themes, and an SVG export in a browser.
