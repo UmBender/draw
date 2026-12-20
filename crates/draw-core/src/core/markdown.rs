@@ -183,7 +183,12 @@ fn collect_links(blocks: &[Block], links: &mut Links) {
                     collect_links(&item.blocks, links);
                 }
             }
-            _ => {}
+            Block::Heading { .. }
+            | Block::Paragraph(_)
+            | Block::Code { .. }
+            | Block::Math(_)
+            | Block::ThematicBreak
+            | Block::Table { .. } => {}
         }
     }
 }
@@ -450,8 +455,7 @@ impl Layout {
             let lines: Vec<String> = rows
                 .iter()
                 .map(|row| {
-                    let cells: Vec<String> =
-                        row.iter().map(|cell| self.inline(cell).0).collect();
+                    let cells: Vec<String> = row.iter().map(|cell| self.inline(cell).0).collect();
                     cells.join(" | ")
                 })
                 .collect();
@@ -1312,12 +1316,12 @@ fn push_link(inline: &mut Inline<'_>, tail: &str, depth: usize) -> usize {
             let start = inline.out.len();
             push_inline(inline, link.label, depth + 1);
             if !url.is_empty() {
-                if !inline.out[start..].trim().is_empty() {
+                if inline.out[start..].trim().is_empty() {
+                    push_url(&mut inline.out, &url);
+                } else {
                     inline.out.push_str(" (");
                     push_url(&mut inline.out, &url);
                     inline.out.push(')');
-                } else {
-                    push_url(&mut inline.out, &url);
                 }
             }
         } else {
@@ -1811,6 +1815,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "each binding is named after the text it finds"
+    )]
     fn nested_blockquotes() {
         let shapes = page_shapes(&markdown_to_doc("> a\n> > b\n\nc"), 0);
         let a = origin_of(&shapes, "a");

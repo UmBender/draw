@@ -331,10 +331,10 @@ fn recipes_list_the_markdown_conversion() {
             .to_lowercase()
     };
     let recipes = prose("site/src/recipes.md");
-    let section = recipes
-        .split_once("## turning markdown notes into a drawing")
-        .map(|(_, rest)| rest.split(" ## ").next().unwrap_or(rest))
-        .unwrap_or_else(|| panic!("recipes.md lacks the Markdown section"));
+    let Some((_, rest)) = recipes.split_once("## turning markdown notes into a drawing") else {
+        panic!("recipes.md lacks the Markdown section");
+    };
+    let section = rest.split(" ## ").next().unwrap_or(rest);
 
     // Act / Assert
     for needle in [

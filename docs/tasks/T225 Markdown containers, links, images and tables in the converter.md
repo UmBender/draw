@@ -75,7 +75,7 @@ Implementation notes (all in `markdown.rs`, private): `Layout` gains the left ed
 - [x] spec — `docs(T225): specify Markdown containers, links, images and tables`
 - [x] tests — `test(T225): pin quotes, lists, links, images and tables`
 - [x] behaviour — `feat(T225): lay out quotes, lists, links, images and tables`
-- [ ] quality — `chore(T225): pass clippy and rustfmt`
+- [x] quality — `chore(T225): pass clippy and rustfmt`
 - [ ] docs — `docs(T225): document the full Markdown conversion`
 
 No models step: the block and inline types come from T222 (say so in the *Log* if a new type appears).
@@ -85,3 +85,4 @@ No models step: the block and inline types come from T222 (say so in the *Log* i
 - 2026-12-19 — split from [[T222 Full Markdown in the converter]] in the batch plan: T222 had 13 acceptance criteria.
 - 2026-12-20 — spec. UNATTENDED CHOICE: task boxes `□`/`■` instead of `☐`/`☑` (the font subset has no U+2600 block, `assets/fonts` is not owned). UNATTENDED CHOICE: link URLs as code spans instead of a muted colour (the palette has no grey). Both and the other layout choices in [[ADR-T225-1 Markdown containers to shapes]].
 - 2026-12-20 — behaviour. No new public type. UNATTENDED CHOICE: a list item with no text of its own (only a code block, image, …) keeps its marker on a line; a task item's later lines start after its box; markup characters in an image's file name are escaped.
+- 2026-12-20 — quality. rustfmt and lint-only rewrites, no behaviour change. fmt, both clippy gates, `cargo doc` and every test pass except `recipes_list_the_markdown_conversion` (AC-7), which waits for the docs step; that step runs the whole `scripts/check.sh`.
