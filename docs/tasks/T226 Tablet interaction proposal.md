@@ -32,6 +32,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - **Ideas.** Ranked with the [[Proposal]] template (value, size, risk, score), grouped by area: tool bar and radial or floating menus, gestures (two-finger tap to undo, three-finger tap to redo, pinch, long press), pen versus finger roles (finger pans, pen draws), stylus button, hover, palm rejection, hit target sizes, text and TeX entry with the on-screen keyboard, one-handed and split-screen use.
 - **Constraints the ideas are measured against:** the facts above; the desktop UI must not get worse; no new dependency without an ADR.
 - **Outcome.** The owner fills the verdicts; the accepted ideas become the spec of T230 and T231 and, where they decide something lasting, ADRs.
+- **Visual prototype (owner request, 2026-12-20).** A single self-contained HTML/CSS/SVG file, `docs/proposals/tablet-prototype.html` (no build step, no external dependencies or CDN links, opens directly in a browser), showing mockups for the Lenovo Tab M11 (landscape and portrait, split-screen, tool bar / floating or radial menu, colour and width picker, pen vs finger states, and TeX/text entry with the on-screen keyboard) with clickable tabs to switch between views. It does not need to implement real drawing; it is for visual validation of the proposal.
 
 ## Out of scope
 
@@ -41,6 +42,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 ## Files owned
 
 - `docs/proposals/Tablet interaction proposal.md`
+- `docs/proposals/tablet-prototype.html`
 
 ## Subtasks (one commit each)
 
