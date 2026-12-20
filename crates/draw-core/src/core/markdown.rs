@@ -1,10 +1,11 @@
 //! Converts Markdown notes into a [`DocFile`] (`.draw` document).
 //!
-//! Unsupported formatting (bold, italic, strikethrough, inline code,
-//! images, link targets, HTML tags, fenced code blocks) is stripped or
-//! ignored; headings map to distinct text sizes, `$…$` / `$$…$$` TeX math
-//! is preserved for [`text_layout`], and `---`
-//! thematic breaks split pages (up to [`PAGE_COUNT`]).
+//! [`parse_blocks`] builds the block tree and [`markdown_to_doc`] lays it out
+//! (ADR-T222-1): headings get distinct text sizes; emphasis, inline code,
+//! fenced code blocks and `$…$` / `$$…$$` TeX math are kept for
+//! [`text_layout`] to draw; thematic breaks split pages (up to
+//! [`PAGE_COUNT`]); HTML tags and comments are dropped. Quotes, lists, links,
+//! images and tables are still flattened to plain text.
 
 use crate::core::command::Command;
 use crate::core::editor::{Editor, PAGE_COUNT};
@@ -41,15 +42,10 @@ pub fn heading_size(level: usize) -> f32 {
     size.min(MAX_TEXT_SIZE_PX)
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Item {
-    Block {
-        text: String,
-        size: f32,
-        is_heading: bool,
-    },
-    PageBreak,
-}
+/// Space above and below the rule drawn for a thematic break on the last page.
+const RULE_GAP: f32 = 7.0;
+/// Length of that rule.
+const RULE_LENGTH: f32 = 640.0;
 
 /// One block of a Markdown document (`CommonMark` block structure and GFM
 /// tables), as built by [`parse_blocks`].
@@ -119,11 +115,20 @@ pub struct ListItem {
     pub blocks: Vec<Block>,
 }
 
+/// Deepest nesting of containers (and link labels) that is still parsed;
+/// deeper markers stay text, so hostile input cannot overflow the stack.
+const MAX_DEPTH: usize = 16;
+
 /// Parses Markdown into blocks. Total: never panics; HTML comments are
 /// skipped.
 #[must_use]
 pub fn parse_blocks(source: &str) -> Vec<Block> {
-    todo!()
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<&str> = normalized.split('\n').collect();
+    if lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    parse_lines(&lines, 0)
 }
 
 /// Turns raw inline source into text-block markup (ADR-T222-1): soft break →
@@ -132,193 +137,626 @@ pub fn parse_blocks(source: &str) -> Vec<Block> {
 /// and trailing whitespace of the result is trimmed.
 #[must_use]
 pub fn inline_markup(source: &str) -> String {
-    todo!()
+    let mut out = String::with_capacity(source.len());
+    push_inline(&mut out, source, 0);
+    out.trim().to_owned()
 }
 
 /// Converts Markdown `source` into a validated [`DocFile`].
 #[must_use]
 pub fn markdown_to_doc(source: &str) -> DocFile {
-    let items = parse_items(source);
-    let mut editor = Editor::new();
-    let mut page = 0usize;
-    let mut y = MARGIN_Y;
-    let mut page_has_content = false;
+    let mut layout = Layout {
+        editor: Editor::new(),
+        page: 0,
+        y: MARGIN_Y,
+        page_has_content: false,
+    };
+    layout.blocks(&parse_blocks(source));
+    if layout.page != 0 {
+        layout.editor.apply(Command::GoToPage(0));
+    }
+    layout.editor.file()
+}
 
-    for item in items {
-        match item {
-            Item::PageBreak => {
-                if page_has_content && page + 1 < PAGE_COUNT {
-                    page += 1;
-                    editor.apply(Command::GoToPage(page));
-                    y = MARGIN_Y;
-                    page_has_content = false;
+/// The pages being filled, top to bottom.
+struct Layout {
+    editor: Editor,
+    page: usize,
+    y: f32,
+    page_has_content: bool,
+}
+
+impl Layout {
+    fn blocks(&mut self, blocks: &[Block]) {
+        for block in blocks {
+            match block {
+                Block::Heading { level, text } => {
+                    self.text(&inline_markup(text), heading_size(usize::from(*level)), true);
                 }
-            }
-            Item::Block {
-                text,
-                size,
-                is_heading,
-            } => {
-                let cleaned = clean_paste(&text);
-                if cleaned.trim().is_empty() {
-                    continue;
+                Block::Paragraph(source) => self.body(&inline_markup(source)),
+                Block::Code { fence, info, text } => self.body(&fenced(fence, info, text)),
+                Block::Math(tex) => self.body(&format!("${tex}$")),
+                Block::ThematicBreak => self.thematic_break(),
+                Block::Quote(inner) => self.blocks(inner),
+                Block::List { start, items } => {
+                    let mut lines = Vec::new();
+                    list_lines(&mut lines, *start, items, 0);
+                    self.body(&lines.join("\n"));
                 }
-                if is_heading && page_has_content {
-                    y += HEADING_TOP_GAP;
-                }
-                let origin = Vec2::new(MARGIN_X, y);
-                let bounds = text_layout::bounds(origin, &cleaned, size);
-                let shape = Shape::Text {
-                    origin,
-                    text: cleaned,
-                    size,
-                    style: Style {
-                        color: ColorId::INK,
-                        width: 3.0,
-                    },
-                };
-                editor.insert_shape(shape);
-                y += bounds.height().max(size) + BLOCK_GAP;
-                page_has_content = true;
+                Block::Table { rows } => self.body(&table_lines(rows)),
+                Block::LinkDefinition { .. } => {}
             }
         }
     }
 
-    if page != 0 {
-        editor.apply(Command::GoToPage(0));
+    fn body(&mut self, text: &str) {
+        self.text(text, BODY_SIZE_PX, false);
     }
-    editor.file()
+
+    /// Adds a text block under the previous one, unless it is blank.
+    fn text(&mut self, text: &str, size: f32, is_heading: bool) {
+        let cleaned = clean_paste(text);
+        if cleaned.trim().is_empty() {
+            return;
+        }
+        if is_heading && self.page_has_content {
+            self.y += HEADING_TOP_GAP;
+        }
+        let origin = Vec2::new(MARGIN_X, self.y);
+        let bounds = text_layout::bounds(origin, &cleaned, size);
+        self.editor.insert_shape(Shape::Text {
+            origin,
+            text: cleaned,
+            size,
+            style: Style {
+                color: ColorId::INK,
+                width: 3.0,
+            },
+        });
+        self.y += bounds.height().max(size) + BLOCK_GAP;
+        self.page_has_content = true;
+    }
+
+    /// Starts the next page; on the last one draws a horizontal rule. Does
+    /// nothing on an empty page.
+    fn thematic_break(&mut self) {
+        if !self.page_has_content {
+            return;
+        }
+        if self.page + 1 < PAGE_COUNT {
+            self.page += 1;
+            self.editor.apply(Command::GoToPage(self.page));
+            self.y = MARGIN_Y;
+            self.page_has_content = false;
+        } else {
+            let y = self.y + RULE_GAP;
+            self.editor.insert_shape(Shape::Line {
+                a: Vec2::new(MARGIN_X, y),
+                b: Vec2::new(MARGIN_X + RULE_LENGTH, y),
+                style: Style {
+                    color: ColorId::INK,
+                    width: 2.0,
+                },
+            });
+            self.y += 2.0 * RULE_GAP;
+        }
+    }
 }
 
-fn flush_para(items: &mut Vec<Item>, paragraph: &mut Vec<String>) {
-    if !paragraph.is_empty() {
-        items.push(Item::Block {
-            text: paragraph.join("\n"),
-            size: BODY_SIZE_PX,
-            is_heading: false,
+/// A code block as text-block markup.
+fn fenced(fence: &str, info: &str, text: &str) -> String {
+    if text.is_empty() {
+        format!("{fence}{info}\n{fence}")
+    } else {
+        format!("{fence}{info}\n{text}\n{fence}")
+    }
+}
+
+/// One line per list item, nested lists indented two spaces per depth.
+fn list_lines(lines: &mut Vec<String>, start: Option<u64>, items: &[ListItem], depth: usize) {
+    for (number, item) in (start.unwrap_or(0)..).zip(items) {
+        let marker = if start.is_some() {
+            format!("{number}. ")
+        } else {
+            "- ".to_owned()
+        };
+        let task = match item.task {
+            Some(true) => "[x] ",
+            Some(false) => "[ ] ",
+            None => "",
+        };
+        let head = lines.len();
+        lines.push(format!("{}{marker}{task}", "  ".repeat(depth)));
+        item_lines(lines, head, &item.blocks, depth);
+    }
+}
+
+/// Adds the blocks of the list item whose first line is `lines[head]`.
+fn item_lines(lines: &mut Vec<String>, head: usize, blocks: &[Block], depth: usize) {
+    for block in blocks {
+        match block {
+            Block::Heading { text, .. } | Block::Paragraph(text) => {
+                append(&mut lines[head], &inline_markup(text));
+            }
+            Block::Math(tex) => append(&mut lines[head], &format!("${tex}$")),
+            Block::Code { fence, info, text } => lines.push(fenced(fence, info, text)),
+            Block::Quote(inner) => item_lines(lines, head, inner, depth),
+            Block::List { start, items } => list_lines(lines, *start, items, depth + 1),
+            Block::Table { rows } => append(&mut lines[head], &table_lines(rows)),
+            Block::ThematicBreak | Block::LinkDefinition { .. } => {}
+        }
+    }
+}
+
+fn append(line: &mut String, text: &str) {
+    if !line.is_empty() && !line.ends_with(' ') {
+        line.push(' ');
+    }
+    line.push_str(text);
+}
+
+/// One line per table row, cells separated by ` | `.
+fn table_lines(rows: &[Vec<String>]) -> String {
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let cells: Vec<String> = row.iter().map(|cell| inline_markup(cell)).collect();
+            cells.join(" | ")
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// Columns of leading whitespace (tab stops of 4) and the rest of the line.
+fn indent(line: &str) -> (usize, &str) {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let columns = line[..line.len() - rest.len()]
+        .chars()
+        .fold(0, |column, c| {
+            if c == '\t' {
+                column + 4 - column % 4
+            } else {
+                column + 1
+            }
         });
+    (columns, rest)
+}
+
+/// `line` without up to `columns` columns of leading whitespace.
+fn strip_columns(line: &str, columns: usize) -> &str {
+    let mut column = 0;
+    for (at, c) in line.char_indices() {
+        let next = match c {
+            ' ' => column + 1,
+            '\t' => column + 4 - column % 4,
+            _ => return &line[at..],
+        };
+        if column >= columns {
+            return &line[at..];
+        }
+        column = next;
+    }
+    ""
+}
+
+/// The blocks of `lines`, which lie inside `depth` containers.
+fn parse_lines(lines: &[&str], depth: usize) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut paragraph: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while let Some(&line) = lines.get(i) {
+        let (columns, rest) = indent(line);
+        if rest.is_empty() {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            i += 1;
+        } else if columns >= 4 {
+            if paragraph.is_empty() {
+                let (block, used) = indented_code(&lines[i..]);
+                blocks.push(block);
+                i += used;
+            } else {
+                paragraph.push(rest);
+                i += 1;
+            }
+        } else if !paragraph.is_empty()
+            && let Some(level) = setext_level(rest)
+        {
+            let text = paragraph.join("\n").trim().to_owned();
+            paragraph.clear();
+            blocks.push(Block::Heading { level, text });
+            i += 1;
+        } else if let Some((block, used)) =
+            block_at(&lines[i..], columns, rest, !paragraph.is_empty(), depth)
+        {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            blocks.extend(block);
+            i += used;
+        } else {
+            paragraph.push(rest);
+            i += 1;
+        }
+    }
+    flush_paragraph(&mut blocks, &mut paragraph);
+    blocks
+}
+
+fn flush_paragraph(blocks: &mut Vec<Block>, paragraph: &mut Vec<&str>) {
+    if !paragraph.is_empty() {
+        blocks.push(Block::Paragraph(paragraph.join("\n")));
         paragraph.clear();
     }
 }
 
-fn push_math_block(items: &mut Vec<Item>, lines: &[String]) {
-    let joined = lines.join(" ").trim().to_owned();
-    if !joined.is_empty() {
-        items.push(Item::Block {
-            text: format!("${joined}$"),
-            size: BODY_SIZE_PX,
-            is_heading: false,
-        });
+/// The block other than a paragraph that starts at `lines[0]` (whose indent is
+/// `columns` < 4), with the number of lines it takes; `None` if the line
+/// starts or continues a paragraph. An HTML comment gives no block.
+fn block_at(
+    lines: &[&str],
+    columns: usize,
+    rest: &str,
+    in_paragraph: bool,
+    depth: usize,
+) -> Option<(Option<Block>, usize)> {
+    if rest.starts_with("<!--") {
+        return html_comment(lines).map(|used| (None, used));
+    }
+    if let Some((run, info)) = opening_fence(rest) {
+        let (block, used) = fenced_code(lines, columns, run, info);
+        return Some((Some(block), used));
+    }
+    if rest.trim_end() == "$$" {
+        return Some(math_block(lines));
+    }
+    if is_thematic_break(rest) {
+        return Some((Some(Block::ThematicBreak), 1));
+    }
+    if let Some((level, title)) = parse_atx_heading(rest.trim_end()) {
+        let text = title.to_owned();
+        return Some((Some(Block::Heading { level, text }), 1));
+    }
+    if depth < MAX_DEPTH {
+        if rest.starts_with('>') {
+            let (block, used) = quote(lines, depth);
+            return Some((Some(block), used));
+        }
+        if let Some(marker) = list_marker(rest)
+            && (!in_paragraph || marker.interrupts_paragraph())
+        {
+            let (block, used) = list(lines, &marker, depth);
+            return Some((Some(block), used));
+        }
+    }
+    if let Some((block, used)) = table(lines) {
+        return Some((Some(block), used));
+    }
+    if !in_paragraph && let Some(block) = link_definition(rest) {
+        return Some((Some(block), 1));
+    }
+    None
+}
+
+/// Whether a line indented by `columns` ends a paragraph or table.
+fn interrupts(columns: usize, rest: &str) -> bool {
+    columns < 4
+        && (rest.starts_with("<!--")
+            || rest.starts_with('>')
+            || rest.trim_end() == "$$"
+            || opening_fence(rest).is_some()
+            || is_thematic_break(rest)
+            || parse_atx_heading(rest.trim_end()).is_some()
+            || list_marker(rest).is_some_and(|marker| marker.interrupts_paragraph()))
+}
+
+/// Whether `line` lazily continues the paragraph that `previous` belongs to
+/// inside a quote or list item.
+fn is_lazy(previous: Option<&&str>, line: &str) -> bool {
+    let (columns, rest) = indent(line);
+    previous.is_some_and(|previous| !indent(previous).1.is_empty())
+        && !rest.is_empty()
+        && !interrupts(columns, rest)
+        && list_marker(rest).is_none()
+}
+
+/// The number of lines of the comment opening `lines`; `None` if text follows
+/// it on its first line (the comment is then removed with the inlines).
+fn html_comment(lines: &[&str]) -> Option<usize> {
+    for (at, line) in lines.iter().enumerate() {
+        let search = if at == 0 {
+            indent(line).1.strip_prefix("<!--").unwrap_or(line)
+        } else {
+            line
+        };
+        if let Some((_, after)) = search.split_once("-->") {
+            return (at > 0 || after.trim().is_empty()).then_some(at + 1);
+        }
+    }
+    Some(lines.len())
+}
+
+/// The fence run and info string of a code block opening.
+fn opening_fence(rest: &str) -> Option<(&str, &str)> {
+    let first = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = rest.len() - rest.trim_start_matches(first).len();
+    let (run, info) = rest.split_at(length);
+    (length >= 3 && !(first == '`' && info.contains('`'))).then(|| (run, info.trim()))
+}
+
+fn is_closing_fence(line: &str, run: &str) -> bool {
+    let (columns, rest) = indent(line);
+    let rest = rest.trim_end();
+    columns < 4 && rest.len() >= run.len() && rest.bytes().all(|b| run.as_bytes().first() == Some(&b))
+}
+
+fn fenced_code(lines: &[&str], columns: usize, run: &str, info: &str) -> (Block, usize) {
+    let mut content = Vec::new();
+    let mut used = 1;
+    for &line in &lines[1..] {
+        used += 1;
+        if is_closing_fence(line, run) {
+            break;
+        }
+        content.push(strip_columns(line, columns));
+    }
+    let block = Block::Code {
+        fence: run.to_owned(),
+        info: info.to_owned(),
+        text: content.join("\n"),
+    };
+    (block, used)
+}
+
+fn indented_code(lines: &[&str]) -> (Block, usize) {
+    let mut content = Vec::new();
+    let mut used = 0;
+    for (at, &line) in lines.iter().enumerate() {
+        let (columns, rest) = indent(line);
+        if !rest.is_empty() {
+            if columns < 4 {
+                break;
+            }
+            used = at + 1;
+        }
+        content.push(strip_columns(line, 4));
+    }
+    content.truncate(used);
+    let block = Block::Code {
+        fence: "```".to_owned(),
+        info: String::new(),
+        text: content.join("\n"),
+    };
+    (block, used)
+}
+
+fn math_block(lines: &[&str]) -> (Option<Block>, usize) {
+    let mut content = Vec::new();
+    let mut used = 1;
+    for line in &lines[1..] {
+        used += 1;
+        match line.trim() {
+            "$$" => break,
+            "" => {}
+            trimmed => content.push(trimmed),
+        }
+    }
+    let block = (!content.is_empty()).then(|| Block::Math(content.join(" ")));
+    (block, used)
+}
+
+/// The level of a setext underline.
+fn setext_level(rest: &str) -> Option<u8> {
+    let underline = rest.trim_end();
+    if underline.bytes().all(|b| b == b'=') {
+        Some(1)
+    } else if underline.bytes().all(|b| b == b'-') {
+        Some(2)
+    } else {
+        None
     }
 }
 
-fn parse_items(source: &str) -> Vec<Item> {
-    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+fn quote(lines: &[&str], depth: usize) -> (Block, usize) {
+    let mut inner: Vec<&str> = Vec::new();
+    for &line in lines {
+        let (columns, rest) = indent(line);
+        if columns < 4
+            && let Some(after) = rest.strip_prefix('>')
+        {
+            inner.push(after.strip_prefix(' ').unwrap_or(after));
+        } else if is_lazy(inner.last(), line) {
+            inner.push(rest);
+        } else {
+            break;
+        }
+    }
+    (Block::Quote(parse_lines(&inner, depth + 1)), inner.len())
+}
+
+/// A bullet (`-`, `+`, `*`) or ordered (`3.`, `3)`) list marker.
+struct Marker<'a> {
+    number: Option<u64>,
+    delimiter: char,
+    width: usize,
+    content: &'a str,
+}
+
+impl Marker<'_> {
+    fn interrupts_paragraph(&self) -> bool {
+        !self.content.trim().is_empty() && self.number.is_none_or(|n| n == 1)
+    }
+}
+
+fn list_marker(rest: &str) -> Option<Marker<'_>> {
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let mut chars = rest[digits..].chars();
+    let delimiter = chars.next()?;
+    let number = match (digits, delimiter) {
+        (0, '-' | '+' | '*') => None,
+        (1..=9, '.' | ')') => Some(rest[..digits].parse().ok()?),
+        _ => return None,
+    };
+    let content = chars.as_str();
+    (content.is_empty() || content.starts_with([' ', '\t'])).then_some(Marker {
+        number,
+        delimiter,
+        width: digits + 1,
+        content,
+    })
+}
+
+/// The list starting at `lines[0]`, whose marker is `first`.
+fn list(lines: &[&str], first: &Marker<'_>, depth: usize) -> (Block, usize) {
     let mut items = Vec::new();
-    let mut paragraph: Vec<String> = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
-    let mut math_block: Option<Vec<String>> = None;
-    let mut in_html_comment = false;
-
-    for raw_line in normalized.split('\n') {
-        let trimmed = raw_line.trim();
-
-        if in_html_comment {
-            if trimmed.contains("-->") {
-                in_html_comment = false;
-            }
+    let mut at = 0;
+    let mut used = 0;
+    while let Some(&line) = lines.get(at) {
+        let (columns, rest) = indent(line);
+        if rest.is_empty() {
+            at += 1;
             continue;
         }
-
-        if let Some((fence_ch, fence_len)) = fence {
-            if is_closing_fence(trimmed, fence_ch, fence_len) {
-                fence = None;
-            }
-            continue;
+        if columns >= 4 || is_thematic_break(rest) {
+            break;
         }
-
-        if let Some(lines) = &mut math_block {
-            if trimmed == "$$" {
-                push_math_block(&mut items, lines);
-                math_block = None;
-            } else if !trimmed.is_empty() {
-                lines.push(trimmed.to_owned());
-            }
-            continue;
-        }
-
-        if let Some(opened) = opening_fence(trimmed) {
-            flush_para(&mut items, &mut paragraph);
-            fence = Some(opened);
-            continue;
-        }
-
-        if trimmed.starts_with("<!--") {
-            flush_para(&mut items, &mut paragraph);
-            if !trimmed.contains("-->") {
-                in_html_comment = true;
-            }
-            continue;
-        }
-
-        if trimmed == "$$" {
-            flush_para(&mut items, &mut paragraph);
-            math_block = Some(Vec::new());
-            continue;
-        }
-
-        if is_thematic_break(trimmed) {
-            flush_para(&mut items, &mut paragraph);
-            items.push(Item::PageBreak);
-            continue;
-        }
-
-        if trimmed.is_empty() || is_link_definition(trimmed) || is_table_separator(trimmed) {
-            if trimmed.is_empty() {
-                flush_para(&mut items, &mut paragraph);
-            }
-            continue;
-        }
-
-        if let Some((level, title)) = parse_atx_heading(trimmed) {
-            flush_para(&mut items, &mut paragraph);
-            let clean = strip_inline(title).trim().to_owned();
-            if !clean.is_empty() {
-                items.push(Item::Block {
-                    text: clean,
-                    size: heading_size(level),
-                    is_heading: true,
-                });
-            }
-            continue;
-        }
-
-        let line = strip_blockquote_prefix(raw_line);
-        let clean = strip_inline(line).trim_end().to_owned();
-        if !clean.trim().is_empty() {
-            paragraph.push(clean);
-        }
+        let Some(marker) = list_marker(rest).filter(|m| m.delimiter == first.delimiter) else {
+            break;
+        };
+        let (item, taken) = list_item(&lines[at..], columns, &marker, depth);
+        items.push(item);
+        at += taken;
+        used = at;
     }
-
-    if let Some(lines) = math_block {
-        push_math_block(&mut items, &lines);
-    }
-    flush_para(&mut items, &mut paragraph);
-    items
+    let block = Block::List {
+        start: first.number,
+        items,
+    };
+    (block, used)
 }
 
-fn opening_fence(trimmed: &str) -> Option<(char, usize)> {
-    let first = trimmed.chars().next()?;
-    if first != '`' && first != '~' {
+/// The item starting at `lines[0]`, indented by `columns`.
+fn list_item(lines: &[&str], columns: usize, marker: &Marker<'_>, depth: usize) -> (ListItem, usize) {
+    let (spaces, text) = indent(marker.content);
+    // Past 4 spaces the item starts with indented code.
+    let (spaces, text) = if text.is_empty() || spaces > 4 {
+        (1, strip_columns(marker.content, 1))
+    } else {
+        (spaces, text)
+    };
+    let content_indent = columns + marker.width + spaces;
+    let (task, text) = task_box(text);
+    let mut inner = vec![text];
+    let mut taken = 1;
+    for &line in &lines[1..] {
+        let (columns, rest) = indent(line);
+        if rest.is_empty() {
+            inner.push("");
+            continue;
+        }
+        if columns >= content_indent {
+            inner.push(strip_columns(line, content_indent));
+        } else if is_lazy(inner.last(), line) {
+            inner.push(rest);
+        } else {
+            break;
+        }
+        taken = inner.len();
+    }
+    inner.truncate(taken);
+    let blocks = parse_lines(&inner, depth + 1);
+    (ListItem { task, blocks }, taken)
+}
+
+/// Splits a GFM task box off the start of an item.
+fn task_box(text: &str) -> (Option<bool>, &str) {
+    for (mark, checked) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
+        if let Some(after) = text.strip_prefix(mark)
+            && (after.is_empty() || after.starts_with([' ', '\t']))
+        {
+            return (Some(checked), after.trim_start());
+        }
+    }
+    (None, text)
+}
+
+/// The table whose header is `lines[0]` and separator row `lines[1]`.
+fn table(lines: &[&str]) -> Option<(Block, usize)> {
+    let header = lines.first()?;
+    let separator = lines.get(1)?;
+    if !header.contains('|') || !is_table_separator(separator) {
         return None;
     }
-    let len = trimmed.chars().take_while(|&c| c == first).count();
-    (len >= 3).then_some((first, len))
+    let head = split_cells(header);
+    let width = head.len();
+    if width != split_cells(separator).len() {
+        return None;
+    }
+    let mut rows = vec![head];
+    for &line in &lines[2..] {
+        let (columns, rest) = indent(line);
+        if rest.is_empty() || interrupts(columns, rest) {
+            break;
+        }
+        // Short rows are not padded: that would be quadratic in the input.
+        let mut cells = split_cells(line);
+        cells.truncate(width);
+        rows.push(cells);
+    }
+    let used = rows.len() + 1;
+    Some((Block::Table { rows }, used))
 }
 
-fn is_closing_fence(trimmed: &str, ch: char, min_len: usize) -> bool {
-    let len = trimmed.chars().take_while(|&c| c == ch).count();
-    len >= min_len && trimmed[len * ch.len_utf8()..].trim().is_empty()
+/// The trimmed cells of a table row, `\|` standing for `|`.
+fn split_cells(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let mut chars = line.strip_prefix('|').unwrap_or(line).chars();
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut closed = false;
+    while let Some(c) = chars.next() {
+        closed = c == '|';
+        match c {
+            '|' => {
+                cells.push(cell.trim().to_owned());
+                cell.clear();
+            }
+            '\\' => match chars.next() {
+                Some('|') => cell.push('|'),
+                next => {
+                    cell.push('\\');
+                    cell.extend(next);
+                }
+            },
+            _ => cell.push(c),
+        }
+    }
+    if !closed {
+        cells.push(cell.trim().to_owned());
+    }
+    cells
+}
+
+/// `[label]: url "title"` on one line.
+fn link_definition(rest: &str) -> Option<Block> {
+    let (label, after) = rest.strip_prefix('[')?.split_once("]:")?;
+    if label.trim().is_empty() || label.contains(['[', ']']) {
+        return None;
+    }
+    let after = after.trim();
+    let (url, title) = after.split_once([' ', '\t']).unwrap_or((after, ""));
+    let title = title.trim();
+    let is_title = title.is_empty()
+        || [('"', '"'), ('\'', '\''), ('(', ')')]
+            .into_iter()
+            .any(|(open, close)| {
+                title.len() >= 2 && title.starts_with(open) && title.ends_with(close)
+            });
+    let url = url
+        .strip_prefix('<')
+        .and_then(|url| url.strip_suffix('>'))
+        .unwrap_or(url);
+    (!url.is_empty() && is_title).then(|| Block::LinkDefinition {
+        label: label.to_owned(),
+        url: url.to_owned(),
+    })
 }
 
 fn is_thematic_break(trimmed: &str) -> bool {
@@ -338,30 +776,23 @@ fn is_thematic_break(trimmed: &str) -> bool {
     count >= 3
 }
 
-fn is_link_definition(trimmed: &str) -> bool {
-    let Some(rest) = trimmed.strip_prefix('[') else {
-        return false;
-    };
-    let Some((_, after)) = rest.split_once("]:") else {
-        return false;
-    };
-    !after.trim().is_empty()
+fn is_table_separator(line: &str) -> bool {
+    let (columns, rest) = indent(line);
+    columns < 4
+        && rest.contains('|')
+        && split_cells(rest).iter().all(|cell| {
+            let cell = cell.strip_prefix(':').unwrap_or(cell);
+            let cell = cell.strip_suffix(':').unwrap_or(cell);
+            !cell.is_empty() && cell.bytes().all(|b| b == b'-')
+        })
 }
 
-fn is_table_separator(trimmed: &str) -> bool {
-    trimmed.contains('-')
-        && trimmed.contains('|')
-        && trimmed
-            .chars()
-            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
-}
-
-fn parse_atx_heading(trimmed: &str) -> Option<(usize, &str)> {
-    let level = trimmed.bytes().take_while(|&b| b == b'#').count();
-    if !(1..=6).contains(&level) {
-        return None;
-    }
-    let rest = &trimmed[level..];
+fn parse_atx_heading(trimmed: &str) -> Option<(u8, &str)> {
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    let level = u8::try_from(hashes)
+        .ok()
+        .filter(|level| (1..=6).contains(level))?;
+    let rest = &trimmed[hashes..];
     if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
         return None;
     }
@@ -375,125 +806,173 @@ fn parse_atx_heading(trimmed: &str) -> Option<(usize, &str)> {
     Some((level, content))
 }
 
-fn strip_blockquote_prefix(line: &str) -> &str {
-    let mut s = line.trim_start_matches([' ', '\t']);
-    while let Some(rest) = s.strip_prefix('>') {
-        s = rest.strip_prefix(' ').unwrap_or(rest);
-        s = s.trim_start_matches([' ', '\t']);
+/// Appends the text-block markup of `source` to `out`. Each helper takes the
+/// source from its first character on and returns the bytes it consumed.
+fn push_inline(out: &mut String, source: &str, depth: usize) {
+    let mut i = 0;
+    while let Some(c) = source[i..].chars().next() {
+        let tail = &source[i..];
+        i += match c {
+            ' ' | '\t' | '\n' => push_space(out, tail),
+            '\\' => push_escape(out, tail),
+            '`' => push_code_span(out, tail),
+            '$' => push_math(out, tail),
+            '&' => push_entity(out, tail),
+            '<' => skip_html(out, tail),
+            '[' | '!' => push_link(out, tail, depth),
+            _ => {
+                out.push(c);
+                c.len_utf8()
+            }
+        };
     }
-    if s.len() < line.len() { s } else { line }
 }
 
-/// Strips unsupported inline Markdown (`**bold**`, `*italic*`, `` `code` ``,
-/// `~~strike~~`, `![img](url)`, `[text](url)`, `<tag>`) while keeping `$…$`
-/// TeX math untouched and converting inline `$$…$$` to `$…$`.
-#[must_use]
-pub fn strip_inline(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        // Escaped character: keep `\$` for TeX literal `$`, unwrap other punctuation.
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            let next = bytes[i + 1];
-            if next == b'$' {
-                out.push_str("\\$");
-                i += 2;
-                continue;
-            }
-            if next.is_ascii_punctuation() {
-                out.push(char::from(next));
-                i += 2;
-                continue;
-            }
-        }
-
-        // Display/inline TeX math: preserve inner TeX verbatim.
-        if bytes[i] == b'$' {
-            if bytes.get(i + 1) == Some(&b'$')
-                && let Some(end) = find_unescaped(&input[i + 2..], "$$")
-            {
-                let inner = input[i + 2..i + 2 + end].trim();
-                out.push('$');
-                out.push_str(inner);
-                out.push('$');
-                i = i + 2 + end + 2;
-                continue;
-            }
-            if let Some(end) = find_unescaped(&input[i + 1..], "$") {
-                out.push_str(&input[i..=i + 1 + end]);
-                i = i + 1 + end + 1;
-                continue;
-            }
-        }
-
-        // Inline code span: unwrap backtick delimiters.
-        if bytes[i] == b'`' {
-            let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-            let delim = &input[i..i + ticks];
-            if let Some(end) = input[i + ticks..].find(delim) {
-                let code = &input[i + ticks..i + ticks + end];
-                out.push_str(code.trim());
-                i = i + ticks + end + ticks;
-                continue;
-            }
-        }
-
-        // Image `![alt](url)` or `![alt][ref]`: drop completely.
-        if bytes[i] == b'!'
-            && bytes.get(i + 1) == Some(&b'[')
-            && let Some(next_i) = parse_link_end(input, i + 1).map(|(_, end)| end)
-        {
-            i = next_i;
-            continue;
-        }
-
-        // Link `[text](url)` or `[text][ref]`: keep `text` without target.
-        if bytes[i] == b'['
-            && let Some((label, next_i)) = parse_link_end(input, i)
-        {
-            out.push_str(&strip_inline(label));
-            i = next_i;
-            continue;
-        }
-
-        // Inline HTML tag `<...>`: drop.
-        if bytes[i] == b'<'
-            && let Some(end) = input[i + 1..].find('>')
-            && is_html_tag(&input[i + 1..i + 1 + end])
-        {
-            i = i + 1 + end + 1;
-            continue;
-        }
-
-        // Multi-char emphasis/strikethrough delimiters.
-        if matches!(bytes.get(i..i + 2), Some(b"**" | b"__" | b"~~")) {
-            i += 2;
-            continue;
-        }
-
-        // Single `*` or `_` emphasis: keep intraword `_` (like `snake_case`).
-        if bytes[i] == b'*' {
-            i += 1;
-            continue;
-        }
-        if bytes[i] == b'_' {
-            let prev_alnum = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
-            let next_alnum = bytes.get(i + 1).is_some_and(u8::is_ascii_alphanumeric);
-            if prev_alnum && next_alnum {
-                out.push('_');
-            }
-            i += 1;
-            continue;
-        }
-
-        let ch = input[i..].chars().next().unwrap_or_default();
-        out.push(ch);
-        i += ch.len_utf8();
+/// Whitespace: a line end is a space, or a new line after two spaces.
+fn push_space(out: &mut String, tail: &str) -> usize {
+    let after = tail.trim_start_matches([' ', '\t']);
+    let run = &tail[..tail.len() - after.len()];
+    if let Some(next) = after.strip_prefix('\n') {
+        out.push(if run.ends_with("  ") { '\n' } else { ' ' });
+        tail.len() - next.trim_start_matches([' ', '\t']).len()
+    } else {
+        out.push_str(run);
+        run.len()
     }
+}
 
-    out
+/// Pushes a character that must show as itself in a text block.
+fn push_literal(out: &mut String, c: char) {
+    if matches!(c, '*' | '_' | '`' | '~' | '$') {
+        out.push('\\');
+    }
+    out.push(c);
+}
+
+fn push_escape(out: &mut String, tail: &str) -> usize {
+    match tail[1..].chars().next() {
+        Some('\n') => {
+            out.push('\n');
+            tail.len() - tail[2..].trim_start_matches([' ', '\t']).len()
+        }
+        Some(c) if c.is_ascii_punctuation() => {
+            push_literal(out, c);
+            2
+        }
+        _ => {
+            out.push('\\');
+            1
+        }
+    }
+}
+
+/// Copies `text` with its line ends as spaces.
+fn push_flat(out: &mut String, text: &str) {
+    out.extend(text.chars().map(|c| if c == '\n' { ' ' } else { c }));
+}
+
+fn push_code_span(out: &mut String, tail: &str) -> usize {
+    let ticks = tail.len() - tail.trim_start_matches('`').len();
+    let mut at = ticks;
+    while let Some(found) = tail[at..].find('`') {
+        let start = at + found;
+        let run = tail.len() - start - tail[start..].trim_start_matches('`').len();
+        if run == ticks {
+            push_flat(out, &tail[..start + run]);
+            return start + run;
+        }
+        at = start + run;
+    }
+    out.push_str(&tail[..ticks]);
+    ticks
+}
+
+/// TeX is copied as written; inline `$$…$$` becomes `$…$`.
+fn push_math(out: &mut String, tail: &str) -> usize {
+    if let Some(body) = tail.strip_prefix("$$") {
+        if let Some(end) = find_unescaped(body, "$$") {
+            out.push('$');
+            push_flat(out, body[..end].trim());
+            out.push('$');
+            return end + 4;
+        }
+        out.push_str("$$");
+        return 2;
+    }
+    if let Some(end) = find_unescaped(&tail[1..], "$") {
+        push_flat(out, &tail[..end + 2]);
+        return end + 2;
+    }
+    out.push('$');
+    1
+}
+
+fn push_entity(out: &mut String, tail: &str) -> usize {
+    if let Some((c, length)) = entity(tail) {
+        push_literal(out, c);
+        length
+    } else {
+        out.push('&');
+        1
+    }
+}
+
+/// The character of the entity opening `tail`, and the entity's length.
+fn entity(tail: &str) -> Option<(char, usize)> {
+    // The longest one read is `&#1114111;`, with room for leading zeros.
+    let end = tail.bytes().take(12).position(|b| b == b';')?;
+    let c = match &tail[1..end] {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        // The font subset may lack U+00A0.
+        "nbsp" => ' ',
+        name => {
+            let number = name.strip_prefix('#')?;
+            let (digits, radix) = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => (hex, 16),
+                None => (number, 10),
+            };
+            if !digits.chars().all(|c| c.is_digit(radix)) {
+                return None;
+            }
+            let code = u32::from_str_radix(digits, radix).ok()?;
+            char::from_u32(code).filter(|&c| c != '\0')?
+        }
+    };
+    Some((c, end + 1))
+}
+
+/// Removes an HTML comment or tag; any other `<` is text.
+fn skip_html(out: &mut String, tail: &str) -> usize {
+    if let Some(body) = tail.strip_prefix("<!--")
+        && let Some(end) = body.find("-->")
+    {
+        return end + 7;
+    }
+    if let Some(end) = tail.find('>')
+        && is_html_tag(&tail[1..end])
+    {
+        return end + 1;
+    }
+    out.push('<');
+    1
+}
+
+/// Links and images are flattened to their text or alt (laid out by T225).
+fn push_link(out: &mut String, tail: &str, depth: usize) -> usize {
+    let open = usize::from(tail.starts_with('!'));
+    if depth < MAX_DEPTH
+        && tail[open..].starts_with('[')
+        && let Some((label, end)) = parse_link_end(tail, open)
+    {
+        push_inline(out, label, depth + 1);
+        return end;
+    }
+    out.push_str(&tail[..1]);
+    1
 }
 
 fn find_unescaped(haystack: &str, needle: &str) -> Option<usize> {
@@ -559,11 +1038,15 @@ fn parse_link_end(input: &str, open_bracket: usize) -> Option<(&str, usize)> {
     }
 }
 
+/// Whether `<inner>` is a tag; `<https://…>` is not.
 fn is_html_tag(inner: &str) -> bool {
-    let s = inner.trim_start_matches('/');
-    s.chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '!')
+    if inner.starts_with('!') {
+        return true;
+    }
+    let name = inner.strip_prefix('/').unwrap_or(inner);
+    let after = name.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-');
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || c == '/'))
 }
 
 #[cfg(test)]
