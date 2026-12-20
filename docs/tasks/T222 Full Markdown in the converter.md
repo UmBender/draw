@@ -1,12 +1,12 @@
 ---
 id: T222
 title: Full Markdown in the converter
-status: in-progress
+status: review
 wave: 98
 branch: task/T222-full-markdown-in-the-converter
 depends_on: [T221, T224]
 adrs: [ADR-T222-1]
-feature: ""
+feature: "[[Markdown conversion]]"
 tutorial: ""
 tags: [task, core, markdown, cli]
 ---
@@ -156,7 +156,7 @@ Tests are unit tests in `markdown.rs`; `texts(doc, page)` is a test helper retur
 - [x] models — `feat(T222): parse Markdown into blocks and inlines`
 - [x] behaviour — `feat(T222): convert headings, breaks, emphasis and code blocks`
 - [x] quality — `chore(T222): pass clippy and rustfmt`
-- [ ] docs — `docs(T222): document the Markdown conversion`
+- [x] docs — `docs(T222): document the Markdown conversion`
 
 ## Log
 
@@ -168,3 +168,4 @@ Tests are unit tests in `markdown.rs`; `texts(doc, page)` is a test helper retur
 - 2026-12-20 — behaviour (batch): parser, `inline_markup` and layout written; the 9 `markdown` tests pass. UNATTENDED CHOICE, all in rows the tests do not pin: links show their text and images their alt until T225; `<https://…>` is not an HTML tag and stays as written; fenced code inside a list item keeps its own lines in the list block; short table rows are not padded (quadratic on hostile input); containers nest up to 16 levels. Known limit of the ADR's fixed fence: indented code holding a ` ``` ` line closes the drawn block early.
 - 2026-12-20 — for the quality step: the only clippy error is `assert_is_empty` on the pinned line `assert!(page_shapes(&doc, 1).is_empty());` in `setext_headings`. `assert_eq!(page_shapes(&doc, 1), Vec::<Shape>::new());` asserts the same thing, so it is a lint fix and not a change to the test; record it for the owner when applying it.
 - 2026-12-20 — quality (batch): `cargo fmt` and `scripts/check.sh` green. UNATTENDED CHOICE, for the owner to check: in the committed test `setext_headings`, `assert!(page_shapes(&doc, 1).is_empty());` became `assert_eq!(page_shapes(&doc, 1), Vec::<Shape>::new());` to satisfy clippy `assert_is_empty`; same assertion, the form used elsewhere in the repo. The other test edits are rustfmt line breaks only. Next: docs step.
+- 2026-12-20 — docs (batch): feature note `Markdown conversion`, site recipes and limitations (also corrected its "no styling" line, stale since T221). `src/main.rs` unchanged: its help does not list what is converted. No tutorial (none in the frontmatter). To check by eye: soft breaks now join lines and text is not wrapped, so long paragraphs draw as long lines.
