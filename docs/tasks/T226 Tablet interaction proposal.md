@@ -66,7 +66,7 @@ This task produces a proposal document and a standalone HTML visual prototype, w
 
 - [x] spec — `docs(T226): specify tablet interaction proposal acceptance criteria`
 - [x] proposal — `docs(T226): write tablet interaction proposal`
-- [ ] prototype — `docs(T226): add tablet UI visual prototype`
+- [x] prototype — `docs(T226): add tablet UI visual prototype`
 - [ ] verify & review — `docs(T226): verify acceptance criteria and mark for review`
 
 Skipped code steps (no Rust code in scope): `tests`, `models`, `behaviour`, Rust `quality`.
@@ -79,3 +79,4 @@ None: a docs-only proposal task (no user-facing code shipped; T230 and T231 add 
 
 - 2026-12-20 — Branched `task/T226-tablet-interaction-proposal` from `main`, refined spec into AC-1..AC-7 (incorporating owner's 2026-12-20 visual prototype requirement), set `status: in-progress`, and split remaining work into `proposal`, `prototype`, and `verify & review` commits (skipping code-only workflow steps per [[T72 Feature proposal]]).
 - 2026-12-20 — Wrote `docs/proposals/Tablet interaction proposal.md` covering the 13-app × 10-topic survey, Android/Material guidelines, full 44-variant `Command` plus non-`Command` inventory, 19 scored ideas (`Verdict: pending`), 5-item short list, and owner decisions; checked all wikilinks, template fields, command coverage, and ranking math. Next: `prototype` (`docs/proposals/tablet-prototype.html`).
+- 2026-12-20 — Added self-contained visual prototype `docs/proposals/tablet-prototype.html` (Lenovo Tab M11 1920×1200 frame, Kanagawa Dragon palette tokens from `theme.rs`/`palette.rs`, dark/light theme toggle, dock/collapse/safe-zone toggles, and all 6 interactive mockup views: landscape writing, portrait, split-screen, menus & pickers, text & TeX entry, and gestures & palm rejection; zero external dependencies). Fixed radial menu caption placement in View 4 to avoid overlapping the dial. Next: `verify & review`.

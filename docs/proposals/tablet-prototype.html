@@ -1,0 +1,2355 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-dock="top" data-collapsed="false" data-safezones="false">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>draw — Tablet Interaction Visual Prototype (Lenovo Tab M11)</title>
+<style>
+  /* Theme tokens directly from crates/draw-core/src/theme.rs (Kanagawa Dragon)
+     and crates/draw-core/src/core/palette.rs */
+  :root,
+  [data-theme="dark"] {
+    --page-bg: #111010;
+    --page-surface: #1c1a1a;
+    --page-border: #343332;
+    --page-text: #c5c9c5;
+    --page-dim: #a6a69c;
+    --page-muted: #666765;
+
+    --canvas: #181616;
+    --text-on-fill: #181616;
+    --ink: #c5c9c5;
+    --red: #d16961;
+    --green: #8aa86e;
+    --blue: #7fa8bc;
+    --yellow: #ceb680;
+    --magenta: #aa88ac;
+
+    --selection-outline: #7fa8bc;
+    --marquee-fill: rgba(45, 79, 103, 0.25);
+    --dot-grid: rgba(166, 166, 156, 0.35);
+    --formula-source: #d16961;
+    --formula-source-alt: #ceb680;
+
+    --toolbar-bg: #0d0c0c;
+    --toolbar-border: #a6a69c;
+    --toolbar-text: #c5c9c5;
+    --toolbar-active: #7fa8bc;
+    --toolbar-active-fill: #2d4f67;
+    --toolbar-disabled: 0.30;
+
+    --menu-island: rgba(24, 22, 22, 0.80);
+    --menu-panel: rgba(24, 22, 22, 0.94);
+    --menu-border: rgba(52, 51, 50, 0.85);
+    --menu-border-solid: #343332;
+    --menu-key-fill: #222120;
+    --menu-muted: #666765;
+    --menu-dim-text: #a6a69c;
+    --menu-active-bright: #75b8d3;
+
+    --bezel-outer: #252424;
+    --bezel-inner: #0a0909;
+    --bezel-rim: #3e3c3b;
+    --pdf-bg: #201e1e;
+    --pdf-card: #272525;
+    --ime-bg: #121111;
+    --ime-key: #242221;
+    --ime-key-fn: #1c1b1a;
+    --scrim: rgba(13, 12, 12, 0.48);
+  }
+
+  [data-theme="light"] {
+    --page-bg: #e7e3da;
+    --page-surface: #f4f1ea;
+    --page-border: #cfc9bc;
+    --page-text: #242220;
+    --page-dim: #5c5954;
+    --page-muted: #7d7972;
+
+    --canvas: #f4f1ea;
+    --text-on-fill: #f4f1ea;
+    --ink: #242220;
+    --red: #b8433d;
+    --green: #4d7738;
+    --blue: #346e88;
+    --yellow: #9a6d1f;
+    --magenta: #7d4e80;
+
+    --selection-outline: #346e88;
+    --marquee-fill: rgba(52, 110, 136, 0.16);
+    --dot-grid: rgba(92, 89, 84, 0.28);
+    --formula-source: #b8433d;
+    --formula-source-alt: #9a6d1f;
+
+    --toolbar-bg: #ebe7de;
+    --toolbar-border: #8b867d;
+    --toolbar-text: #242220;
+    --toolbar-active: #346e88;
+    --toolbar-active-fill: rgba(52, 110, 136, 0.20);
+    --toolbar-disabled: 0.32;
+
+    --menu-island: rgba(250, 248, 243, 0.88);
+    --menu-panel: rgba(250, 248, 243, 0.96);
+    --menu-border: rgba(180, 174, 163, 0.85);
+    --menu-border-solid: #c5bfb2;
+    --menu-key-fill: #e3dfd5;
+    --menu-muted: #7d7972;
+    --menu-dim-text: #5c5954;
+    --menu-active-bright: #1e5b75;
+
+    --bezel-outer: #2f2e2d;
+    --bezel-inner: #121111;
+    --bezel-rim: #4b4947;
+    --pdf-bg: #ffffff;
+    --pdf-card: #f6f4ef;
+    --ime-bg: #dfdbd2;
+    --ime-key: #faf8f3;
+    --ime-key-fn: #d1ccc1;
+    --scrim: rgba(36, 34, 32, 0.22);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--page-bg);
+    color: var(--page-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, Cantarell, sans-serif;
+    line-height: 1.45;
+    min-height: 100vh;
+    transition: background 0.2s ease, color 0.2s ease;
+  }
+
+  .shell {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 16px 20px 32px;
+  }
+
+  /* Header & Controls */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding: 12px 16px;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 14px;
+    margin-bottom: 14px;
+  }
+
+  .brand h1 {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .brand .meta {
+    font-size: 0.78rem;
+    color: var(--page-dim);
+    margin-top: 2px;
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ctrl-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    background: var(--menu-key-fill);
+    border: 1px solid var(--page-border);
+    border-radius: 10px;
+  }
+
+  .ctrl-label {
+    font-size: 0.72rem;
+    color: var(--page-dim);
+    padding: 0 6px;
+    user-select: none;
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--page-text);
+    font-size: 0.78rem;
+    font-weight: 500;
+    padding: 6px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+
+  .btn:hover {
+    background: var(--marquee-fill);
+  }
+
+  .btn[aria-pressed="true"],
+  .btn.active {
+    background: var(--toolbar-active-fill);
+    border-color: var(--toolbar-active);
+    color: var(--menu-active-bright);
+  }
+
+  /* View Tabs */
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .tab {
+    appearance: none;
+    flex: 1 1 175px;
+    text-align: left;
+    padding: 10px 12px;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 12px;
+    color: var(--page-text);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, transform 0.1s;
+  }
+
+  .tab:hover {
+    border-color: var(--toolbar-active);
+  }
+
+  .tab[aria-selected="true"] {
+    background: var(--toolbar-active-fill);
+    border-color: var(--toolbar-active);
+    box-shadow: 0 0 0 1px var(--toolbar-active);
+  }
+
+  .tab-num {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--menu-active-bright);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .tab-title {
+    display: block;
+    font-size: 0.88rem;
+    font-weight: 600;
+    margin-top: 1px;
+  }
+
+  .tab-sub {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--page-dim);
+    margin-top: 2px;
+  }
+
+  /* Panels */
+  .view-panel {
+    display: none;
+  }
+
+  .view-panel.active {
+    display: block;
+  }
+
+  /* Device Frame: Lenovo Tab M11 (TB330FU) 11-inch 1920x1200 (16:10) */
+  .stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .tablet-bezel {
+    position: relative;
+    background: linear-gradient(145deg, var(--bezel-outer), var(--bezel-inner));
+    border: 2px solid var(--bezel-rim);
+    border-radius: 26px;
+    padding: 18px;
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    width: 100%;
+    max-width: 1120px;
+  }
+
+  .tablet-bezel.portrait {
+    max-width: 620px;
+    padding: 18px;
+  }
+
+  .camera-dot {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #1b2228;
+    border: 1px solid #3c4852;
+    top: 5px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .tablet-bezel.portrait .camera-dot {
+    top: 50%;
+    left: auto;
+    right: 5px;
+    transform: translateY(-50%);
+  }
+
+  .tablet-screen {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--canvas);
+    border: 1px solid #000;
+  }
+
+  .tablet-screen svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  /* Sub-controls inside specific views */
+  .subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 1120px;
+  }
+
+  .sub-pill {
+    appearance: none;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--page-border);
+    background: var(--page-surface);
+    color: var(--page-text);
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+
+  .sub-pill.active {
+    background: var(--toolbar-active-fill);
+    border-color: var(--toolbar-active);
+    color: var(--menu-active-bright);
+    font-weight: 600;
+  }
+
+  /* Callout notes beneath each view */
+  .notes-card {
+    width: 100%;
+    max-width: 1120px;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px 18px;
+    font-size: 0.82rem;
+  }
+
+  .notes-card h3 {
+    margin: 0 0 4px;
+    font-size: 0.84rem;
+    color: var(--menu-active-bright);
+  }
+
+  .notes-card p {
+    margin: 0;
+    color: var(--page-dim);
+  }
+
+  .tag {
+    display: inline-block;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--menu-key-fill);
+    border: 1px solid var(--page-border);
+    color: var(--page-text);
+    margin-right: 4px;
+  }
+
+  /* Palette footer */
+  .palette-bar {
+    margin-top: 20px;
+    padding: 12px 16px;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 0.76rem;
+    color: var(--page-dim);
+  }
+
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .swatch-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: var(--menu-key-fill);
+    border: 1px solid var(--page-border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    color: var(--page-text);
+  }
+
+  .swatch-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1px solid rgba(128, 128, 128, 0.45);
+    display: inline-block;
+  }
+
+  /* Interactive SVG styling helpers */
+  .svg-clickable { cursor: pointer; }
+  .svg-clickable:hover { opacity: 0.88; }
+
+  /* Conditional dock positions in View 1 */
+  .dock-variant { display: none; }
+  [data-dock="top"][data-collapsed="false"] .dock-top { display: inline; }
+  [data-dock="left"][data-collapsed="false"] .dock-left { display: inline; }
+  [data-dock="right"][data-collapsed="false"] .dock-right { display: inline; }
+  [data-collapsed="true"] .dock-collapsed { display: inline; }
+
+  /* Portrait collapsed toggle */
+  .portrait-expanded { display: inline; }
+  .portrait-collapsed { display: none; }
+  [data-collapsed="true"] .portrait-expanded { display: none; }
+  [data-collapsed="true"] .portrait-collapsed { display: inline; }
+
+  /* Safe-zone overlay toggle */
+  .safezone-overlay { display: none; pointer-events: none; }
+  [data-safezones="true"] .safezone-overlay { display: inline; }
+
+  /* Menus view focus filter */
+  .menu-group { transition: opacity 0.18s ease; }
+  [data-menufocus="colour"] .menu-group:not([data-menu="colour"]),
+  [data-menufocus="tools"] .menu-group:not([data-menu="tools"]),
+  [data-menufocus="radial"] .menu-group:not([data-menu="radial"]),
+  [data-menufocus="palette"] .menu-group:not([data-menu="palette"]) {
+    opacity: 0.14;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- Prototype Header -->
+  <header class="topbar">
+    <div class="brand">
+      <h1>draw — Tablet Interaction Visual Prototype (T226)</h1>
+      <div class="meta">Target device: Lenovo Tab M11 (TB330FU) · 11.0-inch · 1920×1200 (16:10, ~207 ppi, 1280×800 dp @ 1.5×) · Android 15 (ZUI 17) · Active Stylus</div>
+    </div>
+    <div class="controls">
+      <div class="ctrl-group" role="group" aria-label="Theme toggle">
+        <span class="ctrl-label">Theme</span>
+        <button type="button" class="btn active" id="btn-theme-dark" aria-pressed="true" onclick="setTheme('dark')">Dark (Dragon)</button>
+        <button type="button" class="btn" id="btn-theme-light" aria-pressed="false" onclick="setTheme('light')">Light (Paper)</button>
+      </div>
+      <div class="ctrl-group" role="group" aria-label="Toolbar dock edge">
+        <span class="ctrl-label">Dock</span>
+        <button type="button" class="btn active" id="btn-dock-top" aria-pressed="true" onclick="setDock('top')">Top</button>
+        <button type="button" class="btn" id="btn-dock-left" aria-pressed="false" onclick="setDock('left')">Left</button>
+        <button type="button" class="btn" id="btn-dock-right" aria-pressed="false" onclick="setDock('right')">Right</button>
+      </div>
+      <div class="ctrl-group" role="group" aria-label="Toolbar and safe zone toggles">
+        <button type="button" class="btn" id="btn-collapse" aria-pressed="false" onclick="toggleCollapse()">Collapse bar</button>
+        <button type="button" class="btn" id="btn-safezones" aria-pressed="false" onclick="toggleSafeZones()">Safe zones</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Six View Tabs -->
+  <nav class="tabs" role="tablist" aria-label="Tablet prototype views">
+    <button type="button" class="tab" role="tab" id="tab-landscape" aria-selected="true" aria-controls="panel-landscape" data-view="landscape">
+      <span class="tab-num">View 1 · Expanded ≥ 840 dp</span>
+      <span class="tab-title">Landscape writing</span>
+      <span class="tab-sub">Math notes, 48 dp dock, hover cursor</span>
+    </button>
+    <button type="button" class="tab" role="tab" id="tab-portrait" aria-selected="false" aria-controls="panel-portrait" data-view="portrait">
+      <span class="tab-num">View 2 · Medium 600–839 dp</span>
+      <span class="tab-title">Portrait</span>
+      <span class="tab-sub">Reflowed bar, selection bar &amp; handles</span>
+    </button>
+    <button type="button" class="tab" role="tab" id="tab-split" aria-selected="false" aria-controls="panel-split" data-view="split">
+      <span class="tab-num">View 3 · Compact &lt; 600 dp</span>
+      <span class="tab-title">Split-screen</span>
+      <span class="tab-sub">PDF problem beside minimal 5-target bar</span>
+    </button>
+    <button type="button" class="tab" role="tab" id="tab-menus" aria-selected="false" aria-controls="panel-menus" data-view="menus">
+      <span class="tab-num">View 4 · Overlays</span>
+      <span class="tab-title">Menus &amp; pickers</span>
+      <span class="tab-sub">Colour/width, options, radial, palette</span>
+    </button>
+    <button type="button" class="tab" role="tab" id="tab-tex" aria-selected="false" aria-controls="panel-tex" data-view="tex">
+      <span class="tab-num">View 5 · Android IME</span>
+      <span class="tab-title">Text &amp; TeX entry</span>
+      <span class="tab-sub">On-screen keyboard &amp; LaTeX formula bar</span>
+    </button>
+    <button type="button" class="tab" role="tab" id="tab-gestures" aria-selected="false" aria-controls="panel-gestures" data-view="gestures">
+      <span class="tab-num">View 6 · Input Rules</span>
+      <span class="tab-title">Gestures &amp; palm rejection</span>
+      <span class="tab-sub">Pen vs finger, undo/redo, edge bands</span>
+    </button>
+  </nav>
+
+  <!-- =================================================================== -->
+  <!-- VIEW 1: LANDSCAPE WRITING                                           -->
+  <!-- =================================================================== -->
+  <section class="view-panel active" id="panel-landscape" role="tabpanel" aria-labelledby="tab-landscape">
+    <div class="stage">
+      <div class="tablet-bezel" aria-label="Lenovo Tab M11 landscape 1920x1200 device frame">
+        <div class="camera-dot" title="Front camera"></div>
+        <div class="tablet-screen">
+          <svg viewBox="0 0 1280 800" role="img" aria-label="Landscape writing canvas mockup">
+            <defs>
+              <pattern id="dots-1" width="32" height="32" patternUnits="userSpaceOnUse">
+                <circle cx="16" cy="16" r="1.4" fill="var(--dot-grid)"/>
+              </pattern>
+            </defs>
+
+            <!-- Canvas background & dot grid -->
+            <rect width="1280" height="800" fill="var(--canvas)"/>
+            <rect width="1280" height="800" fill="url(#dots-1)"/>
+
+            <!-- Android 15 Status Bar (28 dp safe zone) -->
+            <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="var(--menu-dim-text)">
+              <text x="24" y="20" font-weight="600">17:04</text>
+              <text x="80" y="20" fill="var(--menu-muted)">draw · calculus-sheet-3.draw</text>
+              <g transform="translate(1110, 8)">
+                <!-- Stylus connected badge -->
+                <rect x="0" y="0" width="66" height="18" rx="9" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1"/>
+                <text x="33" y="13" text-anchor="middle" font-size="10.5" fill="var(--menu-active-bright)" font-weight="600">Stylus</text>
+                <!-- WiFi & Battery -->
+                <path d="M82 14 a10 10 0 0 1 14 0 M85 11 a6 6 0 0 1 8 0" fill="none" stroke="var(--menu-dim-text)" stroke-width="1.5" stroke-linecap="round"/>
+                <rect x="106" y="4" width="24" height="11" rx="2.5" fill="none" stroke="var(--menu-dim-text)" stroke-width="1.4"/>
+                <rect x="108" y="6" width="17" height="7" rx="1" fill="var(--green)"/>
+                <rect x="131" y="7" width="2" height="5" rx="1" fill="var(--menu-dim-text)"/>
+              </g>
+            </g>
+
+            <!-- Hand-drawn mathematics notes on canvas -->
+            <g id="landscape-notes">
+              <!-- Section heading underline -->
+              <text x="112" y="168" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="30" fill="var(--ink)">Cauchy–Schwarz &amp; Convexity Notes</text>
+              <path d="M110 179 Q290 174 526 181" fill="none" stroke="var(--blue)" stroke-width="2.6" stroke-linecap="round"/>
+
+              <!-- Equation 1 (handwritten style) -->
+              <text x="120" y="246" font-family="Georgia, 'Times New Roman', serif" font-size="28" fill="var(--ink)">
+                <tspan font-style="italic">Claim:</tspan>
+                <tspan dx="12">(&#x2211;</tspan><tspan baseline-shift="sub" font-size="17">i=1..n</tspan>
+                <tspan dx="4" font-style="italic">a</tspan><tspan baseline-shift="sub" font-size="17">i</tspan>
+                <tspan font-style="italic">b</tspan><tspan baseline-shift="sub" font-size="17">i</tspan>
+                <tspan>)</tspan><tspan baseline-shift="super" font-size="18">2</tspan>
+                <tspan dx="10">&#x2264;</tspan>
+                <tspan dx="10">(&#x2211; </tspan><tspan font-style="italic">a</tspan><tspan baseline-shift="sub" font-size="17">i</tspan><tspan baseline-shift="super" font-size="17">2</tspan><tspan>)</tspan>
+                <tspan dx="4">&#x00B7;</tspan>
+                <tspan dx="4">(&#x2211; </tspan><tspan font-style="italic">b</tspan><tspan baseline-shift="sub" font-size="17">i</tspan><tspan baseline-shift="super" font-size="17">2</tspan><tspan>)</tspan>
+              </text>
+
+              <!-- Recognized crisp rectangle around key inequality (G4) -->
+              <rect x="104" y="204" width="538" height="66" rx="6" fill="none" stroke="var(--yellow)" stroke-width="2.2"/>
+              <g transform="translate(514, 191)">
+                <rect x="0" y="0" width="128" height="20" rx="10" fill="var(--menu-panel)" stroke="var(--yellow)" stroke-width="1"/>
+                <text x="64" y="13.5" text-anchor="middle" font-size="10.5" fill="var(--yellow)" font-family="ui-sans-serif, sans-serif">Snapped rect (G4)</text>
+              </g>
+
+              <!-- Proof steps in ink with coloured annotations -->
+              <text x="122" y="324" font-family="Georgia, serif" font-size="23" fill="var(--ink)">
+                Consider  p(t) = &#x2211; (a<tspan baseline-shift="sub" font-size="15">i</tspan>t &#x2212; b<tspan baseline-shift="sub" font-size="15">i</tspan>)<tspan baseline-shift="super" font-size="15">2</tspan>  &#x2265; 0   &#x2200; t &#x2208; &#x211D;
+              </text>
+              <text x="160" y="376" font-family="Georgia, serif" font-size="23" fill="var(--ink)">
+                = (&#x2211; a<tspan baseline-shift="sub" font-size="15">i</tspan><tspan baseline-shift="super" font-size="15">2</tspan>) t<tspan baseline-shift="super" font-size="15">2</tspan> &#x2212; 2(&#x2211; a<tspan baseline-shift="sub" font-size="15">i</tspan>b<tspan baseline-shift="sub" font-size="15">i</tspan>) t + (&#x2211; b<tspan baseline-shift="sub" font-size="15">i</tspan><tspan baseline-shift="super" font-size="15">2</tspan>)
+              </text>
+
+              <!-- Curved red arrow pointing to discriminant -->
+              <path d="M510 388 Q548 416 504 446" fill="none" stroke="var(--red)" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M514 447 L502 448 L507 437" fill="none" stroke="var(--red)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <text x="532" y="425" font-family="ui-sans-serif, sans-serif" font-size="16" fill="var(--red)" font-style="italic">discriminant &#x0394; &#x2264; 0</text>
+
+              <!-- Discriminant conclusion -->
+              <text x="160" y="464" font-family="Georgia, serif" font-size="25" fill="var(--green)">
+                &#x21D2;  4(&#x2211; a<tspan baseline-shift="sub" font-size="16">i</tspan>b<tspan baseline-shift="sub" font-size="16">i</tspan>)<tspan baseline-shift="super" font-size="16">2</tspan> &#x2212; 4(&#x2211; a<tspan baseline-shift="sub" font-size="16">i</tspan><tspan baseline-shift="super" font-size="16">2</tspan>)(&#x2211; b<tspan baseline-shift="sub" font-size="16">i</tspan><tspan baseline-shift="super" font-size="16">2</tspan>) &#x2264; 0  &#x25A1;
+              </text>
+
+              <!-- Freehand pressure-varied stroke being drawn right now -->
+              <text x="122" y="544" font-family="Georgia, serif" font-size="23" fill="var(--ink)">Integral form:</text>
+              <path d="M276 520 C272 528, 270 554, 265 568" fill="none" stroke="var(--ink)" stroke-width="3.2" stroke-linecap="round"/>
+              <path d="M276 520 C280 514, 285 516, 286 521" fill="none" stroke="var(--ink)" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M265 568 C262 574, 256 573, 255 568" fill="none" stroke="var(--ink)" stroke-width="2.4" stroke-linecap="round"/>
+              <text x="292" y="550" font-family="Georgia, serif" font-size="24" fill="var(--ink)">
+                f(x)g(x) dx  &#x2264;  &#x221A;(&#x222B; f<tspan baseline-shift="super" font-size="15">2</tspan>) &#x00B7; &#x221A;(&#x222B; g<tspan baseline-shift="super" font-size="15">2</tspan>)
+              </text>
+
+              <!-- Right-side diagram: Convex hull / numbered graph nodes -->
+              <g transform="translate(760, 190)">
+                <!-- Axes -->
+                <line x1="20" y1="220" x2="360" y2="220" stroke="var(--menu-dim-text)" stroke-width="2"/>
+                <line x1="56" y1="250" x2="56" y2="26" stroke="var(--menu-dim-text)" stroke-width="2"/>
+                <path d="M352 214 L362 220 L352 226" fill="none" stroke="var(--menu-dim-text)" stroke-width="2" stroke-linecap="round"/>
+                <path d="M50 34 L56 24 L62 34" fill="none" stroke="var(--menu-dim-text)" stroke-width="2" stroke-linecap="round"/>
+                <text x="366" y="224" font-size="15" font-style="italic" fill="var(--menu-dim-text)" font-family="Georgia, serif">t</text>
+                <text x="42" y="20" font-size="15" font-style="italic" fill="var(--menu-dim-text)" font-family="Georgia, serif">p(t)</text>
+
+                <!-- Parabola curve p(t) >= 0 -->
+                <path d="M88 54 Q200 326 320 48" fill="none" stroke="var(--blue)" stroke-width="3.2" stroke-linecap="round"/>
+                <!-- Minimum tangent dot -->
+                <circle cx="202" cy="187" r="6" fill="var(--yellow)" stroke="var(--canvas)" stroke-width="2"/>
+                <line x1="138" y1="187" x2="268" y2="187" stroke="var(--yellow)" stroke-width="1.6" stroke-dasharray="6 5"/>
+                <text x="218" y="176" font-size="14" fill="var(--yellow)" font-family="ui-sans-serif, sans-serif">min &#x2265; 0</text>
+
+                <!-- Numbered graph sketch below (N toggle active demo) -->
+                <g transform="translate(24, 290)">
+                  <line x1="36" y1="36" x2="146" y2="20" stroke="var(--ink)" stroke-width="2"/>
+                  <line x1="36" y1="36" x2="124" y2="108" stroke="var(--ink)" stroke-width="2"/>
+                  <line x1="146" y1="20" x2="248" y2="66" stroke="var(--magenta)" stroke-width="2.4"/>
+                  <line x1="124" y1="108" x2="248" y2="66" stroke="var(--ink)" stroke-width="2"/>
+                  <circle cx="36" cy="36" r="19" fill="var(--canvas)" stroke="var(--blue)" stroke-width="2.4"/>
+                  <text x="36" y="42" text-anchor="middle" font-size="16" font-weight="600" fill="var(--blue)">1</text>
+                  <circle cx="146" cy="20" r="19" fill="var(--canvas)" stroke="var(--blue)" stroke-width="2.4"/>
+                  <text x="146" y="26" text-anchor="middle" font-size="16" font-weight="600" fill="var(--blue)">2</text>
+                  <circle cx="124" cy="108" r="19" fill="var(--canvas)" stroke="var(--green)" stroke-width="2.4"/>
+                  <text x="124" y="114" text-anchor="middle" font-size="16" font-weight="600" fill="var(--green)">3</text>
+                  <circle cx="248" cy="66" r="19" fill="var(--canvas)" stroke="var(--magenta)" stroke-width="2.4"/>
+                  <text x="248" y="72" text-anchor="middle" font-size="16" font-weight="600" fill="var(--magenta)">4</text>
+                </g>
+              </g>
+
+              <!-- Active Pen Hover Cursor & Stylus Tip (P4) -->
+              <g id="pen-hover-indicator" transform="translate(658, 542)">
+                <!-- Hover ring sized to stroke width -->
+                <circle cx="0" cy="0" r="11" fill="none" stroke="var(--blue)" stroke-width="1.6" stroke-dasharray="4 3"/>
+                <circle cx="0" cy="0" r="2.6" fill="var(--blue)" id="hover-dot-fill"/>
+                <!-- Subtle stylus silhouette angled down-right -->
+                <g transform="translate(4, 4) rotate(-38)">
+                  <path d="M0 0 L12 -5 L88 -5 L88 5 L12 5 Z" fill="var(--menu-key-fill)" stroke="var(--menu-dim-text)" stroke-width="1.3"/>
+                  <path d="M0 0 L11 -4.2 L11 4.2 Z" fill="var(--blue)"/>
+                  <!-- Barrel button highlight -->
+                  <rect x="26" y="-6.2" width="18" height="2.4" rx="1" fill="var(--yellow)"/>
+                </g>
+                <!-- Hover telemetry badge -->
+                <g transform="translate(-44, 24)">
+                  <rect x="0" y="0" width="186" height="24" rx="12" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1"/>
+                  <text x="93" y="15.5" text-anchor="middle" font-size="11" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">Pen hover (P4) · Palm locked</text>
+                </g>
+              </g>
+            </g>
+
+            <!-- ========================================================= -->
+            <!-- DOCK VARIANT A: TOP HORIZONTAL FLOATING ISLAND (Default)  -->
+            <!-- All buttons 48x48 dp inside safe insets (y=40..104)       -->
+            <!-- ========================================================= -->
+            <g class="dock-variant dock-top" aria-label="Top floating toolbar">
+              <rect x="76" y="42" width="1128" height="62" rx="18" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1.5"/>
+
+              <!-- Drag grip handle (L2) -->
+              <g fill="var(--menu-muted)">
+                <circle cx="94" cy="67" r="2"/><circle cx="94" cy="79" r="2"/>
+                <circle cx="101" cy="67" r="2"/><circle cx="101" cy="79" r="2"/>
+              </g>
+
+              <!-- Core tools (48x48 dp hit targets, 8 dp spacing) -->
+              <!-- Pen (active) -->
+              <g class="svg-clickable" transform="translate(114, 49)" onclick="selectLandscapeTool(this, 'Pen')">
+                <rect width="48" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+                <path d="M15 33 L19 23 L30 12 L36 18 L25 29 Z M27 15 L33 21" fill="none" stroke="var(--menu-active-bright)" stroke-width="2" stroke-linejoin="round"/>
+              </g>
+              <!-- Shapes group (with popover caret) -->
+              <g class="svg-clickable" transform="translate(170, 49)" onclick="selectLandscapeTool(this, 'Shapes')">
+                <rect width="48" height="48" rx="12" fill="transparent" stroke="transparent" stroke-width="1.5"/>
+                <rect x="12" y="13" width="14" height="14" rx="2" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+                <circle cx="30" cy="30" r="7" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+                <path d="M38 38 L42 38 L42 34 Z" fill="var(--menu-dim-text)"/>
+              </g>
+              <!-- Eraser -->
+              <g class="svg-clickable" transform="translate(226, 49)" onclick="selectLandscapeTool(this, 'Eraser')">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M15 29 L26 16 L36 24 L26 35 H18 Z M21 22 L31 30" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9" stroke-linejoin="round"/>
+              </g>
+              <!-- Bucket -->
+              <g class="svg-clickable" transform="translate(282, 49)" onclick="selectLandscapeTool(this, 'Bucket')">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M14 25 L24 14 L34 24 L24 34 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9" stroke-linejoin="round"/>
+                <path d="M35 28 C37 31 37 35 34 35 C31 35 31 31 33 28 Z" fill="var(--blue)"/>
+              </g>
+              <!-- Select -->
+              <g class="svg-clickable" transform="translate(338, 49)" onclick="selectLandscapeTool(this, 'Select')">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M17 13 L17 34 L23 28 L28 36 L31 34 L26 26 L34 25 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9" stroke-linejoin="round"/>
+              </g>
+              <!-- Text / TeX -->
+              <g class="svg-clickable" transform="translate(394, 49)" onclick="selectLandscapeTool(this, 'Text')">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <text x="24" y="31" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="600" fill="var(--toolbar-text)">T</text>
+              </g>
+
+              <!-- Divider 1 -->
+              <line x1="454" y1="54" x2="454" y2="92" stroke="var(--menu-border-solid)" stroke-width="1.5"/>
+
+              <!-- 6 Palette Swatches (48 dp tap strip with clear separation) -->
+              <g id="landscape-swatches" transform="translate(468, 49)">
+                <g class="svg-clickable" onclick="selectColour('var(--ink)', 0)">
+                  <rect x="0" y="0" width="38" height="48" rx="10" fill="transparent"/>
+                  <circle cx="19" cy="24" r="11" fill="var(--ink)"/>
+                </g>
+                <g class="svg-clickable" onclick="selectColour('var(--red)', 1)">
+                  <rect x="40" y="0" width="38" height="48" rx="10" fill="transparent"/>
+                  <circle cx="59" cy="24" r="11" fill="var(--red)"/>
+                </g>
+                <g class="svg-clickable" onclick="selectColour('var(--green)', 2)">
+                  <rect x="80" y="0" width="38" height="48" rx="10" fill="transparent"/>
+                  <circle cx="99" cy="24" r="11" fill="var(--green)"/>
+                </g>
+                <g class="svg-clickable" onclick="selectColour('var(--blue)', 3)">
+                  <rect x="120" y="0" width="38" height="48" rx="10" fill="transparent"/>
+                  <circle cx="139" cy="24" r="15" fill="none" stroke="var(--toolbar-active)" stroke-width="2" id="swatch-ring"/>
+                  <circle cx="139" cy="24" r="11" fill="var(--blue)"/>
+                </g>
+                <g class="svg-clickable" onclick="selectColour('var(--yellow)', 4)">
+                  <rect x="160" y="0" width="38" height="48" rx="10" fill="transparent"/>
+                  <circle cx="179" cy="24" r="11" fill="var(--yellow)"/>
+                </g>
+                <g class="svg-clickable" onclick="selectColour('var(--magenta)', 5)">
+                  <rect x="200" y="0" width="38" height="48" rx="10" fill="transparent"/>
+                  <circle cx="219" cy="24" r="11" fill="var(--magenta)"/>
+                </g>
+              </g>
+
+              <!-- Stroke width pill (opens popover) -->
+              <g class="svg-clickable" transform="translate(716, 49)" onclick="switchView('menus')">
+                <rect width="56" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)" stroke-width="1.2"/>
+                <circle cx="20" cy="24" r="5" fill="var(--blue)" id="width-dot-fill"/>
+                <text x="39" y="28" text-anchor="middle" font-size="12" font-family="ui-monospace, monospace" fill="var(--toolbar-text)">2.4</text>
+              </g>
+
+              <!-- Divider 2 -->
+              <line x1="784" y1="54" x2="784" y2="92" stroke="var(--menu-border-solid)" stroke-width="1.5"/>
+
+              <!-- Undo / Redo -->
+              <g transform="translate(796, 49)">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M31 30 C31 23 26 20 18 20 M22 15 L16 20 L22 25" fill="none" stroke="var(--toolbar-text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+              <g transform="translate(850, 49)" opacity="0.34">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M17 30 C17 23 22 20 30 20 M26 15 L32 20 L26 25" fill="none" stroke="var(--toolbar-text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+
+              <!-- Page indicator pill (M4) -->
+              <g class="svg-clickable" transform="translate(908, 49)" onclick="switchView('menus')">
+                <rect width="94" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)" stroke-width="1.2"/>
+                <text x="16" y="29" font-size="15" fill="var(--menu-dim-text)">&#x2039;</text>
+                <text x="47" y="28" text-anchor="middle" font-size="13.5" font-weight="600" fill="var(--toolbar-text)">2 / 6</text>
+                <text x="78" y="29" font-size="15" fill="var(--menu-dim-text)">&#x203A;</text>
+              </g>
+
+              <!-- Zoom pill (G1) -->
+              <g transform="translate(1010, 49)">
+                <rect width="66" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)" stroke-width="1.2"/>
+                <text x="33" y="28" text-anchor="middle" font-size="12.5" font-family="ui-monospace, monospace" fill="var(--menu-dim-text)">100%</text>
+              </g>
+
+              <!-- Overflow (...) opens M3 Command Palette -->
+              <g class="svg-clickable" transform="translate(1084, 49)" onclick="switchView('menus')">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <circle cx="15" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+                <circle cx="24" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+                <circle cx="33" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+              </g>
+
+              <!-- Collapse toolbar button -->
+              <g class="svg-clickable" transform="translate(1140, 49)" onclick="toggleCollapse()">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M16 28 L24 20 L32 28" fill="none" stroke="var(--menu-dim-text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+            </g>
+
+            <!-- DOCK VARIANT B: LEFT VERTICAL ISLAND (L2) -->
+            <g class="dock-variant dock-left" aria-label="Left docked vertical toolbar">
+              <rect x="20" y="96" width="64" height="588" rx="18" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1.5"/>
+              <g transform="translate(28, 108)">
+                <rect width="48" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+                <path d="M15 33 L19 23 L30 12 L36 18 L25 29 Z" fill="none" stroke="var(--menu-active-bright)" stroke-width="2"/>
+              </g>
+              <g transform="translate(28, 164)">
+                <rect x="12" y="13" width="14" height="14" rx="2" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+                <circle cx="30" cy="30" r="7" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+              </g>
+              <g transform="translate(28, 220)">
+                <path d="M15 29 L26 16 L36 24 L26 35 H18 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+              </g>
+              <g transform="translate(28, 276)">
+                <path d="M17 13 L17 34 L23 28 L28 36 L31 34 L26 26 L34 25 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+              </g>
+              <g transform="translate(28, 332)">
+                <text x="24" y="31" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="600" fill="var(--toolbar-text)">T</text>
+              </g>
+              <line x1="30" y1="392" x2="74" y2="392" stroke="var(--menu-border-solid)" stroke-width="1.4"/>
+              <circle cx="52" cy="422" r="13" fill="var(--blue)" stroke="var(--toolbar-active)" stroke-width="2.2"/>
+              <circle cx="52" cy="458" r="10" fill="var(--ink)"/>
+              <circle cx="52" cy="490" r="10" fill="var(--red)"/>
+              <line x1="30" y1="516" x2="74" y2="516" stroke="var(--menu-border-solid)" stroke-width="1.4"/>
+              <g transform="translate(28, 526)">
+                <path d="M31 30 C31 23 26 20 18 20 M22 15 L16 20 L22 25" fill="none" stroke="var(--toolbar-text)" stroke-width="2" stroke-linecap="round"/>
+              </g>
+              <g transform="translate(28, 578)">
+                <rect width="48" height="36" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="24" y="23" text-anchor="middle" font-size="12" font-weight="600" fill="var(--toolbar-text)">2/6</text>
+              </g>
+              <g class="svg-clickable" transform="translate(28, 624)" onclick="switchView('menus')">
+                <circle cx="15" cy="24" r="2.5" fill="var(--toolbar-text)"/><circle cx="24" cy="24" r="2.5" fill="var(--toolbar-text)"/><circle cx="33" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+              </g>
+            </g>
+
+            <!-- DOCK VARIANT C: RIGHT VERTICAL ISLAND (L2 left-handed mirror) -->
+            <g class="dock-variant dock-right" aria-label="Right docked vertical toolbar">
+              <rect x="1196" y="96" width="64" height="588" rx="18" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1.5"/>
+              <g transform="translate(1204, 108)">
+                <rect width="48" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+                <path d="M15 33 L19 23 L30 12 L36 18 L25 29 Z" fill="none" stroke="var(--menu-active-bright)" stroke-width="2"/>
+              </g>
+              <g transform="translate(1204, 164)">
+                <rect x="12" y="13" width="14" height="14" rx="2" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+                <circle cx="30" cy="30" r="7" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+              </g>
+              <g transform="translate(1204, 220)">
+                <path d="M15 29 L26 16 L36 24 L26 35 H18 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+              </g>
+              <g transform="translate(1204, 276)">
+                <path d="M17 13 L17 34 L23 28 L28 36 L31 34 L26 26 L34 25 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+              </g>
+              <g transform="translate(1204, 332)">
+                <text x="24" y="31" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="600" fill="var(--toolbar-text)">T</text>
+              </g>
+              <line x1="1206" y1="392" x2="1250" y2="392" stroke="var(--menu-border-solid)" stroke-width="1.4"/>
+              <circle cx="1228" cy="422" r="13" fill="var(--blue)" stroke="var(--toolbar-active)" stroke-width="2.2"/>
+              <circle cx="1228" cy="458" r="10" fill="var(--ink)"/>
+              <circle cx="1228" cy="490" r="10" fill="var(--red)"/>
+              <line x1="1206" y1="516" x2="1250" y2="516" stroke="var(--menu-border-solid)" stroke-width="1.4"/>
+              <g transform="translate(1204, 526)">
+                <path d="M31 30 C31 23 26 20 18 20 M22 15 L16 20 L22 25" fill="none" stroke="var(--toolbar-text)" stroke-width="2" stroke-linecap="round"/>
+              </g>
+              <g transform="translate(1204, 578)">
+                <rect width="48" height="36" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="24" y="23" text-anchor="middle" font-size="12" font-weight="600" fill="var(--toolbar-text)">2/6</text>
+              </g>
+              <g class="svg-clickable" transform="translate(1204, 624)" onclick="switchView('menus')">
+                <circle cx="15" cy="24" r="2.5" fill="var(--toolbar-text)"/><circle cx="24" cy="24" r="2.5" fill="var(--toolbar-text)"/><circle cx="33" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+              </g>
+            </g>
+
+            <!-- DOCK VARIANT D: COLLAPSED DISTRACTION-FREE PILL -->
+            <g class="dock-variant dock-collapsed svg-clickable" onclick="toggleCollapse()">
+              <rect x="1092" y="42" width="160" height="52" rx="26" fill="var(--menu-island)" stroke="var(--toolbar-active)" stroke-width="1.5"/>
+              <circle cx="1120" cy="68" r="9" fill="var(--blue)"/>
+              <text x="1140" y="72" font-size="13" font-weight="600" fill="var(--toolbar-text)" font-family="ui-sans-serif, sans-serif">Pen · 2/6</text>
+              <path d="M1224 64 L1232 72 L1240 64" fill="none" stroke="var(--menu-active-bright)" stroke-width="2" stroke-linecap="round"/>
+            </g>
+
+            <!-- Optional Safe-Zone Overlay (T2) -->
+            <g class="safezone-overlay">
+              <rect x="0" y="0" width="1280" height="28" fill="rgba(206, 182, 128, 0.22)"/>
+              <rect x="0" y="776" width="1280" height="24" fill="rgba(206, 182, 128, 0.22)"/>
+              <rect x="0" y="260" width="22" height="200" fill="rgba(138, 168, 110, 0.34)" stroke="var(--green)" stroke-dasharray="4 3"/>
+              <rect x="1258" y="260" width="22" height="200" fill="rgba(138, 168, 110, 0.34)" stroke="var(--green)" stroke-dasharray="4 3"/>
+              <text x="30" y="365" font-size="11.5" fill="var(--green)" font-family="ui-sans-serif, sans-serif">200 dp Back-swipe exclusion (T2)</text>
+            </g>
+
+            <!-- Subtle bottom-left status indicator -->
+            <g transform="translate(24, 738)">
+              <rect width="232" height="28" rx="14" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1"/>
+              <circle cx="16" cy="14" r="4" fill="var(--green)"/>
+              <text x="28" y="18" font-size="11.5" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif" id="landscape-status-text">Tool: Pen · Finger pans · 2-tap Undo</text>
+            </g>
+
+            <!-- Android 15 Bottom Gesture Navigation Pill -->
+            <rect x="560" y="786" width="160" height="5" rx="2.5" fill="var(--menu-dim-text)" opacity="0.55"/>
+          </svg>
+        </div>
+      </div>
+
+      <div class="notes-card">
+        <div>
+          <h3><span class="tag">M1</span><span class="tag">T1</span>Single-row 48 dp floating dock</h3>
+          <p>Every target is 48×48 dp (72×72 physical px at 1.5×) inside Android 15 safe insets. Leaves &gt; 91 % of the 1920×1200 canvas unobstructed. Try <strong>Dock: Top / Left / Right</strong> and <strong>Collapse bar</strong> above.</p>
+        </div>
+        <div>
+          <h3><span class="tag">P1</span><span class="tag">P4</span>Stylus active + hover cursor</h3>
+          <p>Hovering draws a width-matched preview ring; touching down unpacks high-rate historical samples. Resting palms and stray fingers never draw ink or pan while the pen is near.</p>
+        </div>
+        <div>
+          <h3><span class="tag">G4</span><span class="tag">M4</span>Hold-at-end snap &amp; page pill</h3>
+          <p>Holding the stylus tip still for ~350 ms snaps rough rectangles/circles via existing <code>RecognizeShape</code>. Pages 1–6 sit inside one compact <code>2 / 6</code> pill instead of overflowing a tall strip.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- VIEW 2: PORTRAIT                                                    -->
+  <!-- =================================================================== -->
+  <section class="view-panel" id="panel-portrait" role="tabpanel" aria-labelledby="tab-portrait">
+    <div class="stage">
+      <div class="tablet-bezel portrait" aria-label="Lenovo Tab M11 portrait 1200x1920 device frame">
+        <div class="camera-dot" title="Front camera"></div>
+        <div class="tablet-screen">
+          <svg viewBox="0 0 800 1280" role="img" aria-label="Portrait reflowed toolbar and selection bar mockup">
+            <defs>
+              <pattern id="dots-2" width="32" height="32" patternUnits="userSpaceOnUse">
+                <circle cx="16" cy="16" r="1.4" fill="var(--dot-grid)"/>
+              </pattern>
+            </defs>
+
+            <rect width="800" height="1280" fill="var(--canvas)"/>
+            <rect width="800" height="1280" fill="url(#dots-2)"/>
+
+            <!-- Android 15 Portrait Status Bar -->
+            <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="var(--menu-dim-text)">
+              <text x="24" y="22" font-weight="600">17:06</text>
+              <text x="84" y="22" fill="var(--menu-muted)">linear-algebra.draw</text>
+              <rect x="650" y="9" width="66" height="18" rx="9" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+              <text x="683" y="22" text-anchor="middle" font-size="10.5" fill="var(--menu-active-bright)" font-weight="600">Stylus</text>
+              <rect x="734" y="12" width="26" height="12" rx="2.5" fill="none" stroke="var(--menu-dim-text)" stroke-width="1.4"/>
+              <rect x="736" y="14" width="18" height="8" rx="1" fill="var(--green)"/>
+            </g>
+
+            <!-- Reflowed Medium (600-839 dp) Single-Row Top Toolbar (L1) -->
+            <g class="portrait-expanded" aria-label="Portrait reflowed toolbar">
+              <rect x="20" y="42" width="760" height="64" rx="18" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1.5"/>
+              <!-- Select (active to show contextual selection bar) -->
+              <g transform="translate(30, 50)">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M15 33 L19 23 L30 12 L36 18 L25 29 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="2"/>
+              </g>
+              <!-- Shapes collapsed group -->
+              <g transform="translate(84, 50)">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <rect x="12" y="13" width="14" height="14" rx="2" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+                <circle cx="30" cy="30" r="7" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+                <path d="M38 38 L42 38 L42 34 Z" fill="var(--menu-dim-text)"/>
+              </g>
+              <!-- Eraser -->
+              <g transform="translate(138, 50)">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <path d="M15 29 L26 16 L36 24 L26 35 H18 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+              </g>
+              <!-- Select active -->
+              <g transform="translate(192, 50)">
+                <rect width="48" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+                <path d="M17 13 L17 34 L23 28 L28 36 L31 34 L26 26 L34 25 Z" fill="none" stroke="var(--menu-active-bright)" stroke-width="2"/>
+              </g>
+              <!-- Text -->
+              <g transform="translate(246, 50)">
+                <rect width="48" height="48" rx="12" fill="transparent"/>
+                <text x="24" y="31" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="600" fill="var(--toolbar-text)">T</text>
+              </g>
+
+              <line x1="302" y1="56" x2="302" y2="92" stroke="var(--menu-border-solid)" stroke-width="1.4"/>
+
+              <!-- 3 favourite colours + expand palette dot -->
+              <g transform="translate(314, 50)">
+                <circle cx="18" cy="24" r="11" fill="var(--ink)"/>
+                <circle cx="52" cy="24" r="11" fill="var(--red)"/>
+                <circle cx="86" cy="24" r="14" fill="none" stroke="var(--toolbar-active)" stroke-width="2"/>
+                <circle cx="86" cy="24" r="10.5" fill="var(--blue)"/>
+                <!-- +palette & width pill -->
+                <rect x="110" y="4" width="44" height="40" rx="11" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <circle cx="126" cy="18" r="4" fill="var(--green)"/>
+                <circle cx="138" cy="18" r="4" fill="var(--yellow)"/>
+                <circle cx="132" cy="30" r="4" fill="var(--magenta)"/>
+              </g>
+
+              <line x1="478" y1="56" x2="478" y2="92" stroke="var(--menu-border-solid)" stroke-width="1.4"/>
+
+              <!-- Undo / Redo -->
+              <g transform="translate(486, 50)">
+                <path d="M31 30 C31 23 26 20 18 20 M22 15 L16 20 L22 25" fill="none" stroke="var(--toolbar-text)" stroke-width="2" stroke-linecap="round"/>
+              </g>
+              <g transform="translate(534, 50)" opacity="0.34">
+                <path d="M17 30 C17 23 22 20 30 20 M26 15 L32 20 L26 25" fill="none" stroke="var(--toolbar-text)" stroke-width="2" stroke-linecap="round"/>
+              </g>
+
+              <!-- Page pill -->
+              <g transform="translate(588, 50)">
+                <rect width="68" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="34" y="29" text-anchor="middle" font-size="13.5" font-weight="600" fill="var(--toolbar-text)">3 / 6</text>
+              </g>
+
+              <!-- Overflow & Collapse -->
+              <g class="svg-clickable" transform="translate(664, 50)" onclick="switchView('menus')">
+                <circle cx="15" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+                <circle cx="24" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+                <circle cx="33" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+              </g>
+              <g class="svg-clickable" transform="translate(718, 50)" onclick="toggleCollapse()">
+                <path d="M16 28 L24 20 L32 28" fill="none" stroke="var(--menu-dim-text)" stroke-width="2" stroke-linecap="round"/>
+              </g>
+            </g>
+
+            <!-- Collapsed Portrait Pill -->
+            <g class="portrait-collapsed svg-clickable" onclick="toggleCollapse()">
+              <rect x="626" y="42" width="150" height="52" rx="26" fill="var(--menu-island)" stroke="var(--toolbar-active)" stroke-width="1.5"/>
+              <circle cx="654" cy="68" r="9" fill="var(--blue)"/>
+              <text x="674" y="72" font-size="13" font-weight="600" fill="var(--toolbar-text)">Select · 3/6</text>
+              <path d="M750 64 L758 72 L766 64" fill="none" stroke="var(--menu-active-bright)" stroke-width="2" stroke-linecap="round"/>
+            </g>
+
+            <!-- Portrait math notebook content -->
+            <text x="64" y="180" font-family="Georgia, serif" font-style="italic" font-size="30" fill="var(--ink)">Spectral Theorem (Symmetric Matrices)</text>
+            <path d="M62 192 Q280 187 564 193" fill="none" stroke="var(--blue)" stroke-width="2.4" stroke-linecap="round"/>
+
+            <text x="68" y="252" font-family="Georgia, serif" font-size="24" fill="var(--ink)">
+              Let A &#x2208; &#x211D;<tspan baseline-shift="super" font-size="16">n&#x00D7;n</tspan> with A = A<tspan baseline-shift="super" font-size="16">T</tspan>.
+            </text>
+            <text x="68" y="302" font-family="Georgia, serif" font-size="23" fill="var(--ink)">
+              1. Every eigenvalue &#x03BB; of A is real:
+            </text>
+            <text x="104" y="348" font-family="Georgia, serif" font-size="23" fill="var(--menu-dim-text)">
+              &#x03BB;&#x27E8;v, v&#x27E9; = &#x27E8;Av, v&#x27E9; = &#x27E8;v, A<tspan baseline-shift="super" font-size="15">T</tspan>v&#x27E9; = &#x03BB;&#x0305;&#x27E8;v, v&#x27E9; &#x21D2; &#x03BB; = &#x03BB;&#x0305;
+            </text>
+
+            <text x="68" y="424" font-family="Georgia, serif" font-size="23" fill="var(--ink)">
+              2. Eigenvectors for &#x03BB;<tspan baseline-shift="sub" font-size="15">1</tspan> &#x2260; &#x03BB;<tspan baseline-shift="sub" font-size="15">2</tspan> are orthogonal:
+            </text>
+
+            <!-- FLOATING CONTEXTUAL SELECTION BAR (M2) above selected box -->
+            <g transform="translate(110, 480)" aria-label="Floating contextual selection bar">
+              <rect x="0" y="0" width="468" height="58" rx="16" fill="var(--menu-panel)" stroke="var(--toolbar-active)" stroke-width="1.5"/>
+              <!-- Duplicate -->
+              <g transform="translate(10, 5)">
+                <rect width="58" height="48" rx="10" fill="transparent"/>
+                <rect x="18" y="11" width="14" height="14" rx="2" fill="none" stroke="var(--toolbar-text)" stroke-width="1.7"/>
+                <rect x="24" y="17" width="14" height="14" rx="2" fill="var(--menu-panel)" stroke="var(--toolbar-text)" stroke-width="1.7"/>
+                <text x="29" y="43" text-anchor="middle" font-size="9.5" fill="var(--menu-dim-text)">Dup</text>
+              </g>
+              <!-- Copy -->
+              <g transform="translate(72, 5)">
+                <rect width="54" height="48" rx="10" fill="transparent"/>
+                <rect x="19" y="10" width="16" height="19" rx="2" fill="none" stroke="var(--toolbar-text)" stroke-width="1.7"/>
+                <text x="27" y="43" text-anchor="middle" font-size="9.5" fill="var(--menu-dim-text)">Copy</text>
+              </g>
+              <!-- Cut -->
+              <g transform="translate(130, 5)">
+                <rect width="52" height="48" rx="10" fill="transparent"/>
+                <circle cx="19" cy="25" r="4" fill="none" stroke="var(--toolbar-text)" stroke-width="1.6"/>
+                <circle cx="33" cy="25" r="4" fill="none" stroke="var(--toolbar-text)" stroke-width="1.6"/>
+                <path d="M21 22 L31 11 M31 22 L21 11" stroke="var(--toolbar-text)" stroke-width="1.6" stroke-linecap="round"/>
+                <text x="26" y="43" text-anchor="middle" font-size="9.5" fill="var(--menu-dim-text)">Cut</text>
+              </g>
+              <!-- Colour -->
+              <g transform="translate(188, 5)">
+                <rect width="58" height="48" rx="10" fill="transparent"/>
+                <circle cx="29" cy="19" r="9" fill="var(--yellow)" stroke="var(--toolbar-border)" stroke-width="1.2"/>
+                <text x="29" y="43" text-anchor="middle" font-size="9.5" fill="var(--menu-dim-text)">Colour</text>
+              </g>
+              <!-- Lock -->
+              <g transform="translate(252, 5)">
+                <rect width="54" height="48" rx="10" fill="transparent"/>
+                <rect x="19" y="18" width="16" height="12" rx="2.5" fill="none" stroke="var(--toolbar-text)" stroke-width="1.7"/>
+                <path d="M22 18 V14 a5 5 0 0 1 10 0 V18" fill="none" stroke="var(--toolbar-text)" stroke-width="1.7"/>
+                <text x="27" y="43" text-anchor="middle" font-size="9.5" fill="var(--menu-dim-text)">Lock</text>
+              </g>
+              <!-- Delete -->
+              <g transform="translate(314, 5)">
+                <rect width="58" height="48" rx="10" fill="transparent"/>
+                <path d="M20 14 H38 M23 14 V30 H35 V14 M26 11 H32" fill="none" stroke="var(--red)" stroke-width="1.7" stroke-linecap="round"/>
+                <text x="29" y="43" text-anchor="middle" font-size="9.5" fill="var(--red)">Delete</text>
+              </g>
+              <!-- Overflow (Align/Distribute/Z-order) -->
+              <g transform="translate(384, 5)">
+                <rect width="72" height="48" rx="10" fill="var(--menu-key-fill)"/>
+                <circle cx="24" cy="19" r="2.2" fill="var(--toolbar-text)"/>
+                <circle cx="36" cy="19" r="2.2" fill="var(--toolbar-text)"/>
+                <circle cx="48" cy="19" r="2.2" fill="var(--toolbar-text)"/>
+                <text x="36" y="42" text-anchor="middle" font-size="9.5" fill="var(--menu-dim-text)">Align/Z</text>
+              </g>
+            </g>
+
+            <!-- Selected Equation Block with Enlarged Touch Resize Handles (T1) -->
+            <g transform="translate(96, 560)">
+              <rect x="0" y="0" width="596" height="136" rx="6" fill="var(--marquee-fill)" stroke="var(--selection-outline)" stroke-width="2" stroke-dasharray="7 4"/>
+              <text x="34" y="58" font-family="Georgia, serif" font-size="27" fill="var(--yellow)">
+                A = Q &#x039B; Q<tspan baseline-shift="super" font-size="18">T</tspan>   (Q orthogonal)
+              </text>
+              <text x="34" y="106" font-family="Georgia, serif" font-size="22" fill="var(--ink)">
+                &#x039B; = diag(&#x03BB;<tspan baseline-shift="sub" font-size="15">1</tspan>, &#x03BB;<tspan baseline-shift="sub" font-size="15">2</tspan>, &#x2026;, &#x03BB;<tspan baseline-shift="sub" font-size="15">n</tspan>),   Q<tspan baseline-shift="super" font-size="15">T</tspan>Q = I
+              </text>
+
+              <!-- 4 enlarged touch-friendly corner handles (visual 16 dp inside 48 dp dashed hit ring) -->
+              <g>
+                <circle cx="0" cy="0" r="24" fill="none" stroke="var(--selection-outline)" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>
+                <circle cx="0" cy="0" r="8" fill="var(--canvas)" stroke="var(--selection-outline)" stroke-width="2.6"/>
+
+                <circle cx="596" cy="0" r="24" fill="none" stroke="var(--selection-outline)" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>
+                <circle cx="596" cy="0" r="8" fill="var(--canvas)" stroke="var(--selection-outline)" stroke-width="2.6"/>
+
+                <circle cx="0" cy="136" r="24" fill="none" stroke="var(--selection-outline)" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>
+                <circle cx="0" cy="136" r="8" fill="var(--canvas)" stroke="var(--selection-outline)" stroke-width="2.6"/>
+
+                <circle cx="596" cy="136" r="24" fill="none" stroke="var(--selection-outline)" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>
+                <circle cx="596" cy="136" r="8" fill="var(--canvas)" stroke="var(--selection-outline)" stroke-width="2.6"/>
+              </g>
+              <text x="412" y="160" font-size="12" fill="var(--menu-active-bright)" font-family="ui-sans-serif, sans-serif">48 dp touch hit radius on handles (T1)</text>
+            </g>
+
+            <!-- Lower geometric diagram: orthogonal basis vectors -->
+            <g transform="translate(140, 790)">
+              <line x1="60" y1="210" x2="290" y2="170" stroke="var(--blue)" stroke-width="3" stroke-linecap="round"/>
+              <path d="M278 164 L292 170 L281 180" fill="none" stroke="var(--blue)" stroke-width="3" stroke-linecap="round"/>
+              <text x="304" y="176" font-family="Georgia, serif" font-style="italic" font-size="22" fill="var(--blue)">q<tspan baseline-shift="sub" font-size="14">1</tspan></text>
+
+              <line x1="60" y1="210" x2="22" y2="28" stroke="var(--green)" stroke-width="3" stroke-linecap="round"/>
+              <path d="M16 40 L22 26 L32 37" fill="none" stroke="var(--green)" stroke-width="3" stroke-linecap="round"/>
+              <text x="4" y="20" font-family="Georgia, serif" font-style="italic" font-size="22" fill="var(--green)">q<tspan baseline-shift="sub" font-size="14">2</tspan></text>
+
+              <!-- Right-angle marker -->
+              <path d="M84 206 L80 183 L55 187" fill="none" stroke="var(--yellow)" stroke-width="2"/>
+              <text x="104" y="150" font-family="ui-sans-serif, sans-serif" font-size="16" fill="var(--menu-dim-text)">q&#x2081; &#x22A5; q&#x2082;  (&#x03BB;&#x2081; &#x2260; &#x03BB;&#x2082;)</text>
+
+              <!-- Matrix diagram on right -->
+              <g transform="translate(360, 48)">
+                <path d="M14 0 H0 V156 H14" fill="none" stroke="var(--ink)" stroke-width="2.4"/>
+                <path d="M156 0 H170 V156 H156" fill="none" stroke="var(--ink)" stroke-width="2.4"/>
+                <text x="36" y="42" font-family="Georgia, serif" font-size="24" fill="var(--yellow)">&#x03BB;<tspan baseline-shift="sub" font-size="15">1</tspan></text>
+                <text x="112" y="42" font-family="Georgia, serif" font-size="24" fill="var(--menu-muted)">0</text>
+                <text x="38" y="128" font-family="Georgia, serif" font-size="24" fill="var(--menu-muted)">0</text>
+                <text x="108" y="128" font-family="Georgia, serif" font-size="24" fill="var(--yellow)">&#x03BB;<tspan baseline-shift="sub" font-size="15">n</tspan></text>
+                <text x="78" y="88" font-family="Georgia, serif" font-size="24" fill="var(--menu-dim-text)">&#x22F1;</text>
+              </g>
+            </g>
+
+            <!-- Safe zones overlay -->
+            <g class="safezone-overlay">
+              <rect x="0" y="0" width="800" height="30" fill="rgba(206, 182, 128, 0.24)"/>
+              <rect x="0" y="1254" width="800" height="26" fill="rgba(206, 182, 128, 0.24)"/>
+              <rect x="0" y="480" width="22" height="200" fill="rgba(138, 168, 110, 0.34)" stroke="var(--green)" stroke-dasharray="4 3"/>
+              <rect x="778" y="480" width="22" height="200" fill="rgba(138, 168, 110, 0.34)" stroke="var(--green)" stroke-dasharray="4 3"/>
+            </g>
+
+            <!-- Portrait zoom & collapse hint -->
+            <g transform="translate(24, 1208)">
+              <rect width="122" height="30" rx="15" fill="var(--menu-island)" stroke="var(--menu-border)"/>
+              <text x="61" y="19" text-anchor="middle" font-size="12" fill="var(--menu-dim-text)">Zoom 100% · Fit</text>
+            </g>
+
+            <!-- Android Bottom Gesture Pill -->
+            <rect x="330" y="1264" width="140" height="5" rx="2.5" fill="var(--menu-dim-text)" opacity="0.55"/>
+          </svg>
+        </div>
+      </div>
+
+      <div class="notes-card">
+        <div>
+          <h3><span class="tag">L1</span>Medium-width reflow (800 dp)</h3>
+          <p>Geometric shapes group into one <strong>Shapes ▾</strong> button and the 6 colours compact to 3 favourites + an expandable swatch pill so every remaining control stays ≥ 48 dp on one row.</p>
+        </div>
+        <div>
+          <h3><span class="tag">M2</span>Floating contextual selection bar</h3>
+          <p>Replaces keyboard-only <code>Ctrl+D/C/X/K</code>, <code>Delete</code>, Z-order, and Align/Distribute without adding permanent toolbar buttons. Appears only while shapes are selected.</p>
+        </div>
+        <div>
+          <h3><span class="tag">T1</span>Enlarged corner resize handles</h3>
+          <p>Visual 16 dp circles backed by 48 dp touch hit rings make resizing math boxes reliable with either stylus or finger.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- VIEW 3: SPLIT-SCREEN                                                -->
+  <!-- =================================================================== -->
+  <section class="view-panel" id="panel-split" role="tabpanel" aria-labelledby="tab-split">
+    <div class="stage">
+      <div class="tablet-bezel" aria-label="Lenovo Tab M11 split-screen 1920x1200 device frame">
+        <div class="camera-dot" title="Front camera"></div>
+        <div class="tablet-screen">
+          <svg viewBox="0 0 1280 800" role="img" aria-label="Split-screen PDF problem statement beside draw compact canvas">
+            <defs>
+              <pattern id="dots-3" width="28" height="28" patternUnits="userSpaceOnUse">
+                <circle cx="14" cy="14" r="1.2" fill="var(--dot-grid)"/>
+              </pattern>
+            </defs>
+
+            <!-- Top Android status bar across both panes -->
+            <rect width="1280" height="800" fill="#090909"/>
+            <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="var(--menu-dim-text)">
+              <text x="24" y="20" font-weight="600">17:09</text>
+              <text x="80" y="20" fill="var(--menu-muted)">Split-screen · 55% PDF / 45% draw (564 dp Compact)</text>
+              <rect x="1220" y="10" width="24" height="11" rx="2.5" fill="none" stroke="var(--menu-dim-text)" stroke-width="1.4"/>
+              <rect x="1222" y="12" width="16" height="7" rx="1" fill="var(--green)"/>
+            </g>
+
+            <!-- LEFT PANE: PDF / Competitive Programming Problem Statement (700 dp) -->
+            <g transform="translate(8, 30)">
+              <rect width="692" height="740" rx="14" fill="var(--pdf-bg)" stroke="var(--menu-border-solid)" stroke-width="1.2"/>
+              <!-- PDF Viewer Header -->
+              <rect width="692" height="44" rx="14" fill="var(--pdf-card)"/>
+              <rect y="30" width="692" height="14" fill="var(--pdf-card)"/>
+              <line x1="0" y1="44" x2="692" y2="44" stroke="var(--menu-border-solid)"/>
+              <text x="18" y="27" font-size="13.5" font-weight="600" fill="var(--page-text)" font-family="ui-sans-serif, sans-serif">ICPC-Regional-2026.pdf · Problem C</text>
+              <text x="672" y="27" text-anchor="end" font-size="12" fill="var(--menu-dim-text)" font-family="ui-monospace, monospace">Page 5 / 18</text>
+
+              <!-- PDF Content -->
+              <text x="34" y="88" font-family="Georgia, serif" font-size="23" font-weight="700" fill="var(--page-text)">Problem C. Bottleneck Tree Queries</text>
+              <text x="34" y="112" font-family="ui-monospace, monospace" font-size="12.5" fill="var(--menu-dim-text)">Time limit: 2.0 s   |   Memory limit: 256 MiB</text>
+
+              <g font-family="Georgia, serif" font-size="15.5" fill="var(--page-text)">
+                <text x="34" y="150">You are given a connected undirected weighted graph G = (V, E)</text>
+                <text x="34" y="174">with n vertices and m edges (2 &#x2264; n &#x2264; 2&#x00B7;10&#x2075;, n&#x2212;1 &#x2264; m &#x2264; 4&#x00B7;10&#x2075;).</text>
+                <text x="34" y="206">Answer q independent queries (u, v): find the minimum possible</text>
+                <text x="34" y="230">maximum edge weight along any simple path from u to v.</text>
+              </g>
+
+              <!-- Highlighted constraint box inside PDF -->
+              <rect x="34" y="256" width="624" height="74" rx="8" fill="var(--pdf-card)" stroke="var(--menu-border-solid)"/>
+              <text x="50" y="282" font-family="ui-sans-serif, sans-serif" font-size="13" font-weight="600" fill="var(--blue)">Input &amp; Constraints</text>
+              <text x="50" y="304" font-family="ui-monospace, monospace" font-size="12.5" fill="var(--page-text)">1 &#x2264; w&#x1D62; &#x2264; 10&#x2079;,   1 &#x2264; q &#x2264; 2&#x00B7;10&#x2075;,   no self-loops.</text>
+              <text x="50" y="321" font-family="ui-monospace, monospace" font-size="12.5" fill="var(--menu-dim-text)">Output one integer per query.</text>
+
+              <!-- Sample input / output columns -->
+              <g transform="translate(34, 354)" font-family="ui-monospace, monospace" font-size="12.5">
+                <rect width="298" height="196" rx="8" fill="var(--pdf-card)" stroke="var(--menu-border-solid)"/>
+                <text x="14" y="24" font-weight="700" fill="var(--menu-dim-text)">Sample Input</text>
+                <text x="14" y="50" fill="var(--page-text)">5 6 2</text>
+                <text x="14" y="70" fill="var(--page-text)">1 2 4</text>
+                <text x="14" y="90" fill="var(--page-text)">2 3 7</text>
+                <text x="14" y="110" fill="var(--page-text)">1 4 2</text>
+                <text x="14" y="130" fill="var(--page-text)">4 5 9</text>
+                <text x="14" y="150" fill="var(--page-text)">2 4 5</text>
+                <text x="14" y="170" fill="var(--page-text)">3 5 6  |  Q: (1,3), (4,3)</text>
+
+                <rect x="320" width="304" height="196" rx="8" fill="var(--pdf-card)" stroke="var(--menu-border-solid)"/>
+                <text x="334" y="24" font-weight="700" fill="var(--menu-dim-text)">Sample Output</text>
+                <text x="334" y="50" fill="var(--green)">6</text>
+                <text x="334" y="70" fill="var(--green)">6</text>
+                <text x="334" y="112" font-family="Georgia, serif" font-size="13.5" fill="var(--menu-dim-text)">Hint: minimax path lies on</text>
+                <text x="334" y="132" font-family="Georgia, serif" font-size="13.5" fill="var(--menu-dim-text)">every minimum spanning tree.</text>
+              </g>
+
+              <!-- PDF note footer -->
+              <rect x="34" y="576" width="624" height="134" rx="8" fill="var(--pdf-card)" stroke="var(--menu-border-solid)" stroke-dasharray="4 4"/>
+              <text x="52" y="608" font-family="Georgia, serif" font-size="15" font-style="italic" fill="var(--menu-dim-text)">
+                Figure 1: Sample graph G (n = 5, m = 6)
+              </text>
+              <text x="52" y="642" font-family="ui-sans-serif, sans-serif" font-size="13" fill="var(--menu-muted)">
+                Note: In T233, this PDF page can also be imported directly into draw
+              </text>
+              <text x="52" y="664" font-family="ui-sans-serif, sans-serif" font-size="13" fill="var(--menu-muted)">
+                as a locked background layer for full-screen annotation.
+              </text>
+            </g>
+
+            <!-- Android Split-Screen Draggable Handle -->
+            <rect x="708" y="346" width="6" height="96" rx="3" fill="var(--menu-dim-text)" opacity="0.65"/>
+
+            <!-- RIGHT PANE: draw in Compact (< 600 dp) Mode (552 dp wide) -->
+            <g transform="translate(720, 30)">
+              <clipPath id="clip-split-draw">
+                <rect width="552" height="740" rx="14"/>
+              </clipPath>
+              <g clip-path="url(#clip-split-draw)">
+                <rect width="552" height="740" fill="var(--canvas)"/>
+                <rect width="552" height="740" fill="url(#dots-3)"/>
+
+                <!-- Minimal 5-Target Floating Bar (L1 Compact < 600 dp) -->
+                <g transform="translate(76, 16)" aria-label="Compact split-screen toolbar">
+                  <rect width="400" height="60" rx="18" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1.5"/>
+                  <!-- 1. Pen (active) -->
+                  <g transform="translate(10, 6)">
+                    <rect width="48" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+                    <path d="M15 33 L19 23 L30 12 L36 18 L25 29 Z" fill="none" stroke="var(--menu-active-bright)" stroke-width="2"/>
+                  </g>
+                  <!-- 2. Eraser -->
+                  <g transform="translate(72, 6)">
+                    <rect width="48" height="48" rx="12" fill="transparent"/>
+                    <path d="M15 29 L26 16 L36 24 L26 35 H18 Z" fill="none" stroke="var(--toolbar-text)" stroke-width="1.9"/>
+                  </g>
+                  <!-- 3. Style dot (colour + width popover) -->
+                  <g class="svg-clickable" transform="translate(134, 6)" onclick="switchView('menus')">
+                    <rect width="56" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                    <circle cx="22" cy="24" r="10" fill="var(--green)" stroke="var(--toolbar-active)" stroke-width="1.8"/>
+                    <path d="M38 22 L43 27 L48 22" fill="none" stroke="var(--menu-dim-text)" stroke-width="1.8" stroke-linecap="round"/>
+                  </g>
+                  <!-- 4. Undo -->
+                  <g transform="translate(204, 6)">
+                    <rect width="48" height="48" rx="12" fill="transparent"/>
+                    <path d="M31 30 C31 23 26 20 18 20 M22 15 L16 20 L22 25" fill="none" stroke="var(--toolbar-text)" stroke-width="2" stroke-linecap="round"/>
+                  </g>
+                  <!-- 5. Overflow (...) -->
+                  <g class="svg-clickable" transform="translate(266, 6)" onclick="switchView('menus')">
+                    <rect width="48" height="48" rx="12" fill="transparent"/>
+                    <circle cx="15" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+                    <circle cx="24" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+                    <circle cx="33" cy="24" r="2.5" fill="var(--toolbar-text)"/>
+                  </g>
+                  <!-- Collapse to corner pill -->
+                  <g transform="translate(332, 6)">
+                    <rect width="54" height="48" rx="12" fill="transparent"/>
+                    <path d="M19 28 L27 20 L35 28" fill="none" stroke="var(--menu-dim-text)" stroke-width="2" stroke-linecap="round"/>
+                  </g>
+                </g>
+
+                <!-- Scratch work solving Problem C -->
+                <g transform="translate(28, 108)">
+                  <text x="4" y="28" font-family="Georgia, serif" font-style="italic" font-size="22" fill="var(--yellow)">MST + Kruskal Reconstruction Tree</text>
+                  <path d="M4 36 Q180 33 356 37" fill="none" stroke="var(--yellow)" stroke-width="2" stroke-linecap="round"/>
+
+                  <!-- Hand-sketched MST from Sample Input -->
+                  <g transform="translate(24, 62)">
+                    <!-- Non-MST edges dashed muted -->
+                    <line x1="168" y1="36" x2="72" y2="146" stroke="var(--menu-muted)" stroke-width="1.6" stroke-dasharray="5 4"/>
+                    <text x="108" y="90" font-size="13" fill="var(--menu-muted)">5</text>
+                    <line x1="72" y1="146" x2="210" y2="218" stroke="var(--menu-muted)" stroke-width="1.6" stroke-dasharray="5 4"/>
+                    <text x="128" y="196" font-size="13" fill="var(--menu-muted)">9</text>
+
+                    <!-- MST edges highlighted in green -->
+                    <line x1="48" y1="36" x2="168" y2="36" stroke="var(--green)" stroke-width="3"/>
+                    <text x="104" y="25" font-size="15" font-weight="600" fill="var(--green)">4</text>
+
+                    <line x1="48" y1="36" x2="72" y2="146" stroke="var(--green)" stroke-width="3"/>
+                    <text x="40" y="96" font-size="15" font-weight="600" fill="var(--green)">2</text>
+
+                    <line x1="168" y1="36" x2="328" y2="96" stroke="var(--green)" stroke-width="3"/>
+                    <text x="252" y="56" font-size="15" font-weight="600" fill="var(--green)">7?</text>
+
+                    <line x1="328" y1="96" x2="210" y2="218" stroke="var(--blue)" stroke-width="3"/>
+                    <text x="280" y="170" font-size="15" font-weight="600" fill="var(--blue)">6</text>
+
+                    <!-- Nodes -->
+                    <circle cx="48" cy="36" r="20" fill="var(--canvas)" stroke="var(--ink)" stroke-width="2.2"/>
+                    <text x="48" y="42" text-anchor="middle" font-size="16" font-weight="600" fill="var(--ink)">1</text>
+
+                    <circle cx="168" cy="36" r="20" fill="var(--canvas)" stroke="var(--ink)" stroke-width="2.2"/>
+                    <text x="168" y="42" text-anchor="middle" font-size="16" font-weight="600" fill="var(--ink)">2</text>
+
+                    <circle cx="328" cy="96" r="20" fill="var(--canvas)" stroke="var(--red)" stroke-width="2.4"/>
+                    <text x="328" y="102" text-anchor="middle" font-size="16" font-weight="600" fill="var(--red)">3</text>
+
+                    <circle cx="72" cy="146" r="20" fill="var(--canvas)" stroke="var(--ink)" stroke-width="2.2"/>
+                    <text x="72" y="152" text-anchor="middle" font-size="16" font-weight="600" fill="var(--ink)">4</text>
+
+                    <circle cx="210" cy="218" r="20" fill="var(--canvas)" stroke="var(--blue)" stroke-width="2.2"/>
+                    <text x="210" y="224" text-anchor="middle" font-size="16" font-weight="600" fill="var(--blue)">5</text>
+                  </g>
+
+                  <!-- Complexity & DSU notes -->
+                  <g transform="translate(8, 344)" font-family="Georgia, serif" font-size="20" fill="var(--ink)">
+                    <text x="0" y="26">Sort edges: w&#x2081; &#x2264; w&#x2082; &#x2264; &#x2026; &#x2264; w&#x2098;</text>
+                    <text x="0" y="64" fill="var(--blue)">ans(u, v) = val[ LCA(u, v) ]</text>
+                    <text x="0" y="106" fill="var(--green)">Time: O((m + q) log n)  &#x2713;</text>
+                    <text x="0" y="144" fill="var(--magenta)">Space: O(n log n)  (binary lift)</text>
+                  </g>
+                </g>
+
+                <!-- Compact bottom-right page & zoom badge -->
+                <g transform="translate(416, 694)">
+                  <rect width="122" height="32" rx="16" fill="var(--menu-island)" stroke="var(--menu-border)"/>
+                  <text x="61" y="20" text-anchor="middle" font-size="12" fill="var(--menu-dim-text)" font-family="ui-monospace, monospace">1/6 · 115%</text>
+                </g>
+              </g>
+              <rect width="552" height="740" rx="14" fill="none" stroke="var(--toolbar-active)" stroke-width="1.4"/>
+            </g>
+
+            <!-- Android Bottom Gesture Pill -->
+            <rect x="560" y="786" width="160" height="5" rx="2.5" fill="var(--menu-dim-text)" opacity="0.55"/>
+          </svg>
+        </div>
+      </div>
+
+      <div class="notes-card">
+        <div>
+          <h3><span class="tag">L1</span>Compact split-screen bar (&lt; 600 dp)</h3>
+          <p>When Android splits the 1920×1200 screen beside a PDF problem statement, <code>draw</code> automatically switches to a 5-target floating bar (Pen, Eraser, Colour/Width, Undo, <code>⋯</code>) with zero clipping.</p>
+        </div>
+        <div>
+          <h3><span class="tag">P1</span><span class="tag">G1</span>One-hand pan &amp; pinch</h3>
+          <p>With fingers panning/pinching and the stylus barrel erasing (<code>P2</code>), almost every solve session needs zero toolbar taps — leaving 92 % of the half-width pane for scratch diagrams.</p>
+        </div>
+        <div>
+          <h3><span class="tag">M4</span>Path to full-screen PDF (T233)</h3>
+          <p>Works today alongside any Android PDF viewer, and cleanly complements future locked PDF backgrounds (<code>T228</code> + <code>T233</code>).</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- VIEW 4: MENUS & PICKERS                                             -->
+  <!-- =================================================================== -->
+  <section class="view-panel" id="panel-menus" role="tabpanel" aria-labelledby="tab-menus" data-menufocus="all">
+    <div class="stage">
+      <div class="subbar" role="group" aria-label="Focus a specific menu overlay">
+        <button type="button" class="sub-pill active" onclick="setMenuFocus('all', this)">All 4 overlays</button>
+        <button type="button" class="sub-pill" onclick="setMenuFocus('colour', this)">Colour &amp; width popover (M1)</button>
+        <button type="button" class="sub-pill" onclick="setMenuFocus('tools', this)">Tool, Grid &amp; Pages popover (M1+M4)</button>
+        <button type="button" class="sub-pill" onclick="setMenuFocus('radial', this)">Optional radial quick menu (M5)</button>
+        <button type="button" class="sub-pill" onclick="setMenuFocus('palette', this)">Touch command palette (M3)</button>
+      </div>
+
+      <div class="tablet-bezel" aria-label="Lenovo Tab M11 menus and pickers mockup">
+        <div class="camera-dot" title="Front camera"></div>
+        <div class="tablet-screen">
+          <svg viewBox="0 0 1280 800" role="img" aria-label="Menus and pickers overlays mockup">
+            <defs>
+              <pattern id="dots-4" width="32" height="32" patternUnits="userSpaceOnUse">
+                <circle cx="16" cy="16" r="1.4" fill="var(--dot-grid)"/>
+              </pattern>
+            </defs>
+
+            <!-- Dimmed canvas behind overlays -->
+            <rect width="1280" height="800" fill="var(--canvas)"/>
+            <rect width="1280" height="800" fill="url(#dots-4)"/>
+            <!-- Faint background math notes -->
+            <g opacity="0.22" font-family="Georgia, serif" fill="var(--ink)">
+              <text x="90" y="210" font-size="28" font-style="italic">f(x) = &#x2211; c&#x2099; x&#x207F;   (R = 1 / lim sup |c&#x2099;|^(1/n))</text>
+              <path d="M88 224 Q310 220 560 226" fill="none" stroke="var(--blue)" stroke-width="2.4"/>
+            </g>
+            <rect width="1280" height="800" fill="var(--scrim)"/>
+
+            <!-- Android Status Bar -->
+            <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="var(--menu-dim-text)">
+              <text x="24" y="20" font-weight="600">17:12</text>
+              <text x="80" y="20" fill="var(--menu-muted)">Overlays &amp; Pickers Showcase — All targets &#x2265; 48 dp</text>
+            </g>
+
+            <!-- Top anchor dock strip -->
+            <rect x="76" y="38" width="1128" height="54" rx="16" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1.4"/>
+            <g font-family="ui-sans-serif, sans-serif" font-size="12.5" fill="var(--menu-dim-text)">
+              <rect x="114" y="45" width="76" height="40" rx="10" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+              <text x="152" y="69" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">Style &#x25BE;</text>
+
+              <rect x="442" y="45" width="124" height="40" rx="10" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+              <text x="504" y="69" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">Shapes / 2/6 &#x25BE;</text>
+
+              <rect x="1032" y="45" width="124" height="40" rx="10" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+              <text x="1094" y="69" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">&#x22EF; Commands</text>
+            </g>
+
+            <!-- 1. COLOUR & WIDTH POPOVER (M1) -->
+            <g class="menu-group" data-menu="colour" transform="translate(56, 108)" aria-label="Colour and width popover">
+              <rect width="346" height="332" rx="18" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.6"/>
+              <text x="20" y="30" font-size="13" font-weight="700" fill="var(--menu-active-bright)" font-family="ui-sans-serif, sans-serif">COLOUR &amp; STROKE POPOVER (M1)</text>
+
+              <!-- 6 Drawing Colours (48x48 dp cells) -->
+              <text x="20" y="56" font-size="11.5" fill="var(--menu-dim-text)">Palette (keys 1–6)</text>
+              <g transform="translate(18, 66)">
+                <circle cx="24" cy="24" r="15" fill="var(--ink)"/>
+                <circle cx="76" cy="24" r="15" fill="var(--red)"/>
+                <circle cx="128" cy="24" r="15" fill="var(--green)"/>
+                <circle cx="180" cy="24" r="19" fill="none" stroke="var(--toolbar-active)" stroke-width="2.4"/>
+                <circle cx="180" cy="24" r="15" fill="var(--blue)"/>
+                <circle cx="232" cy="24" r="15" fill="var(--yellow)"/>
+                <circle cx="284" cy="24" r="15" fill="var(--magenta)"/>
+              </g>
+
+              <!-- Width presets & -/+ stepper (WidthDown / WidthUp) -->
+              <text x="20" y="138" font-size="11.5" fill="var(--menu-dim-text)">Stroke width ([ / ])</text>
+              <g transform="translate(18, 148)">
+                <rect x="0" y="0" width="48" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="24" y="30" text-anchor="middle" font-size="20" fill="var(--toolbar-text)">&#x2212;</text>
+
+                <rect x="56" y="0" width="44" height="48" rx="12" fill="transparent"/>
+                <circle cx="78" cy="24" r="3" fill="var(--blue)"/>
+
+                <rect x="104" y="0" width="48" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <circle cx="128" cy="24" r="6" fill="var(--blue)"/>
+
+                <rect x="156" y="0" width="44" height="48" rx="12" fill="transparent"/>
+                <circle cx="178" cy="24" r="9" fill="var(--blue)"/>
+
+                <rect x="204" y="0" width="44" height="48" rx="12" fill="transparent"/>
+                <circle cx="226" cy="24" r="12" fill="var(--blue)"/>
+
+                <rect x="256" y="0" width="48" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="280" y="30" text-anchor="middle" font-size="20" fill="var(--toolbar-text)">+</text>
+              </g>
+
+              <!-- Anti-tremor Smoothing (CycleSmoothing) -->
+              <text x="20" y="220" font-size="11.5" fill="var(--menu-dim-text)">Smoothing (S)</text>
+              <g transform="translate(18, 228)" font-size="12" font-family="ui-sans-serif, sans-serif">
+                <rect x="0" y="0" width="70" height="36" rx="10" fill="var(--menu-key-fill)"/>
+                <text x="35" y="22" text-anchor="middle" fill="var(--menu-dim-text)">Off</text>
+                <rect x="78" y="0" width="74" height="36" rx="10" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <text x="115" y="22" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">Light</text>
+                <rect x="160" y="0" width="76" height="36" rx="10" fill="var(--menu-key-fill)"/>
+                <text x="198" y="22" text-anchor="middle" fill="var(--menu-dim-text)">Medium</text>
+                <rect x="244" y="0" width="64" height="36" rx="10" fill="var(--menu-key-fill)"/>
+                <text x="276" y="22" text-anchor="middle" fill="var(--menu-dim-text)">Strong</text>
+              </g>
+
+              <!-- Snap & Numbering toggles -->
+              <g transform="translate(18, 276)" font-size="12" font-family="ui-sans-serif, sans-serif">
+                <rect x="0" y="0" width="98" height="40" rx="10" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <text x="49" y="24" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">Smart Snap</text>
+                <rect x="106" y="0" width="98" height="40" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="155" y="24" text-anchor="middle" fill="var(--menu-dim-text)">Grid Snap</text>
+                <rect x="212" y="0" width="96" height="40" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="260" y="24" text-anchor="middle" fill="var(--menu-dim-text)">Number N</text>
+              </g>
+            </g>
+
+            <!-- 2. TOOL OPTIONS + GRID STEPPER + PAGE/BACKGROUND DRAWER (M1 + M4) -->
+            <g class="menu-group" data-menu="tools" transform="translate(422, 108)" aria-label="Tool options and page switcher popover">
+              <rect width="360" height="332" rx="18" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.6"/>
+              <text x="20" y="30" font-size="13" font-weight="700" fill="var(--menu-active-bright)" font-family="ui-sans-serif, sans-serif">SHAPES, GRID &amp; PAGES (M1 · M4)</text>
+
+              <!-- Shapes row -->
+              <g transform="translate(18, 46)" font-size="11" font-family="ui-sans-serif, sans-serif">
+                <rect x="0" y="0" width="60" height="50" rx="12" fill="var(--menu-key-fill)"/>
+                <line x1="16" y1="30" x2="44" y2="14" stroke="var(--toolbar-text)" stroke-width="2"/>
+                <text x="30" y="44" text-anchor="middle" fill="var(--menu-dim-text)">Line</text>
+
+                <rect x="66" y="0" width="60" height="50" rx="12" fill="var(--menu-key-fill)"/>
+                <line x1="16" y1="28" x2="42" y2="14" stroke="var(--toolbar-text)" stroke-width="2"/>
+                <path d="M35 13 L43 14 L40 22" fill="none" stroke="var(--toolbar-text)" stroke-width="1.8"/>
+                <text x="96" y="44" text-anchor="middle" fill="var(--menu-dim-text)">Arrow</text>
+
+                <rect x="132" y="0" width="60" height="50" rx="12" fill="var(--menu-key-fill)"/>
+                <rect x="148" y="10" width="28" height="18" rx="2" fill="none" stroke="var(--toolbar-text)" stroke-width="2"/>
+                <text x="162" y="44" text-anchor="middle" fill="var(--menu-dim-text)">Rect</text>
+
+                <rect x="198" y="0" width="60" height="50" rx="12" fill="var(--menu-key-fill)"/>
+                <ellipse cx="228" cy="19" rx="14" ry="9" fill="none" stroke="var(--toolbar-text)" stroke-width="2"/>
+                <text x="228" y="44" text-anchor="middle" fill="var(--menu-dim-text)">Ellipse</text>
+
+                <rect x="264" y="0" width="60" height="50" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <rect x="280" y="10" width="28" height="18" fill="none" stroke="var(--menu-active-bright)" stroke-width="1.8"/>
+                <line x1="294" y1="10" x2="294" y2="28" stroke="var(--menu-active-bright)" stroke-width="1.4"/>
+                <line x1="280" y1="19" x2="308" y2="19" stroke="var(--menu-active-bright)" stroke-width="1.4"/>
+                <text x="294" y="44" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">Grid</text>
+              </g>
+
+              <!-- 48 dp Grid cols/rows steppers (replaces 24 px desktop flyout) -->
+              <g transform="translate(18, 108)" font-family="ui-sans-serif, sans-serif">
+                <text x="0" y="12" font-size="11.5" fill="var(--menu-dim-text)">Grid size (48 dp steppers)</text>
+                <g transform="translate(0, 20)">
+                  <rect x="0" y="0" width="44" height="44" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="22" y="28" text-anchor="middle" font-size="18" fill="var(--toolbar-text)">&#x2212;</text>
+                  <text x="72" y="27" text-anchor="middle" font-size="13" fill="var(--toolbar-text)">4 cols</text>
+                  <rect x="102" y="0" width="44" height="44" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="124" y="28" text-anchor="middle" font-size="18" fill="var(--toolbar-text)">+</text>
+
+                  <rect x="176" y="0" width="44" height="44" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="198" y="28" text-anchor="middle" font-size="18" fill="var(--toolbar-text)">&#x2212;</text>
+                  <text x="250" y="27" text-anchor="middle" font-size="13" fill="var(--toolbar-text)">3 rows</text>
+                  <rect x="280" y="0" width="44" height="44" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="302" y="28" text-anchor="middle" font-size="18" fill="var(--toolbar-text)">+</text>
+                </g>
+              </g>
+
+              <!-- Page Switcher (M4) -->
+              <g transform="translate(18, 192)" font-family="ui-sans-serif, sans-serif">
+                <text x="0" y="12" font-size="11.5" fill="var(--menu-dim-text)">Pages (Current · Used · Empty)</text>
+                <g transform="translate(0, 22)">
+                  <rect x="0" y="0" width="48" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-dim-text)"/>
+                  <text x="24" y="29" text-anchor="middle" font-size="14" font-weight="600" fill="var(--toolbar-text)">1</text>
+                  <circle cx="24" cy="40" r="2.5" fill="var(--green)"/>
+
+                  <rect x="55" y="0" width="48" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="2"/>
+                  <text x="79" y="29" text-anchor="middle" font-size="14" font-weight="700" fill="var(--menu-active-bright)">2</text>
+                  <circle cx="79" cy="40" r="2.5" fill="var(--menu-active-bright)"/>
+
+                  <rect x="110" y="0" width="48" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-dim-text)"/>
+                  <text x="134" y="29" text-anchor="middle" font-size="14" font-weight="600" fill="var(--toolbar-text)">3</text>
+                  <circle cx="134" cy="40" r="2.5" fill="var(--green)"/>
+
+                  <rect x="165" y="0" width="48" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="189" y="29" text-anchor="middle" font-size="14" fill="var(--menu-muted)">4</text>
+
+                  <rect x="220" y="0" width="48" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="244" y="29" text-anchor="middle" font-size="14" fill="var(--menu-muted)">5</text>
+
+                  <rect x="275" y="0" width="48" height="48" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="299" y="29" text-anchor="middle" font-size="14" fill="var(--menu-muted)">6</text>
+                </g>
+
+                <!-- Background layer selector ready for T228/T233 -->
+                <g transform="translate(0, 82)" font-size="11.5">
+                  <rect x="0" y="0" width="84" height="36" rx="9" fill="var(--menu-key-fill)"/>
+                  <text x="42" y="22" text-anchor="middle" fill="var(--menu-dim-text)">Blank</text>
+                  <rect x="92" y="0" width="96" height="36" rx="9" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                  <text x="140" y="22" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">Dot grid</text>
+                  <rect x="196" y="0" width="128" height="36" rx="9" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)" stroke-dasharray="4 3"/>
+                  <text x="260" y="22" text-anchor="middle" fill="var(--yellow)">PDF/Img (T228)</text>
+                </g>
+              </g>
+            </g>
+
+            <!-- 3. OPTIONAL RADIAL QUICK MENU (M5) -->
+            <g class="menu-group" data-menu="radial" transform="translate(410, 598)" aria-label="Optional radial quick menu">
+              <circle cx="0" cy="0" r="142" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.6"/>
+              <!-- Highlighted top-right Eraser sector -->
+              <path d="M0 0 L0 -140 A140 140 0 0 1 121 -70 Z" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1.5"/>
+              <!-- 6 radial divider spokes -->
+              <g stroke="var(--menu-border-solid)" stroke-width="1.2">
+                <line x1="0" y1="-44" x2="0" y2="-140"/>
+                <line x1="38" y1="-22" x2="121" y2="-70"/>
+                <line x1="38" y1="22" x2="121" y2="70"/>
+                <line x1="0" y1="44" x2="0" y2="140"/>
+                <line x1="-38" y1="22" x2="-121" y2="70"/>
+                <line x1="-38" y1="-22" x2="-121" y2="-70"/>
+              </g>
+              <!-- Center hub -->
+              <circle cx="0" cy="0" r="44" fill="var(--canvas)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+              <text x="0" y="-4" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--menu-active-bright)" font-family="ui-sans-serif, sans-serif">RADIAL</text>
+              <text x="0" y="12" text-anchor="middle" font-size="10" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">M5 (opt)</text>
+
+              <!-- 6 sector labels -->
+              <g font-family="ui-sans-serif, sans-serif" font-size="12.5" font-weight="600" text-anchor="middle">
+                <text x="50" y="-82" fill="var(--menu-active-bright)">Eraser</text>
+                <text x="95" y="5" fill="var(--toolbar-text)">Select</text>
+                <text x="50" y="92" fill="var(--toolbar-text)">Shapes</text>
+                <text x="-50" y="92" fill="var(--toolbar-text)">Undo</text>
+                <text x="-95" y="5" fill="var(--toolbar-text)">Colour</text>
+                <text x="-50" y="-82" fill="var(--toolbar-text)">Pen</text>
+              </g>
+              <!-- Drag vector hint -->
+              <path d="M16 -24 L42 -58" stroke="var(--yellow)" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="42" cy="-58" r="3.5" fill="var(--yellow)"/>
+              <text x="0" y="164" text-anchor="middle" font-size="11.5" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">Drag &amp; release to pick (deferred M5)</text>
+            </g>
+
+            <!-- 4. TOUCH-SIZED COMMAND PALETTE & DOCUMENT MENU (M3) -->
+            <g class="menu-group" data-menu="palette" transform="translate(808, 108)" aria-label="Touch-sized command palette">
+              <rect width="424" height="642" rx="20" fill="var(--menu-panel)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+              <text x="22" y="32" font-size="13" font-weight="700" fill="var(--menu-active-bright)" font-family="ui-sans-serif, sans-serif">TOUCH COMMAND PALETTE (M3)</text>
+
+              <!-- Quick Document Actions -->
+              <g transform="translate(18, 46)" font-family="ui-sans-serif, sans-serif" font-size="12">
+                <rect x="0" y="0" width="92" height="46" rx="11" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="46" y="27" text-anchor="middle" fill="var(--toolbar-text)">Save .draw</text>
+
+                <rect x="98" y="0" width="92" height="46" rx="11" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="144" y="27" text-anchor="middle" fill="var(--toolbar-text)">Export PNG</text>
+
+                <rect x="196" y="0" width="92" height="46" rx="11" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="242" y="27" text-anchor="middle" fill="var(--toolbar-text)">Export SVG</text>
+
+                <rect x="294" y="0" width="94" height="46" rx="11" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <text x="341" y="21" text-anchor="middle" font-size="10.5" fill="var(--menu-active-bright)">Finger</text>
+                <text x="341" y="36" text-anchor="middle" font-size="10.5" fill="var(--menu-active-bright)">Pans &#x2713;</text>
+              </g>
+
+              <!-- Search field -->
+              <g transform="translate(18, 104)">
+                <rect width="388" height="44" rx="12" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="16" y="27" font-size="13.5" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">Filter commands… (tap for keyboard)</text>
+              </g>
+
+              <!-- Category filter chips -->
+              <g transform="translate(18, 158)" font-family="ui-sans-serif, sans-serif" font-size="12">
+                <rect x="0" y="0" width="50" height="34" rx="17" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <text x="25" y="21" text-anchor="middle" fill="var(--menu-active-bright)" font-weight="600">All</text>
+
+                <rect x="58" y="0" width="60" height="34" rx="17" fill="var(--menu-key-fill)"/>
+                <text x="88" y="21" text-anchor="middle" fill="var(--menu-dim-text)">Tools</text>
+
+                <rect x="126" y="0" width="58" height="34" rx="17" fill="var(--menu-key-fill)"/>
+                <text x="155" y="21" text-anchor="middle" fill="var(--menu-dim-text)">Style</text>
+
+                <rect x="192" y="0" width="52" height="34" rx="17" fill="var(--menu-key-fill)"/>
+                <text x="218" y="21" text-anchor="middle" fill="var(--menu-dim-text)">Edit</text>
+
+                <rect x="252" y="0" width="58" height="34" rx="17" fill="var(--menu-key-fill)"/>
+                <text x="281" y="21" text-anchor="middle" fill="var(--menu-dim-text)">View</text>
+
+                <rect x="318" y="0" width="70" height="34" rx="17" fill="var(--menu-key-fill)"/>
+                <text x="353" y="21" text-anchor="middle" fill="var(--menu-dim-text)">Helpers</text>
+              </g>
+
+              <!-- Scrollable 48 dp Command Rows (matching ADR-T111-1 + ADR-T126-1 key caps) -->
+              <g transform="translate(18, 206)" font-family="ui-sans-serif, sans-serif">
+                <!-- Row 1 (highlighted) -->
+                <rect x="0" y="0" width="388" height="48" rx="12" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <text x="16" y="29" font-size="14" font-weight="600" fill="var(--menu-active-bright)">Recognize shape</text>
+                <rect x="344" y="11" width="32" height="26" rx="6" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="360" y="28" text-anchor="middle" font-size="11.5" font-family="ui-monospace, monospace" fill="var(--menu-dim-text)">Z</text>
+
+                <!-- Row 2 -->
+                <rect x="0" y="54" width="388" height="48" rx="12" fill="transparent"/>
+                <text x="16" y="83" font-size="14" fill="var(--toolbar-text)">Fit view to canvas</text>
+                <rect x="344" y="65" width="32" height="26" rx="6" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="360" y="82" text-anchor="middle" font-size="11.5" font-family="ui-monospace, monospace" fill="var(--menu-dim-text)">F</text>
+
+                <!-- Row 3 -->
+                <rect x="0" y="108" width="388" height="48" rx="12" fill="transparent"/>
+                <text x="16" y="137" font-size="14" fill="var(--toolbar-text)">Reset view (100%)</text>
+                <rect x="344" y="119" width="32" height="26" rx="6" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="360" y="136" text-anchor="middle" font-size="11.5" font-family="ui-monospace, monospace" fill="var(--menu-dim-text)">0</text>
+
+                <!-- Row 4 -->
+                <rect x="0" y="162" width="388" height="48" rx="12" fill="transparent"/>
+                <text x="16" y="191" font-size="14" fill="var(--toolbar-text)">Select all on page</text>
+                <rect x="314" y="173" width="62" height="26" rx="6" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="345" y="190" text-anchor="middle" font-size="11" font-family="ui-monospace, monospace" fill="var(--menu-dim-text)">Ctrl+A</text>
+
+                <!-- Row 5 -->
+                <rect x="0" y="216" width="388" height="48" rx="12" fill="transparent"/>
+                <text x="16" y="245" font-size="14" fill="var(--toolbar-text)">Align &amp; distribute selection</text>
+                <rect x="318" y="227" width="58" height="26" rx="6" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="347" y="244" text-anchor="middle" font-size="11" font-family="ui-monospace, monospace" fill="var(--menu-dim-text)">Alt+&#x2190;</text>
+
+                <!-- Row 6 -->
+                <rect x="0" y="270" width="388" height="48" rx="12" fill="transparent"/>
+                <text x="16" y="299" font-size="14" fill="var(--toolbar-text)">Unlock all shapes</text>
+                <rect x="292" y="281" width="84" height="26" rx="6" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                <text x="334" y="298" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--menu-dim-text)">Ctrl+Sh+K</text>
+
+                <!-- Row 7 -->
+                <rect x="0" y="324" width="388" height="48" rx="12" fill="transparent"/>
+                <text x="16" y="353" font-size="14" fill="var(--toolbar-text)">Dock position: Top / Left / Right</text>
+                <text x="352" y="353" text-anchor="middle" font-size="12" fill="var(--menu-dim-text)">L2</text>
+
+                <!-- Row 8 (destructive tinted) -->
+                <rect x="0" y="378" width="388" height="48" rx="12" fill="transparent"/>
+                <text x="16" y="407" font-size="14" fill="var(--red)">Clear entire page</text>
+                <text x="346" y="407" text-anchor="middle" font-size="11" fill="var(--menu-muted)">undoable</text>
+              </g>
+            </g>
+
+            <!-- Android Bottom Gesture Pill -->
+            <rect x="560" y="786" width="160" height="5" rx="2.5" fill="var(--menu-dim-text)" opacity="0.55"/>
+          </svg>
+        </div>
+      </div>
+
+      <div class="notes-card">
+        <div>
+          <h3><span class="tag">M1</span><span class="tag">M4</span>Popovers instead of a 28-button strip</h3>
+          <p>Stroke width, smoothing, snap/numbering toggles, Grid <code>cols/rows</code> 48 dp steppers, and the 6-page + background drawer live inside translucent rounded islands matching <code>ADR-T126-1</code>.</p>
+        </div>
+        <div>
+          <h3><span class="tag">M3</span>Touch-sized command palette</h3>
+          <p>Every remaining <code>Command</code> in <code>BINDINGS</code> becomes reachable via category chips and finger-scrollable 48 dp rows — zero separate menu code to keep in sync.</p>
+        </div>
+        <div>
+          <h3><span class="tag">M5</span>Optional radial quick menu</h3>
+          <p>Shown for comparison so the owner can decide whether a 6-slice drag ring adds value or stays deferred behind <code>M1</code> + <code>P2</code> + <code>G2</code>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- VIEW 5: TEXT & TEX ENTRY                                            -->
+  <!-- =================================================================== -->
+  <section class="view-panel" id="panel-tex" role="tabpanel" aria-labelledby="tab-tex">
+    <div class="stage">
+      <div class="tablet-bezel" aria-label="Lenovo Tab M11 Text and TeX entry mockup">
+        <div class="camera-dot" title="Front camera"></div>
+        <div class="tablet-screen">
+          <svg viewBox="0 0 1280 800" role="img" aria-label="Text and TeX entry with on-screen keyboard and LaTeX formula bar">
+            <defs>
+              <pattern id="dots-5" width="32" height="32" patternUnits="userSpaceOnUse">
+                <circle cx="16" cy="16" r="1.4" fill="var(--dot-grid)"/>
+              </pattern>
+            </defs>
+
+            <rect width="1280" height="800" fill="var(--canvas)"/>
+            <rect width="1280" height="800" fill="url(#dots-5)"/>
+
+            <!-- Android Status Bar -->
+            <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="var(--menu-dim-text)">
+              <text x="24" y="20" font-weight="600">17:15</text>
+              <text x="80" y="20" fill="var(--menu-muted)">Text Edit Mode (ADR-T29-2) · Android IME + TeX Bar (K1)</text>
+              <rect x="1220" y="10" width="24" height="11" rx="2.5" fill="none" stroke="var(--menu-dim-text)" stroke-width="1.4"/>
+              <rect x="1222" y="12" width="16" height="7" rx="1" fill="var(--green)"/>
+            </g>
+
+            <!-- Compact Top Dock with Text tool active -->
+            <g transform="translate(260, 36)">
+              <rect width="760" height="54" rx="16" fill="var(--menu-island)" stroke="var(--menu-border)" stroke-width="1.4"/>
+              <g font-family="ui-sans-serif, sans-serif" font-size="13" fill="var(--menu-dim-text)">
+                <text x="38" y="32" text-anchor="middle">Pen</text>
+                <text x="104" y="32" text-anchor="middle">Shapes</text>
+                <text x="172" y="32" text-anchor="middle">Eraser</text>
+                <text x="238" y="32" text-anchor="middle">Select</text>
+                <rect x="276" y="5" width="64" height="44" rx="11" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <text x="308" y="32" text-anchor="middle" font-family="Georgia, serif" font-size="18" font-weight="700" fill="var(--menu-active-bright)">T</text>
+                <circle cx="380" cy="27" r="10" fill="var(--ink)"/>
+                <circle cx="414" cy="27" r="10" fill="var(--blue)"/>
+                <circle cx="448" cy="27" r="10" fill="var(--yellow)"/>
+                <text x="530" y="32" text-anchor="middle">Undo</text>
+                <text x="596" y="32" text-anchor="middle">2 / 6</text>
+                <text x="688" y="32" text-anchor="middle" fill="var(--menu-active-bright)">IME open</text>
+              </g>
+            </g>
+
+            <!-- Upper unobstructed canvas (panned automatically above IME) -->
+            <g transform="translate(132, 118)">
+              <!-- Previous handwritten header -->
+              <text x="0" y="24" font-family="Georgia, serif" font-style="italic" font-size="22" fill="var(--menu-dim-text)">Gaussian Integral — typed TeX formula block:</text>
+
+              <!-- Active Text / TeX Block with SELECTION_OUTLINE -->
+              <rect x="0" y="44" width="1016" height="196" rx="10" fill="var(--marquee-fill)" stroke="var(--selection-outline)" stroke-width="2"/>
+
+              <!-- Live typeset Latin Modern Math preview -->
+              <g transform="translate(26, 62)">
+                <rect width="964" height="82" rx="8" fill="var(--canvas)" stroke="var(--menu-border-solid)"/>
+                <text x="16" y="20" font-size="11" fill="var(--menu-muted)" font-family="ui-sans-serif, sans-serif">TYPESET PREVIEW (Latin Modern Math)</text>
+                <text x="30" y="64" font-family="Georgia, 'Times New Roman', serif" font-size="34" fill="var(--ink)">
+                  &#x222B;<tspan baseline-shift="sub" font-size="18">0</tspan><tspan baseline-shift="super" font-size="18" dx="-9">&#x221E;</tspan>
+                  <tspan dx="10" font-style="italic">e</tspan><tspan baseline-shift="super" font-size="20">&#x2212;x&#x00B2;</tspan>
+                  <tspan dx="6" font-style="italic">dx</tspan>
+                  <tspan dx="14">=</tspan>
+                  <tspan dx="14" fill="var(--blue)">&#x221A;&#x03C0; / 2</tspan>
+                </text>
+                <text x="640" y="54" font-size="13" fill="var(--formula-source)" font-family="ui-monospace, monospace">unparsed token demo: $\fra</text>
+              </g>
+
+              <!-- Editable TeX Source Line with blinking-style caret -->
+              <g transform="translate(26, 158)">
+                <rect width="964" height="62" rx="8" fill="var(--menu-key-fill)" stroke="var(--toolbar-active)" stroke-width="1.4"/>
+                <text x="16" y="20" font-size="10.5" fill="var(--menu-active-bright)" font-family="ui-sans-serif, sans-serif">TEX SOURCE (click keys in the formula bar below to insert)</text>
+                <text x="16" y="47" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="var(--ink)" id="tex-source-display">$\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}$|</text>
+              </g>
+            </g>
+
+            <!-- Viewport auto-pan callout -->
+            <text x="1148" y="380" text-anchor="end" font-size="11.5" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">Canvas auto-panned above WindowInsets.Type.ime() (K1)</text>
+
+            <!-- TEX FORMULA ACCESSORY BAR (54 dp tall, docked right above IME) -->
+            <g transform="translate(0, 396)" aria-label="Quick LaTeX symbol accessory bar">
+              <rect width="1280" height="58" fill="var(--toolbar-bg)" stroke="var(--menu-border-solid)" stroke-width="1.4"/>
+              <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15.5" font-weight="600" text-anchor="middle">
+                <g class="svg-clickable" transform="translate(12, 5)" onclick="insertTex('$')">
+                  <rect width="54" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="27" y="30" fill="var(--yellow)">$</text>
+                </g>
+                <g class="svg-clickable" transform="translate(72, 5)" onclick="insertTex('$$')">
+                  <rect width="58" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="29" y="30" fill="var(--yellow)">$$</text>
+                </g>
+                <g class="svg-clickable" transform="translate(136, 5)" onclick="insertTex('\\')">
+                  <rect width="54" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="27" y="30" fill="var(--blue)">\</text>
+                </g>
+                <g class="svg-clickable" transform="translate(196, 5)" onclick="insertTex('{}')">
+                  <rect width="60" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="30" y="30" fill="var(--ink)">{ }</text>
+                </g>
+                <g class="svg-clickable" transform="translate(262, 5)" onclick="insertTex('^')">
+                  <rect width="54" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="27" y="30" fill="var(--ink)">^</text>
+                </g>
+                <g class="svg-clickable" transform="translate(322, 5)" onclick="insertTex('_')">
+                  <rect width="54" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="27" y="30" fill="var(--ink)">_</text>
+                </g>
+                <g class="svg-clickable" transform="translate(382, 5)" onclick="insertTex('\\frac{}{}')">
+                  <rect width="84" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="42" y="30" font-size="14" fill="var(--blue)">\frac</text>
+                </g>
+                <g class="svg-clickable" transform="translate(472, 5)" onclick="insertTex('\\sqrt{}')">
+                  <rect width="82" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="41" y="30" font-size="14" fill="var(--blue)">\sqrt</text>
+                </g>
+                <g class="svg-clickable" transform="translate(560, 5)" onclick="insertTex('\\sum_{i=1}^n')">
+                  <rect width="68" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="34" y="30" font-size="18" fill="var(--ink)">&#x2211;</text>
+                </g>
+                <g class="svg-clickable" transform="translate(634, 5)" onclick="insertTex('\\int_0^\\infty')">
+                  <rect width="64" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="32" y="31" font-size="19" fill="var(--ink)">&#x222B;</text>
+                </g>
+                <g class="svg-clickable" transform="translate(704, 5)" onclick="insertTex('\\alpha')">
+                  <rect width="78" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="39" y="30" font-size="14.5" fill="var(--magenta)">&#x03B1;&#x03B2; &#x25BE;</text>
+                </g>
+
+                <!-- Text size A- / A+, Paste, Cancel, Done -->
+                <g transform="translate(796, 5)">
+                  <rect width="58" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="29" y="30" font-size="14" fill="var(--toolbar-text)">A&#x2212;</text>
+                </g>
+                <g transform="translate(860, 5)">
+                  <rect width="58" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="29" y="30" font-size="14" fill="var(--toolbar-text)">A+</text>
+                </g>
+                <g transform="translate(928, 5)">
+                  <rect width="78" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="39" y="30" font-family="ui-sans-serif, sans-serif" font-size="13" fill="var(--menu-dim-text)">Paste</text>
+                </g>
+                <g class="svg-clickable" transform="translate(1014, 5)" onclick="resetTex()">
+                  <rect width="94" height="48" rx="10" fill="var(--menu-key-fill)" stroke="var(--menu-border-solid)"/>
+                  <text x="47" y="30" font-family="ui-sans-serif, sans-serif" font-size="13.5" fill="var(--red)">Cancel</text>
+                </g>
+                <g transform="translate(1118, 5)">
+                  <rect width="146" height="48" rx="10" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)" stroke-width="1.6"/>
+                  <text x="73" y="30" font-family="ui-sans-serif, sans-serif" font-size="14.5" font-weight="700" fill="var(--menu-active-bright)">Done &#x2713;</text>
+                </g>
+              </g>
+            </g>
+
+            <!-- ANDROID 15 ON-SCREEN KEYBOARD (IME) -->
+            <g transform="translate(0, 454)" aria-label="Android on-screen keyboard">
+              <rect width="1280" height="346" fill="var(--ime-bg)"/>
+              <!-- Suggestion bar -->
+              <g font-family="ui-sans-serif, sans-serif" font-size="14" fill="var(--menu-dim-text)" text-anchor="middle">
+                <text x="260" y="28">\frac{}{}</text>
+                <line x1="460" y1="10" x2="460" y2="34" stroke="var(--menu-border-solid)"/>
+                <text x="640" y="28" fill="var(--page-text)" font-weight="600">\infty</text>
+                <line x1="820" y1="10" x2="820" y2="34" stroke="var(--menu-border-solid)"/>
+                <text x="1020" y="28">\sqrt{\pi}</text>
+              </g>
+
+              <!-- Row 1: Q W E R T Y U I O P -->
+              <g transform="translate(22, 46)" font-family="ui-sans-serif, sans-serif" font-size="20" fill="var(--page-text)" text-anchor="middle">
+                <rect x="0" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="57" y="36">q</text>
+                <rect x="124" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="181" y="36">w</text>
+                <rect x="248" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="305" y="36">e</text>
+                <rect x="372" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="429" y="36">r</text>
+                <rect x="496" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="553" y="36">t</text>
+                <rect x="620" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="677" y="36">y</text>
+                <rect x="744" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="801" y="36">u</text>
+                <rect x="868" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="925" y="36">i</text>
+                <rect x="992" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="1049" y="36">o</text>
+                <rect x="1116" y="0" width="120" height="58" rx="10" fill="var(--ime-key)"/><text x="1176" y="36">p</text>
+              </g>
+
+              <!-- Row 2: A S D F G H J K L -->
+              <g transform="translate(76, 114)" font-family="ui-sans-serif, sans-serif" font-size="20" fill="var(--page-text)" text-anchor="middle">
+                <rect x="0" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="57" y="36">a</text>
+                <rect x="124" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="181" y="36">s</text>
+                <rect x="248" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="305" y="36">d</text>
+                <rect x="372" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="429" y="36">f</text>
+                <rect x="496" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="553" y="36">g</text>
+                <rect x="620" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="677" y="36">h</text>
+                <rect x="744" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="801" y="36">j</text>
+                <rect x="868" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="925" y="36">k</text>
+                <rect x="992" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="1049" y="36">l</text>
+              </g>
+
+              <!-- Row 3: Shift Z X C V B N M Backspace -->
+              <g transform="translate(22, 182)" font-family="ui-sans-serif, sans-serif" font-size="20" fill="var(--page-text)" text-anchor="middle">
+                <rect x="0" y="0" width="166" height="58" rx="10" fill="var(--ime-key-fn)"/><text x="83" y="36">&#x21E7;</text>
+                <rect x="176" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="233" y="36">z</text>
+                <rect x="300" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="357" y="36">x</text>
+                <rect x="424" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="481" y="36">c</text>
+                <rect x="548" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="605" y="36">v</text>
+                <rect x="672" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="729" y="36">b</text>
+                <rect x="796" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="853" y="36">n</text>
+                <rect x="920" y="0" width="114" height="58" rx="10" fill="var(--ime-key)"/><text x="977" y="36">m</text>
+                <rect x="1044" y="0" width="192" height="58" rx="10" fill="var(--ime-key-fn)"/><text x="1140" y="36">&#x232B;</text>
+              </g>
+
+              <!-- Row 4: ?123 , Space . Enter -->
+              <g transform="translate(22, 250)" font-family="ui-sans-serif, sans-serif" font-size="18" fill="var(--page-text)" text-anchor="middle">
+                <rect x="0" y="0" width="186" height="54" rx="10" fill="var(--ime-key-fn)"/><text x="93" y="34">?123</text>
+                <rect x="196" y="0" width="94" height="54" rx="10" fill="var(--ime-key-fn)"/><text x="243" y="34">,</text>
+                <rect x="300" y="0" width="596" height="54" rx="10" fill="var(--ime-key)"/><text x="598" y="34" font-size="14" fill="var(--menu-dim-text)">space</text>
+                <rect x="906" y="0" width="94" height="54" rx="10" fill="var(--ime-key-fn)"/><text x="953" y="34">.</text>
+                <rect x="1010" y="0" width="226" height="54" rx="10" fill="var(--toolbar-active-fill)" stroke="var(--toolbar-active)"/>
+                <text x="1123" y="34" fill="var(--menu-active-bright)" font-weight="600">&#x21B5; New line</text>
+              </g>
+
+              <!-- IME bottom nav bar with dismiss chevron -->
+              <path d="M56 322 L66 332 L76 322" fill="none" stroke="var(--menu-dim-text)" stroke-width="2" stroke-linecap="round"/>
+              <rect x="560" y="330" width="160" height="5" rx="2.5" fill="var(--menu-dim-text)" opacity="0.55"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+
+      <div class="notes-card">
+        <div>
+          <h3><span class="tag">K1</span>TeX formula accessory bar</h3>
+          <p>Puts <code>$</code>, <code>$$</code>, <code>\</code>, <code>{ }</code>, <code>^</code>, <code>_</code>, <code>\frac</code>, <code>\sqrt</code>, <code>\sum</code>, <code>\int</code>, Greek symbols, <code>A−/A+</code>, Paste, Cancel, and Done directly above Gboard. Click any key in the bar above to preview insertion.</p>
+        </div>
+        <div>
+          <h3><span class="tag">K1</span>Automatic viewport pan</h3>
+          <p>Reads Android <code>WindowInsets.Type.ime()</code> so the active text block and live Latin Modern Math preview stay centred above the soft keyboard.</p>
+        </div>
+        <div>
+          <h3><span class="tag">Decision #4</span>Owner priority check</h3>
+          <p>Carries medium platform risk (Android JNI + IME pre-edit spans). Owner decides whether <code>K1</code> ships in <code>T231</code> phase 1 or a follow-up task while handwriting ships first.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- VIEW 6: GESTURES & PALM REJECTION                                   -->
+  <!-- =================================================================== -->
+  <section class="view-panel" id="panel-gestures" role="tabpanel" aria-labelledby="tab-gestures">
+    <div class="stage">
+      <div class="tablet-bezel" aria-label="Lenovo Tab M11 gestures and palm rejection visual legend">
+        <div class="camera-dot" title="Front camera"></div>
+        <div class="tablet-screen">
+          <svg viewBox="0 0 1280 800" role="img" aria-label="Gestures, stylus roles, palm rejection and edge safe zones visual legend">
+            <defs>
+              <pattern id="dots-6" width="32" height="32" patternUnits="userSpaceOnUse">
+                <circle cx="16" cy="16" r="1.4" fill="var(--dot-grid)"/>
+              </pattern>
+              <pattern id="hatch-green" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="10" stroke="var(--green)" stroke-width="2.5" opacity="0.48"/>
+              </pattern>
+              <pattern id="hatch-yellow" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+                <line x1="0" y1="0" x2="0" y2="10" stroke="var(--yellow)" stroke-width="2" opacity="0.45"/>
+              </pattern>
+            </defs>
+
+            <rect width="1280" height="800" fill="var(--canvas)"/>
+            <rect width="1280" height="800" fill="url(#dots-6)"/>
+
+            <!-- EDGE SAFE ZONES & ANDROID 15 GESTURE EXCLUSION BANDS (T2) -->
+            <!-- Top status bar safe zone -->
+            <rect x="0" y="0" width="1280" height="32" fill="url(#hatch-yellow)"/>
+            <line x1="0" y1="32" x2="1280" y2="32" stroke="var(--yellow)" stroke-dasharray="6 4"/>
+            <text x="640" y="21" text-anchor="middle" font-size="12" font-weight="600" fill="var(--yellow)" font-family="ui-sans-serif, sans-serif">TOP SAFE ZONE — Android 15 Status Bar &amp; Camera Cutout WindowInsets (T2)</text>
+
+            <!-- Bottom gesture navigation bar safe zone -->
+            <rect x="0" y="766" width="1280" height="34" fill="url(#hatch-yellow)"/>
+            <line x1="0" y1="766" x2="1280" y2="766" stroke="var(--yellow)" stroke-dasharray="6 4"/>
+            <text x="640" y="787" text-anchor="middle" font-size="12" font-weight="600" fill="var(--yellow)" font-family="ui-sans-serif, sans-serif">BOTTOM SAFE ZONE — Android Gesture Navigation Pill Inset (no floating controls here)</text>
+
+            <!-- Left edge: System Back upper/lower + 200 dp green Exclusion Band -->
+            <rect x="0" y="32" width="32" height="220" fill="url(#hatch-yellow)"/>
+            <rect x="0" y="252" width="36" height="260" fill="url(#hatch-green)" stroke="var(--green)" stroke-width="1.6"/>
+            <rect x="0" y="512" width="32" height="254" fill="url(#hatch-yellow)"/>
+            <text x="-382" y="22" transform="rotate(-90)" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--green)" font-family="ui-sans-serif, sans-serif">200 dp EXCLUSION (T2)</text>
+
+            <!-- Right edge: System Back upper/lower + 200 dp green Exclusion Band -->
+            <rect x="1248" y="32" width="32" height="220" fill="url(#hatch-yellow)"/>
+            <rect x="1244" y="252" width="36" height="260" fill="url(#hatch-green)" stroke="var(--green)" stroke-width="1.6"/>
+            <rect x="1248" y="512" width="32" height="254" fill="url(#hatch-yellow)"/>
+            <text x="382" y="-1258" transform="rotate(90)" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--green)" font-family="ui-sans-serif, sans-serif">200 dp EXCLUSION (T2)</text>
+
+            <!-- Visual Legend Title -->
+            <text x="68" y="72" font-family="ui-sans-serif, sans-serif" font-size="21" font-weight="700" fill="var(--ink)">Stylus, Multi-Touch Gestures &amp; Palm Rejection Rules</text>
+            <text x="68" y="94" font-family="ui-sans-serif, sans-serif" font-size="13" fill="var(--menu-dim-text)">Zero-configuration separation between active stylus (TOOL_TYPE_STYLUS) and finger/palm (TOOL_TYPE_FINGER / PALM)</text>
+
+            <!-- 6 Gesture Cards (3 x 2 Grid inside safe area) -->
+            <!-- CARD 1: Pen Draws + Hover + Pressure (P1, P4) -->
+            <g transform="translate(66, 118)">
+              <rect width="366" height="292" rx="18" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.5"/>
+              <text x="20" y="30" font-size="12" font-weight="700" fill="var(--blue)" font-family="ui-sans-serif, sans-serif">P1 · P4 — PEN DRAWS &amp; HOVER</text>
+              <!-- Pressure-varied ink stroke -->
+              <path d="M44 144 C82 88, 134 176, 184 124 C216 92, 248 118, 276 132" fill="none" stroke="var(--blue)" stroke-width="5.5" stroke-linecap="round"/>
+              <path d="M44 144 C82 88, 134 176, 184 124 C216 92, 248 118, 276 132" fill="none" stroke="var(--menu-active-bright)" stroke-width="1.8" stroke-linecap="round"/>
+              <!-- Historical sample dots -->
+              <g fill="var(--yellow)">
+                <circle cx="88" cy="118" r="2.6"/><circle cx="136" cy="144" r="2.6"/><circle cx="184" cy="124" r="2.6"/><circle cx="232" cy="112" r="2.6"/>
+              </g>
+              <!-- Hover ring + pen -->
+              <circle cx="286" cy="136" r="14" fill="none" stroke="var(--blue)" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <g transform="translate(290, 132) rotate(-42)">
+                <path d="M0 0 L12 -5 L68 -5 L68 5 L12 5 Z" fill="var(--menu-key-fill)" stroke="var(--ink)" stroke-width="1.4"/>
+                <path d="M0 0 L11 -4 L11 4 Z" fill="var(--blue)"/>
+              </g>
+              <text x="20" y="218" font-size="13.5" font-weight="600" fill="var(--ink)" font-family="ui-sans-serif, sans-serif">Active stylus drives the selected tool</text>
+              <text x="20" y="240" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Hover cursor ring shows exact ink/eraser width</text>
+              <text x="20" y="260" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Unpacks AMotionEvent historical samples + pressure</text>
+            </g>
+
+            <!-- CARD 2: Finger Pans & Pinches (P1, G1) -->
+            <g transform="translate(456, 118)">
+              <rect width="366" height="292" rx="18" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.5"/>
+              <text x="20" y="30" font-size="12" font-weight="700" fill="var(--green)" font-family="ui-sans-serif, sans-serif">P1 · G1 — FINGER PANS &amp; PINCHES</text>
+              <!-- Left sub-diagram: 1-finger pan -->
+              <g transform="translate(86, 126)">
+                <circle cx="0" cy="0" r="20" fill="var(--toolbar-active-fill)" stroke="var(--green)" stroke-width="2"/>
+                <circle cx="0" cy="0" r="8" fill="var(--green)"/>
+                <path d="M-36 0 H-24 M24 0 H36 M0 -36 V-24 M0 24 V36" stroke="var(--green)" stroke-width="2" stroke-linecap="round"/>
+                <text x="0" y="54" text-anchor="middle" font-size="11.5" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">1-finger pan</text>
+              </g>
+              <!-- Right sub-diagram: 2-finger pinch zoom -->
+              <g transform="translate(262, 126)">
+                <circle cx="-32" cy="24" r="15" fill="var(--toolbar-active-fill)" stroke="var(--blue)" stroke-width="2"/>
+                <circle cx="32" cy="-24" r="15" fill="var(--toolbar-active-fill)" stroke="var(--blue)" stroke-width="2"/>
+                <path d="M-16 12 L-42 32 M16 -12 L42 -32" stroke="var(--blue)" stroke-width="2.2" stroke-linecap="round"/>
+                <circle cx="0" cy="0" r="3.5" fill="var(--yellow)"/>
+                <text x="0" y="54" text-anchor="middle" font-size="11.5" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">2-finger pinch zoom</text>
+              </g>
+              <text x="20" y="218" font-size="13.5" font-weight="600" fill="var(--ink)" font-family="ui-sans-serif, sans-serif">Fingers navigate without changing tools</text>
+              <text x="20" y="240" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Zooms smoothly around pinch midpoint (cached layer)</text>
+              <text x="20" y="260" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Optional "Finger draws" toggle in &#x22EF; when pen is away</text>
+            </g>
+
+            <!-- CARD 3: 2-Finger Tap Undo & 3-Finger Tap Redo (G2) -->
+            <g transform="translate(846, 118)">
+              <rect width="366" height="292" rx="18" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.5"/>
+              <text x="20" y="30" font-size="12" font-weight="700" fill="var(--yellow)" font-family="ui-sans-serif, sans-serif">G2 — 2-TAP UNDO &amp; 3-TAP REDO</text>
+              <!-- 2-finger tap ripples -->
+              <g transform="translate(96, 124)">
+                <circle cx="-22" cy="0" r="20" fill="none" stroke="var(--yellow)" stroke-width="1.5" opacity="0.5"/>
+                <circle cx="-22" cy="0" r="10" fill="var(--yellow)"/>
+                <circle cx="22" cy="-8" r="20" fill="none" stroke="var(--yellow)" stroke-width="1.5" opacity="0.5"/>
+                <circle cx="22" cy="-8" r="10" fill="var(--yellow)"/>
+                <rect x="-42" y="30" width="84" height="22" rx="11" fill="var(--menu-key-fill)" stroke="var(--yellow)"/>
+                <text x="0" y="45" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--yellow)" font-family="ui-sans-serif, sans-serif">2-tap Undo</text>
+              </g>
+              <!-- 3-finger tap ripples -->
+              <g transform="translate(268, 124)">
+                <circle cx="-30" cy="4" r="16" fill="none" stroke="var(--magenta)" stroke-width="1.5" opacity="0.5"/>
+                <circle cx="-30" cy="4" r="8.5" fill="var(--magenta)"/>
+                <circle cx="0" cy="-12" r="16" fill="none" stroke="var(--magenta)" stroke-width="1.5" opacity="0.5"/>
+                <circle cx="0" cy="-12" r="8.5" fill="var(--magenta)"/>
+                <circle cx="30" cy="4" r="16" fill="none" stroke="var(--magenta)" stroke-width="1.5" opacity="0.5"/>
+                <circle cx="30" cy="4" r="8.5" fill="var(--magenta)"/>
+                <rect x="-42" y="30" width="84" height="22" rx="11" fill="var(--menu-key-fill)" stroke="var(--magenta)"/>
+                <text x="0" y="45" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--magenta)" font-family="ui-sans-serif, sans-serif">3-tap Redo</text>
+              </g>
+              <text x="20" y="218" font-size="13.5" font-weight="600" fill="var(--ink)" font-family="ui-sans-serif, sans-serif">Instant non-writing-hand correction loop</text>
+              <text x="20" y="240" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Fires on quick tap (&lt; 250 ms, &lt; 12 dp finger travel)</text>
+              <text x="20" y="260" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Brief 600 ms pill confirms Undo / Redo on screen</text>
+            </g>
+
+            <!-- CARD 4: Stylus Barrel Button & Tail Erase (P2) -->
+            <g transform="translate(66, 434)">
+              <rect width="366" height="304" rx="18" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.5"/>
+              <text x="20" y="30" font-size="12" font-weight="700" fill="var(--red)" font-family="ui-sans-serif, sans-serif">P2 — STYLUS BUTTON &amp; TAIL ERASE</text>
+              <!-- Stroke being erased -->
+              <path d="M44 134 Q112 96 176 142" fill="none" stroke="var(--ink)" stroke-width="3" opacity="0.30" stroke-dasharray="6 5"/>
+              <!-- Eraser ring -->
+              <circle cx="146" cy="126" r="24" fill="rgba(209, 105, 97, 0.16)" stroke="var(--red)" stroke-width="2"/>
+              <!-- Stylus with glowing barrel button -->
+              <g transform="translate(152, 122) rotate(-35)">
+                <path d="M0 0 L14 -6 L112 -6 L112 6 L14 6 Z" fill="var(--menu-key-fill)" stroke="var(--ink)" stroke-width="1.5"/>
+                <!-- Barrel button held glow -->
+                <rect x="34" y="-9.5" width="24" height="5" rx="2.5" fill="var(--red)"/>
+                <circle cx="46" cy="-7" r="14" fill="none" stroke="var(--red)" stroke-width="1.4" stroke-dasharray="3 3"/>
+                <!-- Tail eraser end -->
+                <rect x="100" y="-6" width="14" height="12" rx="3" fill="var(--red)"/>
+              </g>
+              <text x="218" y="160" font-size="11.5" fill="var(--red)" font-family="ui-sans-serif, sans-serif">Hold barrel button</text>
+              <text x="20" y="218" font-size="13.5" font-weight="600" fill="var(--ink)" font-family="ui-sans-serif, sans-serif">Temporary erase from any active tool</text>
+              <text x="20" y="240" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Hold BUTTON_STYLUS_PRIMARY &#x2192; Eraser, release &#x2192; Pen</text>
+              <text x="20" y="260" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Flipped tail (TOOL_TYPE_ERASER) also erases</text>
+              <text x="20" y="280" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Matches desktop right-drag temporary eraser</text>
+            </g>
+
+            <!-- CARD 5: Hold-at-end Shape Snap (G4) -->
+            <g transform="translate(456, 434)">
+              <rect width="366" height="304" rx="18" fill="var(--menu-panel)" stroke="var(--menu-border-solid)" stroke-width="1.5"/>
+              <text x="20" y="30" font-size="12" font-weight="700" fill="var(--blue)" font-family="ui-sans-serif, sans-serif">G4 — HOLD-AT-END SHAPE SNAP</text>
+              <!-- Rough freehand oval -->
+              <path d="M52 128 C54 88, 126 84, 138 118 C148 152, 76 168, 54 134" fill="none" stroke="var(--menu-dim-text)" stroke-width="2.4" stroke-dasharray="5 4"/>
+              <text x="94" y="178" text-anchor="middle" font-size="11" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">Freehand stroke</text>
+              <!-- Dwell arrow -->
+              <path d="M158 124 H206 M198 116 L208 124 L198 132" fill="none" stroke="var(--yellow)" stroke-width="2.2" stroke-linecap="round"/>
+              <text x="183" y="108" text-anchor="middle" font-size="11" font-weight="600" fill="var(--yellow)" font-family="ui-sans-serif, sans-serif">350 ms</text>
+              <!-- Crisp recognized ellipse -->
+              <ellipse cx="276" cy="124" rx="48" ry="30" fill="none" stroke="var(--blue)" stroke-width="3"/>
+              <circle cx="228" cy="124" r="5" fill="var(--yellow)"/>
+              <text x="276" y="178" text-anchor="middle" font-size="11" fill="var(--blue)" font-family="ui-sans-serif, sans-serif">RecognizeShape (Z)</text>
+
+              <text x="20" y="218" font-size="13.5" font-weight="600" fill="var(--ink)" font-family="ui-sans-serif, sans-serif">Snaps lines, boxes &amp; ellipses without leaving Pen</text>
+              <text x="20" y="240" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Pause pen tip (&lt; 8 dp drift) for 350 ms before lifting</text>
+              <text x="20" y="260" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Normal quick lift commits raw ink with zero delay</text>
+              <text x="20" y="280" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Reuses ADR-T109-1 / ADR-T117-1 classifier</text>
+            </g>
+
+            <!-- CARD 6: Hardware & Software Palm Rejection (P3) -->
+            <g transform="translate(846, 434)">
+              <rect width="366" height="304" rx="18" fill="var(--menu-panel)" stroke="var(--red)" stroke-width="1.5"/>
+              <text x="20" y="30" font-size="12" font-weight="700" fill="var(--red)" font-family="ui-sans-serif, sans-serif">P3 — PALM REJECTION SHIELD</text>
+              <!-- Resting palm blob rejected -->
+              <g transform="translate(178, 128)">
+                <ellipse cx="14" cy="14" rx="84" ry="42" transform="rotate(-12)" fill="rgba(209, 105, 97, 0.16)" stroke="var(--red)" stroke-width="2" stroke-dasharray="6 4"/>
+                <!-- Crossed shield badge -->
+                <circle cx="14" cy="12" r="24" fill="var(--menu-panel)" stroke="var(--red)" stroke-width="2.2"/>
+                <line x1="-2" y1="-4" x2="30" y2="28" stroke="var(--red)" stroke-width="2.6" stroke-linecap="round"/>
+                <line x1="30" y1="-4" x2="-2" y2="28" stroke="var(--red)" stroke-width="2.6" stroke-linecap="round"/>
+                <!-- Nearby active stylus dot unaffected -->
+                <circle cx="-94" cy="-34" r="10" fill="none" stroke="var(--green)" stroke-width="2"/>
+                <circle cx="-94" cy="-34" r="3.5" fill="var(--green)"/>
+                <text x="-94" y="-50" text-anchor="middle" font-size="11" fill="var(--green)" font-family="ui-sans-serif, sans-serif">Pen tip OK</text>
+              </g>
+
+              <text x="20" y="218" font-size="13.5" font-weight="600" fill="var(--ink)" font-family="ui-sans-serif, sans-serif">Three-layer wrist &amp; palm guard</text>
+              <text x="20" y="240" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Stylus hover/down locks out all finger canvas gestures</text>
+              <text x="20" y="260" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; 300 ms cooldown after pen lift blocks wrist drag</text>
+              <text x="20" y="280" font-size="12" fill="var(--menu-dim-text)" font-family="ui-sans-serif, sans-serif">&#x2022; Android 15 FLAG_CANCELED &amp; TOOL_TYPE_PALM rollback</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+
+      <div class="notes-card">
+        <div>
+          <h3><span class="tag">P1</span><span class="tag">P2</span><span class="tag">P3</span><span class="tag">P4</span>Core stylus contract (T230)</h3>
+          <p>Pen writes, barrel/tail erases, hover previews width, and three-layer palm rejection (proximity lock + 300 ms lift cooldown + <code>FLAG_CANCELED</code>) prevents stray pans or accidental undos.</p>
+        </div>
+        <div>
+          <h3><span class="tag">G1</span><span class="tag">G2</span><span class="tag">G4</span>Universal tablet gestures</h3>
+          <p>Matches Nebo, GoodNotes, Notability and Concepts: 1-finger pan, 2-finger pinch zoom, 2-finger tap undo, 3-finger tap redo, and hold-at-end stroke shape recognition.</p>
+        </div>
+        <div>
+          <h3><span class="tag">T2</span>Android 15 edge-to-edge safety</h3>
+          <p>Floating chrome stays inside <code>WindowInsets</code>; the middle 200 dp of the left and right writing edges registers <code>setSystemGestureExclusionRects</code> so margin notes never trigger Back.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Theme Token Fidelity Strip -->
+  <footer class="palette-bar" aria-label="draw theme palette reference">
+    <div>
+      <strong>Theme tokens from <code>crates/draw-core/src/theme.rs</code> &amp; <code>palette.rs</code> (Kanagawa Dragon):</strong>
+    </div>
+    <div class="swatches">
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#181616"></span>CANVAS #181616</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#c5c9c5"></span>INK #c5c9c5</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#d16961"></span>RED #d16961</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#8aa86e"></span>GREEN #8aa86e</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#7fa8bc"></span>BLUE #7fa8bc</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#ceb680"></span>YELLOW #ceb680</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#aa88ac"></span>MAGENTA #aa88ac</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#2d4f67"></span>ACTIVE_FILL #2d4f67</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#0d0c0c"></span>TOOLBAR_BG #0d0c0c</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#343332"></span>MENU_BORDER #343332</span>
+      <span class="swatch-chip"><span class="swatch-dot" style="background:#75b8d3"></span>ACTIVE_BRIGHT #75b8d3</span>
+    </div>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab[role="tab"]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('.view-panel[role="tabpanel"]'));
+
+  window.switchView = function (viewId) {
+    tabs.forEach(function (t) {
+      var active = t.getAttribute('data-view') === viewId;
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    panels.forEach(function (p) {
+      if (p.id === 'panel-' + viewId) {
+        p.classList.add('active');
+      } else {
+        p.classList.remove('active');
+      }
+    });
+  };
+
+  tabs.forEach(function (tab, idx) {
+    tab.addEventListener('click', function () {
+      switchView(tab.getAttribute('data-view'));
+    });
+    tab.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        var next = (idx + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        tabs[next].focus();
+        switchView(tabs[next].getAttribute('data-view'));
+      }
+    });
+  });
+
+  window.setTheme = function (theme) {
+    root.setAttribute('data-theme', theme);
+    var darkBtn = document.getElementById('btn-theme-dark');
+    var lightBtn = document.getElementById('btn-theme-light');
+    darkBtn.classList.toggle('active', theme === 'dark');
+    darkBtn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+    lightBtn.classList.toggle('active', theme === 'light');
+    lightBtn.setAttribute('aria-pressed', theme === 'light' ? 'true' : 'false');
+  };
+
+  window.setDock = function (edge) {
+    root.setAttribute('data-dock', edge);
+    root.setAttribute('data-collapsed', 'false');
+    var colBtn = document.getElementById('btn-collapse');
+    colBtn.classList.remove('active');
+    colBtn.setAttribute('aria-pressed', 'false');
+    ['top', 'left', 'right'].forEach(function (pos) {
+      var b = document.getElementById('btn-dock-' + pos);
+      b.classList.toggle('active', pos === edge);
+      b.setAttribute('aria-pressed', pos === edge ? 'true' : 'false');
+    });
+  };
+
+  window.toggleCollapse = function () {
+    var next = root.getAttribute('data-collapsed') !== 'true';
+    root.setAttribute('data-collapsed', next ? 'true' : 'false');
+    var btn = document.getElementById('btn-collapse');
+    btn.classList.toggle('active', next);
+    btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+  };
+
+  window.toggleSafeZones = function () {
+    var next = root.getAttribute('data-safezones') !== 'true';
+    root.setAttribute('data-safezones', next ? 'true' : 'false');
+    var btn = document.getElementById('btn-safezones');
+    btn.classList.toggle('active', next);
+    btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+  };
+
+  window.setMenuFocus = function (mode, btn) {
+    var panel = document.getElementById('panel-menus');
+    panel.setAttribute('data-menufocus', mode);
+    var pills = panel.querySelectorAll('.sub-pill');
+    for (var i = 0; i < pills.length; i++) {
+      pills[i].classList.remove('active');
+    }
+    if (btn) btn.classList.add('active');
+  };
+
+  window.selectColour = function (cssVar, index) {
+    var ring = document.getElementById('swatch-ring');
+    var widthDot = document.getElementById('width-dot-fill');
+    var hoverDot = document.getElementById('hover-dot-fill');
+    if (ring) ring.setAttribute('cx', String(19 + index * 40));
+    if (widthDot) widthDot.setAttribute('fill', cssVar);
+    if (hoverDot) hoverDot.setAttribute('fill', cssVar);
+  };
+
+  window.selectLandscapeTool = function (group, name) {
+    var status = document.getElementById('landscape-status-text');
+    if (status) {
+      status.textContent = 'Tool: ' + name + ' · Finger pans · 2-tap Undo';
+    }
+  };
+
+  var baseTex = '$\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$';
+  var currentTex = baseTex;
+
+  window.insertTex = function (snippet) {
+    currentTex = currentTex + ' ' + snippet;
+    var el = document.getElementById('tex-source-display');
+    if (el) el.textContent = currentTex + '|';
+  };
+
+  window.resetTex = function () {
+    currentTex = baseTex;
+    var el = document.getElementById('tex-source-display');
+    if (el) el.textContent = currentTex + '|';
+  };
+})();
+</script>
+</body>
+</html>
