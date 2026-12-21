@@ -415,6 +415,48 @@ const TOUCH_QUICK_ACTIONS: [(QuickAction, &str); 10] = [
     (QuickAction::ToggleHandedness, "Hand"),
 ];
 
+/// Lays out `count` touch cells of height `MIN_TARGET_DP` into responsive rows
+/// across `inner_x..inner_right` starting at `y`, returning the cell rects and
+/// the next `y` below the grid.
+fn layout_touch_grid(
+    count: usize,
+    max_cols: usize,
+    inner_x: f32,
+    inner_right: f32,
+    y: f32,
+    inner_bottom: f32,
+) -> (Vec<Aabb>, f32) {
+    let inner_w = (inner_right - inner_x).max(0.0);
+    let cols = (((inner_w + MIN_GAP_DP) / (MIN_TARGET_DP + MIN_GAP_DP))
+        .floor()
+        .max(1.0) as usize)
+        .min(max_cols);
+    let cell_w = if cols > 0 {
+        ((inner_w - MIN_GAP_DP * (cols.saturating_sub(1) as f32)) / cols as f32).max(MIN_TARGET_DP)
+    } else {
+        MIN_TARGET_DP
+    };
+    let mut rects = Vec::with_capacity(count);
+    for idx in 0..count {
+        let col = idx % cols;
+        let row = idx / cols;
+        let x0 = inner_x + col as f32 * (cell_w + MIN_GAP_DP);
+        let y0 = y + row as f32 * (MIN_TARGET_DP + MIN_GAP_DP);
+        rects.push(Aabb::from_corners(
+            Vec2::new(x0, y0),
+            Vec2::new(
+                (x0 + cell_w).min(inner_right),
+                (y0 + MIN_TARGET_DP).min(inner_bottom),
+            ),
+        ));
+    }
+    let rows = count.div_ceil(cols);
+    let next_y =
+        (y + rows as f32 * MIN_TARGET_DP + rows.saturating_sub(1) as f32 * MIN_GAP_DP + MIN_GAP_DP)
+            .min(inner_bottom);
+    (rects, next_y)
+}
+
 /// Computes the touch command palette layout clamped strictly inside
 /// `safe_rect(viewport, insets)` (M3, ADR-T231-1).
 #[must_use]
@@ -433,88 +475,50 @@ pub fn touch_layout(
     let top = (safe.min.y + (safe.height() - height) * 0.5).clamp(safe.min.y, safe.max.y);
     let panel = Aabb::from_corners(
         Vec2::new(left, top),
-        Vec2::new((left + width).min(safe.max.x), (top + height).min(safe.max.y)),
+        Vec2::new(
+            (left + width).min(safe.max.x),
+            (top + height).min(safe.max.y),
+        ),
     );
 
     let inner_x = (panel.min.x + TOUCH_PANEL_PAD_DP).min(panel.max.x);
     let inner_right = (panel.max.x - TOUCH_PANEL_PAD_DP).max(inner_x);
-    let inner_w = (inner_right - inner_x).max(0.0);
     let inner_bottom = (panel.max.y - TOUCH_PANEL_PAD_DP).max(panel.min.y);
-    let mut y = (panel.min.y + TOUCH_PANEL_PAD_DP).min(inner_bottom);
+    let y = (panel.min.y + TOUCH_PANEL_PAD_DP + TOUCH_HEADER_DP + MIN_GAP_DP).min(inner_bottom);
 
-    // Header row for query display.
-    y = (y + TOUCH_HEADER_DP + MIN_GAP_DP).min(inner_bottom);
-
-    // Quick action buttons laid out in responsive 48 dp rows.
-    let qa_cols = (((inner_w + MIN_GAP_DP) / (MIN_TARGET_DP + MIN_GAP_DP))
-        .floor()
-        .max(1.0) as usize)
-        .min(5);
-    let qa_cell_w = if qa_cols > 0 {
-        ((inner_w - MIN_GAP_DP * (qa_cols.saturating_sub(1) as f32)) / qa_cols as f32)
-            .max(MIN_TARGET_DP)
-    } else {
-        MIN_TARGET_DP
-    };
-    let mut quick_actions = Vec::with_capacity(TOUCH_QUICK_ACTIONS.len());
-    for (idx, &(action, label)) in TOUCH_QUICK_ACTIONS.iter().enumerate() {
-        let col = idx % qa_cols;
-        let row = idx / qa_cols;
-        let x0 = inner_x + col as f32 * (qa_cell_w + MIN_GAP_DP);
-        let y0 = y + row as f32 * (MIN_TARGET_DP + MIN_GAP_DP);
-        let rect = Aabb::from_corners(
-            Vec2::new(x0, y0),
-            Vec2::new(
-                (x0 + qa_cell_w).min(inner_right),
-                (y0 + MIN_TARGET_DP).min(inner_bottom),
-            ),
-        );
-        quick_actions.push(QuickActionButton {
+    let (qa_rects, y) = layout_touch_grid(
+        TOUCH_QUICK_ACTIONS.len(),
+        5,
+        inner_x,
+        inner_right,
+        y,
+        inner_bottom,
+    );
+    let quick_actions = TOUCH_QUICK_ACTIONS
+        .iter()
+        .zip(qa_rects)
+        .map(|(&(action, label), rect)| QuickActionButton {
             action,
             label,
             rect,
-        });
-    }
-    let qa_rows = TOUCH_QUICK_ACTIONS.len().div_ceil(qa_cols);
-    y = (y + qa_rows as f32 * MIN_TARGET_DP + qa_rows.saturating_sub(1) as f32 * MIN_GAP_DP
-        + MIN_GAP_DP)
-        .min(inner_bottom);
+        })
+        .collect();
 
-    // Category filter chips laid out in responsive 48 dp rows.
-    let chip_cols = (((inner_w + MIN_GAP_DP) / (MIN_TARGET_DP + MIN_GAP_DP))
-        .floor()
-        .max(1.0) as usize)
-        .min(PaletteCategory::ALL.len());
-    let chip_cell_w = if chip_cols > 0 {
-        ((inner_w - MIN_GAP_DP * (chip_cols.saturating_sub(1) as f32)) / chip_cols as f32)
-            .max(MIN_TARGET_DP)
-    } else {
-        MIN_TARGET_DP
-    };
-    let mut chips = Vec::with_capacity(PaletteCategory::ALL.len());
-    for (idx, &category) in PaletteCategory::ALL.iter().enumerate() {
-        let col = idx % chip_cols;
-        let row = idx / chip_cols;
-        let x0 = inner_x + col as f32 * (chip_cell_w + MIN_GAP_DP);
-        let y0 = y + row as f32 * (MIN_TARGET_DP + MIN_GAP_DP);
-        let rect = Aabb::from_corners(
-            Vec2::new(x0, y0),
-            Vec2::new(
-                (x0 + chip_cell_w).min(inner_right),
-                (y0 + MIN_TARGET_DP).min(inner_bottom),
-            ),
-        );
-        chips.push(CategoryChip { category, rect });
-    }
-    let chip_rows = PaletteCategory::ALL.len().div_ceil(chip_cols);
-    y = (y + chip_rows as f32 * MIN_TARGET_DP + chip_rows.saturating_sub(1) as f32 * MIN_GAP_DP
-        + MIN_GAP_DP)
-        .min(inner_bottom);
-
-    let list_clip = Aabb::from_corners(
-        Vec2::new(inner_x, y),
-        Vec2::new(inner_right, inner_bottom),
+    let (chip_rects, y) = layout_touch_grid(
+        PaletteCategory::ALL.len(),
+        PaletteCategory::ALL.len(),
+        inner_x,
+        inner_right,
+        y,
+        inner_bottom,
     );
+    let chips = PaletteCategory::ALL
+        .iter()
+        .zip(chip_rects)
+        .map(|(&category, rect)| CategoryChip { category, rect })
+        .collect();
+
+    let list_clip = Aabb::from_corners(Vec2::new(inner_x, y), Vec2::new(inner_right, inner_bottom));
     let filtered: Vec<_> = palette
         .rows()
         .filter(|(_, cmd, _)| state.category.matches(*cmd))
@@ -558,9 +562,60 @@ pub fn touch_layout(
     }
 }
 
+/// Handles a left `PointerDown` inside or outside the touch command palette.
+fn route_touch_palette_down(
+    viewport: Vec2,
+    insets: SafeInsets,
+    palette: &CommandPalette,
+    state: &mut TouchPaletteState,
+    pos: Vec2,
+) -> TouchPaletteRoute {
+    if !pos.is_finite() {
+        return TouchPaletteRoute::Swallow;
+    }
+    let layout = touch_layout(viewport, insets, palette, state);
+    if !layout.panel.contains(pos) {
+        state.pointer_down = None;
+        state.dragging = false;
+        state.pressed_command = None;
+        return TouchPaletteRoute::Dismiss;
+    }
+    if let Some(chip) = layout.chips.iter().find(|c| c.rect.contains(pos)) {
+        state.category = chip.category;
+        state.scroll_px = 0.0;
+        state.dragging = false;
+        state.pointer_down = None;
+        state.pressed_command = None;
+        return TouchPaletteRoute::Redraw;
+    }
+    if let Some(btn) = layout.quick_actions.iter().find(|b| b.rect.contains(pos)) {
+        state.dragging = false;
+        state.pointer_down = None;
+        state.pressed_command = None;
+        return TouchPaletteRoute::QuickAction(btn.action);
+    }
+    if layout.list_clip.contains(pos) {
+        let hit_cmd = layout
+            .rows
+            .iter()
+            .find(|row| row.rect.contains(pos))
+            .map(|row| row.command);
+        state.pointer_down = Some(pos);
+        state.scroll_at_down = if state.scroll_px.is_finite() {
+            state.scroll_px.clamp(0.0, layout.max_scroll)
+        } else {
+            0.0
+        };
+        state.dragging = false;
+        state.pressed_command = hit_cmd;
+    }
+    TouchPaletteRoute::Swallow
+}
+
 /// Routes one [`InputEvent`] against the open touch command palette; returns
 /// [`TouchPaletteRoute::Ignored`] for all non-pointer events so desktop and
 /// hardware-keyboard navigation stays unchanged (M3, ADR-T231-1).
+#[allow(clippy::needless_pass_by_value)]
 #[must_use]
 pub fn route_touch_palette(
     viewport: Vec2,
@@ -574,48 +629,7 @@ pub fn route_touch_palette(
             pos,
             button: PointerButton::Left,
             ..
-        } => {
-            if !pos.is_finite() {
-                return TouchPaletteRoute::Swallow;
-            }
-            let layout = touch_layout(viewport, insets, palette, state);
-            if !layout.panel.contains(pos) {
-                state.pointer_down = None;
-                state.dragging = false;
-                state.pressed_command = None;
-                return TouchPaletteRoute::Dismiss;
-            }
-            if let Some(chip) = layout.chips.iter().find(|c| c.rect.contains(pos)) {
-                state.category = chip.category;
-                state.scroll_px = 0.0;
-                state.dragging = false;
-                state.pointer_down = None;
-                state.pressed_command = None;
-                return TouchPaletteRoute::Redraw;
-            }
-            if let Some(btn) = layout.quick_actions.iter().find(|b| b.rect.contains(pos)) {
-                state.dragging = false;
-                state.pointer_down = None;
-                state.pressed_command = None;
-                return TouchPaletteRoute::QuickAction(btn.action);
-            }
-            if layout.list_clip.contains(pos) {
-                let hit_cmd = layout
-                    .rows
-                    .iter()
-                    .find(|row| row.rect.contains(pos))
-                    .map(|row| row.command);
-                state.pointer_down = Some(pos);
-                state.scroll_at_down = if state.scroll_px.is_finite() {
-                    state.scroll_px.clamp(0.0, layout.max_scroll)
-                } else {
-                    0.0
-                };
-                state.dragging = false;
-                state.pressed_command = hit_cmd;
-            }
-            TouchPaletteRoute::Swallow
-        }
+        } => route_touch_palette_down(viewport, insets, palette, state, pos),
         InputEvent::PointerMove { pos, .. } => {
             let Some(origin) = state.pointer_down else {
                 return TouchPaletteRoute::Swallow;
@@ -652,14 +666,12 @@ pub fn route_touch_palette(
             }
             TouchPaletteRoute::Swallow
         }
-        InputEvent::PointerDown { .. } | InputEvent::PointerUp { .. } => {
-            TouchPaletteRoute::Swallow
-        }
+        InputEvent::PointerDown { .. } | InputEvent::PointerUp { .. } => TouchPaletteRoute::Swallow,
         InputEvent::Scroll { delta, .. } => {
             if delta.is_finite() {
                 let layout = touch_layout(viewport, insets, palette, state);
-                state.scroll_px = (state.scroll_px - delta * TOUCH_ROW_DP)
-                    .clamp(0.0, layout.max_scroll);
+                state.scroll_px =
+                    (state.scroll_px - delta * TOUCH_ROW_DP).clamp(0.0, layout.max_scroll);
                 TouchPaletteRoute::Redraw
             } else {
                 TouchPaletteRoute::Swallow
@@ -689,6 +701,136 @@ fn draw_centered_label<G: Gpu>(
     ctx.draw_menu_label(label, x, y, size_px, color);
 }
 
+/// Draws the quick-action buttons row of the touch command palette.
+fn draw_touch_quick_actions<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    actions: &[QuickActionButton],
+    finger_draws: bool,
+    dock_edge: DockEdge,
+    handedness: Handedness,
+) {
+    let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
+    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
+    let key_fill = hex_color(theme::MENU_KEY_FILL);
+
+    for btn in actions {
+        let active = match btn.action {
+            QuickAction::ToggleFingerDraws => finger_draws,
+            QuickAction::SetDockEdge(e) => e == dock_edge,
+            QuickAction::ToggleHandedness => handedness == Handedness::LeftHanded,
+            QuickAction::SaveFile
+            | QuickAction::ExportPng
+            | QuickAction::ExportSvg
+            | QuickAction::ClearPage
+            | QuickAction::UnlockAll => false,
+        };
+        let fill = if active { active_fill } else { key_fill };
+        let ring_color = if active { accent } else { edge };
+        let label_color = if active { bright } else { text };
+        ui_shapes::fill(ctx, btn.rect, ROW_RADIUS_PX, fill);
+        ui_shapes::ring(ctx, btn.rect, ROW_RADIUS_PX, 1.0, ring_color);
+        let label = match btn.action {
+            QuickAction::ToggleHandedness => match handedness {
+                Handedness::RightHanded => "R-Hand",
+                Handedness::LeftHanded => "L-Hand",
+            },
+            QuickAction::SaveFile
+            | QuickAction::ExportPng
+            | QuickAction::ExportSvg
+            | QuickAction::ClearPage
+            | QuickAction::UnlockAll
+            | QuickAction::ToggleFingerDraws
+            | QuickAction::SetDockEdge(_) => btn.label,
+        };
+        draw_centered_label(ctx, label, btn.rect, TOUCH_CHIP_TEXT_PX, label_color);
+    }
+}
+
+/// Draws the category filter chips of the touch command palette.
+fn draw_touch_chips<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    chips: &[CategoryChip],
+    active_category: PaletteCategory,
+) {
+    let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
+    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
+    let key_fill = hex_color(theme::MENU_KEY_FILL);
+
+    for chip in chips {
+        let active = chip.category == active_category;
+        ui_shapes::fill(
+            ctx,
+            chip.rect,
+            ROW_RADIUS_PX,
+            if active { active_fill } else { key_fill },
+        );
+        ui_shapes::ring(
+            ctx,
+            chip.rect,
+            ROW_RADIUS_PX,
+            1.0,
+            if active { accent } else { edge },
+        );
+        draw_centered_label(
+            ctx,
+            chip.category.label(),
+            chip.rect,
+            TOUCH_CHIP_TEXT_PX,
+            if active { bright } else { text },
+        );
+    }
+}
+
+/// Draws the scrolled command rows clipped vertically to `list_clip`.
+fn draw_touch_rows<G: Gpu>(ctx: &mut RenderCtx<G>, rows: &[TouchPaletteRow], list_clip: Aabb) {
+    let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    if rows.is_empty() {
+        draw_row_text(
+            ctx,
+            "No matching command",
+            list_clip.min.x,
+            list_clip.min.y,
+            hex_color(theme::MENU_DIM_TEXT),
+        );
+        return;
+    }
+    for row in rows {
+        let center_y = row.rect.center().y;
+        if center_y < list_clip.min.y || center_y > list_clip.max.y {
+            continue;
+        }
+        let clipped = Aabb::from_corners(
+            Vec2::new(row.rect.min.x, row.rect.min.y.max(list_clip.min.y)),
+            Vec2::new(row.rect.max.x, row.rect.max.y.min(list_clip.max.y)),
+        );
+        ui_shapes::ring(ctx, clipped, ROW_RADIUS_PX, 1.0, edge);
+        let size = ui_text::measure(row.description, TEXT_PX);
+        ctx.draw_menu_label(
+            row.description,
+            clipped.min.x + PAD_PX,
+            center_y + size.offset_y * 0.5,
+            TEXT_PX,
+            text,
+        );
+        let chord_y = center_y - ROW_PX * 0.5;
+        if chord_y >= list_clip.min.y && chord_y + ROW_PX <= list_clip.max.y {
+            draw_key_caps(
+                ctx,
+                &chord_label(row.chord),
+                clipped.max.x - PAD_PX,
+                chord_y,
+            );
+        }
+    }
+}
+
 /// Draws the touch-friendly command palette and document menu over `viewport`
 /// (M3, ADR-T231-1).
 #[allow(clippy::too_many_arguments)]
@@ -712,11 +854,7 @@ pub fn draw_touch<G: Gpu>(
     );
     let layout = touch_layout(viewport, insets, palette, state);
     let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
-    let text = hex_color(theme::TOOLBAR_TEXT);
     let accent = hex_color(theme::TOOLBAR_ACTIVE);
-    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
-    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
-    let key_fill = hex_color(theme::MENU_KEY_FILL);
 
     ui_shapes::fill(
         ctx,
@@ -726,7 +864,6 @@ pub fn draw_touch<G: Gpu>(
     );
     ui_shapes::ring(ctx, layout.panel, PANEL_RADIUS_PX + 4.0, 1.0, edge);
 
-    // Header query line.
     let header_x = layout.panel.min.x + TOUCH_PANEL_PAD_DP;
     let header_y = layout.panel.min.y + TOUCH_PANEL_PAD_DP;
     let query_label = if palette.query().is_empty() {
@@ -744,97 +881,15 @@ pub fn draw_touch<G: Gpu>(
         edge,
     );
 
-    // Quick action buttons.
-    for btn in &layout.quick_actions {
-        let active = match btn.action {
-            QuickAction::ToggleFingerDraws => finger_draws,
-            QuickAction::SetDockEdge(e) => e == dock_edge,
-            QuickAction::ToggleHandedness => handedness == Handedness::LeftHanded,
-            QuickAction::SaveFile
-            | QuickAction::ExportPng
-            | QuickAction::ExportSvg
-            | QuickAction::ClearPage
-            | QuickAction::UnlockAll => false,
-        };
-        let fill = if active { active_fill } else { key_fill };
-        let ring_color = if active { accent } else { edge };
-        let label_color = if active { bright } else { text };
-        ui_shapes::fill(ctx, btn.rect, ROW_RADIUS_PX, fill);
-        ui_shapes::ring(ctx, btn.rect, ROW_RADIUS_PX, 1.0, ring_color);
-        let label = match btn.action {
-            QuickAction::ToggleHandedness => match handedness {
-                Handedness::RightHanded => "R-Hand",
-                Handedness::LeftHanded => "L-Hand",
-            },
-            _ => btn.label,
-        };
-        draw_centered_label(ctx, label, btn.rect, TOUCH_CHIP_TEXT_PX, label_color);
-    }
-
-    // Category chips.
-    for chip in &layout.chips {
-        let active = chip.category == state.category;
-        ui_shapes::fill(
-            ctx,
-            chip.rect,
-            ROW_RADIUS_PX,
-            if active { active_fill } else { key_fill },
-        );
-        ui_shapes::ring(
-            ctx,
-            chip.rect,
-            ROW_RADIUS_PX,
-            1.0,
-            if active { accent } else { edge },
-        );
-        draw_centered_label(
-            ctx,
-            chip.category.label(),
-            chip.rect,
-            TOUCH_CHIP_TEXT_PX,
-            if active { bright } else { text },
-        );
-    }
-
-    // Command rows clipped vertically to `list_clip`.
-    if layout.rows.is_empty() {
-        draw_row_text(
-            ctx,
-            "No matching command",
-            layout.list_clip.min.x,
-            layout.list_clip.min.y,
-            hex_color(theme::MENU_DIM_TEXT),
-        );
-        return;
-    }
-    for row in &layout.rows {
-        let center_y = row.rect.center().y;
-        if center_y < layout.list_clip.min.y || center_y > layout.list_clip.max.y {
-            continue;
-        }
-        let clipped = Aabb::from_corners(
-            Vec2::new(row.rect.min.x, row.rect.min.y.max(layout.list_clip.min.y)),
-            Vec2::new(row.rect.max.x, row.rect.max.y.min(layout.list_clip.max.y)),
-        );
-        ui_shapes::ring(ctx, clipped, ROW_RADIUS_PX, 1.0, edge);
-        let size = ui_text::measure(row.description, TEXT_PX);
-        ctx.draw_menu_label(
-            row.description,
-            clipped.min.x + PAD_PX,
-            center_y + size.offset_y * 0.5,
-            TEXT_PX,
-            text,
-        );
-        let chord_y = center_y - ROW_PX * 0.5;
-        if chord_y >= layout.list_clip.min.y && chord_y + ROW_PX <= layout.list_clip.max.y {
-            draw_key_caps(
-                ctx,
-                &chord_label(row.chord),
-                clipped.max.x - PAD_PX,
-                chord_y,
-            );
-        }
-    }
+    draw_touch_quick_actions(
+        ctx,
+        &layout.quick_actions,
+        finger_draws,
+        dock_edge,
+        handedness,
+    );
+    draw_touch_chips(ctx, &layout.chips, state.category);
+    draw_touch_rows(ctx, &layout.rows, layout.list_clip);
 }
 
 #[cfg(test)]
@@ -961,7 +1016,7 @@ mod tests {
             assert!(btn.rect.height() >= MIN_TARGET_DP - 1e-3, "{btn:?}");
             assert!(btn.rect.width() >= MIN_TARGET_DP - 1e-3, "{btn:?}");
         }
-        assert!(!layout.rows.is_empty());
+        assert!(!layout.rows.is_empty(), "expected palette rows: {layout:?}");
         for row in &layout.rows {
             assert!(row.rect.height() >= TOUCH_ROW_DP - 1e-3, "{row:?}");
             assert!(row.rect.width() >= MIN_TARGET_DP - 1e-3, "{row:?}");
@@ -969,10 +1024,32 @@ mod tests {
         assert!(layout.max_scroll > 0.0);
     }
 
+    fn must<T>(opt: Option<T>, msg: &str) -> T {
+        let Some(value) = opt else {
+            panic!("{msg}");
+        };
+        value
+    }
+
+    fn left_down(pos: Vec2) -> crate::core::input::InputEvent {
+        crate::core::input::InputEvent::PointerDown {
+            pos,
+            button: crate::core::input::PointerButton::Left,
+            mods: crate::core::input::Modifiers::NONE,
+        }
+    }
+
+    fn left_up(pos: Vec2) -> crate::core::input::InputEvent {
+        crate::core::input::InputEvent::PointerUp {
+            pos,
+            button: crate::core::input::PointerButton::Left,
+            mods: crate::core::input::Modifiers::NONE,
+        }
+    }
+
     #[test]
     fn touch_palette_routes_category_filter_row_tap_quick_actions_and_outside_dismiss() {
         // Arrange
-        use crate::core::input::{InputEvent, Modifiers, PointerButton};
         use draw_sys::android::lifecycle::SafeInsets;
 
         let viewport = Vec2::new(1024.0, 768.0);
@@ -988,21 +1065,19 @@ mod tests {
         let all_count = initial.total_rows;
 
         // Act 1: tap Tools category chip
-        let tools_chip = initial
-            .chips
-            .iter()
-            .find(|c| c.category == PaletteCategory::Tools)
-            .expect("Tools chip");
+        let tools_chip = must(
+            initial
+                .chips
+                .iter()
+                .find(|c| c.category == PaletteCategory::Tools),
+            "Tools chip",
+        );
         let chip_route = route_touch_palette(
             viewport,
             insets,
             &palette,
             &mut state,
-            InputEvent::PointerDown {
-                pos: tools_chip.rect.center(),
-                button: PointerButton::Left,
-                mods: Modifiers::NONE,
-            },
+            left_down(tools_chip.rect.center()),
         );
         let filtered = touch_layout(viewport, insets, &palette, &state);
 
@@ -1019,28 +1094,20 @@ mod tests {
         }
 
         // Act 2: tap first visible row (PointerDown + PointerUp without drag)
-        let first_row = filtered.rows.first().expect("first filtered row");
+        let first_row = must(filtered.rows.first(), "first filtered row");
         let down = route_touch_palette(
             viewport,
             insets,
             &palette,
             &mut state,
-            InputEvent::PointerDown {
-                pos: first_row.rect.center(),
-                button: PointerButton::Left,
-                mods: Modifiers::NONE,
-            },
+            left_down(first_row.rect.center()),
         );
         let up = route_touch_palette(
             viewport,
             insets,
             &palette,
             &mut state,
-            InputEvent::PointerUp {
-                pos: first_row.rect.center(),
-                button: PointerButton::Left,
-                mods: Modifiers::NONE,
-            },
+            left_up(first_row.rect.center()),
         );
 
         // Assert 2
@@ -1048,27 +1115,27 @@ mod tests {
         assert_eq!(up, TouchPaletteRoute::Apply(first_row.command));
 
         // Act 3: tap QuickAction::ToggleFingerDraws and SaveFile
-        let finger_btn = filtered
-            .quick_actions
-            .iter()
-            .find(|b| b.action == QuickAction::ToggleFingerDraws)
-            .expect("ToggleFingerDraws quick action");
-        let save_btn = filtered
-            .quick_actions
-            .iter()
-            .find(|b| b.action == QuickAction::SaveFile)
-            .expect("SaveFile quick action");
+        let finger_btn = must(
+            filtered
+                .quick_actions
+                .iter()
+                .find(|b| b.action == QuickAction::ToggleFingerDraws),
+            "ToggleFingerDraws quick action",
+        );
+        let save_btn = must(
+            filtered
+                .quick_actions
+                .iter()
+                .find(|b| b.action == QuickAction::SaveFile),
+            "SaveFile quick action",
+        );
         assert_eq!(
             route_touch_palette(
                 viewport,
                 insets,
                 &palette,
                 &mut state,
-                InputEvent::PointerDown {
-                    pos: finger_btn.rect.center(),
-                    button: PointerButton::Left,
-                    mods: Modifiers::NONE,
-                },
+                left_down(finger_btn.rect.center()),
             ),
             TouchPaletteRoute::QuickAction(QuickAction::ToggleFingerDraws)
         );
@@ -1078,11 +1145,7 @@ mod tests {
                 insets,
                 &palette,
                 &mut state,
-                InputEvent::PointerDown {
-                    pos: save_btn.rect.center(),
-                    button: PointerButton::Left,
-                    mods: Modifiers::NONE,
-                },
+                left_down(save_btn.rect.center()),
             ),
             TouchPaletteRoute::QuickAction(QuickAction::SaveFile)
         );
@@ -1093,11 +1156,7 @@ mod tests {
             insets,
             &palette,
             &mut state,
-            InputEvent::PointerDown {
-                pos: Vec2::new(2.0, 2.0),
-                button: PointerButton::Left,
-                mods: Modifiers::NONE,
-            },
+            left_down(Vec2::new(2.0, 2.0)),
         );
         assert_eq!(outside, TouchPaletteRoute::Dismiss);
     }

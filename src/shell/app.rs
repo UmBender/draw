@@ -707,7 +707,8 @@ fn gather_input<P: Platform>(
         } else if is_snapshot_chord(&event) {
             report_snapshot(editor);
         } else {
-            dirty |= dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
+            dirty |=
+                dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
     }
     Gathered {
@@ -752,10 +753,7 @@ pub async fn run<P: Platform, G: Gpu>(
     editor = restored_editor(editor, &launch, snapshot.as_deref(), state_dir.as_deref());
     let mut save_path = open_startup_inputs(&mut editor, file_arg, background_arg);
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
-    let mut frame = CachedFrame::new(msaa_samples, frame_times);
-    if renderer == Renderer::Retained {
-        frame.retained = Some(RetainedScene::new());
-    }
+    let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = InputState {
         raw: Vec::new(),
@@ -785,17 +783,16 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input,
             &mut laser,
         );
-        if mark_asked && let Some(number) = recorder.mark(&mut collector, &editor) {
-            frame.badge.show(number, Instant::now());
-            dirty = true;
-        }
-        // The badge goes at the first frame after its time; it wakes none.
-        dirty |= frame.badge.expire(Instant::now());
+        dirty |= tick_turn_overlays(
+            &mut platform,
+            mark_asked,
+            &mut collector,
+            &editor,
+            &mut recorder,
+            &mut frame,
+            &mut laser,
+        );
         export_pending = arm_export(export_pending, &effects, &editor, &mut frame);
-        dirty |= laser.tick();
-        if laser.fading() {
-            platform.schedule_update();
-        }
         ctx.sync_window(metrics);
         output.resize(ctx.gpu_mut(), metrics);
         serve_effects(
@@ -807,7 +804,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut svg_writes,
             &mut save_path,
         );
-        let presented = present_turn(
+        let _ = present_turn(
             &mut platform,
             &mut ctx,
             &mut output,
@@ -828,12 +825,50 @@ pub async fn run<P: Platform, G: Gpu>(
             &input.tablet_shell,
         )
         .await;
-        let _ = presented;
         if should_exit(platform.close_state(), &mut autosaver, &editor) {
             return;
         }
         ctx = output.recover(&mut platform, ctx, &mut frame);
     }
+}
+
+/// Builds the initial [`CachedFrame`], enabling the retained scene when
+/// `--renderer retained` is selected.
+fn init_cached_frame<G: Gpu>(
+    msaa_samples: i32,
+    frame_times: bool,
+    renderer: Renderer,
+) -> CachedFrame<G> {
+    let mut frame = CachedFrame::new(msaa_samples, frame_times);
+    if renderer == Renderer::Retained {
+        frame.retained = Some(RetainedScene::new());
+    }
+    frame
+}
+
+/// Advances per-turn mark badge and laser trail timers, scheduling a wake
+/// while the laser is still fading.
+fn tick_turn_overlays<P: Platform, G: Gpu>(
+    platform: &mut P,
+    mark_asked: bool,
+    collector: &mut Collector,
+    editor: &Editor,
+    recorder: &mut FrameRecorder,
+    frame: &mut CachedFrame<G>,
+    laser: &mut LaserLayer,
+) -> bool {
+    let mut dirty = false;
+    if mark_asked && let Some(number) = recorder.mark(collector, editor) {
+        frame.badge.show(number, Instant::now());
+        dirty = true;
+    }
+    // The badge goes at the first frame after its time; it wakes none.
+    dirty |= frame.badge.expire(Instant::now());
+    dirty |= laser.tick();
+    if laser.fading() {
+        platform.schedule_update();
+    }
+    dirty
 }
 
 /// Opens the startup file and optional `--background` PNG arguments, returning
@@ -1037,8 +1072,15 @@ async fn present_turn<P: Platform, G: Gpu, T>(
         frame.rerender |= dirty;
         None
     } else {
-        let presented =
-            frame.present(ctx, editor, viewport, dpi, dirty, &laser.trail, tablet_shell);
+        let presented = frame.present(
+            ctx,
+            editor,
+            viewport,
+            dpi,
+            dirty,
+            &laser.trail,
+            tablet_shell,
+        );
         if frame.wake {
             platform.schedule_update();
         }
@@ -1668,6 +1710,83 @@ impl TabletShell {
     }
 }
 
+/// Routes one [`InputEvent`] against the open touch command palette and
+/// executes any chosen command or document quick action.
+fn dispatch_touch_palette(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    event: InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let Some(palette) = editor.palette() else {
+        return false;
+    };
+    let route = command_palette::route_touch_palette(
+        editor.viewport(),
+        shell.insets,
+        palette,
+        &mut shell.palette,
+        event.clone(),
+    );
+    let dismiss_palette = InputEvent::KeyDown {
+        key: Key::Escape,
+        mods: Modifiers::NONE,
+    };
+    match route {
+        TouchPaletteRoute::Ignored => step_editor(editor, event, effects),
+        TouchPaletteRoute::Swallow => false,
+        TouchPaletteRoute::Redraw => true,
+        TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
+        TouchPaletteRoute::Apply(cmd) => {
+            let mut dirty = step_editor(editor, dismiss_palette, effects);
+            dirty |= apply_editor(editor, cmd, effects);
+            dirty
+        }
+        TouchPaletteRoute::QuickAction(action) => {
+            dispatch_touch_quick_action(editor, shell, action, dismiss_palette, effects)
+        }
+    }
+}
+
+/// Executes one touch palette [`QuickAction`].
+fn dispatch_touch_quick_action(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    action: QuickAction,
+    dismiss_palette: InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let cmd = match action {
+        QuickAction::SaveFile => Some(crate::core::command::Command::SaveFile),
+        QuickAction::ExportPng => Some(crate::core::command::Command::ExportView),
+        QuickAction::ExportSvg => Some(crate::core::command::Command::ExportSvg),
+        QuickAction::ClearPage => Some(crate::core::command::Command::ClearAll),
+        QuickAction::UnlockAll => Some(crate::core::command::Command::UnlockAll),
+        QuickAction::ToggleFingerDraws => {
+            shell.finger_draws = !shell.finger_draws;
+            None
+        }
+        QuickAction::SetDockEdge(edge) => {
+            shell.ui.dock_edge = edge;
+            None
+        }
+        QuickAction::ToggleHandedness => {
+            shell.ui.handedness = match shell.ui.handedness {
+                Handedness::RightHanded => Handedness::LeftHanded,
+                Handedness::LeftHanded => Handedness::RightHanded,
+            };
+            None
+        }
+    };
+    if let Some(cmd) = cmd {
+        let mut dirty = step_editor(editor, dismiss_palette, effects);
+        dirty |= apply_editor(editor, cmd, effects);
+        dirty
+    } else {
+        true
+    }
+}
+
 /// Routes one [`InputEvent`] through either the adaptive tablet touch
 /// interface (when `shell.enabled`) or the classic desktop toolbar, then into
 /// [`Editor`] (T231, ADR-T231-1). Returns whether the view needs a redraw.
@@ -1681,74 +1800,8 @@ pub fn dispatch_with_shell(
         return dispatch(editor, event, effects);
     }
 
-    if let Some(palette) = editor.palette() {
-        let route = command_palette::route_touch_palette(
-            editor.viewport(),
-            shell.insets,
-            palette,
-            &mut shell.palette,
-            event.clone(),
-        );
-        let dismiss_palette = InputEvent::KeyDown {
-            key: Key::Escape,
-            mods: Modifiers::NONE,
-        };
-        return match route {
-            TouchPaletteRoute::Ignored => step_editor(editor, event, effects),
-            TouchPaletteRoute::Swallow => false,
-            TouchPaletteRoute::Redraw => true,
-            TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
-            TouchPaletteRoute::Apply(cmd) => {
-                let mut dirty = step_editor(editor, dismiss_palette, effects);
-                dirty |= apply_editor(editor, cmd, effects);
-                dirty
-            }
-            TouchPaletteRoute::QuickAction(action) => match action {
-                QuickAction::SaveFile => {
-                    let mut dirty = step_editor(editor, dismiss_palette, effects);
-                    dirty |= apply_editor(editor, crate::core::command::Command::SaveFile, effects);
-                    dirty
-                }
-                QuickAction::ExportPng => {
-                    let mut dirty = step_editor(editor, dismiss_palette, effects);
-                    dirty |=
-                        apply_editor(editor, crate::core::command::Command::ExportView, effects);
-                    dirty
-                }
-                QuickAction::ExportSvg => {
-                    let mut dirty = step_editor(editor, dismiss_palette, effects);
-                    dirty |=
-                        apply_editor(editor, crate::core::command::Command::ExportSvg, effects);
-                    dirty
-                }
-                QuickAction::ClearPage => {
-                    let mut dirty = step_editor(editor, dismiss_palette, effects);
-                    dirty |= apply_editor(editor, crate::core::command::Command::ClearAll, effects);
-                    dirty
-                }
-                QuickAction::UnlockAll => {
-                    let mut dirty = step_editor(editor, dismiss_palette, effects);
-                    dirty |=
-                        apply_editor(editor, crate::core::command::Command::UnlockAll, effects);
-                    dirty
-                }
-                QuickAction::ToggleFingerDraws => {
-                    shell.finger_draws = !shell.finger_draws;
-                    true
-                }
-                QuickAction::SetDockEdge(edge) => {
-                    shell.ui.dock_edge = edge;
-                    true
-                }
-                QuickAction::ToggleHandedness => {
-                    shell.ui.handedness = match shell.ui.handedness {
-                        Handedness::RightHanded => Handedness::LeftHanded,
-                        Handedness::LeftHanded => Handedness::RightHanded,
-                    };
-                    true
-                }
-            },
-        };
+    if editor.palette().is_some() {
+        return dispatch_touch_palette(editor, shell, event, effects);
     }
 
     let metrics = TouchMetrics::for_dpi(shell.dpi);
@@ -1953,30 +2006,9 @@ impl<G: Gpu> CachedFrame<G> {
             Redraw::Moved | Redraw::Overlay | Redraw::None => None,
         };
         if let Some(from) = from {
-            let margin = layer_margin(size);
-            if self.key.as_ref().is_none_or(|cached| cached.size != size) {
-                self.document = self.new_target(ctx, layer_size(size, margin));
-                self.filter = FRAME_FILTER;
-            }
-            let pad = margin as f32 / sanitize_dpi(dpi);
-            let extent = Vec2::new(viewport.x + 2.0 * pad, viewport.y + 2.0 * pad);
-            let layer_camera = layer_camera(&camera, pad);
-            let rendering = Instant::now();
-            if let Some(document) = &self.document {
-                // The background only when the layer starts from scratch.
-                let clear = (from == 0).then(|| hex_color(theme::CANVAS));
-                render_into(ctx, document, extent, clear, |ctx| {
-                    draw_document(ctx, editor, &layer_camera, &overlay, extent, from);
-                });
-            }
-            if redraw == Redraw::Full {
-                self.last_full = Some(rendering.elapsed());
-            }
-            self.layer = Aabb::from_corners(
-                Vec2::new(-pad, -pad),
-                Vec2::new(viewport.x + pad, viewport.y + pad),
+            self.update_document_layer(
+                ctx, editor, &camera, &overlay, viewport, size, dpi, redraw, from, key,
             );
-            self.key = Some(key);
         }
         // Nothing while the minimap is hidden (ADR-T110-1), unless pinned
         // from the tablet Zoom popover (T231, ADR-T231-1).
@@ -1996,7 +2028,14 @@ impl<G: Gpu> CachedFrame<G> {
         }
         let dest = blit_rect(&cached.camera, &camera, self.layer);
         blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
-        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa, tablet_shell);
+        draw_overlay(
+            ctx,
+            editor,
+            &overlay,
+            viewport,
+            self.preview_aa,
+            tablet_shell,
+        );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
@@ -2019,6 +2058,48 @@ impl<G: Gpu> CachedFrame<G> {
             eprintln!("{}", frame_log_line(redraw, elapsed, text, shapes));
         }
         Some((redraw, elapsed))
+    }
+
+    /// Re-renders the cached document layer (full or append from `from`) and
+    /// updates the cached frame bounds and key.
+    #[allow(clippy::too_many_arguments)]
+    fn update_document_layer(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        editor: &Editor,
+        camera: &Camera,
+        overlay: &Overlay,
+        viewport: Vec2,
+        size: (u32, u32),
+        dpi: f32,
+        redraw: Redraw,
+        from: usize,
+        key: LayerKey,
+    ) {
+        let margin = layer_margin(size);
+        if self.key.as_ref().is_none_or(|cached| cached.size != size) {
+            self.document = self.new_target(ctx, layer_size(size, margin));
+            self.filter = FRAME_FILTER;
+        }
+        let pad = margin as f32 / sanitize_dpi(dpi);
+        let extent = Vec2::new(viewport.x + 2.0 * pad, viewport.y + 2.0 * pad);
+        let layer_camera = layer_camera(camera, pad);
+        let rendering = Instant::now();
+        if let Some(document) = &self.document {
+            // The background only when the layer starts from scratch.
+            let clear = (from == 0).then(|| hex_color(theme::CANVAS));
+            render_into(ctx, document, extent, clear, |ctx| {
+                draw_document(ctx, editor, &layer_camera, overlay, extent, from);
+            });
+        }
+        if redraw == Redraw::Full {
+            self.last_full = Some(rendering.elapsed());
+        }
+        self.layer = Aabb::from_corners(
+            Vec2::new(-pad, -pad),
+            Vec2::new(viewport.x + pad, viewport.y + pad),
+        );
+        self.key = Some(key);
     }
 
     /// The frame of `--renderer retained` (T172): the document's chunks
@@ -2099,7 +2180,14 @@ impl<G: Gpu> CachedFrame<G> {
         self.drawn = true;
         ctx.clear_window(hex_color(theme::CANVAS));
         draw_scene(ctx, &camera, viewport);
-        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa, tablet_shell);
+        draw_overlay(
+            ctx,
+            editor,
+            &overlay,
+            viewport,
+            self.preview_aa,
+            tablet_shell,
+        );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
@@ -5123,12 +5211,14 @@ mod tests {
         base.apply(Command::SetTool(Tool::Select));
         base.apply(Command::SelectAll);
 
-        let orig_bounds = base.selection_bounds().expect("selection bounds");
-        let handles = base.selection_handles().expect("selection handles");
-        let br = handles
-            .into_iter()
-            .max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))
-            .expect("bottom-right handle");
+        let orig_bounds = must(base.selection_bounds(), "selection bounds");
+        let handles = must(base.selection_handles(), "selection handles");
+        let br = must(
+            handles
+                .into_iter()
+                .max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y))),
+            "bottom-right handle",
+        );
 
         // 16 dp outside the corner: misses desktop 10 px handle, hits tablet 48 dp box.
         let near = br + Vec2::new(16.0, 16.0);
@@ -5157,11 +5247,7 @@ mod tests {
         for ev in drag_events.clone() {
             dispatch_with_shell(&mut desktop_editor, &mut desktop_shell, ev, &mut effects);
         }
-        let desktop_shape_bounds = desktop_editor
-            .document()
-            .shapes()
-            .next()
-            .expect("rect shape")
+        let desktop_shape_bounds = must(desktop_editor.document().shapes().next(), "rect shape")
             .1
             .bounds();
 
@@ -5171,11 +5257,7 @@ mod tests {
         for ev in drag_events {
             dispatch_with_shell(&mut tablet_editor, &mut tablet_shell, ev, &mut effects);
         }
-        let tablet_shape_bounds = tablet_editor
-            .document()
-            .shapes()
-            .next()
-            .expect("rect shape")
+        let tablet_shape_bounds = must(tablet_editor.document().shapes().next(), "rect shape")
             .1
             .bounds();
 
@@ -5207,10 +5289,12 @@ mod tests {
         let mut effects = Vec::new();
 
         // Act 1: click classic left toolbar Rect button
-        let rect_btn = toolbar::layout(viewport)
-            .into_iter()
-            .find(|b| b.kind == toolbar::ButtonKind::Tool(Tool::Rect))
-            .expect("classic Rect button");
+        let rect_btn = must(
+            toolbar::layout(viewport)
+                .into_iter()
+                .find(|b| b.kind == toolbar::ButtonKind::Tool(Tool::Rect)),
+            "classic Rect button",
+        );
         dispatch_with_shell(
             &mut editor,
             &mut shell,
@@ -5247,6 +5331,23 @@ mod tests {
         assert_eq!(editor.document().len(), 1);
     }
 
+    fn must<T>(opt: Option<T>, msg: &str) -> T {
+        let Some(value) = opt else {
+            panic!("{msg}");
+        };
+        value
+    }
+
+    fn dock_control_center(
+        dock: &crate::shell::tablet_ui::DockLayout,
+        kind: crate::shell::tablet_ui::DockControlKind,
+        label: &str,
+    ) -> Vec2 {
+        must(dock.controls.iter().find(|c| c.kind == kind), label)
+            .rect
+            .center()
+    }
+
     #[test]
     fn app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_page_drawer() {
         // Arrange
@@ -5278,13 +5379,7 @@ mod tests {
 
         // Act 1: tap Rect tool on dock and draw a shape
         let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
-        let rect_pos = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::Tool(Tool::Rect))
-            .expect("dock Rect tool")
-            .rect
-            .center();
+        let rect_pos = dock_control_center(&dock, DockControlKind::Tool(Tool::Rect), "dock Rect");
         dispatch_with_shell(&mut editor, &mut shell, down(rect_pos), &mut effects);
         assert_eq!(editor.tool(), Tool::Rect);
 
@@ -5308,30 +5403,31 @@ mod tests {
 
         // Act 2: tap Duplicate on contextual selection bar
         let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
-        let bar = layout_selection_bar(viewport, shell.insets, &dock, &shell.ui, &editor)
-            .expect("selection bar visible");
-        let dup_pos = bar
-            .controls
-            .iter()
-            .find(|c| c.kind == SelectionControlKind::Duplicate)
-            .expect("Duplicate button")
-            .rect
-            .center();
+        let bar = must(
+            layout_selection_bar(viewport, shell.insets, &dock, &shell.ui, &editor),
+            "selection bar visible",
+        );
+        let dup_pos = must(
+            bar.controls
+                .iter()
+                .find(|c| c.kind == SelectionControlKind::Duplicate),
+            "Duplicate button",
+        )
+        .rect
+        .center();
         dispatch_with_shell(&mut editor, &mut shell, down(dup_pos), &mut effects);
         assert_eq!(editor.document().len(), 2);
 
         // Act 3: open Pages drawer and switch to page 1
-        let pages_pos = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Pages))
-            .expect("Pages pill")
-            .rect
-            .center();
+        let pages_pos = dock_control_center(
+            &dock,
+            DockControlKind::OpenPopover(ActivePopover::Pages),
+            "Pages pill",
+        );
         dispatch_with_shell(&mut editor, &mut shell, down(pages_pos), &mut effects);
         assert_eq!(shell.ui.popover, ActivePopover::Pages);
-        let pop = layout_popover(&dock, &shell.ui, &editor).expect("Pages popover");
-        let tile1_pos = pop.page_drawer.as_ref().expect("page drawer").tiles[1]
+        let pop = must(layout_popover(&dock, &shell.ui, &editor), "Pages popover");
+        let tile1_pos = must(pop.page_drawer.as_ref(), "page drawer").tiles[1]
             .rect
             .center();
         dispatch_with_shell(&mut editor, &mut shell, down(tile1_pos), &mut effects);
@@ -5341,29 +5437,20 @@ mod tests {
 
         // Act 4: open touch command palette, toggle Finger draws, dismiss on outside tap
         let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
-        let palette_pos = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::OpenPalette)
-            .expect("OpenPalette button")
-            .rect
-            .center();
+        let palette_pos = dock_control_center(&dock, DockControlKind::OpenPalette, "OpenPalette");
         dispatch_with_shell(&mut editor, &mut shell, down(palette_pos), &mut effects);
-        assert!(editor.palette().is_some());
+        let pal = must(editor.palette(), "open palette");
 
-        let pal_layout = touch_layout(
-            viewport,
-            shell.insets,
-            editor.palette().expect("open palette"),
-            &shell.palette,
-        );
-        let finger_pos = pal_layout
-            .quick_actions
-            .iter()
-            .find(|a| a.action == QuickAction::ToggleFingerDraws)
-            .expect("ToggleFingerDraws quick action")
-            .rect
-            .center();
+        let pal_layout = touch_layout(viewport, shell.insets, pal, &shell.palette);
+        let finger_pos = must(
+            pal_layout
+                .quick_actions
+                .iter()
+                .find(|a| a.action == QuickAction::ToggleFingerDraws),
+            "ToggleFingerDraws quick action",
+        )
+        .rect
+        .center();
         assert!(!shell.finger_draws);
         dispatch_with_shell(&mut editor, &mut shell, down(finger_pos), &mut effects);
         assert!(shell.finger_draws);

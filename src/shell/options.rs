@@ -62,6 +62,7 @@ pub struct E2eFiles {
 }
 
 /// What the command line asks for, with a value for every setting.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     /// What the session log says (`--log`).

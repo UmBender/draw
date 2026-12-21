@@ -554,8 +554,8 @@ pub fn system_gesture_exclusion_rects(
         let h_dp = desired_h_dp
             .clamp(0.0, MAX_EXCLUSION_HEIGHT_DP)
             .min(safe.height());
-        let top_dp = (center_y_dp - h_dp * 0.5)
-            .clamp(safe.min.y, (safe.max.y - h_dp).max(safe.min.y));
+        let top_dp =
+            (center_y_dp - h_dp * 0.5).clamp(safe.min.y, (safe.max.y - h_dp).max(safe.min.y));
         let top = (metrics.to_physical_px(top_dp).round() as i32).clamp(0, height_px);
         let h_px = (metrics.to_physical_px(h_dp).round() as i32)
             .min(max_h_px)
@@ -591,7 +591,12 @@ pub fn system_gesture_exclusion_rects(
             out.push(rect);
         }
     } else if pen_active
-        && let Some(rect) = make_edge(true, safe.center().y, MAX_EXCLUSION_HEIGHT_DP, MIN_TARGET_DP)
+        && let Some(rect) = make_edge(
+            true,
+            safe.center().y,
+            MAX_EXCLUSION_HEIGHT_DP,
+            MIN_TARGET_DP,
+        )
     {
         out.push(rect);
     }
@@ -703,6 +708,42 @@ fn compact_dock_kinds() -> Vec<DockControlKind> {
     ]
 }
 
+/// Lays out the collapsed dock pill anchored inside `safe` according to
+/// `state.handedness`.
+fn layout_collapsed_dock(size_class: SizeClass, safe: Aabb, state: TabletUiState) -> DockLayout {
+    let frame_side = MIN_TARGET_DP + 2.0 * DOCK_PAD_DP;
+    let size = Vec2::new(frame_side.min(safe.width()), frame_side.min(safe.height()));
+    let desired_x = match state.handedness {
+        Handedness::RightHanded => safe.max.x - DOCK_MARGIN_DP - size.x,
+        Handedness::LeftHanded => safe.min.x + DOCK_MARGIN_DP,
+    };
+    let origin = clamp_origin_in_safe(
+        Vec2::new(desired_x, safe.min.y + DOCK_MARGIN_DP),
+        size,
+        safe,
+    );
+    let frame = Aabb::from_corners(origin, origin + size);
+    let btn_min = Vec2::new(
+        (frame.min.x + DOCK_PAD_DP).min(frame.max.x),
+        (frame.min.y + DOCK_PAD_DP).min(frame.max.y),
+    );
+    let btn_max = Vec2::new(
+        (btn_min.x + MIN_TARGET_DP).min(safe.max.x),
+        (btn_min.y + MIN_TARGET_DP).min(safe.max.y),
+    );
+    DockLayout {
+        size_class,
+        edge: state.dock_edge,
+        safe,
+        frame,
+        collapsed: true,
+        controls: vec![DockControl {
+            kind: DockControlKind::ToggleCollapse,
+            rect: Aabb::from_corners(btn_min, btn_max),
+        }],
+    }
+}
+
 /// Lays out the floating tablet dock (or collapsed pill) strictly inside
 /// [`safe_rect`] for the given viewport, insets, UI state, and editor state
 /// (M1, L1, L2).
@@ -718,38 +759,7 @@ pub fn layout_dock(
     let edge = state.dock_edge;
 
     if !editor.toolbar_visible() {
-        let frame_side = MIN_TARGET_DP + 2.0 * DOCK_PAD_DP;
-        let size = Vec2::new(frame_side.min(safe.width()), frame_side.min(safe.height()));
-        let desired_x = match state.handedness {
-            Handedness::RightHanded => safe.max.x - DOCK_MARGIN_DP - size.x,
-            Handedness::LeftHanded => safe.min.x + DOCK_MARGIN_DP,
-        };
-        let origin = clamp_origin_in_safe(
-            Vec2::new(desired_x, safe.min.y + DOCK_MARGIN_DP),
-            size,
-            safe,
-        );
-        let frame = Aabb::from_corners(origin, origin + size);
-        let btn_min = Vec2::new(
-            (frame.min.x + DOCK_PAD_DP).min(frame.max.x),
-            (frame.min.y + DOCK_PAD_DP).min(frame.max.y),
-        );
-        let btn_max = Vec2::new(
-            (btn_min.x + MIN_TARGET_DP).min(safe.max.x),
-            (btn_min.y + MIN_TARGET_DP).min(safe.max.y),
-        );
-        let controls = vec![DockControl {
-            kind: DockControlKind::ToggleCollapse,
-            rect: Aabb::from_corners(btn_min, btn_max),
-        }];
-        return DockLayout {
-            size_class,
-            edge,
-            safe,
-            frame,
-            collapsed: true,
-            controls,
-        };
+        return layout_collapsed_dock(size_class, safe, *state);
     }
 
     let horizontal = edge == DockEdge::Top;
@@ -872,6 +882,234 @@ fn anchor_popover_origin(dock: &DockLayout, kind: ActivePopover, size: Vec2) -> 
     clamp_origin_in_safe(desired, size, dock.safe)
 }
 
+/// Builds local controls and size for the Style dock popover.
+fn layout_style_popover(editor: &Editor) -> (Vec2, Vec<DockControl>) {
+    let pad = POPOVER_PAD_DP;
+    let gap = MIN_GAP_DP;
+    let btn = MIN_TARGET_DP;
+    let content_w = PALETTE_LEN as f32 * btn + (PALETTE_LEN - 1) as f32 * gap;
+    let mut controls = Vec::new();
+    let mut y = pad;
+
+    for idx in 0..PALETTE_LEN {
+        if let Some(id) = ColorId::new(idx as u8) {
+            let x = pad + idx as f32 * (btn + gap);
+            controls.push(DockControl {
+                kind: DockControlKind::ColorDot(id),
+                rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + btn, y + btn)),
+            });
+        }
+    }
+    y += btn + gap;
+
+    controls.push(DockControl {
+        kind: DockControlKind::WidthDown,
+        rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + btn, y + btn)),
+    });
+    let w_up_x = pad + btn + gap;
+    controls.push(DockControl {
+        kind: DockControlKind::WidthUp,
+        rect: Aabb::from_corners(Vec2::new(w_up_x, y), Vec2::new(w_up_x + btn, y + btn)),
+    });
+    let smooth_x = w_up_x + btn + gap;
+    controls.push(DockControl {
+        kind: DockControlKind::CycleSmoothing,
+        rect: Aabb::from_corners(Vec2::new(smooth_x, y), Vec2::new(pad + content_w, y + btn)),
+    });
+    y += btn + gap;
+
+    let helper_w = (content_w - 2.0 * gap) / 3.0;
+    for (i, helper_kind) in [
+        DockControlKind::SmartSnap,
+        DockControlKind::GridSnap,
+        DockControlKind::Numbering,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = pad + i as f32 * (helper_w + gap);
+        controls.push(DockControl {
+            kind: helper_kind,
+            rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + helper_w, y + btn)),
+        });
+    }
+    y += btn;
+
+    if editor.tool() == Tool::Grid {
+        y += gap;
+        let step_w = (content_w - 3.0 * gap) / 4.0;
+        for (i, step_kind) in [
+            DockControlKind::GridCols(-1),
+            DockControlKind::GridCols(1),
+            DockControlKind::GridRows(-1),
+            DockControlKind::GridRows(1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = pad + i as f32 * (step_w + gap);
+            controls.push(DockControl {
+                kind: step_kind,
+                rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + step_w, y + btn)),
+            });
+        }
+        y += btn;
+    }
+
+    (Vec2::new(content_w + 2.0 * pad, y + pad), controls)
+}
+
+/// Builds local controls and size for the Shapes dock popover.
+fn layout_shapes_popover(editor: &Editor) -> (Vec2, Vec<DockControl>) {
+    let pad = POPOVER_PAD_DP;
+    let gap = MIN_GAP_DP;
+    let btn = MIN_TARGET_DP;
+    let tools = [
+        Tool::Line,
+        Tool::Arrow,
+        Tool::Rect,
+        Tool::Ellipse,
+        Tool::Grid,
+        Tool::Bucket,
+        Tool::Text,
+        Tool::Select,
+    ];
+    let cell_w = 56.0_f32;
+    let cols = 4_usize;
+    let content_w = cols as f32 * cell_w + (cols - 1) as f32 * gap;
+    let mut controls = Vec::new();
+    let mut y = pad;
+    for (idx, tool) in tools.into_iter().enumerate() {
+        let col = idx % cols;
+        let row = idx / cols;
+        let x = pad + col as f32 * (cell_w + gap);
+        let ry = y + row as f32 * (btn + gap);
+        controls.push(DockControl {
+            kind: DockControlKind::Tool(tool),
+            rect: Aabb::from_corners(Vec2::new(x, ry), Vec2::new(x + cell_w, ry + btn)),
+        });
+    }
+    y += 2.0 * btn + gap;
+    if editor.tool() == Tool::Grid {
+        y += gap;
+        for (i, step_kind) in [
+            DockControlKind::GridCols(-1),
+            DockControlKind::GridCols(1),
+            DockControlKind::GridRows(-1),
+            DockControlKind::GridRows(1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = pad + i as f32 * (cell_w + gap);
+            controls.push(DockControl {
+                kind: step_kind,
+                rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + cell_w, y + btn)),
+            });
+        }
+        y += btn;
+    }
+    (Vec2::new(content_w + 2.0 * pad, y + pad), controls)
+}
+
+/// Builds local controls and size for the Zoom dock popover.
+fn layout_zoom_popover() -> (Vec2, Vec<DockControl>) {
+    let pad = POPOVER_PAD_DP;
+    let gap = MIN_GAP_DP;
+    let btn = MIN_TARGET_DP;
+    let item_w = 200.0_f32;
+    let mut controls = Vec::new();
+    let mut y = pad;
+    for zoom_kind in [
+        DockControlKind::ResetView,
+        DockControlKind::FitView,
+        DockControlKind::ToggleMinimap,
+    ] {
+        controls.push(DockControl {
+            kind: zoom_kind,
+            rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + item_w, y + btn)),
+        });
+        y += btn + gap;
+    }
+    (Vec2::new(item_w + 2.0 * pad, y - gap + pad), controls)
+}
+
+/// Builds local controls, page drawer metadata, and size for the Pages popover.
+fn layout_pages_popover(editor: &Editor) -> (Vec2, Vec<DockControl>, PageDrawerLayout) {
+    let pad = POPOVER_PAD_DP;
+    let gap = MIN_GAP_DP;
+    let btn = MIN_TARGET_DP;
+    let tile_w = 88.0_f32;
+    let tile_h = 56.0_f32;
+    let cols = 3_usize;
+    let content_w = cols as f32 * tile_w + (cols - 1) as f32 * gap;
+    let header_h = 22.0_f32;
+    let mut y = pad + header_h;
+
+    let mut controls = Vec::new();
+    let mut tiles = Vec::with_capacity(PAGE_COUNT);
+    let active_page = editor.page();
+    for page in 0..PAGE_COUNT {
+        let col = page % cols;
+        let row = page / cols;
+        let x = pad + col as f32 * (tile_w + gap);
+        let ry = y + row as f32 * (tile_h + gap);
+        let rect = Aabb::from_corners(Vec2::new(x, ry), Vec2::new(x + tile_w, ry + tile_h));
+        let tile_state = if page == active_page {
+            PageTileState::Current
+        } else if editor.page_has_shapes(page) {
+            PageTileState::Used
+        } else {
+            PageTileState::Empty
+        };
+        tiles.push(PageTile {
+            page,
+            state: tile_state,
+            rect,
+        });
+        controls.push(DockControl {
+            kind: DockControlKind::PageTile(page),
+            rect,
+        });
+    }
+    let tile_rows = PAGE_COUNT.div_ceil(cols);
+    y += tile_rows as f32 * tile_h + tile_rows.saturating_sub(1) as f32 * gap + header_h;
+
+    let background = BackgroundSummary::from_image(editor.background());
+    let mut bg_controls = Vec::new();
+    if background.is_some() {
+        let half_w = (content_w - gap) * 0.5;
+        let grid_ctrl = DockControl {
+            kind: DockControlKind::GridSnap,
+            rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + half_w, y + btn)),
+        };
+        let clear_x = pad + half_w + gap;
+        let clear_ctrl = DockControl {
+            kind: DockControlKind::ClearBackground,
+            rect: Aabb::from_corners(Vec2::new(clear_x, y), Vec2::new(clear_x + half_w, y + btn)),
+        };
+        bg_controls.push(grid_ctrl);
+        bg_controls.push(clear_ctrl);
+        controls.push(grid_ctrl);
+        controls.push(clear_ctrl);
+    } else {
+        let grid_ctrl = DockControl {
+            kind: DockControlKind::GridSnap,
+            rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + content_w, y + btn)),
+        };
+        bg_controls.push(grid_ctrl);
+        controls.push(grid_ctrl);
+    }
+    y += btn;
+
+    let drawer = PageDrawerLayout {
+        tiles,
+        background,
+        controls: bg_controls,
+    };
+    (Vec2::new(content_w + 2.0 * pad, y + pad), controls, drawer)
+}
+
 /// Lays out the active dock popover (`Style`, `Shapes`, `Zoom`, or `Pages`),
 /// clamped strictly inside `dock.safe`, or returns `None` when no popover is
 /// open or the dock is collapsed (M1, M4).
@@ -885,232 +1123,23 @@ pub fn layout_popover(
         return None;
     }
     let kind = state.popover;
-    let pad = POPOVER_PAD_DP;
-    let gap = MIN_GAP_DP;
-    let btn = MIN_TARGET_DP;
-
-    let mut local_controls = Vec::new();
-    let mut local_page_drawer: Option<PageDrawerLayout> = None;
-
-    let size = match kind {
+    let (size, local_controls, local_page_drawer) = match kind {
         ActivePopover::None => return None,
         ActivePopover::Style => {
-            let content_w = PALETTE_LEN as f32 * btn + (PALETTE_LEN - 1) as f32 * gap;
-            let mut y = pad;
-
-            // Row 1: 6 colour swatches.
-            for idx in 0..PALETTE_LEN {
-                if let Some(id) = ColorId::new(idx as u8) {
-                    let x = pad + idx as f32 * (btn + gap);
-                    local_controls.push(DockControl {
-                        kind: DockControlKind::ColorDot(id),
-                        rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + btn, y + btn)),
-                    });
-                }
-            }
-            y += btn + gap;
-
-            // Row 2: WidthDown, WidthUp, CycleSmoothing.
-            local_controls.push(DockControl {
-                kind: DockControlKind::WidthDown,
-                rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + btn, y + btn)),
-            });
-            let w_up_x = pad + btn + gap;
-            local_controls.push(DockControl {
-                kind: DockControlKind::WidthUp,
-                rect: Aabb::from_corners(Vec2::new(w_up_x, y), Vec2::new(w_up_x + btn, y + btn)),
-            });
-            let smooth_x = w_up_x + btn + gap;
-            local_controls.push(DockControl {
-                kind: DockControlKind::CycleSmoothing,
-                rect: Aabb::from_corners(
-                    Vec2::new(smooth_x, y),
-                    Vec2::new(pad + content_w, y + btn),
-                ),
-            });
-            y += btn + gap;
-
-            // Row 3: SmartSnap, GridSnap, Numbering.
-            let helper_w = (content_w - 2.0 * gap) / 3.0;
-            for (i, helper_kind) in [
-                DockControlKind::SmartSnap,
-                DockControlKind::GridSnap,
-                DockControlKind::Numbering,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let x = pad + i as f32 * (helper_w + gap);
-                local_controls.push(DockControl {
-                    kind: helper_kind,
-                    rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + helper_w, y + btn)),
-                });
-            }
-            y += btn;
-
-            // Row 4: Grid cols/rows steppers when Tool::Grid is active.
-            if editor.tool() == Tool::Grid {
-                y += gap;
-                let step_w = (content_w - 3.0 * gap) / 4.0;
-                for (i, step_kind) in [
-                    DockControlKind::GridCols(-1),
-                    DockControlKind::GridCols(1),
-                    DockControlKind::GridRows(-1),
-                    DockControlKind::GridRows(1),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let x = pad + i as f32 * (step_w + gap);
-                    local_controls.push(DockControl {
-                        kind: step_kind,
-                        rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + step_w, y + btn)),
-                    });
-                }
-                y += btn;
-            }
-
-            Vec2::new(content_w + 2.0 * pad, y + pad)
+            let (size, ctrls) = layout_style_popover(editor);
+            (size, ctrls, None)
         }
         ActivePopover::Shapes => {
-            let tools = [
-                Tool::Line,
-                Tool::Arrow,
-                Tool::Rect,
-                Tool::Ellipse,
-                Tool::Grid,
-                Tool::Bucket,
-                Tool::Text,
-                Tool::Select,
-            ];
-            let cell_w = 56.0_f32;
-            let cols = 4_usize;
-            let content_w = cols as f32 * cell_w + (cols - 1) as f32 * gap;
-            let mut y = pad;
-            for (idx, tool) in tools.into_iter().enumerate() {
-                let col = idx % cols;
-                let row = idx / cols;
-                let x = pad + col as f32 * (cell_w + gap);
-                let ry = y + row as f32 * (btn + gap);
-                local_controls.push(DockControl {
-                    kind: DockControlKind::Tool(tool),
-                    rect: Aabb::from_corners(Vec2::new(x, ry), Vec2::new(x + cell_w, ry + btn)),
-                });
-            }
-            y += 2.0 * btn + gap;
-            if editor.tool() == Tool::Grid {
-                y += gap;
-                for (i, step_kind) in [
-                    DockControlKind::GridCols(-1),
-                    DockControlKind::GridCols(1),
-                    DockControlKind::GridRows(-1),
-                    DockControlKind::GridRows(1),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let x = pad + i as f32 * (cell_w + gap);
-                    local_controls.push(DockControl {
-                        kind: step_kind,
-                        rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + cell_w, y + btn)),
-                    });
-                }
-                y += btn;
-            }
-            Vec2::new(content_w + 2.0 * pad, y + pad)
+            let (size, ctrls) = layout_shapes_popover(editor);
+            (size, ctrls, None)
         }
         ActivePopover::Zoom => {
-            let item_w = 200.0_f32;
-            let mut y = pad;
-            for zoom_kind in [
-                DockControlKind::ResetView,
-                DockControlKind::FitView,
-                DockControlKind::ToggleMinimap,
-            ] {
-                local_controls.push(DockControl {
-                    kind: zoom_kind,
-                    rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + item_w, y + btn)),
-                });
-                y += btn + gap;
-            }
-            Vec2::new(item_w + 2.0 * pad, y - gap + pad)
+            let (size, ctrls) = layout_zoom_popover();
+            (size, ctrls, None)
         }
         ActivePopover::Pages => {
-            let tile_w = 88.0_f32;
-            let tile_h = 56.0_f32;
-            let cols = 3_usize;
-            let content_w = cols as f32 * tile_w + (cols - 1) as f32 * gap;
-            let header_h = 22.0_f32;
-            let mut y = pad + header_h;
-
-            let mut tiles = Vec::with_capacity(PAGE_COUNT);
-            let active_page = editor.page();
-            for page in 0..PAGE_COUNT {
-                let col = page % cols;
-                let row = page / cols;
-                let x = pad + col as f32 * (tile_w + gap);
-                let ry = y + row as f32 * (tile_h + gap);
-                let rect =
-                    Aabb::from_corners(Vec2::new(x, ry), Vec2::new(x + tile_w, ry + tile_h));
-                let tile_state = if page == active_page {
-                    PageTileState::Current
-                } else if editor.page_has_shapes(page) {
-                    PageTileState::Used
-                } else {
-                    PageTileState::Empty
-                };
-                tiles.push(PageTile {
-                    page,
-                    state: tile_state,
-                    rect,
-                });
-                local_controls.push(DockControl {
-                    kind: DockControlKind::PageTile(page),
-                    rect,
-                });
-            }
-            let tile_rows = PAGE_COUNT.div_ceil(cols);
-            y += tile_rows as f32 * tile_h + tile_rows.saturating_sub(1) as f32 * gap + header_h;
-
-            let background = BackgroundSummary::from_image(editor.background());
-            let mut bg_controls = Vec::new();
-            if background.is_some() {
-                let half_w = (content_w - gap) * 0.5;
-                let grid_ctrl = DockControl {
-                    kind: DockControlKind::GridSnap,
-                    rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + half_w, y + btn)),
-                };
-                let clear_x = pad + half_w + gap;
-                let clear_ctrl = DockControl {
-                    kind: DockControlKind::ClearBackground,
-                    rect: Aabb::from_corners(
-                        Vec2::new(clear_x, y),
-                        Vec2::new(clear_x + half_w, y + btn),
-                    ),
-                };
-                bg_controls.push(grid_ctrl);
-                bg_controls.push(clear_ctrl);
-                local_controls.push(grid_ctrl);
-                local_controls.push(clear_ctrl);
-            } else {
-                let grid_ctrl = DockControl {
-                    kind: DockControlKind::GridSnap,
-                    rect: Aabb::from_corners(
-                        Vec2::new(pad, y),
-                        Vec2::new(pad + content_w, y + btn),
-                    ),
-                };
-                bg_controls.push(grid_ctrl);
-                local_controls.push(grid_ctrl);
-            }
-            y += btn;
-
-            local_page_drawer = Some(PageDrawerLayout {
-                tiles,
-                background,
-                controls: bg_controls,
-            });
-            Vec2::new(content_w + 2.0 * pad, y + pad)
+            let (size, ctrls, drawer) = layout_pages_popover(editor);
+            (size, ctrls, Some(drawer))
         }
     };
 
@@ -1152,106 +1181,17 @@ pub fn layout_popover(
     })
 }
 
-/// Lays out the floating contextual selection bar near the selection's screen
-/// bounds, avoiding `dock.frame` and clamping inside [`safe_rect`], or returns
-/// `None` when selection is empty or a drag, text edit, or palette is active
-/// (M2).
-#[must_use]
-pub fn layout_selection_bar(
-    viewport: Vec2,
-    insets: SafeInsets,
-    dock: &DockLayout,
-    state: &TabletUiState,
-    editor: &Editor,
-) -> Option<SelectionBarLayout> {
-    if editor.selection().is_empty()
-        || editor.active_gesture().is_some()
-        || editor.text_edit().is_some()
-        || editor.palette().is_some()
-        || editor.sheet().is_some()
-    {
-        return None;
-    }
-    let world_bounds = editor.selection_bounds()?;
-    let screen_a = editor.camera().world_to_screen(world_bounds.min);
-    let screen_b = editor.camera().world_to_screen(world_bounds.max);
-    if !screen_a.is_finite() || !screen_b.is_finite() {
-        return None;
-    }
-    let sel = Aabb::from_corners(screen_a, screen_b);
-    let safe = safe_rect(viewport, insets);
-
-    let primary_kinds = [
-        SelectionControlKind::Duplicate,
-        SelectionControlKind::Copy,
-        SelectionControlKind::Cut,
-        SelectionControlKind::ToggleColor,
-        SelectionControlKind::Lock,
-        SelectionControlKind::Delete,
-        SelectionControlKind::ToggleOverflow,
-    ];
+/// Lays out the active selection-bar sub-popover (`Color` or `Overflow`),
+/// clamped strictly inside `safe`.
+fn layout_selection_sub_popover(
+    popover: SelectionSubPopover,
+    frame: Aabb,
+    safe: Aabb,
+) -> (Option<Aabb>, Vec<SelectionControl>) {
     let pad = DOCK_PAD_DP;
     let gap = MIN_GAP_DP;
     let btn = MIN_TARGET_DP;
-    let bar_w = primary_kinds.len() as f32 * btn
-        + (primary_kinds.len() - 1) as f32 * gap
-        + 2.0 * pad;
-    let bar_h = btn + 2.0 * pad;
-    let bar_size = Vec2::new(bar_w, bar_h);
-
-    let mut min_x = safe.min.x;
-    let mut max_x = (safe.max.x - bar_w).max(safe.min.x);
-    if !dock.collapsed {
-        match dock.edge {
-            DockEdge::Left => {
-                min_x = (dock.frame.max.x + FLOAT_GAP_DP).clamp(safe.min.x, max_x);
-            }
-            DockEdge::Right => {
-                max_x = (dock.frame.min.x - FLOAT_GAP_DP - bar_w).clamp(safe.min.x, max_x);
-            }
-            DockEdge::Top => {}
-        }
-    }
-    let x = (sel.center().x - bar_w * 0.5).clamp(min_x, max_x.max(min_x));
-
-    let above_y = sel.min.y - SELECTION_CLEARANCE_DP - bar_h;
-    let below_y = sel.max.y + SELECTION_CLEARANCE_DP;
-    let above_rect = Aabb::from_corners(Vec2::new(x, above_y), Vec2::new(x + bar_w, above_y + bar_h));
-    let below_rect = Aabb::from_corners(Vec2::new(x, below_y), Vec2::new(x + bar_w, below_y + bar_h));
-    let dock_clear = |r: Aabb| dock.collapsed || disjoint(r, dock.frame);
-
-    let y = if above_rect.min.y >= safe.min.y && above_rect.max.y <= safe.max.y && dock_clear(above_rect)
-    {
-        above_y
-    } else if below_rect.min.y >= safe.min.y && below_rect.max.y <= safe.max.y && dock_clear(below_rect)
-    {
-        below_y
-    } else {
-        let min_y = if !dock.collapsed && dock.edge == DockEdge::Top {
-            (dock.frame.max.y + FLOAT_GAP_DP).min((safe.max.y - bar_h).max(safe.min.y))
-        } else {
-            safe.min.y
-        };
-        let max_y = (safe.max.y - bar_h).max(min_y);
-        below_y.clamp(min_y, max_y)
-    };
-
-    let origin = clamp_origin_in_safe(Vec2::new(x, y), bar_size, safe);
-    let frame = Aabb::from_corners(origin, origin + bar_size);
-    let controls: Vec<SelectionControl> = primary_kinds
-        .into_iter()
-        .enumerate()
-        .map(|(i, kind)| {
-            let cx = frame.min.x + pad + i as f32 * (btn + gap);
-            let cy = frame.min.y + pad;
-            SelectionControl {
-                kind,
-                rect: Aabb::from_corners(Vec2::new(cx, cy), Vec2::new(cx + btn, cy + btn)),
-            }
-        })
-        .collect();
-
-    let (sub_frame, sub_controls) = match state.selection_popover {
+    match popover {
         SelectionSubPopover::None => (None, Vec::new()),
         SelectionSubPopover::Color => {
             let sub_w = PALETTE_LEN as f32 * btn + (PALETTE_LEN - 1) as f32 * gap + 2.0 * pad;
@@ -1308,11 +1248,8 @@ pub fn layout_selection_bar(
             } else {
                 frame.min.y - FLOAT_GAP_DP - sub_h
             };
-            let sub_origin = clamp_origin_in_safe(
-                Vec2::new(frame.max.x - sub_w, desired_y),
-                sub_size,
-                safe,
-            );
+            let sub_origin =
+                clamp_origin_in_safe(Vec2::new(frame.max.x - sub_w, desired_y), sub_size, safe);
             let sub_rect = Aabb::from_corners(sub_origin, sub_origin + sub_size);
             let buttons = items
                 .into_iter()
@@ -1333,7 +1270,115 @@ pub fn layout_selection_bar(
                 .collect();
             (Some(sub_rect), buttons)
         }
+    }
+}
+
+/// Lays out the floating contextual selection bar near the selection's screen
+/// bounds, avoiding `dock.frame` and clamping inside [`safe_rect`], or returns
+/// `None` when selection is empty or a drag, text edit, or palette is active
+/// (M2).
+#[must_use]
+pub fn layout_selection_bar(
+    viewport: Vec2,
+    insets: SafeInsets,
+    dock: &DockLayout,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Option<SelectionBarLayout> {
+    if editor.selection().is_empty()
+        || editor.active_gesture().is_some()
+        || editor.text_edit().is_some()
+        || editor.palette().is_some()
+        || editor.sheet().is_some()
+    {
+        return None;
+    }
+    let world_bounds = editor.selection_bounds()?;
+    let screen_a = editor.camera().world_to_screen(world_bounds.min);
+    let screen_b = editor.camera().world_to_screen(world_bounds.max);
+    if !screen_a.is_finite() || !screen_b.is_finite() {
+        return None;
+    }
+    let sel = Aabb::from_corners(screen_a, screen_b);
+    let safe = safe_rect(viewport, insets);
+
+    let primary_kinds = [
+        SelectionControlKind::Duplicate,
+        SelectionControlKind::Copy,
+        SelectionControlKind::Cut,
+        SelectionControlKind::ToggleColor,
+        SelectionControlKind::Lock,
+        SelectionControlKind::Delete,
+        SelectionControlKind::ToggleOverflow,
+    ];
+    let pad = DOCK_PAD_DP;
+    let gap = MIN_GAP_DP;
+    let btn = MIN_TARGET_DP;
+    let bar_w =
+        primary_kinds.len() as f32 * btn + (primary_kinds.len() - 1) as f32 * gap + 2.0 * pad;
+    let bar_h = btn + 2.0 * pad;
+    let bar_size = Vec2::new(bar_w, bar_h);
+
+    let mut min_x = safe.min.x;
+    let mut max_x = (safe.max.x - bar_w).max(safe.min.x);
+    if !dock.collapsed {
+        match dock.edge {
+            DockEdge::Left => {
+                min_x = (dock.frame.max.x + FLOAT_GAP_DP).clamp(safe.min.x, max_x);
+            }
+            DockEdge::Right => {
+                max_x = (dock.frame.min.x - FLOAT_GAP_DP - bar_w).clamp(safe.min.x, max_x);
+            }
+            DockEdge::Top => {}
+        }
+    }
+    let x = (sel.center().x - bar_w * 0.5).clamp(min_x, max_x.max(min_x));
+
+    let above_y = sel.min.y - SELECTION_CLEARANCE_DP - bar_h;
+    let below_y = sel.max.y + SELECTION_CLEARANCE_DP;
+    let above_rect =
+        Aabb::from_corners(Vec2::new(x, above_y), Vec2::new(x + bar_w, above_y + bar_h));
+    let below_rect =
+        Aabb::from_corners(Vec2::new(x, below_y), Vec2::new(x + bar_w, below_y + bar_h));
+    let dock_clear = |r: Aabb| dock.collapsed || disjoint(r, dock.frame);
+
+    let y = if above_rect.min.y >= safe.min.y
+        && above_rect.max.y <= safe.max.y
+        && dock_clear(above_rect)
+    {
+        above_y
+    } else if below_rect.min.y >= safe.min.y
+        && below_rect.max.y <= safe.max.y
+        && dock_clear(below_rect)
+    {
+        below_y
+    } else {
+        let min_y = if !dock.collapsed && dock.edge == DockEdge::Top {
+            (dock.frame.max.y + FLOAT_GAP_DP).min((safe.max.y - bar_h).max(safe.min.y))
+        } else {
+            safe.min.y
+        };
+        let max_y = (safe.max.y - bar_h).max(min_y);
+        below_y.clamp(min_y, max_y)
     };
+
+    let origin = clamp_origin_in_safe(Vec2::new(x, y), bar_size, safe);
+    let frame = Aabb::from_corners(origin, origin + bar_size);
+    let controls: Vec<SelectionControl> = primary_kinds
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| {
+            let cx = frame.min.x + pad + i as f32 * (btn + gap);
+            let cy = frame.min.y + pad;
+            SelectionControl {
+                kind,
+                rect: Aabb::from_corners(Vec2::new(cx, cy), Vec2::new(cx + btn, cy + btn)),
+            }
+        })
+        .collect();
+
+    let (sub_frame, sub_controls) =
+        layout_selection_sub_popover(state.selection_popover, frame, safe);
 
     Some(SelectionBarLayout {
         frame,
@@ -1435,10 +1480,7 @@ fn route_dock_control(
 
 /// Converts a hit [`SelectionControlKind`] into a [`TabletRoute`] and updates
 /// `state`.
-fn route_selection_control(
-    kind: SelectionControlKind,
-    state: &mut TabletUiState,
-) -> TabletRoute {
+fn route_selection_control(kind: SelectionControlKind, state: &mut TabletUiState) -> TabletRoute {
     match kind {
         SelectionControlKind::Duplicate => {
             state.selection_popover = SelectionSubPopover::None;
@@ -1454,10 +1496,11 @@ fn route_selection_control(
         }
         SelectionControlKind::ToggleColor => {
             state.popover = ActivePopover::None;
-            state.selection_popover = if state.selection_popover == SelectionSubPopover::Color {
-                SelectionSubPopover::None
-            } else {
-                SelectionSubPopover::Color
+            state.selection_popover = match state.selection_popover {
+                SelectionSubPopover::Color => SelectionSubPopover::None,
+                SelectionSubPopover::None | SelectionSubPopover::Overflow => {
+                    SelectionSubPopover::Color
+                }
             };
             TabletRoute::Redraw
         }
@@ -1542,7 +1585,15 @@ pub fn route(
                 state.dragging_grip = false;
                 return TabletRoute::Redraw;
             }
-            _ => {}
+            InputEvent::PointerDown { .. }
+            | InputEvent::Scroll { .. }
+            | InputEvent::KeyDown { .. }
+            | InputEvent::KeyUp { .. }
+            | InputEvent::Char { .. }
+            | InputEvent::Pressure { .. }
+            | InputEvent::Paste(_)
+            | InputEvent::PasteGrid(_)
+            | InputEvent::Resize { .. } => {}
         }
     }
 
@@ -1594,8 +1645,7 @@ pub fn route(
     }
 
     // 4. Dismiss any open popover on outside tap.
-    if state.popover != ActivePopover::None
-        || state.selection_popover != SelectionSubPopover::None
+    if state.popover != ActivePopover::None || state.selection_popover != SelectionSubPopover::None
     {
         state.popover = ActivePopover::None;
         state.selection_popover = SelectionSubPopover::None;
@@ -1617,12 +1667,7 @@ pub fn route(
 }
 
 /// Draws a centred ASCII label inside `rect`.
-fn draw_centered_text<G: Gpu>(
-    ctx: &mut RenderCtx<G>,
-    label: &str,
-    rect: Aabb,
-    color: Color,
-) {
+fn draw_centered_text<G: Gpu>(ctx: &mut RenderCtx<G>, label: &str, rect: Aabb, color: Color) {
     let size = ui_text::measure(label, LABEL_TEXT_PX);
     let x = rect.center().x - size.width * 0.5;
     let y = rect.center().y + size.offset_y * 0.5;
@@ -1646,38 +1691,10 @@ fn tool_label(tool: Tool) -> &'static str {
     }
 }
 
-/// Draws one dock or popover button.
-fn draw_dock_control<G: Gpu>(
-    ctx: &mut RenderCtx<G>,
-    ctrl: &DockControl,
-    editor: &Editor,
-    state: &TabletUiState,
-) {
-    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
-    let accent = hex_color(theme::TOOLBAR_ACTIVE);
-    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
-    let text = hex_color(theme::TOOLBAR_TEXT);
-    let muted = hex_color(theme::MENU_DIM_TEXT);
-    let key_fill = hex_color(theme::MENU_KEY_FILL);
-    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
-
-    if let DockControlKind::ColorDot(id) = ctrl.kind {
-        let selected = editor.style().color == id;
-        let inset = 9.0_f32;
-        let swatch = Aabb::from_corners(
-            ctrl.rect.min + Vec2::new(inset, inset),
-            ctrl.rect.max - Vec2::new(inset, inset),
-        );
-        if selected {
-            ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
-            ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 2.0, accent);
-        }
-        ui_shapes::fill(ctx, swatch, swatch.width() * 0.5, rgba_color(palette(id)));
-        return;
-    }
-
+/// Whether a dock or popover control is currently highlighted as active.
+fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletUiState) -> bool {
     let helpers = editor.helpers();
-    let is_active = match ctrl.kind {
+    match kind {
         DockControlKind::Tool(t) => editor.tool() == t,
         DockControlKind::OpenPopover(pop) => state.popover == pop,
         DockControlKind::SmartSnap => helpers.smart_snap,
@@ -1685,66 +1702,93 @@ fn draw_dock_control<G: Gpu>(
         DockControlKind::Numbering => helpers.numbering,
         DockControlKind::ToggleMinimap => state.minimap_pinned,
         DockControlKind::PageTile(p) => editor.page() == p,
-        _ => false,
-    };
-    let is_disabled = match ctrl.kind {
+        DockControlKind::Grip
+        | DockControlKind::ColorDot(_)
+        | DockControlKind::Undo
+        | DockControlKind::Redo
+        | DockControlKind::PagePrev
+        | DockControlKind::PageNext
+        | DockControlKind::WidthDown
+        | DockControlKind::WidthUp
+        | DockControlKind::CycleSmoothing
+        | DockControlKind::GridCols(_)
+        | DockControlKind::GridRows(_)
+        | DockControlKind::ResetView
+        | DockControlKind::FitView
+        | DockControlKind::ClearBackground
+        | DockControlKind::OpenPalette
+        | DockControlKind::ToggleCollapse => false,
+    }
+}
+
+/// Whether a dock or popover control is currently disabled.
+fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor) -> bool {
+    match kind {
         DockControlKind::Undo => !editor.can_undo(),
         DockControlKind::Redo => !editor.can_redo(),
         DockControlKind::PagePrev => editor.page() == 0,
         DockControlKind::PageNext => editor.page() + 1 >= PAGE_COUNT,
-        _ => false,
-    };
-
-    if is_active {
-        ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
-        ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.5, accent);
-    } else {
-        ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, key_fill);
-        ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.0, border);
+        DockControlKind::Grip
+        | DockControlKind::Tool(_)
+        | DockControlKind::ColorDot(_)
+        | DockControlKind::OpenPopover(_)
+        | DockControlKind::PageTile(_)
+        | DockControlKind::WidthDown
+        | DockControlKind::WidthUp
+        | DockControlKind::CycleSmoothing
+        | DockControlKind::SmartSnap
+        | DockControlKind::GridSnap
+        | DockControlKind::Numbering
+        | DockControlKind::GridCols(_)
+        | DockControlKind::GridRows(_)
+        | DockControlKind::ResetView
+        | DockControlKind::FitView
+        | DockControlKind::ToggleMinimap
+        | DockControlKind::ClearBackground
+        | DockControlKind::OpenPalette
+        | DockControlKind::ToggleCollapse => false,
     }
+}
 
-    let label_color = if is_active {
-        bright
-    } else if is_disabled {
-        hex_color_alpha(theme::TOOLBAR_TEXT, theme::TOOLBAR_DISABLED_ALPHA)
-    } else {
-        text
-    };
-
-    let owned_label: String;
-    let label = match ctrl.kind {
+/// Returns the ASCII display label for a dock or popover control.
+fn dock_control_label<'a>(
+    kind: DockControlKind,
+    editor: &Editor,
+    state: TabletUiState,
+    owned_label: &'a mut String,
+) -> &'a str {
+    match kind {
         DockControlKind::Grip => "::",
         DockControlKind::Tool(t) => tool_label(t),
-        DockControlKind::ColorDot(_) => "",
+        DockControlKind::ColorDot(_) | DockControlKind::OpenPopover(ActivePopover::None) => "",
         DockControlKind::OpenPopover(ActivePopover::Style) => "Sty",
         DockControlKind::OpenPopover(ActivePopover::Shapes) => "Shp",
         DockControlKind::OpenPopover(ActivePopover::Zoom) => {
             let pct = (editor.camera().zoom() * 100.0).round() as i32;
-            owned_label = format!("{pct}%");
-            &owned_label
+            *owned_label = format!("{pct}%");
+            owned_label.as_str()
         }
         DockControlKind::OpenPopover(ActivePopover::Pages) => {
-            owned_label = format!("{}/{}", editor.page() + 1, PAGE_COUNT);
-            &owned_label
+            *owned_label = format!("{}/{}", editor.page() + 1, PAGE_COUNT);
+            owned_label.as_str()
         }
-        DockControlKind::OpenPopover(ActivePopover::None) => "",
         DockControlKind::Undo => "Und",
         DockControlKind::Redo => "Red",
         DockControlKind::PagePrev => "<",
         DockControlKind::PageNext => ">",
         DockControlKind::PageTile(p) => {
-            owned_label = if editor.page_has_shapes(p) {
+            *owned_label = if editor.page_has_shapes(p) {
                 format!("P{}*", p + 1)
             } else {
                 format!("P{}", p + 1)
             };
-            &owned_label
+            owned_label.as_str()
         }
         DockControlKind::WidthDown => "W-",
         DockControlKind::WidthUp => "W+",
         DockControlKind::CycleSmoothing => {
-            owned_label = format!("Sm:{}", editor.smoothing().label());
-            &owned_label
+            *owned_label = format!("Sm:{}", editor.smoothing().label());
+            owned_label.as_str()
         }
         DockControlKind::SmartSnap => "Snap",
         DockControlKind::GridSnap => "Grid",
@@ -1771,12 +1815,63 @@ fn draw_dock_control<G: Gpu>(
                 "Show"
             }
         }
+    }
+}
+
+/// Draws one dock or popover button.
+fn draw_dock_control<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    ctrl: &DockControl,
+    editor: &Editor,
+    state: TabletUiState,
+) {
+    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    let muted = hex_color(theme::MENU_DIM_TEXT);
+    let key_fill = hex_color(theme::MENU_KEY_FILL);
+    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+
+    if let DockControlKind::ColorDot(id) = ctrl.kind {
+        let selected = editor.style().color == id;
+        let inset = 9.0_f32;
+        let swatch = Aabb::from_corners(
+            ctrl.rect.min + Vec2::new(inset, inset),
+            ctrl.rect.max - Vec2::new(inset, inset),
+        );
+        if selected {
+            ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
+            ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 2.0, accent);
+        }
+        ui_shapes::fill(ctx, swatch, swatch.width() * 0.5, rgba_color(palette(id)));
+        return;
+    }
+
+    let is_active = dock_control_is_active(ctrl.kind, editor, state);
+    let is_disabled = dock_control_is_disabled(ctrl.kind, editor);
+
+    if is_active {
+        ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
+        ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.5, accent);
+    } else {
+        ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, key_fill);
+        ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.0, border);
+    }
+
+    let label_color = if is_active {
+        bright
+    } else if is_disabled {
+        hex_color_alpha(theme::TOOLBAR_TEXT, theme::TOOLBAR_DISABLED_ALPHA)
+    } else if ctrl.kind == DockControlKind::Grip {
+        muted
+    } else {
+        text
     };
-    let draw_color = match ctrl.kind {
-        DockControlKind::Grip => muted,
-        _ => label_color,
-    };
-    draw_centered_text(ctx, label, ctrl.rect, draw_color);
+
+    let mut owned_label = String::new();
+    let label = dock_control_label(ctrl.kind, editor, state, &mut owned_label);
+    draw_centered_text(ctx, label, ctrl.rect, label_color);
 }
 
 /// Short ASCII label for a selection bar or overflow button.
@@ -1805,6 +1900,139 @@ fn selection_label(kind: SelectionControlKind) -> &'static str {
     }
 }
 
+/// Draws enlarged `18 dp` tablet corner resize handles over active selection
+/// corners (T1).
+fn draw_enlarged_handles<G: Gpu>(ctx: &mut RenderCtx<G>, editor: &Editor, metrics: TouchMetrics) {
+    if editor.active_gesture().is_some() || editor.palette().is_some() {
+        return;
+    }
+    let Some(handles) = editor.selection_handles() else {
+        return;
+    };
+    let half = metrics.handle_visual_dp * 0.5;
+    let handle_fill = hex_color(theme::MENU_ISLAND);
+    let handle_ring = hex_color(theme::SELECTION_OUTLINE);
+    for center in handles {
+        if !center.is_finite() {
+            continue;
+        }
+        let rect = Aabb::from_corners(
+            center - Vec2::new(half, half),
+            center + Vec2::new(half, half),
+        );
+        ui_shapes::fill(ctx, rect, 4.0, handle_fill);
+        ui_shapes::ring(ctx, rect, 4.0, 2.0, handle_ring);
+    }
+}
+
+/// Draws the active dock popover (`Style`, `Shapes`, `Zoom`, or `Pages`).
+fn draw_popover_overlay<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    popover: &PopoverLayout,
+    editor: &Editor,
+    state: TabletUiState,
+) {
+    let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
+    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+
+    ui_shapes::fill(ctx, popover.frame, CARD_RADIUS_DP, panel_bg);
+    ui_shapes::ring(ctx, popover.frame, CARD_RADIUS_DP, 1.0, border);
+    if let Some(drawer) = &popover.page_drawer {
+        ctx.draw_menu_label(
+            "Pages",
+            popover.frame.min.x + POPOVER_PAD_DP,
+            popover.frame.min.y + POPOVER_PAD_DP + 12.0,
+            LABEL_TEXT_PX,
+            dim,
+        );
+        let bg_label = match drawer.background {
+            Some(bg) if bg.locked => format!("BG {}x{} (locked)", bg.width, bg.height),
+            Some(bg) => format!("BG {}x{}", bg.width, bg.height),
+            None => "Background: none".to_owned(),
+        };
+        if let Some(first_ctrl) = drawer.controls.first() {
+            ctx.draw_menu_label(
+                &bg_label,
+                popover.frame.min.x + POPOVER_PAD_DP,
+                first_ctrl.rect.min.y - 6.0,
+                LABEL_TEXT_PX,
+                dim,
+            );
+        }
+    }
+    for ctrl in &popover.controls {
+        draw_dock_control(ctx, ctrl, editor, state);
+    }
+}
+
+/// Draws the contextual selection bar and its optional Color/Overflow sub-popover.
+fn draw_selection_bar_overlay<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    bar: &SelectionBarLayout,
+    state: TabletUiState,
+) {
+    let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
+    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let key_fill = hex_color(theme::MENU_KEY_FILL);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
+    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+
+    ui_shapes::fill(ctx, bar.frame, CARD_RADIUS_DP, panel_bg);
+    ui_shapes::ring(ctx, bar.frame, CARD_RADIUS_DP, 1.0, border);
+    for ctrl in &bar.controls {
+        let active = matches!(
+            (ctrl.kind, state.selection_popover),
+            (
+                SelectionControlKind::ToggleColor,
+                SelectionSubPopover::Color
+            ) | (
+                SelectionControlKind::ToggleOverflow,
+                SelectionSubPopover::Overflow
+            )
+        );
+        ui_shapes::fill(
+            ctx,
+            ctrl.rect,
+            BUTTON_RADIUS_DP,
+            if active { active_fill } else { key_fill },
+        );
+        ui_shapes::ring(
+            ctx,
+            ctrl.rect,
+            BUTTON_RADIUS_DP,
+            1.0,
+            if active { accent } else { border },
+        );
+        draw_centered_text(
+            ctx,
+            selection_label(ctrl.kind),
+            ctrl.rect,
+            if active { bright } else { text },
+        );
+    }
+    if let Some(sub_frame) = bar.sub_frame {
+        ui_shapes::fill(ctx, sub_frame, CARD_RADIUS_DP, panel_bg);
+        ui_shapes::ring(ctx, sub_frame, CARD_RADIUS_DP, 1.0, border);
+        for ctrl in &bar.sub_controls {
+            if let SelectionControlKind::Color(id) = ctrl.kind {
+                let inset = 9.0_f32;
+                let swatch = Aabb::from_corners(
+                    ctrl.rect.min + Vec2::new(inset, inset),
+                    ctrl.rect.max - Vec2::new(inset, inset),
+                );
+                ui_shapes::fill(ctx, swatch, swatch.width() * 0.5, rgba_color(palette(id)));
+            } else {
+                ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, key_fill);
+                ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.0, border);
+                draw_centered_text(ctx, selection_label(ctrl.kind), ctrl.rect, text);
+            }
+        }
+    }
+}
+
 /// Draws the floating tablet dock, active popover, contextual selection bar,
 /// and enlarged `18 dp` selection handles in the overlay pass (T1, M1, M2, M4).
 pub fn draw<G: Gpu>(
@@ -1816,127 +2044,23 @@ pub fn draw<G: Gpu>(
     state: &TabletUiState,
 ) {
     let island_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_ISLAND_ALPHA);
-    let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
     let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
-    let key_fill = hex_color(theme::MENU_KEY_FILL);
-    let accent = hex_color(theme::TOOLBAR_ACTIVE);
-    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
-    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
-    let text = hex_color(theme::TOOLBAR_TEXT);
-    let dim = hex_color(theme::MENU_DIM_TEXT);
 
-    // 1. Enlarged 18 dp corner resize handles (T1).
-    if editor.active_gesture().is_none()
-        && editor.palette().is_none()
-        && let Some(handles) = editor.selection_handles()
-    {
-        let half = metrics.handle_visual_dp * 0.5;
-        let handle_fill = hex_color(theme::MENU_ISLAND);
-        let handle_ring = hex_color(theme::SELECTION_OUTLINE);
-        for center in handles {
-            if !center.is_finite() {
-                continue;
-            }
-            let rect = Aabb::from_corners(
-                center - Vec2::new(half, half),
-                center + Vec2::new(half, half),
-            );
-            ui_shapes::fill(ctx, rect, 4.0, handle_fill);
-            ui_shapes::ring(ctx, rect, 4.0, 2.0, handle_ring);
-        }
-    }
+    draw_enlarged_handles(ctx, editor, metrics);
 
-    // 2. Floating dock or collapsed pill.
     let dock = layout_dock(viewport, insets, state, editor);
     ui_shapes::fill(ctx, dock.frame, DOCK_RADIUS_DP, island_bg);
     ui_shapes::ring(ctx, dock.frame, DOCK_RADIUS_DP, 1.0, border);
     for ctrl in &dock.controls {
-        draw_dock_control(ctx, ctrl, editor, state);
+        draw_dock_control(ctx, ctrl, editor, *state);
     }
 
-    // 3. Active dock popover.
     if let Some(popover) = layout_popover(&dock, state, editor) {
-        ui_shapes::fill(ctx, popover.frame, CARD_RADIUS_DP, panel_bg);
-        ui_shapes::ring(ctx, popover.frame, CARD_RADIUS_DP, 1.0, border);
-        if let Some(drawer) = &popover.page_drawer {
-            ctx.draw_menu_label(
-                "Pages",
-                popover.frame.min.x + POPOVER_PAD_DP,
-                popover.frame.min.y + POPOVER_PAD_DP + 12.0,
-                LABEL_TEXT_PX,
-                dim,
-            );
-            let bg_label = match drawer.background {
-                Some(bg) if bg.locked => format!("BG {}x{} (locked)", bg.width, bg.height),
-                Some(bg) => format!("BG {}x{}", bg.width, bg.height),
-                None => "Background: none".to_owned(),
-            };
-            if let Some(first_ctrl) = drawer.controls.first() {
-                ctx.draw_menu_label(
-                    &bg_label,
-                    popover.frame.min.x + POPOVER_PAD_DP,
-                    first_ctrl.rect.min.y - 6.0,
-                    LABEL_TEXT_PX,
-                    dim,
-                );
-            }
-        }
-        for ctrl in &popover.controls {
-            draw_dock_control(ctx, ctrl, editor, state);
-        }
+        draw_popover_overlay(ctx, &popover, editor, *state);
     }
 
-    // 4. Contextual selection bar and sub-popover.
     if let Some(bar) = layout_selection_bar(viewport, insets, &dock, state, editor) {
-        ui_shapes::fill(ctx, bar.frame, CARD_RADIUS_DP, panel_bg);
-        ui_shapes::ring(ctx, bar.frame, CARD_RADIUS_DP, 1.0, border);
-        for ctrl in &bar.controls {
-            let active = matches!(
-                (ctrl.kind, state.selection_popover),
-                (SelectionControlKind::ToggleColor, SelectionSubPopover::Color)
-                    | (
-                        SelectionControlKind::ToggleOverflow,
-                        SelectionSubPopover::Overflow
-                    )
-            );
-            ui_shapes::fill(
-                ctx,
-                ctrl.rect,
-                BUTTON_RADIUS_DP,
-                if active { active_fill } else { key_fill },
-            );
-            ui_shapes::ring(
-                ctx,
-                ctrl.rect,
-                BUTTON_RADIUS_DP,
-                1.0,
-                if active { accent } else { border },
-            );
-            draw_centered_text(
-                ctx,
-                selection_label(ctrl.kind),
-                ctrl.rect,
-                if active { bright } else { text },
-            );
-        }
-        if let Some(sub_frame) = bar.sub_frame {
-            ui_shapes::fill(ctx, sub_frame, CARD_RADIUS_DP, panel_bg);
-            ui_shapes::ring(ctx, sub_frame, CARD_RADIUS_DP, 1.0, border);
-            for ctrl in &bar.sub_controls {
-                if let SelectionControlKind::Color(id) = ctrl.kind {
-                    let inset = 9.0_f32;
-                    let swatch = Aabb::from_corners(
-                        ctrl.rect.min + Vec2::new(inset, inset),
-                        ctrl.rect.max - Vec2::new(inset, inset),
-                    );
-                    ui_shapes::fill(ctx, swatch, swatch.width() * 0.5, rgba_color(palette(id)));
-                } else {
-                    ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, key_fill);
-                    ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.0, border);
-                    draw_centered_text(ctx, selection_label(ctrl.kind), ctrl.rect, text);
-                }
-            }
-        }
+        draw_selection_bar_overlay(ctx, &bar, *state);
     }
 }
 
@@ -1997,7 +2121,24 @@ mod tests {
         });
         editor.apply(Command::SetTool(Tool::Select));
         editor.apply(Command::SelectAll);
-        assert!(!editor.selection().is_empty());
+        assert!(
+            !editor.selection().is_empty(),
+            "expected selection after SelectAll"
+        );
+    }
+
+    fn must<T>(opt: Option<T>, msg: &str) -> T {
+        let Some(value) = opt else {
+            panic!("{msg}");
+        };
+        value
+    }
+
+    fn must_ok<T, E: std::fmt::Debug>(res: Result<T, E>, msg: &str) -> T {
+        match res {
+            Ok(value) => value,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
     }
 
     fn left_down(pos: Vec2) -> InputEvent {
@@ -2074,7 +2215,7 @@ mod tests {
 
             let mut state = TabletUiState::default();
             let dock = layout_dock(viewport, insets, &state, &editor);
-            assert!(!dock.controls.is_empty());
+            assert!(!dock.controls.is_empty(), "dock has controls: {dock:?}");
             for (i, ctrl) in dock.controls.iter().enumerate() {
                 assert!(ctrl.rect.width() >= MIN_TARGET_DP - 1e-3, "{ctrl:?}");
                 assert!(ctrl.rect.height() >= MIN_TARGET_DP - 1e-3, "{ctrl:?}");
@@ -2095,7 +2236,10 @@ mod tests {
                 state.popover = pop;
                 let popover = layout_popover(&dock, &state, &editor)
                     .unwrap_or_else(|| panic!("popover {pop:?} missing at {viewport:?}"));
-                assert!(!popover.controls.is_empty());
+                assert!(
+                    !popover.controls.is_empty(),
+                    "popover {pop:?} has controls: {popover:?}"
+                );
                 for (i, ctrl) in popover.controls.iter().enumerate() {
                     assert!(
                         ctrl.rect.width() >= MIN_TARGET_DP - 1e-3,
@@ -2121,8 +2265,10 @@ mod tests {
                 SelectionSubPopover::Overflow,
             ] {
                 state.selection_popover = sub;
-                let bar = layout_selection_bar(viewport, insets, &dock, &state, &editor)
-                    .expect("selection bar visible");
+                let bar = must(
+                    layout_selection_bar(viewport, insets, &dock, &state, &editor),
+                    "selection bar visible",
+                );
                 for ctrl in bar.controls.iter().chain(&bar.sub_controls) {
                     assert!(
                         ctrl.rect.width() >= MIN_TARGET_DP - 1e-3,
@@ -2256,7 +2402,7 @@ mod tests {
                     ActivePopover::Pages,
                 ] {
                     state.popover = pop;
-                    let popover = layout_popover(&dock, &state, &editor).expect("popover");
+                    let popover = must(layout_popover(&dock, &state, &editor), "popover");
                     assert_inside(popover.frame, safe, "popover frame");
                     for ctrl in &popover.controls {
                         assert_inside(ctrl.rect, safe, "popover control");
@@ -2270,8 +2416,10 @@ mod tests {
                     SelectionSubPopover::Overflow,
                 ] {
                     state.selection_popover = sub;
-                    let bar = layout_selection_bar(viewport, insets, &dock, &state, &editor)
-                        .expect("selection bar");
+                    let bar = must(
+                        layout_selection_bar(viewport, insets, &dock, &state, &editor),
+                        "selection bar",
+                    );
                     assert_inside(bar.frame, safe, "selection bar frame");
                     for ctrl in &bar.controls {
                         assert_inside(ctrl.rect, safe, "selection bar control");
@@ -2357,12 +2505,12 @@ mod tests {
         );
 
         // Assert
-        assert!(idle_top.is_empty());
-        assert!(!pen_top.is_empty());
+        assert!(idle_top.is_empty(), "expected no idle rects: {idle_top:?}");
+        assert!(!pen_top.is_empty(), "expected pen rects");
         check_edge_caps(&pen_top);
-        assert!(!left_and_pen.is_empty());
+        assert!(!left_and_pen.is_empty(), "expected left+pen rects");
         check_edge_caps(&left_and_pen);
-        assert!(!right_only.is_empty());
+        assert!(!right_only.is_empty(), "expected right-dock rects");
         assert!(right_only.iter().any(|r| r.right == width_px));
         check_edge_caps(&right_only);
     }
@@ -2478,13 +2626,14 @@ mod tests {
         let mut state = TabletUiState::default();
         let dock = layout_dock(viewport, insets, &state, &editor);
 
-        let style_trigger = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Style))
-            .expect("Style popover trigger")
-            .rect
-            .center();
+        let style_trigger = must(
+            dock.controls
+                .iter()
+                .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Style)),
+            "Style popover trigger",
+        )
+        .rect
+        .center();
 
         // Act 1: open Style popover
         assert_eq!(
@@ -2500,7 +2649,7 @@ mod tests {
         );
         assert_eq!(state.popover, ActivePopover::Style);
 
-        let pop = layout_popover(&dock, &state, &editor).expect("Style popover");
+        let pop = must(layout_popover(&dock, &state, &editor), "Style popover");
         let color_controls: Vec<ColorId> = pop
             .controls
             .iter()
@@ -2512,11 +2661,9 @@ mod tests {
         assert_eq!(color_controls.len(), PALETTE_LEN);
 
         // Act 2: route every Style control
+        let c2 = must(ColorId::new(2), "color 2");
         let cases = [
-            (
-                DockControlKind::ColorDot(ColorId::new(2).expect("color 2")),
-                Command::SetColor(ColorId::new(2).expect("color 2")),
-            ),
+            (DockControlKind::ColorDot(c2), Command::SetColor(c2)),
             (DockControlKind::WidthDown, Command::WidthDown),
             (DockControlKind::WidthUp, Command::WidthUp),
             (DockControlKind::CycleSmoothing, Command::CycleSmoothing),
@@ -2563,13 +2710,14 @@ mod tests {
         let mut state = TabletUiState::default();
         let dock = layout_dock(viewport, insets, &state, &editor);
 
-        let zoom_btn = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Zoom))
-            .expect("Zoom popover button")
-            .rect
-            .center();
+        let zoom_btn = must(
+            dock.controls
+                .iter()
+                .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Zoom)),
+            "Zoom popover button",
+        )
+        .rect
+        .center();
 
         // Act
         assert_eq!(
@@ -2585,7 +2733,7 @@ mod tests {
         );
         assert_eq!(state.popover, ActivePopover::Zoom);
 
-        let pop = layout_popover(&dock, &state, &editor).expect("Zoom popover");
+        let pop = must(layout_popover(&dock, &state, &editor), "Zoom popover");
         let find = |kind: DockControlKind| -> Vec2 {
             pop.controls
                 .iter()
@@ -2656,8 +2804,10 @@ mod tests {
             Vec2::new(620.0, 480.0),
         );
         let mid_dock = layout_dock(viewport, insets, &state, &mid_editor);
-        let mid_bar = layout_selection_bar(viewport, insets, &mid_dock, &state, &mid_editor)
-            .expect("mid selection bar");
+        let mid_bar = must(
+            layout_selection_bar(viewport, insets, &mid_dock, &state, &mid_editor),
+            "mid selection bar",
+        );
         assert!(mid_bar.frame.max.y <= 340.0 + 1e-3);
         assert!(rects_disjoint(mid_bar.frame, mid_dock.frame));
         assert_inside(mid_bar.frame, safe, "mid selection bar");
@@ -2670,8 +2820,10 @@ mod tests {
             Vec2::new(620.0, 140.0),
         );
         let top_dock = layout_dock(viewport, insets, &state, &top_editor);
-        let top_bar = layout_selection_bar(viewport, insets, &top_dock, &state, &top_editor)
-            .expect("top selection bar");
+        let top_bar = must(
+            layout_selection_bar(viewport, insets, &top_dock, &state, &top_editor),
+            "top selection bar",
+        );
         assert!(top_bar.frame.min.y >= 140.0 - 1e-3);
         assert!(rects_disjoint(top_bar.frame, top_dock.frame));
         assert_inside(top_bar.frame, safe, "top selection bar");
@@ -2684,116 +2836,22 @@ mod tests {
             Vec2::new(1260.0, 440.0),
         );
         let edge_dock = layout_dock(viewport, insets, &state, &edge_editor);
-        let edge_bar = layout_selection_bar(viewport, insets, &edge_dock, &state, &edge_editor)
-            .expect("edge selection bar");
+        let edge_bar = must(
+            layout_selection_bar(viewport, insets, &edge_dock, &state, &edge_editor),
+            "edge selection bar",
+        );
         assert_inside(edge_bar.frame, safe, "edge selection bar");
     }
 
-    #[test]
-    fn selection_bar_routes_duplicate_copy_cut_colour_lock_delete_and_overflow() {
-        // Arrange
-        let viewport = Vec2::new(1280.0, 800.0);
-        let insets = SafeInsets::default();
-        let metrics = TouchMetrics::for_dpi(1.0);
-        let mut editor = editor_with_viewport(viewport);
-        draw_selected_rect(
-            &mut editor,
-            Vec2::new(400.0, 360.0),
-            Vec2::new(620.0, 500.0),
-        );
-        let mut state = TabletUiState::default();
-        let dock = layout_dock(viewport, insets, &state, &editor);
-        let bar =
-            layout_selection_bar(viewport, insets, &dock, &state, &editor).expect("selection bar");
-
-        let find_primary = |kind: SelectionControlKind| -> Vec2 {
-            bar.controls
-                .iter()
-                .find(|c| c.kind == kind)
-                .unwrap_or_else(|| panic!("missing selection bar control {kind:?}"))
-                .rect
-                .center()
-        };
-
-        // Act / Assert: primary buttons
-        for (kind, expected) in [
-            (SelectionControlKind::Duplicate, Command::Duplicate),
-            (SelectionControlKind::Copy, Command::Copy),
-            (SelectionControlKind::Cut, Command::Cut),
-            (SelectionControlKind::Lock, Command::LockSelection),
-            (SelectionControlKind::Delete, Command::DeleteSelection),
-        ] {
-            assert_eq!(
-                route(
-                    viewport,
-                    insets,
-                    metrics,
-                    &mut state,
-                    &editor,
-                    left_down(find_primary(kind))
-                ),
-                TabletRoute::Apply(expected),
-                "{kind:?}"
-            );
-        }
-
-        // Act / Assert: Colour sub-popover
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(find_primary(SelectionControlKind::ToggleColor))
-            ),
-            TabletRoute::Redraw
-        );
-        assert_eq!(state.selection_popover, SelectionSubPopover::Color);
-        let color_bar = layout_selection_bar(viewport, insets, &dock, &state, &editor)
-            .expect("selection bar with color popover");
-        let swatches: Vec<_> = color_bar
-            .sub_controls
-            .iter()
-            .filter(|c| matches!(c.kind, SelectionControlKind::Color(_)))
-            .collect();
-        assert_eq!(swatches.len(), PALETTE_LEN);
-        let c3 = ColorId::new(3).expect("color 3");
-        let swatch_pos = color_bar
-            .sub_controls
-            .iter()
-            .find(|c| c.kind == SelectionControlKind::Color(c3))
-            .expect("color 3 swatch")
-            .rect
-            .center();
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(swatch_pos)
-            ),
-            TabletRoute::Apply(Command::SetColor(c3))
-        );
-
-        // Act / Assert: Overflow sub-popover
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(find_primary(SelectionControlKind::ToggleOverflow))
-            ),
-            TabletRoute::Redraw
-        );
-        assert_eq!(state.selection_popover, SelectionSubPopover::Overflow);
-        let overflow_bar = layout_selection_bar(viewport, insets, &dock, &state, &editor)
-            .expect("selection bar with overflow");
-        let overflow_cases = [
+    fn assert_selection_overflow_routes(
+        viewport: Vec2,
+        insets: SafeInsets,
+        metrics: TouchMetrics,
+        state: &mut TabletUiState,
+        editor: &Editor,
+        overflow_bar: &SelectionBarLayout,
+    ) {
+        let cases = [
             (SelectionControlKind::Paste, Command::Paste),
             (SelectionControlKind::SelectAll, Command::SelectAll),
             (SelectionControlKind::Raise, Command::RaiseSelection),
@@ -2825,7 +2883,7 @@ mod tests {
                 Command::Distribute(Axis::Vertical),
             ),
         ];
-        for (kind, expected) in overflow_cases {
+        for (kind, expected) in cases {
             state.selection_popover = SelectionSubPopover::Overflow;
             let pos = overflow_bar
                 .sub_controls
@@ -2834,6 +2892,105 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing overflow control {kind:?}"))
                 .rect
                 .center();
+            assert_eq!(
+                route(viewport, insets, metrics, state, editor, left_down(pos)),
+                TabletRoute::Apply(expected),
+                "{kind:?}"
+            );
+        }
+    }
+
+    fn assert_selection_color_popover_routes(
+        viewport: Vec2,
+        insets: SafeInsets,
+        metrics: TouchMetrics,
+        dock: &DockLayout,
+        state: &mut TabletUiState,
+        editor: &Editor,
+        color_pos: Vec2,
+    ) {
+        assert_eq!(
+            route(
+                viewport,
+                insets,
+                metrics,
+                state,
+                editor,
+                left_down(color_pos)
+            ),
+            TabletRoute::Redraw
+        );
+        assert_eq!(state.selection_popover, SelectionSubPopover::Color);
+        let color_bar = must(
+            layout_selection_bar(viewport, insets, dock, state, editor),
+            "selection bar with color popover",
+        );
+        let swatches: Vec<_> = color_bar
+            .sub_controls
+            .iter()
+            .filter(|c| matches!(c.kind, SelectionControlKind::Color(_)))
+            .collect();
+        assert_eq!(swatches.len(), PALETTE_LEN);
+        let c3 = must(ColorId::new(3), "color 3");
+        let swatch_pos = must(
+            color_bar
+                .sub_controls
+                .iter()
+                .find(|c| c.kind == SelectionControlKind::Color(c3)),
+            "color 3 swatch",
+        )
+        .rect
+        .center();
+        assert_eq!(
+            route(
+                viewport,
+                insets,
+                metrics,
+                state,
+                editor,
+                left_down(swatch_pos)
+            ),
+            TabletRoute::Apply(Command::SetColor(c3))
+        );
+    }
+
+    #[test]
+    fn selection_bar_routes_duplicate_copy_cut_colour_lock_delete_and_overflow() {
+        // Arrange
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets::default();
+        let metrics = TouchMetrics::for_dpi(1.0);
+        let mut editor = editor_with_viewport(viewport);
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(400.0, 360.0),
+            Vec2::new(620.0, 500.0),
+        );
+        let mut state = TabletUiState::default();
+        let dock = layout_dock(viewport, insets, &state, &editor);
+        let bar = must(
+            layout_selection_bar(viewport, insets, &dock, &state, &editor),
+            "selection bar",
+        );
+
+        let find_primary = |kind: SelectionControlKind| -> Vec2 {
+            bar.controls
+                .iter()
+                .find(|c| c.kind == kind)
+                .unwrap_or_else(|| panic!("missing selection bar control {kind:?}"))
+                .rect
+                .center()
+        };
+
+        // Act / Assert: primary buttons
+        for (kind, expected) in [
+            (SelectionControlKind::Duplicate, Command::Duplicate),
+            (SelectionControlKind::Copy, Command::Copy),
+            (SelectionControlKind::Cut, Command::Cut),
+            (SelectionControlKind::Lock, Command::LockSelection),
+            (SelectionControlKind::Delete, Command::DeleteSelection),
+        ] {
+            let pos = find_primary(kind);
             assert_eq!(
                 route(
                     viewport,
@@ -2847,6 +3004,44 @@ mod tests {
                 "{kind:?}"
             );
         }
+
+        // Act / Assert: Colour sub-popover
+        assert_selection_color_popover_routes(
+            viewport,
+            insets,
+            metrics,
+            &dock,
+            &mut state,
+            &editor,
+            find_primary(SelectionControlKind::ToggleColor),
+        );
+
+        // Act / Assert: Overflow sub-popover
+        let overflow_pos = find_primary(SelectionControlKind::ToggleOverflow);
+        assert_eq!(
+            route(
+                viewport,
+                insets,
+                metrics,
+                &mut state,
+                &editor,
+                left_down(overflow_pos)
+            ),
+            TabletRoute::Redraw
+        );
+        assert_eq!(state.selection_popover, SelectionSubPopover::Overflow);
+        let overflow_bar = must(
+            layout_selection_bar(viewport, insets, &dock, &state, &editor),
+            "selection bar with overflow",
+        );
+        assert_selection_overflow_routes(
+            viewport,
+            insets,
+            metrics,
+            &mut state,
+            &editor,
+            &overflow_bar,
+        );
     }
 
     #[test]
@@ -2917,27 +3112,30 @@ mod tests {
         let mut state = TabletUiState::default();
         let dock = layout_dock(viewport, insets, &state, &editor);
 
-        let prev_pos = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::PagePrev)
-            .expect("PagePrev button")
-            .rect
-            .center();
-        let next_pos = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::PageNext)
-            .expect("PageNext button")
-            .rect
-            .center();
-        let pill_pos = dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Pages))
-            .expect("Page pill button")
-            .rect
-            .center();
+        let prev_pos = must(
+            dock.controls
+                .iter()
+                .find(|c| c.kind == DockControlKind::PagePrev),
+            "PagePrev button",
+        )
+        .rect
+        .center();
+        let next_pos = must(
+            dock.controls
+                .iter()
+                .find(|c| c.kind == DockControlKind::PageNext),
+            "PageNext button",
+        )
+        .rect
+        .center();
+        let pill_pos = must(
+            dock.controls
+                .iter()
+                .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Pages)),
+            "Page pill button",
+        )
+        .rect
+        .center();
 
         // Act / Assert: step buttons
         assert_eq!(
@@ -2975,8 +3173,8 @@ mod tests {
             ),
             TabletRoute::Redraw
         );
-        let pop = layout_popover(&dock, &state, &editor).expect("Pages popover");
-        let drawer = pop.page_drawer.as_ref().expect("PageDrawerLayout");
+        let pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
+        let drawer = must(pop.page_drawer.as_ref(), "PageDrawerLayout");
         assert_eq!(drawer.tiles.len(), PAGE_COUNT);
         assert_eq!(drawer.tiles[0].state, PageTileState::Used);
         assert_eq!(drawer.tiles[1].state, PageTileState::Empty);
@@ -3014,8 +3212,8 @@ mod tests {
         let dock = layout_dock(viewport, insets, &state, &editor);
 
         // Act 1: no background
-        let empty_pop = layout_popover(&dock, &state, &editor).expect("Pages popover");
-        let empty_drawer = empty_pop.page_drawer.as_ref().expect("drawer");
+        let empty_pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
+        let empty_drawer = must(empty_pop.page_drawer.as_ref(), "drawer");
         assert_eq!(empty_drawer.background, None);
         assert!(
             !empty_drawer
@@ -3032,18 +3230,23 @@ mod tests {
 
         // Act 2: load a 64x32 locked PNG background
         let rgba = vec![200u8; 64 * 32 * 4];
-        let png = encode_png(64, 32, &rgba).expect("encode test png");
-        let bg = BackgroundImage::from_png(png, Vec2::ZERO, 1.0).expect("decode background");
+        let png = must_ok(encode_png(64, 32, &rgba), "encode test png");
+        let bg = must_ok(
+            BackgroundImage::from_png(png, Vec2::ZERO, 1.0),
+            "decode background",
+        );
         editor.load_background(bg);
 
         let summary = BackgroundSummary::from_image(editor.background());
-        let loaded_pop = layout_popover(&dock, &state, &editor).expect("Pages popover");
-        let loaded_drawer = loaded_pop.page_drawer.as_ref().expect("drawer");
-        let clear_btn = loaded_drawer
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::ClearBackground)
-            .expect("ClearBackground button");
+        let loaded_pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
+        let loaded_drawer = must(loaded_pop.page_drawer.as_ref(), "drawer");
+        let clear_btn = must(
+            loaded_drawer
+                .controls
+                .iter()
+                .find(|c| c.kind == DockControlKind::ClearBackground),
+            "ClearBackground button",
+        );
 
         // Assert
         assert_eq!(
@@ -3199,13 +3402,15 @@ mod tests {
 
         // Act 3: drag grip handle from Top to Right edge
         let mut state = TabletUiState::default();
-        let grip = top_dock
-            .controls
-            .iter()
-            .find(|c| c.kind == DockControlKind::Grip)
-            .expect("Grip control")
-            .rect
-            .center();
+        let grip = must(
+            top_dock
+                .controls
+                .iter()
+                .find(|c| c.kind == DockControlKind::Grip),
+            "Grip control",
+        )
+        .rect
+        .center();
         assert_eq!(
             route(
                 viewport,
@@ -3270,22 +3475,26 @@ mod tests {
         let right_dock = layout_dock(viewport, insets, &right_state, &editor);
         let left_dock = layout_dock(viewport, insets, &left_state, &editor);
         let pen_x = |d: &DockLayout| {
-            d.controls
-                .iter()
-                .find(|c| c.kind == DockControlKind::Tool(Tool::Pen))
-                .expect("Pen")
-                .rect
-                .center()
-                .x
+            must(
+                d.controls
+                    .iter()
+                    .find(|c| c.kind == DockControlKind::Tool(Tool::Pen)),
+                "Pen",
+            )
+            .rect
+            .center()
+            .x
         };
         let palette_x = |d: &DockLayout| {
-            d.controls
-                .iter()
-                .find(|c| c.kind == DockControlKind::OpenPalette)
-                .expect("OpenPalette")
-                .rect
-                .center()
-                .x
+            must(
+                d.controls
+                    .iter()
+                    .find(|c| c.kind == DockControlKind::OpenPalette),
+                "OpenPalette",
+            )
+            .rect
+            .center()
+            .x
         };
 
         // Assert 1: Pen and Palette swap sides
