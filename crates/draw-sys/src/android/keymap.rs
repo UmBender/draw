@@ -1,6 +1,128 @@
 //! Pure Android `AKeyEvent` (`AKEYCODE_*`, `AMETA_*`) decoder into
 //! [`crate::platform::RawEvent`] (T229, ADR-T229-1).
 
+use crate::platform::{RawEvent, RawKey, RawMods};
+
+/// Key pressed (`AKEY_EVENT_ACTION_DOWN`).
+pub const AKEY_EVENT_ACTION_DOWN: i32 = 0;
+/// Key released (`AKEY_EVENT_ACTION_UP`).
+pub const AKEY_EVENT_ACTION_UP: i32 = 1;
+
+/// Shift modifier mask (`AMETA_SHIFT_ON`).
+pub const AMETA_SHIFT_ON: i32 = 0x01;
+/// Alt modifier mask (`AMETA_ALT_ON`).
+pub const AMETA_ALT_ON: i32 = 0x02;
+/// Left Alt modifier mask (`AMETA_ALT_LEFT_ON`).
+pub const AMETA_ALT_LEFT_ON: i32 = 0x10;
+/// Right Alt modifier mask (`AMETA_ALT_RIGHT_ON`).
+pub const AMETA_ALT_RIGHT_ON: i32 = 0x20;
+/// Left Shift modifier mask (`AMETA_SHIFT_LEFT_ON`).
+pub const AMETA_SHIFT_LEFT_ON: i32 = 0x40;
+/// Right Shift modifier mask (`AMETA_SHIFT_RIGHT_ON`).
+pub const AMETA_SHIFT_RIGHT_ON: i32 = 0x80;
+/// Control modifier mask (`AMETA_CTRL_ON`).
+pub const AMETA_CTRL_ON: i32 = 0x1000;
+/// Left Control modifier mask (`AMETA_CTRL_LEFT_ON`).
+pub const AMETA_CTRL_LEFT_ON: i32 = 0x2000;
+/// Right Control modifier mask (`AMETA_CTRL_RIGHT_ON`).
+pub const AMETA_CTRL_RIGHT_ON: i32 = 0x4000;
+
+/// Digit `0` keycode (`AKEYCODE_0`).
+pub const AKEYCODE_0: i32 = 7;
+/// Digit `9` keycode (`AKEYCODE_9`).
+pub const AKEYCODE_9: i32 = 16;
+/// Up arrow (`AKEYCODE_DPAD_UP`).
+pub const AKEYCODE_DPAD_UP: i32 = 19;
+/// Down arrow (`AKEYCODE_DPAD_DOWN`).
+pub const AKEYCODE_DPAD_DOWN: i32 = 20;
+/// Left arrow (`AKEYCODE_DPAD_LEFT`).
+pub const AKEYCODE_DPAD_LEFT: i32 = 21;
+/// Right arrow (`AKEYCODE_DPAD_RIGHT`).
+pub const AKEYCODE_DPAD_RIGHT: i32 = 22;
+/// Letter `A` keycode (`AKEYCODE_A`).
+pub const AKEYCODE_A: i32 = 29;
+/// Letter `Z` keycode (`AKEYCODE_Z`).
+pub const AKEYCODE_Z: i32 = 54;
+/// Comma keycode (`AKEYCODE_COMMA`).
+pub const AKEYCODE_COMMA: i32 = 55;
+/// Period keycode (`AKEYCODE_PERIOD`).
+pub const AKEYCODE_PERIOD: i32 = 56;
+/// Left Alt (`AKEYCODE_ALT_LEFT`).
+pub const AKEYCODE_ALT_LEFT: i32 = 57;
+/// Right Alt (`AKEYCODE_ALT_RIGHT`).
+pub const AKEYCODE_ALT_RIGHT: i32 = 58;
+/// Left Shift (`AKEYCODE_SHIFT_LEFT`).
+pub const AKEYCODE_SHIFT_LEFT: i32 = 59;
+/// Right Shift (`AKEYCODE_SHIFT_RIGHT`).
+pub const AKEYCODE_SHIFT_RIGHT: i32 = 60;
+/// Tab (`AKEYCODE_TAB`).
+pub const AKEYCODE_TAB: i32 = 61;
+/// Space bar (`AKEYCODE_SPACE`).
+pub const AKEYCODE_SPACE: i32 = 62;
+/// Enter (`AKEYCODE_ENTER`).
+pub const AKEYCODE_ENTER: i32 = 66;
+/// Backspace (`AKEYCODE_DEL`).
+pub const AKEYCODE_DEL: i32 = 67;
+/// Grave accent (`AKEYCODE_GRAVE`).
+pub const AKEYCODE_GRAVE: i32 = 68;
+/// Minus (`AKEYCODE_MINUS`).
+pub const AKEYCODE_MINUS: i32 = 69;
+/// Equals (`AKEYCODE_EQUALS`).
+pub const AKEYCODE_EQUALS: i32 = 70;
+/// Left bracket (`AKEYCODE_LEFT_BRACKET`).
+pub const AKEYCODE_LEFT_BRACKET: i32 = 71;
+/// Right bracket (`AKEYCODE_RIGHT_BRACKET`).
+pub const AKEYCODE_RIGHT_BRACKET: i32 = 72;
+/// Backslash (`AKEYCODE_BACKSLASH`).
+pub const AKEYCODE_BACKSLASH: i32 = 73;
+/// Semicolon (`AKEYCODE_SEMICOLON`).
+pub const AKEYCODE_SEMICOLON: i32 = 74;
+/// Apostrophe (`AKEYCODE_APOSTROPHE`).
+pub const AKEYCODE_APOSTROPHE: i32 = 75;
+/// Slash (`AKEYCODE_SLASH`).
+pub const AKEYCODE_SLASH: i32 = 76;
+/// Escape (`AKEYCODE_ESCAPE`).
+pub const AKEYCODE_ESCAPE: i32 = 111;
+/// Forward delete (`AKEYCODE_FORWARD_DEL`).
+pub const AKEYCODE_FORWARD_DEL: i32 = 112;
+/// Left Control (`AKEYCODE_CTRL_LEFT`).
+pub const AKEYCODE_CTRL_LEFT: i32 = 113;
+/// Right Control (`AKEYCODE_CTRL_RIGHT`).
+pub const AKEYCODE_CTRL_RIGHT: i32 = 114;
+/// Home (`AKEYCODE_MOVE_HOME`).
+pub const AKEYCODE_MOVE_HOME: i32 = 122;
+/// End (`AKEYCODE_MOVE_END`).
+pub const AKEYCODE_MOVE_END: i32 = 123;
+/// Numpad Enter (`AKEYCODE_NUMPAD_ENTER`).
+pub const AKEYCODE_NUMPAD_ENTER: i32 = 160;
+
+/// Maps an Android `AKEYCODE_*` value to a [`RawKey`].
+#[must_use]
+pub fn map_keycode(keycode: i32) -> RawKey {
+    let _ = keycode;
+    todo!("T229 behaviour step")
+}
+
+/// Decodes Android `AMETA_*` flags into [`RawMods`].
+#[must_use]
+pub fn decode_mods(meta_state: i32) -> RawMods {
+    let _ = meta_state;
+    todo!("T229 behaviour step")
+}
+
+/// Decodes an Android `AKeyEvent` into [`RawEvent::Key`] and (for printable
+/// key-down events without Ctrl/Alt) [`RawEvent::Char`].
+pub fn decode_key_event(
+    action: i32,
+    keycode: i32,
+    meta_state: i32,
+    repeat_count: i32,
+    out: &mut Vec<RawEvent>,
+) {
+    let _ = (action, keycode, meta_state, repeat_count, out);
+    todo!("T229 behaviour step")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

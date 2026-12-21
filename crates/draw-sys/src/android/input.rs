@@ -1,6 +1,123 @@
 //! Pure baseline mouse `AMotionEvent` decoder and touch/stylus stub entry
 //! point for T230 (T229, ADR-T229-1).
 
+use crate::platform::RawEvent;
+
+/// Primary mouse button (`AMOTION_EVENT_BUTTON_PRIMARY`).
+pub const AMOTION_EVENT_BUTTON_PRIMARY: i32 = 1 << 0;
+/// Secondary mouse button (`AMOTION_EVENT_BUTTON_SECONDARY`).
+pub const AMOTION_EVENT_BUTTON_SECONDARY: i32 = 1 << 1;
+/// Tertiary / middle mouse button (`AMOTION_EVENT_BUTTON_TERTIARY`).
+pub const AMOTION_EVENT_BUTTON_TERTIARY: i32 = 1 << 2;
+/// Back mouse button (`AMOTION_EVENT_BUTTON_BACK`).
+pub const AMOTION_EVENT_BUTTON_BACK: i32 = 1 << 3;
+/// Forward mouse button (`AMOTION_EVENT_BUTTON_FORWARD`).
+pub const AMOTION_EVENT_BUTTON_FORWARD: i32 = 1 << 4;
+/// Primary stylus button (`AMOTION_EVENT_BUTTON_STYLUS_PRIMARY`).
+pub const AMOTION_EVENT_BUTTON_STYLUS_PRIMARY: i32 = 1 << 5;
+/// Secondary stylus button (`AMOTION_EVENT_BUTTON_STYLUS_SECONDARY`).
+pub const AMOTION_EVENT_BUTTON_STYLUS_SECONDARY: i32 = 1 << 6;
+
+/// Pointer tool kind reported by `AMotionEvent_getToolType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToolType {
+    /// Unknown tool (`AMOTION_EVENT_TOOL_TYPE_UNKNOWN`).
+    Unknown,
+    /// Touch finger (`AMOTION_EVENT_TOOL_TYPE_FINGER`).
+    Finger,
+    /// Active stylus tip (`AMOTION_EVENT_TOOL_TYPE_STYLUS`).
+    Stylus,
+    /// Mouse pointer (`AMOTION_EVENT_TOOL_TYPE_MOUSE`).
+    Mouse,
+    /// Stylus eraser (`AMOTION_EVENT_TOOL_TYPE_ERASER`).
+    Eraser,
+}
+
+impl ToolType {
+    /// Converts a raw NDK `AMOTION_EVENT_TOOL_TYPE_*` constant into [`ToolType`].
+    #[must_use]
+    pub fn from_ndk(raw: i32) -> Self {
+        let _ = raw;
+        todo!("T229 behaviour step")
+    }
+}
+
+/// Masked action reported by `AMotionEvent_getAction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MotionAction {
+    /// Primary pointer down (`AMOTION_EVENT_ACTION_DOWN`).
+    Down,
+    /// Primary pointer up (`AMOTION_EVENT_ACTION_UP`).
+    Up,
+    /// Pointer moved (`AMOTION_EVENT_ACTION_MOVE`).
+    Move,
+    /// Gesture cancelled (`AMOTION_EVENT_ACTION_CANCEL`).
+    Cancel,
+    /// Pointer hovered (`AMOTION_EVENT_ACTION_HOVER_MOVE`).
+    HoverMove,
+    /// Scroll wheel (`AMOTION_EVENT_ACTION_SCROLL`).
+    Scroll,
+    /// Mouse button pressed (`AMOTION_EVENT_ACTION_BUTTON_PRESS`).
+    ButtonPress,
+    /// Mouse button released (`AMOTION_EVENT_ACTION_BUTTON_RELEASE`).
+    ButtonRelease,
+    /// Any other masked `AMOTION_EVENT_ACTION_*` value.
+    Other(i32),
+}
+
+impl MotionAction {
+    /// Extracts the masked action from a raw `AMotionEvent_getAction` value.
+    #[must_use]
+    pub fn from_ndk(raw_action: i32) -> Self {
+        let _ = raw_action;
+        todo!("T229 behaviour step")
+    }
+}
+
+/// Decoded single-pointer `AMotionEvent` sample for pure event translation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotionSample {
+    /// Masked motion action.
+    pub action: MotionAction,
+    /// Pointer tool type (mouse, finger, stylus, eraser).
+    pub tool: ToolType,
+    /// Physical x coordinate in window pixels.
+    pub x: f32,
+    /// Physical y coordinate in window pixels.
+    pub y: f32,
+    /// Bitmask of currently pressed buttons (`AMotionEvent_getButtonState`).
+    pub button_state: i32,
+    /// Button that changed on `ButtonPress` / `ButtonRelease`.
+    pub action_button: i32,
+    /// Horizontal scroll axis (`AMOTION_EVENT_AXIS_HSCROLL`).
+    pub scroll_x: f32,
+    /// Vertical scroll axis (`AMOTION_EVENT_AXIS_VSCROLL`).
+    pub scroll_y: f32,
+    /// Contact pressure in `0.0..=1.0` (used by T230).
+    pub pressure: f32,
+}
+
+/// Outcome of decoding a [`MotionSample`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotionDisposition {
+    /// Sample was translated into one or more [`RawEvent`] values.
+    Handled,
+    /// Sample was ignored (non-finite coordinates or unsupported action).
+    Ignored,
+    /// Touch or stylus sample deferred to T230's gesture/pen pipeline.
+    DeferredToT230,
+}
+
+/// Decodes a baseline mouse [`MotionSample`] into [`RawEvent`] values.
+///
+/// Touch (`Finger`) and pen (`Stylus` / `Eraser`) samples return
+/// [`MotionDisposition::DeferredToT230`] so T230 can hook in without altering
+/// the mouse baseline.
+pub fn decode_motion_sample(sample: MotionSample, out: &mut Vec<RawEvent>) -> MotionDisposition {
+    let _ = (sample, out);
+    todo!("T229 behaviour step")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

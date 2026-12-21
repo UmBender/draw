@@ -1,6 +1,234 @@
 //! Android app-private storage paths and Storage Access Framework (SAF)
 //! request/result hooks (T229, ADR-T229-1).
 
+use std::collections::VecDeque;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// Why Android storage path resolution or SAF URI validation failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorageError {
+    /// Neither external nor internal app-private files directory was provided.
+    NoDataDirectory,
+    /// A Storage Access Framework URI was malformed or did not use `content://`.
+    InvalidSafUri(String),
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoDataDirectory => f.write_str("no Android app-private data directory available"),
+            Self::InvalidSafUri(uri) => write!(f, "invalid SAF content URI: {uri:?}"),
+        }
+    }
+}
+
+impl std::error::Error for StorageError {}
+
+/// Resolved app-private storage directories on Android.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidPaths {
+    root: PathBuf,
+    uses_external: bool,
+}
+
+impl AndroidPaths {
+    /// Resolves app-private storage directories, preferring `external`
+    /// (`ANativeActivity::externalDataPath`) and falling back to `internal`
+    /// (`ANativeActivity::internalDataPath`).
+    ///
+    /// # Errors
+    /// Returns [`StorageError::NoDataDirectory`] if both paths are missing or
+    /// empty.
+    pub fn from_activity_dirs(
+        external: Option<&Path>,
+        internal: Option<&Path>,
+    ) -> Result<Self, StorageError> {
+        let _ = (external, internal);
+        todo!("T229 behaviour step")
+    }
+
+    /// Whether the resolved root uses app-private external storage.
+    #[must_use]
+    pub fn uses_external_storage(&self) -> bool {
+        let _ = (&self.root, self.uses_external);
+        todo!("T229 behaviour step")
+    }
+
+    /// Root app-private files directory.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        todo!("T229 behaviour step")
+    }
+
+    /// Directory for saved `.draw` documents (`<root>/documents`).
+    #[must_use]
+    pub fn documents_dir(&self) -> PathBuf {
+        todo!("T229 behaviour step")
+    }
+
+    /// Directory for autosave snapshots (`<root>/autosave`).
+    #[must_use]
+    pub fn autosave_dir(&self) -> PathBuf {
+        todo!("T229 behaviour step")
+    }
+
+    /// Directory for transient caches (`<root>/cache`).
+    #[must_use]
+    pub fn cache_dir(&self) -> PathBuf {
+        todo!("T229 behaviour step")
+    }
+}
+
+/// MIME types requested through Android's Storage Access Framework (SAF).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SafMimeType {
+    /// Native `.draw` document (`application/octet-stream`).
+    DrawDocument,
+    /// Exported PNG image (`image/png`).
+    PngImage,
+    /// Exported SVG image (`image/svg+xml`).
+    SvgImage,
+    /// PDF document (`application/pdf`).
+    PdfDocument,
+}
+
+impl SafMimeType {
+    /// Standard MIME type string passed to SAF intents.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        todo!("T229 behaviour step")
+    }
+}
+
+/// A validated Android Storage Access Framework `content://` document URI.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SafDocumentUri(String);
+
+impl SafDocumentUri {
+    /// Validates and wraps a `content://` URI string.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::InvalidSafUri`] if the URI does not start with
+    /// `content://`, has an empty authority/path, or contains whitespace or
+    /// control characters.
+    pub fn parse(raw: &str) -> Result<Self, StorageError> {
+        let _ = raw;
+        todo!("T229 behaviour step")
+    }
+
+    /// Returns the validated URI string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        let _ = &self.0;
+        todo!("T229 behaviour step")
+    }
+}
+
+/// SAF picker action requested by the shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SafAction {
+    /// Open an existing document (`ACTION_OPEN_DOCUMENT`).
+    OpenDocument {
+        /// Requested MIME type filter.
+        mime_type: SafMimeType,
+    },
+    /// Create a new document (`ACTION_CREATE_DOCUMENT`).
+    CreateDocument {
+        /// Suggested file name shown in the picker.
+        suggested_name: String,
+        /// Requested MIME type.
+        mime_type: SafMimeType,
+    },
+}
+
+/// One queued SAF request with its monotonic identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SafRequest {
+    /// Monotonic request identifier (`>= 1`).
+    pub id: u64,
+    /// Requested SAF action.
+    pub action: SafAction,
+}
+
+/// Outcome delivered back to the shell for a [`SafRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SafResult {
+    /// The user selected or created a document URI.
+    Selected {
+        /// Identifier of the matching [`SafRequest`].
+        request_id: u64,
+        /// Validated `content://` document URI.
+        uri: SafDocumentUri,
+    },
+    /// The user dismissed the picker without selecting a document.
+    Cancelled {
+        /// Identifier of the matching [`SafRequest`].
+        request_id: u64,
+    },
+    /// The platform failed to launch or complete the picker.
+    Error {
+        /// Identifier of the matching [`SafRequest`].
+        request_id: u64,
+        /// Human-readable error message.
+        message: String,
+    },
+}
+
+/// Non-blocking FIFO queue bridging shell SAF requests and activity results.
+#[derive(Debug, Clone, Default)]
+pub struct SafQueue {
+    next_id: u64,
+    requests: VecDeque<SafRequest>,
+    results: VecDeque<SafResult>,
+}
+
+impl SafQueue {
+    /// Creates an empty SAF queue.
+    #[must_use]
+    pub fn new() -> Self {
+        todo!("T229 behaviour step")
+    }
+
+    /// Enqueues an `ACTION_OPEN_DOCUMENT` request and returns its request id.
+    pub fn request_open(&mut self, mime_type: SafMimeType) -> u64 {
+        let _ = (mime_type, self.next_id, &self.requests, &self.results);
+        todo!("T229 behaviour step")
+    }
+
+    /// Enqueues an `ACTION_CREATE_DOCUMENT` request and returns its request id.
+    pub fn request_create(
+        &mut self,
+        suggested_name: impl Into<String>,
+        mime_type: SafMimeType,
+    ) -> u64 {
+        let _ = (suggested_name.into(), mime_type);
+        todo!("T229 behaviour step")
+    }
+
+    /// Number of pending requests waiting to be dispatched to Android.
+    #[must_use]
+    pub fn pending_requests(&self) -> usize {
+        todo!("T229 behaviour step")
+    }
+
+    /// Pops the oldest pending SAF request for the activity layer to dispatch.
+    pub fn pop_request(&mut self) -> Option<SafRequest> {
+        todo!("T229 behaviour step")
+    }
+
+    /// Delivers a completed SAF result from the activity layer.
+    pub fn deliver_result(&mut self, result: SafResult) {
+        let _ = result;
+        todo!("T229 behaviour step")
+    }
+
+    /// Polls the oldest delivered SAF result for the shell to handle.
+    pub fn poll_result(&mut self) -> Option<SafResult> {
+        todo!("T229 behaviour step")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

@@ -6,11 +6,11 @@
 #![deny(unsafe_code)]
 
 pub mod android;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod egl;
 #[cfg(target_os = "linux")]
 pub mod glx;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod loader;
 pub mod platform;
 #[cfg(target_os = "linux")]

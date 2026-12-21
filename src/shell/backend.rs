@@ -21,6 +21,10 @@ pub enum Backend {
     /// The Win32 window with Direct3D 11 (T192); never picked by
     /// `--backend`, which only names the Linux backends.
     Windows,
+    /// The Android `NativeActivity` window with EGL/OpenGL ES 3.0 (T229);
+    /// never picked by `--backend`, which only names the Linux backends.
+    #[cfg(target_os = "android")]
+    Android,
 }
 
 impl Backend {
@@ -40,6 +44,8 @@ impl Backend {
             Self::X11 => "x11",
             Self::Wayland => "wayland",
             Self::Windows => "windows",
+            #[cfg(target_os = "android")]
+            Self::Android => "android",
         }
     }
 }
@@ -55,6 +61,26 @@ pub fn ignored_on_windows(requested: Option<Backend>) -> Option<String> {
             backend.name()
         )
     })
+}
+
+/// The warning `main` prints on Android when `--backend` was given
+/// (`requested`): the flag only picks Linux backends and is ignored.
+/// `None` when no backend was asked for.
+#[must_use]
+pub fn ignored_on_android(requested: Option<Backend>) -> Option<String> {
+    let _ = requested;
+    todo!("T229 behaviour step")
+}
+
+/// Wheel units the Android `AMotionEvent` scroll axes report per wheel notch.
+pub const ANDROID_WHEEL_UNITS_PER_NOTCH: f32 = 1.0;
+
+/// Creates an Android [`draw_sys::android::AndroidPlatform`] instance for the
+/// shell on Android targets.
+#[cfg(target_os = "android")]
+#[must_use]
+pub fn android_platform() -> draw_sys::android::AndroidPlatform {
+    todo!("T229 behaviour step")
 }
 
 /// The backend for `requested` (`--backend`, `None` when not given) in a

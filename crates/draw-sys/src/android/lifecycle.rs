@@ -1,6 +1,231 @@
 //! Pure Android activity lifecycle state machine and safe-area inset math
 //! (T229, ADR-T229-1).
 
+use crate::platform::{CloseState, WindowMetrics};
+
+/// Android baseline density (`160 dpi` = `1.0` logical scale).
+pub const BASELINE_DPI: f32 = 160.0;
+
+/// Content rectangle reported by `onContentRectChanged`, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ContentRect {
+    /// Left edge of the usable content area, in physical pixels.
+    pub left: i32,
+    /// Top edge of the usable content area, in physical pixels.
+    pub top: i32,
+    /// Right edge of the usable content area, in physical pixels.
+    pub right: i32,
+    /// Bottom edge of the usable content area, in physical pixels.
+    pub bottom: i32,
+}
+
+/// Safe-area insets (system bars, cutouts, and gesture zones) in logical dp.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SafeInsets {
+    /// Inset from the top edge, in logical dp.
+    pub top: f32,
+    /// Inset from the bottom edge, in logical dp.
+    pub bottom: f32,
+    /// Inset from the left edge, in logical dp.
+    pub left: f32,
+    /// Inset from the right edge, in logical dp.
+    pub right: f32,
+}
+
+impl SafeInsets {
+    /// Computes clamped, non-negative logical insets from a physical window
+    /// size, a [`ContentRect`], and a logical `scale` factor.
+    ///
+    /// Returns all-zero insets if `scale` is non-finite or non-positive.
+    #[must_use]
+    pub fn from_content_rect(
+        width_px: u32,
+        height_px: u32,
+        rect: ContentRect,
+        scale: f32,
+    ) -> Self {
+        let _ = (width_px, height_px, rect, scale);
+        todo!("T229 behaviour step")
+    }
+}
+
+/// EGL window surface action triggered by a lifecycle command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SurfaceAction {
+    /// Keep the current EGL window surface unchanged.
+    #[default]
+    None,
+    /// Attach or recreate the EGL surface on the new `ANativeWindow`.
+    Create,
+    /// Detach and destroy the current EGL window surface.
+    Destroy,
+}
+
+/// Lifecycle commands delivered from `ANativeActivity` callbacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCmd {
+    /// `ANativeActivity_onCreate`.
+    Create,
+    /// `onStart`.
+    Start,
+    /// `onResume`.
+    Resume,
+    /// `onPause`.
+    Pause,
+    /// `onStop`.
+    Stop,
+    /// `onDestroy`.
+    Destroy,
+    /// `onNativeWindowCreated` with initial surface size and screen density.
+    InitWindow {
+        /// Surface width in physical pixels.
+        width_px: u32,
+        /// Surface height in physical pixels.
+        height_px: u32,
+        /// Screen density in DPI (`AConfiguration_getDensity`).
+        density_dpi: u32,
+    },
+    /// `onNativeWindowDestroyed`.
+    TermWindow,
+    /// `onNativeWindowResized` with updated surface size.
+    WindowResized {
+        /// Surface width in physical pixels.
+        width_px: u32,
+        /// Surface height in physical pixels.
+        height_px: u32,
+    },
+    /// `onContentRectChanged` with the visible content rectangle.
+    ContentRectChanged(ContentRect),
+    /// `onWindowFocusChanged(true)`.
+    GainedFocus,
+    /// `onWindowFocusChanged(false)`.
+    LostFocus,
+    /// `onLowMemory`.
+    LowMemory,
+    /// `onConfigurationChanged` (e.g. rotation or display density change).
+    ConfigChanged {
+        /// Surface width in physical pixels.
+        width_px: u32,
+        /// Surface height in physical pixels.
+        height_px: u32,
+        /// Screen density in DPI.
+        density_dpi: u32,
+    },
+    /// `onSaveInstanceState`.
+    SaveState,
+}
+
+/// Side effects requested by applying one [`AppCmd`] to [`LifecycleState`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LifecycleEffects {
+    /// EGL surface action to execute.
+    pub surface: SurfaceAction,
+    /// New window metrics to emit as [`crate::platform::RawEvent::Resize`].
+    pub resize: Option<WindowMetrics>,
+    /// Focus change to emit as [`crate::platform::RawEvent::Focus`].
+    pub focus: Option<bool>,
+    /// Whether the shell must flush autosave before yielding.
+    pub flush_autosave: bool,
+    /// Whether the shell should trim non-essential caches (`onLowMemory`).
+    pub trim_caches: bool,
+}
+
+/// Converts an Android DPI value into a logical scale factor (`dpi / 160.0`),
+/// falling back to `1.0` for zero or invalid values.
+#[must_use]
+pub fn dpi_scale(density_dpi: u32) -> f32 {
+    let _ = density_dpi;
+    todo!("T229 behaviour step")
+}
+
+/// Pure Android activity lifecycle state machine.
+#[derive(Debug, Clone)]
+pub struct LifecycleState {
+    resumed: bool,
+    has_window: bool,
+    focused: bool,
+    close_state: CloseState,
+    width_px: u32,
+    height_px: u32,
+    scale: f32,
+    content_rect: Option<ContentRect>,
+    insets: SafeInsets,
+}
+
+impl Default for LifecycleState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LifecycleState {
+    /// Creates an initial lifecycle state before `Create` / `InitWindow`.
+    #[must_use]
+    pub fn new() -> Self {
+        todo!("T229 behaviour step")
+    }
+
+    /// Applies one [`AppCmd`] transition and returns its side effects.
+    pub fn apply(&mut self, cmd: AppCmd) -> LifecycleEffects {
+        let _ = (
+            cmd,
+            self.resumed,
+            self.has_window,
+            self.focused,
+            self.close_state,
+            self.width_px,
+            self.height_px,
+            self.scale,
+            self.content_rect,
+            self.insets,
+        );
+        todo!("T229 behaviour step")
+    }
+
+    /// Whether rendering should be paused (activity not resumed, no window,
+    /// or session ending).
+    #[must_use]
+    pub fn paused(&self) -> bool {
+        todo!("T229 behaviour step")
+    }
+
+    /// Whether a native window surface is currently attached.
+    #[must_use]
+    pub fn has_window(&self) -> bool {
+        todo!("T229 behaviour step")
+    }
+
+    /// Whether the activity is in the resumed state.
+    #[must_use]
+    pub fn resumed(&self) -> bool {
+        todo!("T229 behaviour step")
+    }
+
+    /// Whether the activity window currently has input focus.
+    #[must_use]
+    pub fn focused(&self) -> bool {
+        todo!("T229 behaviour step")
+    }
+
+    /// Current close state (`Open` until `Destroy` sets `SessionEnding`).
+    #[must_use]
+    pub fn close_state(&self) -> CloseState {
+        todo!("T229 behaviour step")
+    }
+
+    /// Current logical window metrics.
+    #[must_use]
+    pub fn window_metrics(&self) -> WindowMetrics {
+        todo!("T229 behaviour step")
+    }
+
+    /// Current safe-area insets in logical dp.
+    #[must_use]
+    pub fn safe_insets(&self) -> SafeInsets {
+        todo!("T229 behaviour step")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
