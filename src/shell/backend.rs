@@ -255,6 +255,41 @@ mod tests {
         assert_eq!(Backend::from_name(" WINDOWS "), None);
     }
 
+    #[test]
+    fn wheel_unit_for_android() {
+        // Arrange / Act / Assert: Android AMotionEvent scroll axes report notches.
+        assert!((ANDROID_WHEEL_UNITS_PER_NOTCH - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn android_backend_is_not_a_cli_flag_value() {
+        // Arrange / Act / Assert: `--backend` only selects Linux desktop backends.
+        #[cfg(target_os = "android")]
+        assert_eq!(Backend::Android.name(), "android");
+        assert_eq!(Backend::from_name("android"), None);
+        assert_eq!(Backend::from_name(" ANDROID "), None);
+    }
+
+    #[test]
+    fn backend_flag_is_ignored_on_android() {
+        // Arrange / Act
+        let none = ignored_on_android(None);
+        let x11 = ignored_on_android(Some(Backend::X11));
+        let wayland = ignored_on_android(Some(Backend::Wayland));
+
+        // Assert: no warning when omitted, and a warning naming `--backend` when given.
+        assert_eq!(none, None);
+        assert!(
+            x11.as_deref()
+                .is_some_and(|text| text.contains("--backend") && text.contains("Android"))
+        );
+        assert!(
+            wayland
+                .as_deref()
+                .is_some_and(|text| text.contains("--backend") && text.contains("Android"))
+        );
+    }
+
     proptest! {
         #[test]
         fn choose_follows_flag_then_session(

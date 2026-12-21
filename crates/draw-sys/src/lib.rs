@@ -5,6 +5,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod android;
 #[cfg(target_os = "linux")]
 pub mod egl;
 #[cfg(target_os = "linux")]

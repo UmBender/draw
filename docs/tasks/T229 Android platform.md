@@ -58,7 +58,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T229): specify Android platform acceptance criteria and ADR`
-- [ ] tests — `test(T229): …`
+- [x] tests — `test(T229): add failing tests for Android platform`
 - [ ] models — `feat(T229): …`
 - [ ] behaviour — `feat(T229): …`
 - [ ] quality — `chore(T229): …`
@@ -75,3 +75,4 @@ None (`feature: ""`, `tutorial: ""`): T229 is Android platform infrastructure (w
 - 2026-12-20 — UNATTENDED CHOICE: Widen `loader` and `egl` in `crates/draw-sys/src/lib.rs` to `#[cfg(any(target_os = "linux", target_os = "android"))]` so `AndroidEglContext` directly implements `draw_sys::egl::GlContext` (reused unchanged by `crates/draw-gfx/src/gpu/gl.rs`); leave `crates/draw-gfx/src/gpu.rs` and `src/shell/gpu_native.rs` untouched (outside T229 *Files owned*) and document the minimal `cfg` widening in `ADR-T229-1` for full render-loop integration.
 - 2026-12-20 — UNATTENDED CHOICE: Gate `Backend::Android` in `src/shell/backend.rs` behind `#[cfg(target_os = "android")]` so `src/main.rs` (outside T229 *Files owned*) keeps its exhaustive Linux/Windows `match backend` unchanged without edits.
 - 2026-12-20 — UNATTENDED CHOICE: Keep `feature: ""` and `tutorial: ""` (platform infrastructure task, mirroring [[T227 Android build and CI]]).
+- 2026-12-20 — Tests step: added all 29 failing unit tests for AC-1..AC-6 across `crates/draw-sys/src/android/` (`mod.rs`, `lifecycle.rs`, `egl.rs`, `storage.rs`, `keymap.rs`, `input.rs`) and `src/shell/backend.rs`, verified `cargo test -p draw-sys --lib` and `cargo test --lib shell::backend` fail to compile on the unimplemented types/functions.
