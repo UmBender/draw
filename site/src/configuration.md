@@ -16,6 +16,7 @@ settings in environment variables.
 | Flag | Values | Effect |
 |------|--------|--------|
 | `-d`, `--detach` | none | Start the window in a detached background process and return to the shell (Linux, Windows). A file that cannot be used, or one whose folder does not exist, is reported in the terminal (exit code 1) and no window starts |
+| `--background` | `<file.png>` | Load a PNG image as the locked background layer of the active page (cannot be combined with a positional `.png` file; passing `draw image.png` directly opens a new unsaved drawing with that image as its background) |
 | `--from-md` | `<file> [out.draw]` | Convert a Markdown file to `.draw` and exit |
 | `--recover` | `[prev]` | Open the last autosave (or the one before it) |
 | `--report` | `<a> [b]` | Print a diagnostics report, or compare two, and exit |

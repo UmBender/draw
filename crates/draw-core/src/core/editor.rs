@@ -15,6 +15,7 @@
 //! and editing keys go to it and no key reaches the keymap; `Esc`, a press
 //! outside the block or any applied command commits it as one undo step.
 
+use crate::core::background::BackgroundImage;
 use crate::core::camera::Camera;
 use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::core::clipboard::{self, Clipboard};
@@ -1221,11 +1222,7 @@ impl Editor {
     /// whether the camera moved.
     fn fit_view(&mut self) -> bool {
         let before = self.view.camera;
-        let content = self
-            .doc
-            .shapes()
-            .map(|(_, shape)| shape.bounds())
-            .reduce(|a, b| a.union(&b));
+        let content = minimap::content_bounds(&self.doc);
         match content {
             Some(bounds) => self.view.camera.fit(bounds, self.viewport, FIT_MARGIN_PX),
             None => self.view.camera.reset(),
@@ -1237,6 +1234,33 @@ impl Editor {
     #[must_use]
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    /// The active page's optional locked background image (T228, ADR-T228-1).
+    #[must_use]
+    pub fn background(&self) -> Option<&BackgroundImage> {
+        self.doc.background()
+    }
+
+    /// Replaces the active page's background image as an undoable edit and
+    /// advances both document revisions (T228, ADR-T228-1). Returns whether
+    /// the background changed.
+    pub fn set_background(&mut self, background: Option<BackgroundImage>) -> bool {
+        self.track_document(false, |ed| {
+            let tx = crate::core::document::tx_set_background(&ed.doc, background);
+            !tx.is_empty() && ed.history.commit(&mut ed.doc, tx).is_ok()
+        })
+    }
+
+    /// Sets an initial background image on the active page without adding an
+    /// undo entry (T228, ADR-T228-1).
+    pub fn load_background(&mut self, background: BackgroundImage) {
+        if !background.is_finite() {
+            return;
+        }
+        self.doc.set_background_direct(Some(background));
+        self.doc_revision = self.doc_revision.wrapping_add(1);
+        self.doc_base_revision = self.doc_revision;
     }
 
     /// A counter that grows whenever the document may have changed and stays
@@ -10551,5 +10575,172 @@ mod tests {
         // Assert
         assert!(!ed.can_undo());
         assert_eq!(ed.snapshot(), before);
+    }
+
+    fn background_image(
+        width: u32,
+        height: u32,
+        origin: Vec2,
+        scale: f32,
+        fill: [u8; 4],
+    ) -> crate::core::background::BackgroundImage {
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for _ in 0..(width * height) {
+            pixels.extend_from_slice(&fill);
+        }
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder
+                .write_header()
+                .unwrap_or_else(|err| panic!("png header: {err}"));
+            writer
+                .write_image_data(&pixels)
+                .unwrap_or_else(|err| panic!("png data: {err}"));
+            writer
+                .finish()
+                .unwrap_or_else(|err| panic!("png finish: {err}"));
+        }
+        crate::core::background::BackgroundImage::from_png(png, origin, scale)
+            .unwrap_or_else(|err| panic!("background: {err}"))
+    }
+
+    #[test]
+    fn editor_set_background_is_undoable_and_bumps_base_revision() {
+        // Arrange
+        let mut ed = Editor::new();
+        let bg = background_image(4, 4, Vec2::ZERO, 1.0, [40, 80, 120, 255]);
+        let rev0 = ed.document_revision();
+
+        // Act: undoable set_background
+        assert!(ed.set_background(Some(bg.clone())));
+        let rev1 = ed.document_revision();
+
+        // Assert: base revision advances with document revision (not append-only)
+        assert_eq!(ed.background(), Some(&bg));
+        assert!(rev1 > rev0);
+        assert_eq!(ed.document_base_revision(), rev1);
+        assert!(!ed.set_background(Some(bg.clone())));
+        assert_eq!(ed.document_revision(), rev1);
+
+        // Undo & Redo
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed.background(), None);
+        assert!(ed.document_revision() > rev1);
+        assert_eq!(ed.document_base_revision(), ed.document_revision());
+
+        assert!(ed.apply(Command::Redo));
+        assert_eq!(ed.background(), Some(&bg));
+
+        // load_background sets initial background without adding an undo entry
+        let mut fresh = Editor::new();
+        let fresh_rev = fresh.document_revision();
+        fresh.load_background(bg.clone());
+        assert_eq!(fresh.background(), Some(&bg));
+        assert!(!fresh.can_undo());
+        assert!(fresh.document_revision() > fresh_rev);
+        assert_eq!(fresh.document_base_revision(), fresh.document_revision());
+    }
+
+    #[test]
+    fn editor_background_is_ignored_by_select_erase_fill_and_clear() {
+        // Arrange
+        let mut ed = editor_with(vec![rect(100.0, 100.0, 100.0, 100.0)]);
+        ed.handle(InputEvent::Resize {
+            size: Vec2::new(800.0, 600.0),
+        });
+        let bg = background_image(40, 30, Vec2::ZERO, 10.0, [220, 220, 220, 255]);
+        ed.load_background(bg.clone());
+
+        // SelectAll only selects the shape
+        ed.apply(Command::SelectAll);
+        assert_eq!(ed.selection().len(), 1);
+
+        // Clicking and marquee-dragging over the background hits nothing
+        ed.apply(Command::SetTool(Tool::Select));
+        down(&mut ed, PointerButton::Left, 20.0, 20.0);
+        up(&mut ed, PointerButton::Left, 20.0, 20.0);
+        assert_eq!(ed.selection(), []);
+
+        down(&mut ed, PointerButton::Left, 5.0, 5.0);
+        move_to(&mut ed, 60.0, 60.0);
+        up(&mut ed, PointerButton::Left, 60.0, 60.0);
+        assert_eq!(ed.selection(), []);
+
+        // Eraser across background leaves it intact
+        ed.apply(Command::SetTool(Tool::Eraser));
+        down(&mut ed, PointerButton::Left, 10.0, 10.0);
+        move_to(&mut ed, 70.0, 70.0);
+        up(&mut ed, PointerButton::Left, 70.0, 70.0);
+        assert_eq!(ed.background(), Some(&bg));
+
+        // Bucket fill on background does not alter or remove it
+        ed.apply(Command::SetTool(Tool::Bucket));
+        down(&mut ed, PointerButton::Left, 30.0, 30.0);
+        up(&mut ed, PointerButton::Left, 30.0, 30.0);
+        assert_eq!(ed.background(), Some(&bg));
+
+        // ClearAll removes shapes but keeps the background
+        ed.apply(Command::ClearAll);
+        assert!(ed.document().is_empty());
+        assert_eq!(ed.background(), Some(&bg));
+    }
+
+    #[test]
+    fn editor_background_is_per_page() {
+        // Arrange
+        let mut ed = Editor::new();
+        let bg0 = background_image(2, 2, Vec2::ZERO, 1.0, [255, 0, 0, 255]);
+        let bg1 = background_image(3, 2, Vec2::new(5.0, 5.0), 2.0, [0, 0, 255, 255]);
+
+        // Act
+        assert!(ed.set_background(Some(bg0.clone())));
+        go(&mut ed, 1);
+        assert_eq!(ed.background(), None);
+        assert!(ed.set_background(Some(bg1.clone())));
+
+        // Assert
+        go(&mut ed, 0);
+        assert_eq!(ed.background(), Some(&bg0));
+        go(&mut ed, 1);
+        assert_eq!(ed.background(), Some(&bg1));
+        go(&mut ed, 2);
+        assert_eq!(ed.background(), None);
+    }
+
+    #[test]
+    fn editor_fit_view_and_minimap_include_background_bounds() {
+        // Arrange: background only, no shapes
+        let mut ed = Editor::new();
+        ed.handle(InputEvent::Resize {
+            size: Vec2::new(800.0, 600.0),
+        });
+        let bg = background_image(40, 30, Vec2::new(100.0, 200.0), 10.0, [180, 180, 180, 255]);
+        ed.load_background(bg.clone());
+
+        // Act / Assert: minimap content_bounds sees the background
+        let bg_only = crate::core::minimap::content_bounds(ed.document());
+        assert_eq!(bg_only, Some(bg.bounds()));
+
+        // Act / Assert: FitView frames the background bounds
+        assert!(ed.apply(Command::FitView));
+        let cam = ed.camera();
+        let min = cam.world_to_screen(bg.bounds().min);
+        let max = cam.world_to_screen(bg.bounds().max);
+        assert!(min.x >= 0.0 && min.y >= 0.0, "{min:?}");
+        assert!(max.x <= 800.0 && max.y <= 600.0, "{max:?}");
+        assert!(((min + max) * 0.5).approx_eq(Vec2::new(400.0, 300.0), 1e-2));
+
+        // Adding a shape outside the background unions both bounds
+        let shape = rect(900.0, 100.0, 100.0, 100.0);
+        let expected = bg.bounds().union(&shape.bounds());
+        let tx = tx_insert(&mut ed.doc, vec![shape]);
+        assert!(ed.history.commit(&mut ed.doc, tx).is_ok());
+        assert_eq!(
+            crate::core::minimap::content_bounds(ed.document()),
+            Some(expected)
+        );
     }
 }

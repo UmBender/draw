@@ -98,6 +98,9 @@ pub struct Options {
     pub trace_export: Option<(PathBuf, PathBuf)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
+    /// A PNG image to load as the active page's background layer
+    /// (`--background`, T228).
+    pub background: Option<PathBuf>,
     /// Whether to start the window in a detached background process and
     /// return to the shell at once (`--detach`).
     pub detach: bool,
@@ -121,6 +124,7 @@ impl Default for Options {
             report: None,
             trace_export: None,
             file: None,
+            background: None,
             detach: false,
         }
     }
@@ -309,7 +313,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 options.trace_export = Some((PathBuf::from(dump), PathBuf::from(output)));
             }
             "log" | "msaa" | "backend" | "gpu" | "tablet" | "renderer" | "from-md" | "snapshot"
-            | "e2e-dump" | "e2e-idle" | "e2e-clipboard" | "e2e-frame" => {
+            | "background" | "e2e-dump" | "e2e-idle" | "e2e-clipboard" | "e2e-frame" => {
                 let value = inline
                     .or_else(|| words.next().cloned())
                     .ok_or_else(|| format!("`--{name}` needs a value"))?;
@@ -328,6 +332,14 @@ fn read(args: &[OsString]) -> Result<Options, String> {
     }
     options.launch = Launch::from_args(rest.iter().cloned());
     options.file = crate::shell::file::path_from_args(rest);
+    if options.background.is_some()
+        && options
+            .file
+            .as_deref()
+            .is_some_and(crate::shell::file::is_png_path)
+    {
+        return Err("cannot combine `--background` with a positional PNG file".to_owned());
+    }
     Ok(options)
 }
 
@@ -376,6 +388,7 @@ fn apply(options: &mut Options, name: &str, value: &OsString) -> Result<(), Stri
         }
         "from-md" => options.from_md = Some(PathBuf::from(value)),
         "snapshot" => options.snapshot = Some(PathBuf::from(value)),
+        "background" => options.background = Some(PathBuf::from(value)),
         "e2e-dump" => options.e2e.dump = Some(PathBuf::from(value)),
         "e2e-idle" => options.e2e.idle = Some(PathBuf::from(value)),
         "e2e-frame" => options.e2e.frame = Some(PathBuf::from(value)),
@@ -425,5 +438,39 @@ mod tests {
         };
         assert_eq!(a.e2e.frame, Some(PathBuf::from("/tmp/out.ppm")));
         assert_eq!(b.e2e.frame, Some(PathBuf::from("/tmp/eq.ppm")));
+    }
+
+    #[test]
+    fn options_parse_accepts_background_flag_and_equals_form() {
+        assert_eq!(Options::default().background, None);
+
+        let Parsed::Run(a) = parsed(&["--background", "sheet.png"]) else {
+            panic!("refused --background");
+        };
+        let Parsed::Run(b) = parsed(&["--background=sheet.png", "notes.draw"]) else {
+            panic!("refused --background=...");
+        };
+
+        assert_eq!(a.background, Some(PathBuf::from("sheet.png")));
+        assert_eq!(a.file, None);
+        assert_eq!(b.background, Some(PathBuf::from("sheet.png")));
+        assert_eq!(b.file, Some(PathBuf::from("notes.draw")));
+    }
+
+    #[test]
+    fn options_parse_refuses_background_without_value_or_with_png_positional() {
+        let missing = parsed(&["--background"]);
+        assert!(
+            matches!(missing, Parsed::Refused(ref msg) if msg.contains("--background")),
+            "{missing:?}"
+        );
+        assert!(matches!(
+            parsed(&["--background", "a.png", "b.png"]),
+            Parsed::Refused(_)
+        ));
+        assert!(matches!(
+            parsed(&["--background=a.png", "B.PNG"]),
+            Parsed::Refused(_)
+        ));
     }
 }

@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::core::background::BackgroundImage;
 use crate::core::file::DocFile;
 use crate::shell::diag::{self, Level};
 
@@ -138,6 +139,9 @@ pub fn missing_folder(path: &Path) -> Option<String> {
 /// argument, unless it was refused (a damaged file is never overwritten).
 #[must_use]
 pub fn save_target(opened: &Opened, arg: Option<PathBuf>) -> Option<PathBuf> {
+    if arg.as_deref().is_some_and(is_png_path) {
+        return None;
+    }
     match opened {
         Opened::Refused(_) => None,
         Opened::Loaded(_) | Opened::Missing | Opened::Empty => arg,
@@ -151,6 +155,28 @@ pub fn save_log_line(result: &Result<PathBuf, String>) -> (Level, String) {
         Ok(path) => (Level::Info, format!("drawing saved to {}", path.display())),
         Err(err) => (Level::Error, format!("drawing not saved: {err}")),
     }
+}
+
+/// Whether `path` has a `.png` extension (case-insensitive, T228).
+#[must_use]
+pub fn is_png_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+}
+
+/// Reads and decodes `path` as a locked [`BackgroundImage`] at world origin
+/// `(0, 0)` and scale `1.0` (T228, ADR-T228-1).
+///
+/// # Errors
+///
+/// A user-facing message naming `path` when the file cannot be read or is not
+/// a valid supported PNG.
+pub fn open_background(path: &Path) -> Result<BackgroundImage, String> {
+    let bytes =
+        std::fs::read(path).map_err(|err| format!("{} not opened: {err}", path.display()))?;
+    BackgroundImage::from_png(bytes, crate::core::geom::Vec2::ZERO, 1.0)
+        .map_err(|err| format!("{} not opened: {err}", path.display()))
 }
 
 #[cfg(test)]
@@ -369,5 +395,64 @@ mod tests {
         let (level, line) = save_log_line(&Err("disk full".to_owned()));
         assert_eq!(level, Level::Error);
         assert!(line.contains("disk full"), "{line}");
+    }
+
+    fn write_test_png(path: &Path, width: u32, height: u32) {
+        let pixels = vec![128u8; (width * height * 4) as usize];
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder
+                .write_header()
+                .unwrap_or_else(|err| panic!("png header: {err}"));
+            writer
+                .write_image_data(&pixels)
+                .unwrap_or_else(|err| panic!("png data: {err}"));
+            writer
+                .finish()
+                .unwrap_or_else(|err| panic!("png finish: {err}"));
+        }
+        std::fs::write(path, bytes).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    }
+
+    #[test]
+    fn open_png_argument_loads_background_and_leaves_save_target_none() {
+        // Arrange
+        let dir = temp_dir("png-ok");
+        let path = dir.join("worksheet.PNG");
+        write_test_png(&path, 3, 2);
+
+        // Act / Assert: extension matching is case-insensitive
+        assert!(is_png_path(&path));
+        assert!(is_png_path(Path::new("scan.png")));
+        assert!(!is_png_path(Path::new("notes.draw")));
+        assert!(!is_png_path(Path::new("noext")));
+
+        let bg = open_background(&path).unwrap_or_else(|err| panic!("open_background: {err}"));
+        assert_eq!(bg.width(), 3);
+        assert_eq!(bg.height(), 2);
+        assert!(bg.is_locked());
+
+        // Ctrl+S must never target the source PNG
+        assert_eq!(save_target(&Opened::Missing, Some(path)), None);
+    }
+
+    #[test]
+    fn open_png_argument_refuses_missing_or_corrupt_png() {
+        // Arrange
+        let dir = temp_dir("png-bad");
+        let missing = dir.join("nope.png");
+        let corrupt = dir.join("bad.png");
+        std::fs::write(&corrupt, b"not a valid png")
+            .unwrap_or_else(|err| panic!("{}: {err}", corrupt.display()));
+
+        // Act / Assert
+        let missing_err = open_background(&missing).err().unwrap_or_default();
+        assert!(missing_err.contains("nope.png"), "{missing_err}");
+
+        let corrupt_err = open_background(&corrupt).err().unwrap_or_default();
+        assert!(corrupt_err.contains("bad.png"), "{corrupt_err}");
     }
 }

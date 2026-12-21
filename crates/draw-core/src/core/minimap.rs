@@ -123,9 +123,14 @@ impl Axis {
 /// document. Shapes whose bounds are not finite are left out.
 #[must_use]
 pub fn content_bounds(doc: &Document) -> Option<Aabb> {
+    let background = doc
+        .background()
+        .map(crate::core::background::BackgroundImage::bounds)
+        .filter(|bounds| is_finite(*bounds));
     doc.shapes()
         .map(|(_, shape)| shape.bounds())
         .filter(|bounds| is_finite(*bounds))
+        .chain(background)
         .reduce(|a, b| a.union(&b))
 }
 

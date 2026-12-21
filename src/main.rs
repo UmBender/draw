@@ -61,12 +61,13 @@ fn version_text() -> String {
 fn help_text() -> String {
     format!(
         "{}\n\n\
-Usage: draw [FILE.draw] [OPTIONS]\n\
+Usage: draw [FILE.draw | IMAGE.png] [OPTIONS]\n\
        draw --from-md FILE.md [OUT.draw]\n\
        draw --report REPORT.txt [OTHER.txt]\n\
        draw --trace-export DUMP.log OUT.json\n\
        draw --help | --version\n\n\
 Options:\n  \
+  --background <file>  Load a PNG image as the locked page background\n  \
   --from-md <file>  Convert a Markdown file to .draw and exit\n  \
   --recover [prev]  Open the last autosave (or the one before it)\n  \
   --report <a> [b]  Print a diagnostics report, or compare two, and exit\n  \
@@ -141,7 +142,22 @@ fn main() {
     }
     if options.detach {
         // The detached copy has no terminal: tell the problem here.
-        if let Some(Err(problem)) = options.file.as_deref().map(draw::shell::file::check) {
+        if let Some(path) = options.file.as_deref() {
+            let checked = if draw::shell::file::is_png_path(path) {
+                draw::shell::file::open_background(path).map(|_| ())
+            } else {
+                draw::shell::file::check(path)
+            };
+            if let Err(problem) = checked {
+                eprintln!("draw: {problem}");
+                std::process::exit(1);
+            }
+        }
+        if let Some(Err(problem)) = options
+            .background
+            .as_deref()
+            .map(draw::shell::file::open_background)
+        {
             eprintln!("draw: {problem}");
             std::process::exit(1);
         }

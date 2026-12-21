@@ -37,7 +37,7 @@ use crate::core::palette::{Rgba, palette};
 use crate::core::shape::Shape;
 use crate::core::snapshot::Snapshot;
 use crate::core::snapshot_image::{self, ImagePlan};
-use crate::core::svg::to_svg;
+use crate::core::svg::document_to_svg;
 use crate::core::tools::Overlay;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
@@ -727,6 +727,7 @@ pub async fn run<P: Platform, G: Gpu>(
     let Options {
         launch,
         file: file_arg,
+        background: background_arg,
         snapshot,
         msaa_samples,
         frame_times,
@@ -740,8 +741,7 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
     let state_dir = crate::shell::paths::state_dir();
     editor = restored_editor(editor, &launch, snapshot.as_deref(), state_dir.as_deref());
-    let mut save_path = file_arg
-        .and_then(|path| open_file_argument(&mut editor, &path, &mut report_to_terminal_and_log));
+    let mut save_path = open_startup_inputs(&mut editor, file_arg, background_arg);
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
     let mut frame = CachedFrame::new(msaa_samples, frame_times);
     if renderer == Renderer::Retained {
@@ -823,6 +823,27 @@ pub async fn run<P: Platform, G: Gpu>(
         }
         ctx = output.recover(&mut platform, ctx, &mut frame);
     }
+}
+
+/// Opens the startup file and optional `--background` PNG arguments, returning
+/// the active `.draw` save target when a document file was opened.
+fn open_startup_inputs(
+    editor: &mut Editor,
+    file_arg: Option<PathBuf>,
+    background_arg: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let save_path = file_arg.and_then(|path| {
+        if file::is_png_path(&path) {
+            load_background_argument(editor, &path, &mut report_to_terminal_and_log);
+            None
+        } else {
+            open_file_argument(editor, &path, &mut report_to_terminal_and_log)
+        }
+    });
+    if let Some(bg_path) = background_arg {
+        load_background_argument(editor, &bg_path, &mut report_to_terminal_and_log);
+    }
+    save_path
 }
 
 /// Handles a close or log-off request from the platform (ADR-T203-2);
@@ -1167,6 +1188,25 @@ fn open_file_argument(
     target
 }
 
+/// Loads a PNG background image named on the command line onto the active
+/// page without adding an undo entry (T228, ADR-T228-1).
+fn load_background_argument(
+    editor: &mut Editor,
+    path: &Path,
+    report: &mut impl FnMut(Level, &str),
+) {
+    match file::open_background(path) {
+        Ok(bg) => {
+            editor.load_background(bg);
+            report(
+                Level::Info,
+                &format!("loaded background {}", path.display()),
+            );
+        }
+        Err(message) => report(Level::Error, &message),
+    }
+}
+
 /// Prints errors on stderr and writes every line to the log.
 fn report_to_terminal_and_log(level: Level, message: &str) {
     if level == Level::Error {
@@ -1291,11 +1331,7 @@ fn export_svg(editor: &Editor) -> mpsc::Receiver<Result<PathBuf, ExportError>> {
         outlines.with_styles(TEXT_BOLD_FONT, TEXT_ITALIC_FONT, TEXT_BOLD_ITALIC_FONT)
     });
     let svg = outlines.map(|outlines| {
-        to_svg(
-            editor.document().shapes().map(|(_, shape)| shape),
-            Rgba::from_hex(theme::CANVAS),
-            &outlines,
-        )
+        document_to_svg(editor.document(), Rgba::from_hex(theme::CANVAS), &outlines)
     });
     let spawned = std::thread::Builder::new()
         .name("svg-export".to_owned())
@@ -1831,6 +1867,7 @@ impl<G: Gpu> CachedFrame<G> {
             .and_then(|map| self.update_overview(ctx, editor, map, dpi));
         let revision = editor.document_revision();
         let mut draw_scene = |ctx: &mut RenderCtx<G>, cam: &Camera, port: Vec2| {
+            ctx.draw_background_world(editor.background(), cam);
             ctx.draw_underlay(editor, cam, port);
             let zoom_same = scene.is_current(revision, &overlay.hidden);
             if zoom_same {
@@ -2045,6 +2082,7 @@ fn draw_document<G: Gpu>(
     from: usize,
 ) {
     if from == 0 {
+        ctx.draw_background(editor.background(), camera);
         ctx.draw_underlay(editor, camera, viewport);
     }
     let hidden: HashSet<ShapeId> = overlay.hidden.iter().copied().collect();

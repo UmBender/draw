@@ -7,6 +7,7 @@
 //! `app::run` owns one `RenderCtx<G>` and passes it down (T166, T167), after
 //! [`RenderCtx::sync_window`] with the platform's metrics.
 
+use draw_gfx::background::BackgroundLayer;
 use draw_gfx::gpu::{
     Blend, Camera as GfxCamera, Color as GfxColor, Command, CommandList, CommandOf, Geometry, Gpu,
     PipelineDesc, Vertex, View,
@@ -14,6 +15,8 @@ use draw_gfx::gpu::{
 use draw_gfx::tessellate::Mesh;
 use draw_sys::platform::WindowMetrics;
 
+use crate::core::background::BackgroundImage;
+use crate::core::camera::Camera;
 use crate::core::geom::Aabb;
 use crate::shell::glyphs::{GlyphAtlas, GlyphTextures};
 use crate::shell::render::{texture_quad, wrap_pass};
@@ -25,6 +28,8 @@ pub struct RenderCtx<G: Gpu> {
     pub(crate) gpu: G,
     /// The glyph atlas pages of the canvas text on `gpu`.
     textures: GlyphTextures<G>,
+    /// The cached texture for the active page's background image (T228).
+    background: BackgroundLayer<G>,
     /// The alpha-blend pipeline, made on first use.
     pipeline: Option<G::Pipeline>,
     /// The feathered pipeline of the retained path, made on first use.
@@ -71,6 +76,7 @@ impl<G: Gpu> RenderCtx<G> {
         Self {
             gpu,
             textures: GlyphTextures::default(),
+            background: BackgroundLayer::new(),
             pipeline: None,
             feathered: None,
             scope: None,
@@ -330,6 +336,68 @@ impl<G: Gpu> RenderCtx<G> {
     pub fn draw_texture_quad(&mut self, texture: &G::Texture, dest: Aabb, flip_y: bool) {
         let (vertices, indices) = texture_quad(dest, flip_y, [255; 4]);
         self.draw_inline(&vertices, &indices, Some(texture.clone()));
+    }
+
+    /// Draws `background` in screen space through `camera` into the current
+    /// pass (or the window), uploading its texture on first use (T228).
+    pub fn draw_background(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
+        let texture = match self.background.sync(&mut self.gpu, background) {
+            Ok(Some(tex)) => tex.clone(),
+            Ok(None) => return,
+            Err(err) => {
+                eprintln!("background texture: {err}");
+                return;
+            }
+        };
+        let Some(bg) = background else {
+            return;
+        };
+        let Some((vertices, indices)) = draw_gfx::background::screen_quad(bg, camera) else {
+            return;
+        };
+        let pipeline = self.alpha_pipeline();
+        let draw = draw_gfx::background::draw_command::<G>(pipeline, texture, vertices, indices);
+        if let Some(open) = self.scope.as_mut() {
+            open.push(draw);
+        } else {
+            let list = wrap_pass::<G>(None, self.window, None, vec![draw]);
+            self.submit(&list);
+        }
+    }
+
+    /// Draws `background` in world space through `camera` into the current
+    /// pass (or the window), uploading its texture on first use (T228).
+    pub fn draw_background_world(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
+        let texture = match self.background.sync(&mut self.gpu, background) {
+            Ok(Some(tex)) => tex.clone(),
+            Ok(None) => return,
+            Err(err) => {
+                eprintln!("background texture: {err}");
+                return;
+            }
+        };
+        let Some(bg) = background else {
+            return;
+        };
+        let Some((vertices, indices)) = draw_gfx::background::world_quad(bg) else {
+            return;
+        };
+        let pipeline = self.alpha_pipeline();
+        let gfx = GfxCamera {
+            origin: [camera.offset().x, camera.offset().y],
+            scale: camera.zoom(),
+        };
+        let draws = vec![
+            Command::SetCamera(gfx),
+            draw_gfx::background::draw_command::<G>(pipeline, texture, vertices, indices),
+            Command::SetCamera(GfxCamera::IDENTITY),
+        ];
+        if let Some(open) = self.scope.as_mut() {
+            open.extend(draws);
+        } else {
+            let list = wrap_pass::<G>(None, self.window, None, draws);
+            self.submit(&list);
+        }
     }
 }
 
