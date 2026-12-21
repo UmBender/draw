@@ -396,6 +396,9 @@ flowchart TD
   T229 --> T234[T234 Android rotation and EGL surface resize]
   T230 --> T234
   T231 --> T234
+  T231 --> T235[T235 Tablet UI icons and prototype visual parity]
+  T229 --> T236[T236 Android soft keyboard and TeX accessory bar]
+  T231 --> T236
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -507,8 +510,8 @@ flowchart TD
 | 102 | [[T229 Android platform]] |
 | 103 | [[T230 Touch and pen input on Android]] |
 | 104 | [[T231 Touch interface]] |
-| 105 | [[T232 Stroke times and session mode]] · [[T234 Android rotation and EGL surface resize]] |
-| 106 | [[T233 PDF pages as backgrounds]] |
+| 105 | [[T232 Stroke times and session mode]] · [[T234 Android rotation and EGL surface resize]] · [[T235 Tablet UI icons and prototype visual parity]] |
+| 106 | [[T233 PDF pages as backgrounds]] · [[T236 Android soft keyboard and TeX accessory bar]] |
 
 ## Status
 
@@ -746,3 +749,5 @@ flowchart TD
 | [[T232 Stroke times and session mode]] | todo | T228, T229 | `task/T232-stroke-times-and-session-mode` |
 | [[T233 PDF pages as backgrounds]] | todo | T228, T227 | `task/T233-pdf-pages-as-backgrounds` |
 | [[T234 Android rotation and EGL surface resize]] | ready | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
+| [[T235 Tablet UI icons and prototype visual parity]] | ready | T231 | `task/T235-tablet-ui-icons-and-prototype-parity` |
+| [[T236 Android soft keyboard and TeX accessory bar]] | ready | T229, T231 | `task/T236-android-soft-keyboard-and-tex-bar` |
