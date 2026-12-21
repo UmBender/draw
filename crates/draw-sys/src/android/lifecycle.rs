@@ -6,6 +6,14 @@ use crate::platform::{CloseState, WindowMetrics};
 /// Android baseline density (`160 dpi` = `1.0` logical scale).
 pub const BASELINE_DPI: f32 = 160.0;
 
+/// Minimum top safe-area clearance (status bar) in logical dp on Android 15
+/// edge-to-edge displays (ADR-T234-1).
+pub const ANDROID_MIN_TOP_INSET_DP: f32 = 28.0;
+
+/// Minimum bottom safe-area clearance (gesture/navigation bar) in logical dp
+/// on Android 15 edge-to-edge displays (ADR-T234-1).
+pub const ANDROID_MIN_BOTTOM_INSET_DP: f32 = 16.0;
+
 /// Content rectangle reported by `onContentRectChanged`, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ContentRect {
@@ -63,6 +71,14 @@ impl SafeInsets {
             right: to_dp(right_px),
         }
     }
+
+    /// Sanitizes non-finite/negative insets and enforces the Android 15
+    /// edge-to-edge status/navigation bar minimum floor (ADR-T234-1).
+    #[must_use]
+    pub fn with_android_edge_to_edge_floor(self) -> Self {
+        let _ = self;
+        todo!("implement SafeInsets::with_android_edge_to_edge_floor in behaviour step")
+    }
 }
 
 /// EGL window surface action triggered by a lifecycle command.
@@ -110,6 +126,8 @@ pub enum AppCmd {
         /// Surface height in physical pixels.
         height_px: u32,
     },
+    /// `onNativeWindowRedrawNeeded`.
+    RedrawNeeded,
     /// `onContentRectChanged` with the visible content rectangle.
     ContentRectChanged(ContentRect),
     /// `onWindowFocusChanged(true)`.
@@ -144,6 +162,10 @@ pub struct LifecycleEffects {
     pub flush_autosave: bool,
     /// Whether the shell should trim non-essential caches (`onLowMemory`).
     pub trim_caches: bool,
+    /// Whether the native window requested an explicit redraw (`RedrawNeeded`).
+    pub redraw_needed: bool,
+    /// Whether safe-area insets changed during this transition.
+    pub insets_changed: bool,
 }
 
 /// Converts an Android DPI value into a logical scale factor (`dpi / 160.0`),
@@ -292,6 +314,9 @@ impl LifecycleState {
             AppCmd::LowMemory => {
                 effects.trim_caches = true;
             }
+            AppCmd::RedrawNeeded => {
+                todo!("implement AppCmd::RedrawNeeded in behaviour step");
+            }
         }
         effects
     }
@@ -340,6 +365,12 @@ impl LifecycleState {
             height: (self.height_px as f32) / scale,
             scale,
         }
+    }
+
+    /// Current physical window dimensions `(width_px, height_px)`.
+    #[must_use]
+    pub fn physical_size(&self) -> (u32, u32) {
+        (self.width_px, self.height_px)
     }
 
     /// Current safe-area insets in logical dp.

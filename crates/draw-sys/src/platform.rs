@@ -379,6 +379,19 @@ pub trait Platform {
     fn take_flush_autosave(&mut self) -> bool {
         false
     }
+
+    /// Returns `true` once when the platform requested an explicit redraw
+    /// (e.g. Android `onNativeWindowRedrawNeeded` or lagging `EGLSurface`
+    /// dequeue); defaults to `false` on desktop platforms.
+    fn take_redraw_needed(&mut self) -> bool {
+        false
+    }
+
+    /// Pops the next platform diagnostic debug line, if any; defaults to
+    /// `None` on desktop platforms.
+    fn take_debug_log(&mut self) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]

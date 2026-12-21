@@ -9,6 +9,90 @@ pub const EGL_BAD_SURFACE: i32 = 0x300D;
 /// EGL error code `EGL_CONTEXT_LOST` (`0x300E`).
 pub const EGL_CONTEXT_LOST: i32 = 0x300E;
 
+/// Maximum frames to wait for `eglQuerySurface` to catch up with `ANativeWindow`
+/// via `eglSwapBuffers` before recreating the `EGLSurface` (ADR-T234-1).
+pub const MAX_SURFACE_LAG_FRAMES: u8 = 2;
+
+/// Maximum in-place `EGLSurface` recreation attempts per distinct target size
+/// before stopping retries (ADR-T234-1).
+pub const MAX_SURFACE_RECREATE_ATTEMPTS: u8 = 1;
+
+/// Action returned by [`SurfaceResizeState::reconcile`] when synchronizing
+/// `ANativeWindow` dimensions with the currently dequeued `EGLSurface`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceSyncAction {
+    /// Window and `EGLSurface` dimensions match and no redraw is pending.
+    Steady,
+    /// Present using the currently dequeued `EGLSurface` dimensions.
+    Present {
+        /// Physical `(width, height)` of the active backbuffer to render into.
+        size: (u32, u32),
+        /// Whether the settled surface size changed or an explicit redraw was requested.
+        size_changed: bool,
+        /// Whether a follow-up frame must be scheduled immediately to dequeue a resized buffer.
+        schedule_redraw: bool,
+    },
+    /// Recreate the `EGLSurface` in-place (preserving `EGLContext`) for `target_size`.
+    RecreateSurface {
+        /// Physical `(width, height)` reported by `ANativeWindow`.
+        target_size: (u32, u32),
+    },
+}
+
+/// Pure, host-testable state machine reconciling `ANativeWindow` dimensions
+/// against `eglQuerySurface` backbuffer lag on Mali-G52 and similar GPUs
+/// (ADR-T234-1).
+#[derive(Debug, Clone, Default)]
+#[allow(dead_code)]
+pub struct SurfaceResizeState {
+    settled_size: Option<(u32, u32)>,
+    pending_target: Option<(u32, u32)>,
+    lag_frames: u8,
+    recreate_attempts: u8,
+    redraw_needed: bool,
+}
+
+impl SurfaceResizeState {
+    /// Creates an empty surface resize reconciliation state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Last settled physical `(width, height)` where window and EGL agreed.
+    #[must_use]
+    pub fn settled_size(&self) -> Option<(u32, u32)> {
+        todo!("implement SurfaceResizeState::settled_size in behaviour step")
+    }
+
+    /// Records an explicit redraw request (`onNativeWindowRedrawNeeded`).
+    pub fn mark_redraw_needed(&mut self) {
+        todo!("implement SurfaceResizeState::mark_redraw_needed in behaviour step")
+    }
+
+    /// Clears settled and pending tracking when the `EGLSurface` is detached.
+    pub fn on_surface_detached(&mut self) {
+        todo!("implement SurfaceResizeState::on_surface_detached in behaviour step")
+    }
+
+    /// Records the result of an in-place `EGLSurface` recreation.
+    pub fn on_surface_recreated(&mut self, queried_size: Option<(u32, u32)>) {
+        let _ = queried_size;
+        todo!("implement SurfaceResizeState::on_surface_recreated in behaviour step")
+    }
+
+    /// Reconciles live `ANativeWindow` and `eglQuerySurface` sizes into a
+    /// [`SurfaceSyncAction`].
+    pub fn reconcile(
+        &mut self,
+        window_size: Option<(u32, u32)>,
+        egl_size: Option<(u32, u32)>,
+    ) -> SurfaceSyncAction {
+        let _ = (window_size, egl_size);
+        todo!("implement SurfaceResizeState::reconcile in behaviour step")
+    }
+}
+
 /// Why the Android EGL surface or context was marked as lost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceLossReason {
@@ -85,6 +169,12 @@ impl SurfaceState {
             }
             _ => false,
         }
+    }
+
+    /// Non-destructively peeks the sticky device-loss flag (ADR-T234-1).
+    #[must_use]
+    pub fn is_device_lost(&self) -> bool {
+        self.device_lost
     }
 
     /// Takes and clears the sticky device-loss flag (ADR-T189-2).
@@ -488,6 +578,33 @@ mod native {
             }
         }
 
+        /// Recreates only the `EGLSurface` for an in-place resize without
+        /// destroying `EGLContext` or raising `device_lost` (ADR-T234-1).
+        ///
+        /// # Errors
+        /// Returns [`ContextError`] if surface creation or `eglMakeCurrent`
+        /// fails.
+        ///
+        /// # Safety
+        /// `window` must be a live, non-null `ANativeWindow` pointer that
+        /// remains valid until [`Self::detach_window`] is called.
+        // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+        pub unsafe fn recreate_window_surface(
+            &mut self,
+            window: *mut ANativeWindow,
+            android: &AndroidLib,
+        ) -> Result<Option<(u32, u32)>, ContextError> {
+            let _ = (window, android);
+            todo!("implement AndroidEglContext::recreate_window_surface in behaviour step")
+        }
+
+        /// Non-destructively checks whether the sticky surface/device-loss flag
+        /// is currently set (ADR-T234-1).
+        #[must_use]
+        pub fn is_surface_lost(&self) -> bool {
+            self.state.borrow().is_device_lost()
+        }
+
         /// Takes and clears the sticky surface/device-loss flag (ADR-T189-2).
         pub fn take_surface_lost(&self) -> bool {
             self.state.borrow_mut().take_device_lost()
@@ -642,6 +759,38 @@ mod native {
         #[must_use]
         pub fn query_surface_size(&self) -> Option<(u32, u32)> {
             self.ctx.borrow().query_surface_size()
+        }
+
+        /// Recreates only the `EGLSurface` in-place without marking
+        /// `device_lost` (ADR-T234-1).
+        ///
+        /// # Errors
+        /// Propagates [`ContextError`] from
+        /// [`AndroidEglContext::recreate_window_surface`].
+        ///
+        /// # Safety
+        /// `window` must be a valid, live `ANativeWindow` pointer until
+        /// [`Self::detach_window`] is called.
+        // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+        pub unsafe fn recreate_window_surface(
+            &self,
+            window: *mut ANativeWindow,
+            android: &AndroidLib,
+        ) -> Result<Option<(u32, u32)>, ContextError> {
+            // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+            // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+            unsafe {
+                self.ctx
+                    .borrow_mut()
+                    .recreate_window_surface(window, android)
+            }
+        }
+
+        /// Non-destructively checks whether the sticky surface/device-loss flag
+        /// is currently set.
+        #[must_use]
+        pub fn is_surface_lost(&self) -> bool {
+            self.ctx.borrow().is_surface_lost()
         }
 
         /// Takes and clears the sticky surface/device-loss flag.

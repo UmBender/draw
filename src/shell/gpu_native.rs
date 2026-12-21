@@ -90,6 +90,7 @@ pub type AndroidGpu = SizedGpu<draw_sys::android::egl::SharedGl>;
 pub struct SizedGpu<C: WindowSize> {
     inner: GlGpu<C>,
     shared: C,
+    window_size: (u32, u32),
 }
 
 impl<C: WindowSize> SizedGpu<C> {
@@ -98,8 +99,19 @@ impl<C: WindowSize> SizedGpu<C> {
     /// # Errors
     /// [`GpuError::Backend`] if the context or a shader fails.
     pub fn new(shared: C) -> Result<Self, GpuError> {
-        let inner = GlGpu::new(shared.clone(), shared.window_size())?;
-        Ok(Self { inner, shared })
+        let window_size = shared.window_size();
+        let inner = GlGpu::new(shared.clone(), window_size)?;
+        Ok(Self {
+            inner,
+            shared,
+            window_size,
+        })
+    }
+
+    /// Current physical window size tracked by this GPU wrapper.
+    #[must_use]
+    pub fn window_size(&self) -> (u32, u32) {
+        self.window_size
     }
 }
 
@@ -169,6 +181,11 @@ impl<C: WindowSize> Gpu for SizedGpu<C> {
         self.shared.take_device_lost()
     }
 
+    fn resize_window(&mut self, size: (u32, u32)) -> Result<(), GpuError> {
+        let _ = size;
+        todo!("implement SizedGpu::resize_window in behaviour step")
+    }
+
     fn present(&mut self) -> Result<(), GpuError> {
         self.shared.present_surface()
     }
@@ -228,7 +245,7 @@ impl<P: CloseRequest> Closing<P> {
     /// Wraps `inner`; `on_close` ends the process.
     #[must_use]
     pub fn new(mut inner: P, on_close: fn(Option<i32>)) -> Self {
-        while let Some(line) = inner.take_debug_log() {
+        while let Some(line) = CloseRequest::take_debug_log(&mut inner) {
             diag::log(Level::Debug, &line);
         }
         Self { inner, on_close }
@@ -239,7 +256,7 @@ impl<P: CloseRequest> Closing<P> {
 impl<P: CloseRequest> draw_sys::platform::Platform for Closing<P> {
     fn poll(&mut self, out: &mut Vec<draw_sys::platform::RawEvent>) {
         self.inner.poll(out);
-        while let Some(line) = self.inner.take_debug_log() {
+        while let Some(line) = CloseRequest::take_debug_log(&mut self.inner) {
             diag::log(Level::Debug, &line);
         }
     }

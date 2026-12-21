@@ -16,7 +16,7 @@ pub mod keymap;
 pub mod lifecycle;
 pub mod storage;
 
-use self::egl::SurfaceState;
+use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
 use self::storage::{AndroidPaths, SafQueue};
@@ -24,12 +24,17 @@ use self::storage::{AndroidPaths, SafQueue};
 /// Android implementation of [`crate::platform::Platform`] with a pure,
 /// host-testable command/event harness.
 #[derive(Debug, Default)]
+#[allow(dead_code)]
 pub struct AndroidPlatform {
     lifecycle: LifecycleState,
     surface: SurfaceState,
+    resize: SurfaceResizeState,
     events: VecDeque<RawEvent>,
     motion_batches: VecDeque<MotionBatch>,
     flush_autosave: bool,
+    redraw_needed: bool,
+    edge_to_edge_insets: bool,
+    debug_logs: VecDeque<String>,
     clipboard_text: Option<String>,
     clipboard_png: Vec<u8>,
     update_scheduled: bool,
@@ -93,6 +98,24 @@ impl AndroidPlatform {
         let mut decoded = Vec::new();
         keymap::decode_key_event(action, keycode, meta_state, repeat_count, &mut decoded);
         self.events.extend(decoded);
+    }
+
+    /// Enables or disables the Android 15 edge-to-edge safe-area inset floor
+    /// (ADR-T234-1).
+    pub fn set_edge_to_edge_insets(&mut self, enabled: bool) {
+        self.edge_to_edge_insets = enabled;
+    }
+
+    /// Reconciles live `ANativeWindow` dimensions against the queried
+    /// `EGLSurface` backbuffer size, updating metrics, redraw scheduling, and
+    /// diagnostic logs (ADR-T234-1).
+    pub fn reconcile_surface(
+        &mut self,
+        window_size: Option<(u32, u32)>,
+        egl_size: Option<(u32, u32)>,
+    ) -> SurfaceSyncAction {
+        let _ = (window_size, egl_size);
+        todo!("implement AndroidPlatform::reconcile_surface in behaviour step")
     }
 
     /// Current safe-area insets in logical dp (ready for T231).
@@ -206,6 +229,14 @@ impl Platform for AndroidPlatform {
 
     fn take_flush_autosave(&mut self) -> bool {
         std::mem::take(&mut self.flush_autosave)
+    }
+
+    fn take_redraw_needed(&mut self) -> bool {
+        std::mem::take(&mut self.redraw_needed)
+    }
+
+    fn take_debug_log(&mut self) -> Option<String> {
+        self.debug_logs.pop_front()
     }
 }
 
