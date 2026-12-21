@@ -1,0 +1,879 @@
+//! Static and dynamic checks for the Android build, Gradle packaging
+//! skeleton, CI job, and helper script (T227, ADR-T227-1).
+//!
+//! Static checks read the ADR, `Cargo.toml`, `packaging/android/`,
+//! `.github/workflows/ci.yml`, and `scripts/android.sh` as plain text so no
+//! parser dependencies are needed (ADR-0014) and every static check runs on
+//! Windows CI too. Unix executable-bit and bash-execution checks run on Linux
+//! only.
+
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::process::Command;
+
+const ADR_T227_1: &str = "docs/decisions/ADR-T227-1 Android build toolchain and APK packaging.md";
+const CI: &str = ".github/workflows/ci.yml";
+const ANDROID_SCRIPT: &str = "scripts/android.sh";
+
+fn repo_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(path: &str) -> String {
+    let full = repo_root().join(path);
+    std::fs::read_to_string(&full).unwrap_or_else(|err| panic!("{}: {err}", full.display()))
+}
+
+/// Non-empty, non-comment lines inside a top-level `[section]` of a TOML file.
+fn toml_section<'a>(text: &'a str, header: &str) -> Vec<&'a str> {
+    let wanted = format!("[{header}]");
+    let mut lines = text.lines();
+    let found = lines.by_ref().any(|line| line.trim() == wanted);
+    assert!(found, "no TOML section `{wanted}`");
+    lines
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect()
+}
+
+/// Number of leading spaces on `line`.
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// Lines nested under the first line equal to `header` at `level` spaces.
+fn yaml_block<'a>(text: &'a str, level: usize, header: &str) -> Vec<&'a str> {
+    let mut lines = text.lines();
+    let found = lines.by_ref().any(|line| {
+        indent(line) == level && line.trim_end() == format!("{}{header}", " ".repeat(level))
+    });
+    assert!(found, "no `{header}` at indent {level}");
+    lines
+        .take_while(|line| line.trim().is_empty() || indent(line) > level)
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+        .collect()
+}
+
+/// Lines of job `name` under `jobs:` in a GitHub Actions workflow.
+fn yaml_job<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
+    let jobs = yaml_block(text, 0, "jobs:");
+    let header = format!("  {name}:");
+    let mut lines = jobs.into_iter();
+    assert!(
+        lines.by_ref().any(|line| line.trim_end() == header),
+        "no job `{name}`"
+    );
+    lines.take_while(|line| indent(line) > 2).collect()
+}
+
+/// Scalar value after `key:` on a trimmed YAML line, without quotes or `#` comments.
+fn yaml_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = line.trim().trim_start_matches("- ").strip_prefix(key)?;
+    let rest = rest.strip_prefix(':')?;
+    let rest = rest.split(" #").next().unwrap_or(rest);
+    Some(rest.trim().trim_matches(|c| c == '"' || c == '\''))
+}
+
+fn yaml_values<'a>(lines: &[&'a str], key: &str) -> Vec<&'a str> {
+    lines
+        .iter()
+        .filter_map(|line| yaml_value(line, key))
+        .collect()
+}
+
+/// Lightweight well-formedness check for UTF-8 XML resource and manifest files:
+/// balanced tags, valid XML declaration/comments, closed quotes, and a single
+/// root element.
+fn assert_well_formed_xml(path: &str, xml: &str) {
+    let bytes = xml.as_bytes();
+    let mut i = 0;
+    let mut stack: Vec<String> = Vec::new();
+    let mut root_count = 0usize;
+
+    while i < bytes.len() {
+        let Some(rel) = xml[i..].find('<') else {
+            break;
+        };
+        i += rel;
+
+        if xml[i..].starts_with("<!--") {
+            let end = xml[i + 4..]
+                .find("-->")
+                .unwrap_or_else(|| panic!("{path}: unclosed XML comment at byte {i}"));
+            i += 4 + end + 3;
+            continue;
+        }
+        if xml[i..].starts_with("<?") {
+            let end = xml[i + 2..]
+                .find("?>")
+                .unwrap_or_else(|| panic!("{path}: unclosed XML processing instruction at {i}"));
+            i += 2 + end + 2;
+            continue;
+        }
+
+        // Scan to the closing `>`, respecting quoted attribute values.
+        let mut j = i + 1;
+        let mut quote: Option<u8> = None;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        assert!(quote.is_none(), "{path}: unclosed quote in tag at byte {i}");
+        assert!(j < bytes.len(), "{path}: unclosed `<` at byte {i}");
+
+        let inside = xml[i + 1..j].trim();
+        assert!(!inside.is_empty(), "{path}: empty tag `<>` at byte {i}");
+
+        if let Some(closing) = inside.strip_prefix('/') {
+            let name = closing.trim();
+            let opened = stack
+                .pop()
+                .unwrap_or_else(|| panic!("{path}: unexpected closing tag `</{name}>`"));
+            assert_eq!(
+                opened, name,
+                "{path}: mismatched closing tag `</{name}>` for `<{opened}>`"
+            );
+        } else {
+            let self_closing = inside.ends_with('/');
+            let body = inside.strip_suffix('/').unwrap_or(inside).trim();
+            let name: String = body.chars().take_while(|c| !c.is_whitespace()).collect();
+            assert!(!name.is_empty(), "{path}: missing tag name at byte {i}");
+            if stack.is_empty() {
+                root_count += 1;
+            }
+            if !self_closing {
+                stack.push(name);
+            }
+        }
+        i = j + 1;
+    }
+
+    assert_eq!(root_count, 1, "{path}: expected exactly one root element");
+    assert!(stack.is_empty(), "{path}: unclosed XML elements: {stack:?}");
+}
+
+/// Recursively collects tracked-style files under `dir`, skipping gitignored
+/// Android build output directories so local APK builds do not interfere.
+fn collect_android_source_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|err| panic!("{}: {err}", dir.display()))
+            .path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if matches!(name, ".gradle" | "build" | "jniLibs") {
+                continue;
+            }
+            collect_android_source_files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// T227 AC-1: `ADR-T227-1` exists, is accepted, and pins the Android target,
+/// NDK, API levels, `cargo-ndk`, Gradle/AGP versions, `NativeActivity` entry
+/// point, `rlib`+`cdylib` crate types, and desktop-unchanged guarantees.
+#[test]
+fn adr_t227_1_exists_and_records_toolchain_contract() {
+    // Arrange & Act
+    let adr = read(ADR_T227_1);
+
+    // Assert
+    for needle in [
+        "id: ADR-T227-1",
+        "status: accepted",
+        "task: T227",
+        "aarch64-linux-android",
+        "arm64-v8a",
+        "27.2.12479018",
+        "minSdk = 26",
+        "compileSdk = 35",
+        "targetSdk = 35",
+        "cargo-ndk",
+        "4.1.2",
+        "8.11.1",
+        "8.7.3",
+        "android.app.NativeActivity",
+        "android.app.lib_name",
+        "rlib",
+        "cdylib",
+        "pdf",
+        "ADR-0014",
+        "ADR-T82-1",
+    ] {
+        assert!(adr.contains(needle), "{ADR_T227_1}: missing `{needle}`");
+    }
+}
+
+/// T227 AC-2: root `Cargo.toml` declares `[features]` with `default = []` and
+/// dormant `pdf = []` so desktop builds do not enable PDF support by default.
+#[test]
+fn cargo_toml_declares_pdf_feature_off_by_default() {
+    // Arrange
+    let manifest = read("Cargo.toml");
+
+    // Act
+    let features = toml_section(&manifest, "features");
+
+    // Assert
+    let compact: Vec<String> = features
+        .iter()
+        .map(|line| line.split('#').next().unwrap_or(line).replace(' ', ""))
+        .collect();
+    assert!(
+        compact.iter().any(|line| line == "default=[]"),
+        "expected `default = []` in [features], got {features:?}"
+    );
+    assert!(
+        compact.iter().any(|line| line == "pdf=[]"),
+        "expected `pdf = []` in [features], got {features:?}"
+    );
+}
+
+/// T227 AC-2: root `Cargo.toml` declares `[lib]` with `rlib` and `cdylib`
+/// crate types so both desktop tests/binary and Android `libdraw.so` build.
+#[test]
+fn cargo_toml_declares_rlib_and_cdylib() {
+    // Arrange
+    let manifest = read("Cargo.toml");
+
+    // Act
+    let lib = toml_section(&manifest, "lib");
+
+    // Assert
+    let crate_type_line = lib
+        .iter()
+        .find(|line| line.starts_with("crate-type"))
+        .unwrap_or_else(|| panic!("no `crate-type` entry in [lib]: {lib:?}"));
+    assert!(
+        crate_type_line.contains("\"rlib\"") && crate_type_line.contains("\"cdylib\""),
+        "expected both rlib and cdylib in `{crate_type_line}`"
+    );
+}
+
+/// T227 AC-3: `packaging/android/` contains the Gradle wrapper metadata,
+/// Kotlin DSL build files pinning Gradle 8.11.1 / AGP 8.7.3 / SDK 26..35 /
+/// `arm64-v8a`, proguard rules, `.gitignore`, and pure-XML resources with no
+/// committed binary jars or keystores.
+#[test]
+fn android_gradle_project_files_exist_and_pin_versions() {
+    // Arrange & Act
+    let wrapper_props = read("packaging/android/gradle/wrapper/gradle-wrapper.properties");
+    let settings = read("packaging/android/settings.gradle.kts");
+    let root_build = read("packaging/android/build.gradle.kts");
+    let app_build = read("packaging/android/app/build.gradle.kts");
+    let proguard = read("packaging/android/app/proguard-rules.pro");
+    let gitignore = read("packaging/android/.gitignore");
+    let strings_xml = read("packaging/android/app/src/main/res/values/strings.xml");
+    let themes_xml = read("packaging/android/app/src/main/res/values/themes.xml");
+    let icon_xml = read("packaging/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml");
+    let icon_background =
+        read("packaging/android/app/src/main/res/drawable/ic_launcher_background.xml");
+    let icon_foreground =
+        read("packaging/android/app/src/main/res/drawable/ic_launcher_foreground.xml");
+
+    // Assert: wrapper and Gradle/AGP pins
+    assert!(
+        wrapper_props.contains("gradle-8.11.1-"),
+        "gradle-wrapper.properties must pin Gradle 8.11.1:\n{wrapper_props}"
+    );
+    assert!(
+        settings.contains("rootProject.name = \"draw\"") && settings.contains("include(\":app\")"),
+        "settings.gradle.kts must configure rootProject and :app:\n{settings}"
+    );
+    assert!(
+        settings.contains("google()") && settings.contains("mavenCentral()"),
+        "settings.gradle.kts must declare google() and mavenCentral():\n{settings}"
+    );
+    assert!(
+        root_build.contains("com.android.application") && root_build.contains("8.7.3"),
+        "build.gradle.kts must pin AGP 8.7.3:\n{root_build}"
+    );
+
+    // Assert: app/build.gradle.kts contract
+    for needle in [
+        "namespace = \"io.github.umbender.draw\"",
+        "applicationId = \"io.github.umbender.draw\"",
+        "compileSdk = 35",
+        "minSdk = 26",
+        "targetSdk = 35",
+        "abiFilters",
+        "\"arm64-v8a\"",
+        "versionCode",
+        "versionName",
+    ] {
+        assert!(
+            app_build.contains(needle),
+            "app/build.gradle.kts missing `{needle}`:\n{app_build}"
+        );
+    }
+    assert!(
+        !proguard.is_empty(),
+        "app/proguard-rules.pro should exist with a header comment"
+    );
+
+    // Assert: .gitignore keeps Gradle/NDK artifacts untracked
+    for ignored in [
+        ".gradle/",
+        "build/",
+        "app/build/",
+        "app/src/main/jniLibs/",
+        "local.properties",
+    ] {
+        assert!(
+            gitignore.lines().any(|l| l.trim() == ignored),
+            "packaging/android/.gitignore missing `{ignored}`:\n{gitignore}"
+        );
+    }
+
+    // Assert: pure-XML resources are well-formed
+    for (path, xml) in [
+        ("values/strings.xml", strings_xml.as_str()),
+        ("values/themes.xml", themes_xml.as_str()),
+        ("mipmap-anydpi-v26/ic_launcher.xml", icon_xml.as_str()),
+        (
+            "drawable/ic_launcher_background.xml",
+            icon_background.as_str(),
+        ),
+        (
+            "drawable/ic_launcher_foreground.xml",
+            icon_foreground.as_str(),
+        ),
+    ] {
+        assert_well_formed_xml(path, xml);
+    }
+    assert!(
+        strings_xml.contains("name=\"app_name\"") && strings_xml.contains(">draw<"),
+        "strings.xml must define app_name=draw:\n{strings_xml}"
+    );
+    assert!(
+        icon_xml.contains("<adaptive-icon"),
+        "ic_launcher.xml must be an API 26+ adaptive icon:\n{icon_xml}"
+    );
+
+    // Assert: no binary jars or keystores in source tree
+    let mut files = Vec::new();
+    collect_android_source_files(&repo_root().join("packaging/android"), &mut files);
+    for file in files {
+        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+        assert!(
+            !matches!(ext, "jar" | "keystore" | "jks" | "p12"),
+            "binary file `{}` must not live in packaging/android/",
+            file.display()
+        );
+    }
+}
+
+/// T227 AC-3: `AndroidManifest.xml` is well-formed XML with `NativeActivity`,
+/// `android.app.lib_name = "draw"`, `MAIN`/`LAUNCHER`, portrait/landscape +
+/// resizable support, OpenGL ES 3.0 feature, and no `INTERNET` or legacy
+/// external storage permissions.
+#[test]
+fn android_manifest_is_well_formed_xml_with_activity_and_features() {
+    // Arrange
+    let path = "packaging/android/app/src/main/AndroidManifest.xml";
+    let manifest = read(path);
+
+    // Act
+    assert_well_formed_xml(path, &manifest);
+
+    // Assert
+    for required in [
+        "<?xml",
+        "<manifest",
+        "android:name=\"android.app.NativeActivity\"",
+        "android:exported=\"true\"",
+        "android:name=\"android.app.lib_name\"",
+        "android:value=\"draw\"",
+        "android.intent.action.MAIN",
+        "android.intent.category.LAUNCHER",
+        "android:resizeableActivity=\"true\"",
+        "android:glEsVersion=\"0x00030000\"",
+        "android:required=\"true\"",
+    ] {
+        assert!(
+            manifest.contains(required),
+            "{path}: missing `{required}`:\n{manifest}"
+        );
+    }
+
+    for config in [
+        "orientation",
+        "screenSize",
+        "screenLayout",
+        "smallestScreenSize",
+        "keyboard",
+        "keyboardHidden",
+        "density",
+    ] {
+        assert!(
+            manifest.contains(config),
+            "{path}: configChanges should handle `{config}`"
+        );
+    }
+
+    for forbidden in [
+        "android.permission.INTERNET",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "screenOrientation=\"portrait\"",
+        "screenOrientation=\"landscape\"",
+    ] {
+        assert!(
+            !manifest.contains(forbidden),
+            "{path}: must not declare `{forbidden}`"
+        );
+    }
+}
+
+/// T227 AC-4: `.github/workflows/ci.yml` has an `android` job on
+/// `ubuntu-latest` that installs `aarch64-linux-android`, NDK `27.2.12479018`,
+/// SDK 35, and `cargo-ndk 4.1.2`, builds via `scripts/android.sh build` with
+/// `RUSTFLAGS="-D warnings"`, uploads `android-debug-apk`, and leaves all
+/// existing jobs intact.
+#[test]
+fn ci_android_job_builds_and_uploads_debug_apk() {
+    // Arrange
+    let ci = read(CI);
+
+    // Act
+    let android = yaml_job(&ci, "android");
+    let joined = android.join("\n");
+
+    // Assert: existing jobs remain untouched
+    for existing in ["gates", "windows", "coverage", "msrv", "site"] {
+        assert!(
+            !yaml_job(&ci, existing).is_empty(),
+            "missing job `{existing}`"
+        );
+    }
+
+    // Assert: android job configuration
+    assert_eq!(yaml_values(&android, "runs-on"), ["ubuntu-latest"]);
+    assert!(
+        yaml_values(&android, "targets")
+            .iter()
+            .any(|t| t.contains("aarch64-linux-android")),
+        "android job must install aarch64-linux-android target:\n{joined}"
+    );
+    for needle in [
+        "27.2.12479018",
+        "android-35",
+        "cargo-ndk",
+        "4.1.2",
+        "-D warnings",
+        "scripts/android.sh build",
+    ] {
+        assert!(
+            joined.contains(needle),
+            "android job missing `{needle}`:\n{joined}"
+        );
+    }
+    assert!(
+        yaml_values(&android, "uses")
+            .iter()
+            .any(|u| u.starts_with("actions/upload-artifact@")),
+        "android job must upload debug APK via actions/upload-artifact:\n{joined}"
+    );
+    assert!(
+        yaml_values(&android, "name").contains(&"android-debug-apk"),
+        "android job must name the artifact `android-debug-apk`:\n{joined}"
+    );
+    assert!(
+        yaml_values(&android, "path")
+            .contains(&"packaging/android/app/build/outputs/apk/debug/app-debug.apk"),
+        "android job must upload app-debug.apk:\n{joined}"
+    );
+}
+
+/// T227 AC-5: `scripts/android.sh` starts with bash shebang and strict mode,
+/// is executable on Linux, and passes `bash -n`.
+#[test]
+fn android_script_has_valid_bash_syntax_and_strict_mode() {
+    // Arrange & Act
+    let script = read(ANDROID_SCRIPT);
+    let first_line = script.lines().next().unwrap_or("");
+
+    // Assert
+    assert_eq!(first_line, "#!/usr/bin/env bash");
+    assert!(
+        script.lines().any(|l| l.trim() == "set -euo pipefail"),
+        "{ANDROID_SCRIPT} must enable `set -euo pipefail`"
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        let path = repo_root().join(ANDROID_SCRIPT);
+        let mode = std::fs::metadata(&path)
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+            .permissions()
+            .mode();
+        assert_ne!(
+            mode & 0o111,
+            0,
+            "{ANDROID_SCRIPT} must have executable permissions (mode {mode:o})"
+        );
+
+        let check = Command::new("bash")
+            .arg("-n")
+            .arg(&path)
+            .output()
+            .unwrap_or_else(|err| panic!("bash -n: {err}"));
+        assert!(
+            check.status.success(),
+            "bash -n failed:\n{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
+
+/// Creates a clean temp directory under `CARGO_TARGET_TMPDIR` with symlinks to
+/// `bash` and minimal POSIX utilities so `scripts/android.sh` can be exercised
+/// without leaking host `cargo-ndk`, `gradle`, or `adb`.
+#[cfg(target_os = "linux")]
+fn isolated_bin_dir(label: &str, stubs: &[(&str, &str)]) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("android-script-tests")
+        .join(label);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+    }
+    std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+
+    for util in ["bash", "dirname", "mkdir"] {
+        let src = ["/usr/bin/", "/bin/"]
+            .into_iter()
+            .map(|prefix| PathBuf::from(format!("{prefix}{util}")))
+            .find(|candidate| candidate.exists())
+            .unwrap_or_else(|| panic!("system utility `{util}` not found"));
+        let dst = dir.join(util);
+        std::os::unix::fs::symlink(&src, &dst)
+            .unwrap_or_else(|err| panic!("symlink {}: {err}", dst.display()));
+    }
+
+    for (name, body) in stubs {
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    }
+    dir
+}
+
+/// Runs `scripts/android.sh` with `args` under an isolated environment.
+#[cfg(target_os = "linux")]
+fn run_android_script(
+    bin_dir: &Path,
+    home_dir: &Path,
+    extra_env: &[(&str, &str)],
+    args: &[&str],
+) -> std::process::Output {
+    let script = repo_root().join(ANDROID_SCRIPT);
+    let mut cmd = Command::new("bash");
+    cmd.arg(&script)
+        .args(args)
+        .current_dir(repo_root())
+        .env("PATH", bin_dir)
+        .env("HOME", home_dir)
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env_remove("ANDROID_NDK_HOME")
+        .env_remove("ANDROID_NDK_ROOT")
+        .env_remove("RUSTFLAGS")
+        .env_remove("DRAW_ANDROID_APK");
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    cmd.output()
+        .unwrap_or_else(|err| panic!("run android.sh {args:?}: {err}"))
+}
+
+/// Verifies `scripts/android.sh` reports actionable errors when a subcommand is
+/// unknown or any prerequisite tool/env var is missing.
+#[cfg(target_os = "linux")]
+fn assert_script_missing_tool_errors(
+    tmp: &Path,
+    empty_home: &Path,
+    sdk_root: &Path,
+    ndk_dir: &Path,
+    fake_cargo: &str,
+    fake_cargo_ndk: &str,
+) {
+    let bare_bin = isolated_bin_dir("bare", &[]);
+    let cargo_only = isolated_bin_dir("cargo-only", &[("cargo", fake_cargo)]);
+    let no_gradle = isolated_bin_dir(
+        "no-gradle",
+        &[("cargo", fake_cargo), ("cargo-ndk", fake_cargo_ndk)],
+    );
+    let sdk_str = sdk_root.to_str().unwrap_or_default();
+    let ndk_str = ndk_dir.to_str().unwrap_or_default();
+
+    // --help lists every subcommand.
+    let help = run_android_script(&bare_bin, empty_home, &[], &["--help"]);
+    let help_out = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help.status.success(),
+        "--help failed: {}",
+        String::from_utf8_lossy(&help.stderr)
+    );
+    for cmd in ["check", "build", "install", "log"] {
+        assert!(
+            help_out.contains(cmd),
+            "--help output missing `{cmd}`:\n{help_out}"
+        );
+    }
+
+    // Unknown subcommand fails with clear stderr.
+    let bad = run_android_script(&bare_bin, empty_home, &[], &["bogus-subcmd"]);
+    assert!(!bad.status.success(), "unknown subcommand must fail");
+    assert!(
+        !String::from_utf8_lossy(&bad.stderr).trim().is_empty(),
+        "unknown subcommand must print an error to stderr"
+    );
+
+    // Missing cargo-ndk reports actionable error.
+    let miss_ndk_bin = run_android_script(
+        &cargo_only,
+        empty_home,
+        &[("ANDROID_HOME", sdk_str), ("ANDROID_NDK_HOME", ndk_str)],
+        &["check"],
+    );
+    assert!(
+        !miss_ndk_bin.status.success(),
+        "check without cargo-ndk must fail"
+    );
+    let err = String::from_utf8_lossy(&miss_ndk_bin.stderr);
+    assert!(
+        err.contains("cargo-ndk"),
+        "missing cargo-ndk error should mention cargo-ndk:\n{err}"
+    );
+
+    // Missing ANDROID_NDK_HOME reports actionable error.
+    let miss_env = run_android_script(&no_gradle, empty_home, &[], &["check"]);
+    assert!(
+        !miss_env.status.success(),
+        "check without ANDROID_NDK_HOME must fail"
+    );
+    let err = String::from_utf8_lossy(&miss_env.stderr);
+    assert!(
+        err.contains("ANDROID_NDK_HOME"),
+        "missing NDK env error should mention ANDROID_NDK_HOME:\n{err}"
+    );
+
+    // Missing gradle reports actionable error on build.
+    let miss_gradle = run_android_script(
+        &no_gradle,
+        empty_home,
+        &[
+            ("ANDROID_HOME", sdk_str),
+            ("ANDROID_NDK_HOME", ndk_str),
+            (
+                "ANDROID_TEST_LOG",
+                tmp.join("miss-gradle.log").to_str().unwrap_or_default(),
+            ),
+        ],
+        &["build"],
+    );
+    assert!(
+        !miss_gradle.status.success(),
+        "build without gradle must fail"
+    );
+    let err = String::from_utf8_lossy(&miss_gradle.stderr);
+    assert!(
+        err.contains("gradle"),
+        "missing gradle error should mention gradle:\n{err}"
+    );
+
+    // Missing adb reports actionable error on install and log.
+    for sub in ["install", "log"] {
+        let miss_adb = run_android_script(&bare_bin, empty_home, &[], &[sub]);
+        assert!(!miss_adb.status.success(), "{sub} without adb must fail");
+        let err = String::from_utf8_lossy(&miss_adb.stderr);
+        assert!(
+            err.contains("adb"),
+            "{sub}: missing adb error should mention adb:\n{err}"
+        );
+    }
+}
+
+/// Runs `scripts/android.sh` with `ANDROID_TEST_LOG` pointing to a fresh file,
+/// asserts exit code 0, and returns the recorded log contents.
+#[cfg(target_os = "linux")]
+fn run_and_read_log(
+    tmp: &Path,
+    name: &str,
+    auto_home: &Path,
+    full_bin: &Path,
+    extra_env: &[(&str, &str)],
+    args: &[&str],
+) -> String {
+    let log_path = tmp.join(format!("{name}.log"));
+    let _ = std::fs::remove_file(&log_path);
+    let log_str = log_path.to_str().unwrap_or_default();
+    let mut env = vec![("ANDROID_TEST_LOG", log_str)];
+    env.extend_from_slice(extra_env);
+    let output = run_android_script(full_bin, auto_home, &env, args);
+    assert!(
+        output.status.success(),
+        "{name} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::read_to_string(&log_path).unwrap_or_else(|e| panic!("{}: {e}", log_path.display()))
+}
+
+/// Verifies happy-path subcommand dispatch (`check`, `build`, `install`, `log`)
+/// and `HOME`-based SDK/NDK auto-detection using fake tools.
+#[cfg(target_os = "linux")]
+fn assert_script_happy_paths(tmp: &Path, auto_home: &Path, full_bin: &Path) {
+    // Happy-path `check` auto-detects SDK/NDK from HOME and passes -D warnings.
+    let logged = run_and_read_log(tmp, "check", auto_home, full_bin, &[], &["check"]);
+    for needle in [
+        "cargo ndk",
+        "-t arm64-v8a",
+        "-P 26",
+        "check",
+        "--lib",
+        "RUSTFLAGS=-D warnings",
+        "27.2.12479018",
+    ] {
+        assert!(
+            logged.contains(needle),
+            "check log missing `{needle}`:\n{logged}"
+        );
+    }
+
+    // Happy-path `build` invokes cargo ndk build + gradle :app:assembleDebug.
+    let logged = run_and_read_log(tmp, "build", auto_home, full_bin, &[], &["build"]);
+    for needle in [
+        "cargo ndk",
+        "-t arm64-v8a",
+        "-P 26",
+        "jniLibs",
+        "build",
+        "--lib",
+        "RUSTFLAGS=-D warnings",
+        "gradle",
+        ":app:assembleDebug",
+    ] {
+        assert!(
+            logged.contains(needle),
+            "build log missing `{needle}`:\n{logged}"
+        );
+    }
+
+    // Happy-path `install` calls `adb install` on the APK.
+    let dummy_apk = tmp.join("dummy-debug.apk");
+    std::fs::write(&dummy_apk, b"fake-apk")
+        .unwrap_or_else(|e| panic!("{}: {e}", dummy_apk.display()));
+    let logged = run_and_read_log(
+        tmp,
+        "install",
+        auto_home,
+        full_bin,
+        &[("DRAW_ANDROID_APK", dummy_apk.to_str().unwrap_or_default())],
+        &["install"],
+    );
+    assert!(
+        logged.contains("adb install") && logged.contains("dummy-debug.apk"),
+        "install log unexpected:\n{logged}"
+    );
+
+    // Happy-path `log` calls `adb logcat`.
+    let logged = run_and_read_log(tmp, "log", auto_home, full_bin, &[], &["log"]);
+    assert!(
+        logged.contains("adb logcat"),
+        "log output unexpected:\n{logged}"
+    );
+}
+
+/// T227 AC-5: `scripts/android.sh` supports `check`, `build`, `install`,
+/// `log`, and `--help`, auto-detects `ANDROID_HOME`/`ANDROID_NDK_HOME`,
+/// passes `-t arm64-v8a -P 26` and `RUSTFLAGS="-D warnings"`, and reports
+/// actionable errors when any prerequisite tool or env var is missing.
+#[test]
+fn android_script_supports_all_subcommands_and_reports_missing_tools() {
+    // Arrange: static assertions (run on Linux and Windows)
+    let script = read(ANDROID_SCRIPT);
+    for needle in [
+        "check",
+        "build",
+        "install",
+        "log",
+        "--help",
+        "arm64-v8a",
+        "ANDROID_HOME",
+        "ANDROID_NDK_HOME",
+        "RUSTFLAGS",
+        "-D warnings",
+        "cargo-ndk",
+        "gradlew",
+        "gradle",
+        "adb",
+    ] {
+        assert!(
+            script.contains(needle),
+            "{ANDROID_SCRIPT}: missing `{needle}`"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("android-script-tests");
+        let empty_home = tmp.join("empty-home");
+        std::fs::create_dir_all(&empty_home)
+            .unwrap_or_else(|err| panic!("{}: {err}", empty_home.display()));
+
+        let sdk_root = tmp.join("fake-sdk");
+        let ndk_dir = sdk_root.join("ndk/27.2.12479018");
+        std::fs::create_dir_all(&ndk_dir)
+            .unwrap_or_else(|err| panic!("{}: {err}", ndk_dir.display()));
+
+        let auto_home = tmp.join("auto-home");
+        let auto_ndk = auto_home.join(".local/share/android-sdk/ndk/27.2.12479018");
+        std::fs::create_dir_all(&auto_ndk)
+            .unwrap_or_else(|err| panic!("{}: {err}", auto_ndk.display()));
+
+        let fake_cargo = "#!/usr/bin/env bash\nprintf 'cargo %s | RUSTFLAGS=%s | ANDROID_HOME=%s | ANDROID_NDK_HOME=%s\\n' \"$*\" \"${RUSTFLAGS:-}\" \"${ANDROID_HOME:-}\" \"${ANDROID_NDK_HOME:-}\" >>\"$ANDROID_TEST_LOG\"\n";
+        let fake_cargo_ndk = "#!/usr/bin/env bash\nexit 0\n";
+        let fake_gradle =
+            "#!/usr/bin/env bash\nprintf 'gradle %s\\n' \"$*\" >>\"$ANDROID_TEST_LOG\"\n";
+        let fake_adb = "#!/usr/bin/env bash\nprintf 'adb %s\\n' \"$*\" >>\"$ANDROID_TEST_LOG\"\n";
+
+        let full_bin = isolated_bin_dir(
+            "full",
+            &[
+                ("cargo", fake_cargo),
+                ("cargo-ndk", fake_cargo_ndk),
+                ("gradle", fake_gradle),
+                ("adb", fake_adb),
+            ],
+        );
+
+        // Act & Assert
+        assert_script_missing_tool_errors(
+            &tmp,
+            &empty_home,
+            &sdk_root,
+            &ndk_dir,
+            fake_cargo,
+            fake_cargo_ndk,
+        );
+        assert_script_happy_paths(&tmp, &auto_home, &full_bin);
+    }
+}

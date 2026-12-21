@@ -8,6 +8,14 @@ license = "MIT"
 publish = false
 repository = "https://github.com/UmBender/draw"
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+# Dormant feature gate for PDF background pages (T233, ADR-T227-1).
+pdf = []
+
 [workspace]
 members = [
     "crates/draw-types",
