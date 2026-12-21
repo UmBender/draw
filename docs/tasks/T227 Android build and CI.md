@@ -58,7 +58,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T227): specify Android build and CI acceptance criteria`
-- [ ] tests — `test(T227): …`
+- [x] tests — `test(T227): add failing tests for Android build, packaging, and CI`
 - [x] models — skipped (no new Rust data models or traits; T227 is build, packaging, and CI configuration only)
 - [ ] behaviour — `feat(T227): …`
 - [ ] quality — `chore(T227): …`
@@ -75,3 +75,4 @@ None (`feature: ""`, `tutorial: ""`): T227 is build, packaging, and CI infrastru
 - 2026-12-20 — UNATTENDED CHOICE: Chose `android.app.NativeActivity` (zero Java/AndroidX dependencies, matching [[T229 Android platform]]'s `ANativeWindow`/`AInputQueue` design), pure-XML API 26+ adaptive launcher icons, and `gradle-wrapper.properties` without committing binary `gradle-wrapper.jar` (keeping all tracked files compatible with `.gitattributes` and `tests/ci.rs::gitattributes_keeps_lf_and_binary_goldens`).
 - 2026-12-20 — UNATTENDED CHOICE: Denied warnings on Android builds via `RUSTFLAGS="-D warnings"` (per AC-4) rather than `cargo clippy --target aarch64-linux-android`, because `src/shell/render.rs` and `src/shell/ui_text.rs` (outside T227's *Files owned*) currently trigger `clippy::missing_const_for_thread_local` on the Android target.
 - 2026-12-20 — Skipped `models` step: T227 adds no Rust types, structs, enums, or trait signatures.
+- 2026-12-20 — Added failing integration tests in `tests/android.rs` covering AC-1..AC-6 (`1 passed; 7 failed` as expected before implementation; `cargo fmt` and Linux/Windows `cargo clippy --test android -D warnings` clean).
