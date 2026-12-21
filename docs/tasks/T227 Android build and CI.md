@@ -1,7 +1,7 @@
 ---
 id: T227
 title: Android build and CI
-status: in-progress
+status: review
 wave: 101
 branch: task/T227-android-build-and-ci
 depends_on: []
@@ -62,7 +62,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - [x] models — skipped (no new Rust data models or traits; T227 is build, packaging, and CI configuration only)
 - [x] behaviour — `feat(T227): add Android Gradle project, cargo-ndk script, and CI job`
 - [x] quality — `chore(T227): verify quality gates pass` (all gates green, no code changes needed)
-- [ ] docs — `docs(T227): …`
+- [x] docs — `docs(T227): finalize task note and mark for review`
 
 ## Learning path
 
@@ -78,3 +78,4 @@ None (`feature: ""`, `tutorial: ""`): T227 is build, packaging, and CI infrastru
 - 2026-12-20 — Added failing integration tests in `tests/android.rs` covering AC-1..AC-6 (`1 passed; 7 failed` as expected before implementation; `cargo fmt` and Linux/Windows `cargo clippy --test android -D warnings` clean).
 - 2026-12-20 — Implemented T227 behaviour: `[lib] crate-type = ["rlib", "cdylib"]` and dormant `[features] pdf = []` in `Cargo.toml`, `packaging/android/` Gradle 8.11.1 / AGP 8.7.3 skeleton (`NativeActivity`, API 26..35, `arm64-v8a`, pure-XML adaptive icon and resources), `.github/workflows/ci.yml` `android` job, and `scripts/android.sh`. Fixed `-p 26` to `-P 26` in `scripts/android.sh`, `tests/android.rs`, and AC-5/AC-6 because `cargo-ndk 4.1.2` uses `-P`/`--platform` while `-p` passes through to Cargo as `--package` (verified locally with `cargo ndk -t arm64-v8a -P 26 check --lib`).
 - 2026-12-20 — Quality step: ran `scripts/check.sh` (format, clippy, clippy-windows, workspace tests including `tests/android.rs`, `tests/ci.rs`, `tests/deps.rs`, `tests/unsafe_levels.rs`, compile-fail, and rustdoc) and `cargo ndk -t arm64-v8a -P 26 check --lib`; all gates passed on the first run with no code changes or refactoring needed.
+- 2026-12-20 — Docs step: verified AC-1..AC-6, `ADR-T227-1` (`status: accepted`), files owned (`git diff --name-only main..HEAD` stays strictly within *Files owned*; no shared indexes modified), and clean commit history; no feature or tutorial note applies (`feature: ""`, `tutorial: ""`, infrastructure-only task). Re-verified `scripts/check.sh` green and set `status: review`. Manual checks for owner: verify the `android` CI job on push, and test `scripts/android.sh build` + `scripts/android.sh install` on the Lenovo Tab M11 (TB330FU, Android 15) once `T229` adds the `android_main` entry point (note: frozen `ADR-T227-1` prose cites `-p 26`, while `scripts/android.sh` and `tests/android.rs` use `-P 26` required by `cargo-ndk 4.1.2`).
