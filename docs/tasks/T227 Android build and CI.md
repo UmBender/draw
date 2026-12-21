@@ -61,7 +61,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - [x] tests — `test(T227): add failing tests for Android build, packaging, and CI`
 - [x] models — skipped (no new Rust data models or traits; T227 is build, packaging, and CI configuration only)
 - [x] behaviour — `feat(T227): add Android Gradle project, cargo-ndk script, and CI job`
-- [ ] quality — `chore(T227): …`
+- [x] quality — `chore(T227): verify quality gates pass` (all gates green, no code changes needed)
 - [ ] docs — `docs(T227): …`
 
 ## Learning path
@@ -77,3 +77,4 @@ None (`feature: ""`, `tutorial: ""`): T227 is build, packaging, and CI infrastru
 - 2026-12-20 — Skipped `models` step: T227 adds no Rust types, structs, enums, or trait signatures.
 - 2026-12-20 — Added failing integration tests in `tests/android.rs` covering AC-1..AC-6 (`1 passed; 7 failed` as expected before implementation; `cargo fmt` and Linux/Windows `cargo clippy --test android -D warnings` clean).
 - 2026-12-20 — Implemented T227 behaviour: `[lib] crate-type = ["rlib", "cdylib"]` and dormant `[features] pdf = []` in `Cargo.toml`, `packaging/android/` Gradle 8.11.1 / AGP 8.7.3 skeleton (`NativeActivity`, API 26..35, `arm64-v8a`, pure-XML adaptive icon and resources), `.github/workflows/ci.yml` `android` job, and `scripts/android.sh`. Fixed `-p 26` to `-P 26` in `scripts/android.sh`, `tests/android.rs`, and AC-5/AC-6 because `cargo-ndk 4.1.2` uses `-P`/`--platform` while `-p` passes through to Cargo as `--package` (verified locally with `cargo ndk -t arm64-v8a -P 26 check --lib`).
+- 2026-12-20 — Quality step: ran `scripts/check.sh` (format, clippy, clippy-windows, workspace tests including `tests/android.rs`, `tests/ci.rs`, `tests/deps.rs`, `tests/unsafe_levels.rs`, compile-fail, and rustdoc) and `cargo ndk -t arm64-v8a -P 26 check --lib`; all gates passed on the first run with no code changes or refactoring needed.
