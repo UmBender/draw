@@ -38,12 +38,7 @@ impl SafeInsets {
     ///
     /// Returns all-zero insets if `scale` is non-finite or non-positive.
     #[must_use]
-    pub fn from_content_rect(
-        width_px: u32,
-        height_px: u32,
-        rect: ContentRect,
-        scale: f32,
-    ) -> Self {
+    pub fn from_content_rect(width_px: u32, height_px: u32, rect: ContentRect, scale: f32) -> Self {
         if !scale.is_finite() || scale <= 0.0 {
             return Self::default();
         }

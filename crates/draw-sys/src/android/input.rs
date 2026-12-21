@@ -289,38 +289,33 @@ mod tests {
 
         // Assert
         assert_eq!(events.len(), 4);
-        match events[0] {
-            RawEvent::PointerMove { x, y } => {
-                assert!(approx_eq(x, 120.0));
-                assert!(approx_eq(y, 240.0));
-            }
-            other => panic!("expected PointerMove, got {other:?}"),
-        }
-        match events[1] {
-            RawEvent::Button { button, x, y, down } => {
-                assert_eq!(button, RawButton::Right);
-                assert!(approx_eq(x, 120.0));
-                assert!(approx_eq(y, 240.0));
-                assert!(down);
-            }
-            other => panic!("expected Button down, got {other:?}"),
-        }
-        match events[2] {
-            RawEvent::PointerMove { x, y } => {
-                assert!(approx_eq(x, 145.5));
-                assert!(approx_eq(y, 260.25));
-            }
-            other => panic!("expected drag PointerMove, got {other:?}"),
-        }
-        match events[3] {
-            RawEvent::Button { button, x, y, down } => {
-                assert_eq!(button, RawButton::Right);
-                assert!(approx_eq(x, 145.5));
-                assert!(approx_eq(y, 260.25));
-                assert!(!down);
-            }
-            other => panic!("expected Button up, got {other:?}"),
-        }
+        let RawEvent::PointerMove { x, y } = events[0] else {
+            panic!("expected PointerMove, got {:?}", events[0]);
+        };
+        assert!(approx_eq(x, 120.0));
+        assert!(approx_eq(y, 240.0));
+
+        let RawEvent::Button { button, x, y, down } = events[1] else {
+            panic!("expected Button down, got {:?}", events[1]);
+        };
+        assert_eq!(button, RawButton::Right);
+        assert!(approx_eq(x, 120.0));
+        assert!(approx_eq(y, 240.0));
+        assert!(down);
+
+        let RawEvent::PointerMove { x, y } = events[2] else {
+            panic!("expected drag PointerMove, got {:?}", events[2]);
+        };
+        assert!(approx_eq(x, 145.5));
+        assert!(approx_eq(y, 260.25));
+
+        let RawEvent::Button { button, x, y, down } = events[3] else {
+            panic!("expected Button up, got {:?}", events[3]);
+        };
+        assert_eq!(button, RawButton::Right);
+        assert!(approx_eq(x, 145.5));
+        assert!(approx_eq(y, 260.25));
+        assert!(!down);
     }
 
     #[test]
@@ -337,13 +332,11 @@ mod tests {
         // Assert
         assert_eq!(disposition, MotionDisposition::Handled);
         assert_eq!(events.len(), 1);
-        match events[0] {
-            RawEvent::Wheel { dx, dy } => {
-                assert!(approx_eq(dx, -0.5));
-                assert!(approx_eq(dy, 2.0));
-            }
-            other => panic!("expected Wheel, got {other:?}"),
-        }
+        let RawEvent::Wheel { dx, dy } = events[0] else {
+            panic!("expected Wheel, got {:?}", events[0]);
+        };
+        assert!(approx_eq(dx, -0.5));
+        assert!(approx_eq(dy, 2.0));
     }
 
     #[test]
@@ -368,7 +361,7 @@ mod tests {
             decode_motion_sample(nan_scroll, &mut events),
             MotionDisposition::Ignored
         );
-        assert!(events.is_empty());
+        assert_eq!(events, Vec::new());
     }
 
     #[test]
@@ -394,6 +387,6 @@ mod tests {
             // Assert
             assert_eq!(disposition, MotionDisposition::DeferredToT230);
         }
-        assert!(events.is_empty());
+        assert_eq!(events, Vec::new());
     }
 }

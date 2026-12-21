@@ -162,8 +162,7 @@ pub struct ANativeActivityCallbacks {
         Option<unsafe extern "C" fn(*mut ANativeActivity, *mut AInputQueue)>,
     // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
     /// Called when the visible content rectangle changes.
-    pub on_content_rect_changed:
-        Option<unsafe extern "C" fn(*mut ANativeActivity, *const ARect)>,
+    pub on_content_rect_changed: Option<unsafe extern "C" fn(*mut ANativeActivity, *const ARect)>,
     /// Called on `Activity.onConfigurationChanged()`.
     pub on_configuration_changed: Option<unsafe extern "C" fn(*mut ANativeActivity)>,
     /// Called on `Activity.onLowMemory()`.
@@ -179,7 +178,8 @@ pub struct AndroidLib {
     window_set_buffers_geometry: unsafe extern "C" fn(*mut ANativeWindow, i32, i32, i32) -> i32,
     looper_prepare: unsafe extern "C" fn(c_int) -> *mut ALooper,
     // TEST: android_platform_pure_harness_implements_platform_trait
-    looper_poll_once: unsafe extern "C" fn(c_int, *mut c_int, *mut c_int, *mut *mut c_void) -> c_int,
+    looper_poll_once:
+        unsafe extern "C" fn(c_int, *mut c_int, *mut c_int, *mut *mut c_void) -> c_int,
     looper_wake: unsafe extern "C" fn(*mut ALooper),
     input_queue_attach_looper: unsafe extern "C" fn(
         *mut AInputQueue,
@@ -211,8 +211,7 @@ pub struct AndroidLib {
     motion_event_get_pressure: unsafe extern "C" fn(*const AInputEvent, usize) -> f32,
     // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
     configuration_new: unsafe extern "C" fn() -> *mut AConfiguration,
-    configuration_from_asset_manager:
-        unsafe extern "C" fn(*mut AConfiguration, *mut AAssetManager),
+    configuration_from_asset_manager: unsafe extern "C" fn(*mut AConfiguration, *mut AAssetManager),
     configuration_get_density: unsafe extern "C" fn(*mut AConfiguration) -> i32,
     configuration_delete: unsafe extern "C" fn(*mut AConfiguration),
     _library: Library,
@@ -260,8 +259,7 @@ impl AndroidLib {
                 motion_event_get_axis_value: *lib.symbol("AMotionEvent_getAxisValue")?,
                 motion_event_get_pressure: *lib.symbol("AMotionEvent_getPressure")?,
                 configuration_new: *lib.symbol("AConfiguration_new")?,
-                configuration_from_asset_manager: *lib
-                    .symbol("AConfiguration_fromAssetManager")?,
+                configuration_from_asset_manager: *lib.symbol("AConfiguration_fromAssetManager")?,
                 configuration_get_density: *lib.symbol("AConfiguration_getDensity")?,
                 configuration_delete: *lib.symbol("AConfiguration_delete")?,
                 _library: Library::open("libandroid.so")?,

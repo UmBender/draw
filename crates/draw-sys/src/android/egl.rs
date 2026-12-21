@@ -405,9 +405,8 @@ mod native {
 
             // TEST: egl_surface_init_creates_first_generation_without_device_loss
             // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
-            let _ = unsafe {
-                android.window_set_buffers_geometry(window, 0, 0, self.native_visual_id)
-            };
+            let _ =
+                unsafe { android.window_set_buffers_geometry(window, 0, 0, self.native_visual_id) };
 
             // TEST: egl_surface_term_and_reinit_marks_device_lost_once
             // SAFETY: `self.display` and `self.config` are valid EGL handles and `window` is a valid `ANativeWindow*`.
