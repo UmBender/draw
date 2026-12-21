@@ -66,7 +66,7 @@ Implements every accepted input and gesture idea from [[Tablet interaction propo
 - [x] tests — `test(T230): add failing tests for touch and pen input`
 - [x] models — `feat(T230): add touch and pen input models and signatures`
 - [x] behaviour — `feat(T230): implement touch and pen input behaviour`
-- [ ] quality — `chore(T230): …`
+- [x] quality — `chore(T230): pass clippy, rustfmt, and Android cross-check`
 - [ ] docs — `docs(T230): …`
 
 ## Learning path
@@ -83,3 +83,4 @@ None (`feature: ""`, `tutorial: ""`): T230 implements the Android touch/pen inpu
 - 2026-12-20 — Tests step: added all 27 failing unit tests across `crates/draw-sys/src/android/input.rs`, `src/shell/input_map.rs`, `src/shell/touch.rs`, and `src/shell/app.rs` covering AC-1..AC-7 (`P1`–`P4`, `G1`, `G2`, `G4`, and `ADR-T230-1`) and verified `cargo test --no-run` and `cargo test -p draw-sys --no-run` fail only on the unimplemented T230 types and functions.
 - 2026-12-21 — Models step: added documented types, constants, and `todo!()` method signatures across `crates/draw-sys/src/android/input.rs`, `src/shell/input_map.rs`, `src/shell/touch.rs`, and `src/shell/app.rs`, and verified `cargo build`, `cargo test -p draw-sys --no-run`, and `cargo test --lib --no-run` compile cleanly with zero warnings.
 - 2026-12-21 — Behaviour step: implemented `decode_motion_batch` and `emit_pen_raw_events` in `crates/draw-sys/src/android/input.rs`, `Collector::replay_pen_samples` / `last_pen_axes` in `src/shell/input_map.rs`, the full `TouchRouter` state machine (`P1`–`P4`, `G1`, `G2`, `G4`) in `src/shell/touch.rs`, and `TouchOverlay`, `hover_cursor_ring_metrics`, `draw_touch_overlay`, `is_preview_recognizable`, and `dispatch_touch_actions` in `src/shell/app.rs`; all 56 `draw-sys` lib tests and 663 `draw` lib tests pass with zero warnings.
+- 2026-12-21 — Quality step: formatted workspace with `cargo fmt --all`, resolved clippy diagnostics (`wildcard_enum_match_arm` and `match_same_arms` in `crates/draw-sys/src/android/input.rs`, `too_many_lines` and `assert_is_empty` in `src/shell/touch.rs`, `too_many_lines` and `expect_used` in `src/shell/app.rs` tests), and verified `scripts/check.sh` (format, clippy, clippy-windows, workspace tests, compile-fail, docs) and `scripts/android.sh check` (`arm64-v8a` with `-D warnings`) are green.

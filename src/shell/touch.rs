@@ -337,7 +337,6 @@ impl TouchRouter {
         } else {
             PointerButton::Left
         };
-
         let phase = if sample.canceled {
             TouchPhase::Cancel
         } else {
@@ -357,97 +356,120 @@ impl TouchRouter {
                 self.hover = None;
             }
             TouchPhase::Down => {
-                self.hover = None;
-                self.abort_fingers_for_pen(out);
-                self.pen = Some(ActivePen {
-                    pointer_id: sample.pointer_id,
-                    button: desired_button,
-                    tool,
-                    last_pos: pos,
-                    travel: 0.0,
-                    hold_anchor: pos,
-                    hold_since_ms: sample.time_ms,
-                    hold_checked: false,
-                    hold_snapped: false,
-                });
-                out.push(TouchAction::Input(InputEvent::Pressure {
-                    pressure: Some(pressure),
-                }));
-                out.push(TouchAction::Input(InputEvent::PointerDown {
-                    pos,
-                    button: desired_button,
-                    mods: Modifiers::NONE,
-                }));
+                self.on_pen_down(sample, pos, tool, desired_button, pressure, out);
             }
             TouchPhase::Move => {
-                let Some(pen) = &mut self.pen else {
-                    return;
-                };
-                if pen.pointer_id != sample.pointer_id || pen.hold_snapped {
-                    return;
-                }
-                if pen.button == PointerButton::Left && desired_button == PointerButton::Right {
-                    pen.button = PointerButton::Right;
-                    pen.last_pos = pos;
-                    out.push(TouchAction::Command(Command::Cancel));
-                    out.push(TouchAction::Input(InputEvent::Pressure {
-                        pressure: Some(pressure),
-                    }));
-                    out.push(TouchAction::Input(InputEvent::PointerDown {
-                        pos,
-                        button: PointerButton::Right,
-                        mods: Modifiers::NONE,
-                    }));
-                    return;
-                }
-                let step = (pos - pen.last_pos).length();
-                if step.is_finite() {
-                    pen.travel += step;
-                }
-                pen.last_pos = pos;
-                if (pos - pen.hold_anchor).length() > self.config.hold_radius_dp {
-                    pen.hold_anchor = pos;
-                    pen.hold_since_ms = sample.time_ms;
-                    pen.hold_checked = false;
-                }
-                out.push(TouchAction::Input(InputEvent::Pressure {
-                    pressure: Some(pressure),
-                }));
-                out.push(TouchAction::Input(InputEvent::PointerMove {
-                    pos,
-                    mods: Modifiers::NONE,
-                }));
+                self.on_pen_move(sample, pos, desired_button, pressure, out);
             }
             TouchPhase::Up => {
-                self.last_pen_up_ms = Some(sample.time_ms);
-                if self
-                    .pen
-                    .is_some_and(|p| p.pointer_id == sample.pointer_id)
-                {
-                    let Some(pen) = self.pen.take() else {
-                        return;
-                    };
-                    if !pen.hold_snapped {
-                        out.push(TouchAction::Input(InputEvent::PointerUp {
-                            pos,
-                            button: pen.button,
-                            mods: Modifiers::NONE,
-                        }));
-                    }
-                }
+                self.on_pen_end(sample, pos, false, out);
             }
             TouchPhase::Cancel => {
-                self.last_pen_up_ms = Some(sample.time_ms);
-                if self
-                    .pen
-                    .is_some_and(|p| p.pointer_id == sample.pointer_id)
-                {
-                    let Some(pen) = self.pen.take() else {
-                        return;
-                    };
-                    if !pen.hold_snapped {
-                        out.push(TouchAction::Command(Command::Cancel));
-                    }
+                self.on_pen_end(sample, pos, true, out);
+            }
+        }
+    }
+
+    fn on_pen_down(
+        &mut self,
+        sample: TouchSample,
+        pos: Vec2,
+        tool: Tool,
+        desired_button: PointerButton,
+        pressure: f32,
+        out: &mut Vec<TouchAction>,
+    ) {
+        self.hover = None;
+        self.abort_fingers_for_pen(out);
+        self.pen = Some(ActivePen {
+            pointer_id: sample.pointer_id,
+            button: desired_button,
+            tool,
+            last_pos: pos,
+            travel: 0.0,
+            hold_anchor: pos,
+            hold_since_ms: sample.time_ms,
+            hold_checked: false,
+            hold_snapped: false,
+        });
+        out.push(TouchAction::Input(InputEvent::Pressure {
+            pressure: Some(pressure),
+        }));
+        out.push(TouchAction::Input(InputEvent::PointerDown {
+            pos,
+            button: desired_button,
+            mods: Modifiers::NONE,
+        }));
+    }
+
+    fn on_pen_move(
+        &mut self,
+        sample: TouchSample,
+        pos: Vec2,
+        desired_button: PointerButton,
+        pressure: f32,
+        out: &mut Vec<TouchAction>,
+    ) {
+        let Some(pen) = &mut self.pen else {
+            return;
+        };
+        if pen.pointer_id != sample.pointer_id || pen.hold_snapped {
+            return;
+        }
+        if pen.button == PointerButton::Left && desired_button == PointerButton::Right {
+            pen.button = PointerButton::Right;
+            pen.last_pos = pos;
+            out.push(TouchAction::Command(Command::Cancel));
+            out.push(TouchAction::Input(InputEvent::Pressure {
+                pressure: Some(pressure),
+            }));
+            out.push(TouchAction::Input(InputEvent::PointerDown {
+                pos,
+                button: PointerButton::Right,
+                mods: Modifiers::NONE,
+            }));
+            return;
+        }
+        let step = (pos - pen.last_pos).length();
+        if step.is_finite() {
+            pen.travel += step;
+        }
+        pen.last_pos = pos;
+        if (pos - pen.hold_anchor).length() > self.config.hold_radius_dp {
+            pen.hold_anchor = pos;
+            pen.hold_since_ms = sample.time_ms;
+            pen.hold_checked = false;
+        }
+        out.push(TouchAction::Input(InputEvent::Pressure {
+            pressure: Some(pressure),
+        }));
+        out.push(TouchAction::Input(InputEvent::PointerMove {
+            pos,
+            mods: Modifiers::NONE,
+        }));
+    }
+
+    fn on_pen_end(
+        &mut self,
+        sample: TouchSample,
+        pos: Vec2,
+        canceled: bool,
+        out: &mut Vec<TouchAction>,
+    ) {
+        self.last_pen_up_ms = Some(sample.time_ms);
+        if self.pen.is_some_and(|p| p.pointer_id == sample.pointer_id) {
+            let Some(pen) = self.pen.take() else {
+                return;
+            };
+            if !pen.hold_snapped {
+                if canceled {
+                    out.push(TouchAction::Command(Command::Cancel));
+                } else {
+                    out.push(TouchAction::Input(InputEvent::PointerUp {
+                        pos,
+                        button: pen.button,
+                        mods: Modifiers::NONE,
+                    }));
                 }
             }
         }
@@ -472,7 +494,10 @@ impl TouchRouter {
         if let Some(cohort) = &mut self.tap_cohort {
             cohort.disqualified = true;
         }
-        let was_active = self.fingers.iter().any(|f| f.pointer_id == sample.pointer_id);
+        let was_active = self
+            .fingers
+            .iter()
+            .any(|f| f.pointer_id == sample.pointer_id);
         if was_active {
             self.cancel_finger_pointer(sample.pointer_id, out);
         }
@@ -560,7 +585,11 @@ impl TouchRouter {
                     if let Some(cohort) = &mut self.tap_cohort {
                         cohort.disqualified = true;
                     }
-                    if self.fingers.iter().any(|f| f.pointer_id == sample.pointer_id) {
+                    if self
+                        .fingers
+                        .iter()
+                        .any(|f| f.pointer_id == sample.pointer_id)
+                    {
                         self.cancel_finger_pointer(sample.pointer_id, out);
                     }
                     return;
@@ -642,16 +671,17 @@ impl TouchRouter {
             }
             FingerMode::Drawing { .. } => {
                 out.push(TouchAction::Command(Command::Cancel));
-                if self.fingers.iter().any(|f| f.max_travel > self.config.tap_slop_dp)
+                if self
+                    .fingers
+                    .iter()
+                    .any(|f| f.max_travel > self.config.tap_slop_dp)
                     && let Some(cohort) = &mut self.tap_cohort
                 {
                     cohort.disqualified = true;
                 }
                 self.finger_mode = FingerMode::Pending;
             }
-            FingerMode::Panning {
-                pointer_id: pan_id,
-            } => {
+            FingerMode::Panning { pointer_id: pan_id } => {
                 let pan_pos = self
                     .fingers
                     .iter()
@@ -701,19 +731,12 @@ impl TouchRouter {
         match self.finger_mode {
             FingerMode::Idle | FingerMode::Suppressed => {}
             FingerMode::Drawing {
-                pointer_id: draw_id,
-            } => {
-                if pointer_id == draw_id {
-                    out.push(TouchAction::Input(InputEvent::PointerMove {
-                        pos,
-                        mods: Modifiers::NONE,
-                    }));
-                }
+                pointer_id: active_id,
             }
-            FingerMode::Panning {
-                pointer_id: pan_id,
+            | FingerMode::Panning {
+                pointer_id: active_id,
             } => {
-                if pointer_id == pan_id {
+                if pointer_id == active_id {
                     out.push(TouchAction::Input(InputEvent::PointerMove {
                         pos,
                         mods: Modifiers::NONE,
@@ -721,83 +744,98 @@ impl TouchRouter {
                 }
             }
             FingerMode::Pending => {
-                if self.fingers.len() == 1 {
-                    if max_travel >= self.config.pan_slop_dp {
-                        if let Some(cohort) = &mut self.tap_cohort {
-                            cohort.disqualified = true;
-                        }
-                        self.finger_mode = FingerMode::Panning { pointer_id };
-                        out.push(TouchAction::Input(InputEvent::PointerDown {
-                            pos: start_pos,
-                            button: PointerButton::Middle,
-                            mods: Modifiers::NONE,
-                        }));
-                        out.push(TouchAction::Input(InputEvent::PointerMove {
-                            pos,
-                            mods: Modifiers::NONE,
-                        }));
-                    }
-                } else if self.fingers.len() == 2 {
-                    let f0 = self.fingers[0];
-                    let f1 = self.fingers[1];
-                    let base_mid = (f0.start_pos + f1.start_pos) * 0.5;
-                    let base_span = (f0.start_pos - f1.start_pos).length();
-                    let cur_mid = (f0.pos + f1.pos) * 0.5;
-                    let cur_span = (f0.pos - f1.pos).length();
-                    let moved_past_slop = f0.max_travel > self.config.tap_slop_dp
-                        || f1.max_travel > self.config.tap_slop_dp
-                        || (cur_span - base_span).abs() > self.config.tap_slop_dp
-                        || (cur_mid - base_mid).length() > self.config.tap_slop_dp;
-                    if moved_past_slop {
-                        if let Some(cohort) = &mut self.tap_cohort {
-                            cohort.disqualified = true;
-                        }
-                        out.push(TouchAction::Input(InputEvent::PointerDown {
-                            pos: base_mid,
-                            button: PointerButton::Middle,
-                            mods: Modifiers::NONE,
-                        }));
-                        out.push(TouchAction::Input(InputEvent::PointerMove {
-                            pos: cur_mid,
-                            mods: Modifiers::NONE,
-                        }));
-                        if let Some(delta) = self.pinch_scroll_delta(base_span, cur_span) {
-                            out.push(TouchAction::Input(InputEvent::Scroll {
-                                pos: cur_mid,
-                                delta,
-                            }));
-                        }
-                        self.finger_mode = FingerMode::Pinching {
-                            prev_mid: cur_mid,
-                            prev_span: cur_span,
-                        };
-                    }
-                } else if max_travel > self.config.tap_slop_dp
-                    && let Some(cohort) = &mut self.tap_cohort
-                {
-                    cohort.disqualified = true;
-                }
+                self.on_finger_move_pending(pointer_id, pos, start_pos, max_travel, out);
             }
             FingerMode::Pinching { prev_span, .. } => {
-                if self.fingers.len() >= 2 {
-                    let cur_mid = (self.fingers[0].pos + self.fingers[1].pos) * 0.5;
-                    let cur_span = (self.fingers[0].pos - self.fingers[1].pos).length();
-                    out.push(TouchAction::Input(InputEvent::PointerMove {
-                        pos: cur_mid,
-                        mods: Modifiers::NONE,
-                    }));
-                    if let Some(delta) = self.pinch_scroll_delta(prev_span, cur_span) {
-                        out.push(TouchAction::Input(InputEvent::Scroll {
-                            pos: cur_mid,
-                            delta,
-                        }));
-                    }
-                    self.finger_mode = FingerMode::Pinching {
-                        prev_mid: cur_mid,
-                        prev_span: cur_span,
-                    };
-                }
+                self.on_finger_move_pinching(prev_span, out);
             }
+        }
+    }
+
+    fn on_finger_move_pending(
+        &mut self,
+        pointer_id: i32,
+        pos: Vec2,
+        start_pos: Vec2,
+        max_travel: f32,
+        out: &mut Vec<TouchAction>,
+    ) {
+        if self.fingers.len() == 1 {
+            if max_travel >= self.config.pan_slop_dp {
+                if let Some(cohort) = &mut self.tap_cohort {
+                    cohort.disqualified = true;
+                }
+                self.finger_mode = FingerMode::Panning { pointer_id };
+                out.push(TouchAction::Input(InputEvent::PointerDown {
+                    pos: start_pos,
+                    button: PointerButton::Middle,
+                    mods: Modifiers::NONE,
+                }));
+                out.push(TouchAction::Input(InputEvent::PointerMove {
+                    pos,
+                    mods: Modifiers::NONE,
+                }));
+            }
+        } else if self.fingers.len() == 2 {
+            let f0 = self.fingers[0];
+            let f1 = self.fingers[1];
+            let base_mid = (f0.start_pos + f1.start_pos) * 0.5;
+            let base_span = (f0.start_pos - f1.start_pos).length();
+            let cur_mid = (f0.pos + f1.pos) * 0.5;
+            let cur_span = (f0.pos - f1.pos).length();
+            let moved_past_slop = f0.max_travel > self.config.tap_slop_dp
+                || f1.max_travel > self.config.tap_slop_dp
+                || (cur_span - base_span).abs() > self.config.tap_slop_dp
+                || (cur_mid - base_mid).length() > self.config.tap_slop_dp;
+            if moved_past_slop {
+                if let Some(cohort) = &mut self.tap_cohort {
+                    cohort.disqualified = true;
+                }
+                out.push(TouchAction::Input(InputEvent::PointerDown {
+                    pos: base_mid,
+                    button: PointerButton::Middle,
+                    mods: Modifiers::NONE,
+                }));
+                out.push(TouchAction::Input(InputEvent::PointerMove {
+                    pos: cur_mid,
+                    mods: Modifiers::NONE,
+                }));
+                if let Some(delta) = self.pinch_scroll_delta(base_span, cur_span) {
+                    out.push(TouchAction::Input(InputEvent::Scroll {
+                        pos: cur_mid,
+                        delta,
+                    }));
+                }
+                self.finger_mode = FingerMode::Pinching {
+                    prev_mid: cur_mid,
+                    prev_span: cur_span,
+                };
+            }
+        } else if max_travel > self.config.tap_slop_dp
+            && let Some(cohort) = &mut self.tap_cohort
+        {
+            cohort.disqualified = true;
+        }
+    }
+
+    fn on_finger_move_pinching(&mut self, prev_span: f32, out: &mut Vec<TouchAction>) {
+        if self.fingers.len() >= 2 {
+            let cur_mid = (self.fingers[0].pos + self.fingers[1].pos) * 0.5;
+            let cur_span = (self.fingers[0].pos - self.fingers[1].pos).length();
+            out.push(TouchAction::Input(InputEvent::PointerMove {
+                pos: cur_mid,
+                mods: Modifiers::NONE,
+            }));
+            if let Some(delta) = self.pinch_scroll_delta(prev_span, cur_span) {
+                out.push(TouchAction::Input(InputEvent::Scroll {
+                    pos: cur_mid,
+                    delta,
+                }));
+            }
+            self.finger_mode = FingerMode::Pinching {
+                prev_mid: cur_mid,
+                prev_span: cur_span,
+            };
         }
     }
 
@@ -843,9 +881,7 @@ impl TouchRouter {
                     self.finger_mode = FingerMode::Suppressed;
                 }
             }
-            FingerMode::Panning {
-                pointer_id: pan_id,
-            } => {
+            FingerMode::Panning { pointer_id: pan_id } => {
                 if pointer_id == pan_id {
                     out.push(TouchAction::Input(InputEvent::PointerUp {
                         pos,
@@ -1069,7 +1105,10 @@ mod tests {
         );
 
         // Assert
-        assert!(tap_out.is_empty(), "stationary finger tap emitted {tap_out:?}");
+        assert!(
+            tap_out.is_empty(),
+            "stationary finger tap emitted {tap_out:?}"
+        );
         assert!(
             !pan_out.iter().any(|a| matches!(
                 a,
@@ -1210,11 +1249,9 @@ mod tests {
         let mut out = Vec::new();
 
         // Act 1: stylus barrel button down/move/up
-        let mut barrel_down =
-            touch_sample(1, ToolType::Stylus, TouchPhase::Down, 100.0, 100.0, 10);
+        let mut barrel_down = touch_sample(1, ToolType::Stylus, TouchPhase::Down, 100.0, 100.0, 10);
         barrel_down.stylus_primary = true;
-        let mut barrel_move =
-            touch_sample(1, ToolType::Stylus, TouchPhase::Move, 140.0, 100.0, 20);
+        let mut barrel_move = touch_sample(1, ToolType::Stylus, TouchPhase::Move, 140.0, 100.0, 20);
         barrel_move.stylus_primary = true;
         let mut barrel_up = touch_sample(1, ToolType::Stylus, TouchPhase::Up, 140.0, 100.0, 30);
         barrel_up.stylus_primary = true;
@@ -1341,7 +1378,10 @@ mod tests {
             Tool::Pen,
             &mut out,
         );
-        assert!(out.is_empty(), "finger during hover must be rejected: {out:?}");
+        assert!(
+            out.is_empty(),
+            "finger during hover must be rejected: {out:?}"
+        );
 
         // Act 2: stylus down, finger rejected while down
         router.handle_sample(
@@ -1389,7 +1429,10 @@ mod tests {
             Tool::Pen,
             &mut out,
         );
-        assert!(out.is_empty(), "finger during grace window must be rejected");
+        assert!(
+            out.is_empty(),
+            "finger during grace window must be rejected"
+        );
 
         // Act 4: after grace window (t=500 >= 450), finger pan works again
         router.handle_sample(
@@ -1442,8 +1485,7 @@ mod tests {
         );
 
         // Act 2: large touch_major (>= 28 dp) stays suppressed even if move shrinks
-        let mut big_major =
-            touch_sample(11, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 100);
+        let mut big_major = touch_sample(11, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 100);
         big_major.touch_major = 30.0;
         router.handle_sample(big_major, Tool::Pen, &mut out);
         router.handle_sample(
@@ -1458,8 +1500,7 @@ mod tests {
         );
 
         // Act 3: large normalized size (>= 0.45) stays suppressed until lift
-        let mut big_size =
-            touch_sample(12, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 200);
+        let mut big_size = touch_sample(12, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 200);
         big_size.size = 0.5;
         router.handle_sample(big_size, Tool::Pen, &mut out);
         router.handle_sample(
@@ -1474,7 +1515,10 @@ mod tests {
         );
 
         // Assert
-        assert!(out.is_empty(), "palm contacts must emit no actions: {out:?}");
+        assert!(
+            out.is_empty(),
+            "palm contacts must emit no actions: {out:?}"
+        );
     }
 
     #[test]
@@ -1580,8 +1624,14 @@ mod tests {
         assert_eq!(router.hover_cursor(), None);
 
         // Act 1: hover enter
-        let mut enter =
-            touch_sample(1, ToolType::Stylus, TouchPhase::HoverEnter, 200.0, 100.0, 10);
+        let mut enter = touch_sample(
+            1,
+            ToolType::Stylus,
+            TouchPhase::HoverEnter,
+            200.0,
+            100.0,
+            10,
+        );
         enter.tilt = 0.3;
         enter.orientation = 0.5;
         router.handle_sample(enter, Tool::Pen, &mut out);
@@ -1621,7 +1671,7 @@ mod tests {
         assert!(approx_eq(moved.orientation, -0.2, EPS));
 
         assert_eq!(router.hover_cursor(), None);
-        assert!(out.is_empty());
+        assert_eq!(out, Vec::new());
     }
 
     #[test]
@@ -2095,7 +2145,7 @@ mod tests {
         out.clear();
         assert_eq!(router.pending_hold_deadline_ms(), Some(2650));
         assert!(!router.tick_hold(2400, || true, &mut out));
-        assert!(out.is_empty());
+        assert_eq!(out, Vec::new());
     }
 
     #[test]

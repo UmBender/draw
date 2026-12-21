@@ -2309,9 +2309,7 @@ pub fn draw_touch_overlay<G: Gpu>(
     now: Instant,
 ) {
     let hover = overlay.hover();
-    let pulse = overlay
-        .pulse_pos()
-        .zip(overlay.pulse_progress(now));
+    let pulse = overlay.pulse_pos().zip(overlay.pulse_progress(now));
     if hover.is_none() && pulse.is_none() {
         return;
     }
@@ -2351,7 +2349,11 @@ pub fn draw_touch_overlay<G: Gpu>(
 /// geometric shape under `core::recognize::recognize` (T230, G4).
 #[must_use]
 pub fn is_preview_recognizable(editor: &Editor) -> bool {
-    editor.preview().as_ref().and_then(recognize::recognize).is_some()
+    editor
+        .preview()
+        .as_ref()
+        .and_then(recognize::recognize)
+        .is_some()
 }
 
 /// Dispatches [`TouchAction`] items produced by [`crate::shell::touch::TouchRouter`]
@@ -4653,14 +4655,17 @@ mod tests {
         assert_ne!(default_ring.color, barrel_eraser_ring.color);
     }
 
-    #[test]
-    fn app_dispatch_touch_actions_drives_editor_pen_pan_pinch_undo_redo_and_hold_recognize() {
-        // Arrange
-        use crate::shell::touch::{TouchConfig, TouchRouter};
+    fn app_test_touch_sample(
+        pointer_id: i32,
+        tool: draw_sys::android::input::ToolType,
+        phase: draw_sys::android::input::TouchPhase,
+        x: f32,
+        y: f32,
+        time_ms: u64,
+    ) -> draw_sys::android::input::TouchSample {
         use draw_sys::android::input::{ToolType, TouchPhase, TouchSample};
-
-        let sample = |id, tool, phase, x, y, time_ms| TouchSample {
-            pointer_id: id,
+        TouchSample {
+            pointer_id,
             tool,
             phase,
             x,
@@ -4679,174 +4684,145 @@ mod tests {
             canceled: phase == TouchPhase::Cancel,
             historical: false,
             time_ms,
-        };
+        }
+    }
 
-        let mut editor = Editor::new();
-        let mut router = TouchRouter::new(TouchConfig::default());
-        let mut overlay = TouchOverlay::default();
-        let mut actions = Vec::new();
-        let now = Instant::now();
+    struct TouchTestHarness {
+        router: crate::shell::touch::TouchRouter,
+        editor: Editor,
+        overlay: TouchOverlay,
+        now: Instant,
+    }
+
+    impl TouchTestHarness {
+        fn new() -> Self {
+            Self {
+                router: crate::shell::touch::TouchRouter::new(
+                    crate::shell::touch::TouchConfig::default(),
+                ),
+                editor: Editor::new(),
+                overlay: TouchOverlay::default(),
+                now: Instant::now(),
+            }
+        }
+
+        fn feed(&mut self, samples: &[draw_sys::android::input::TouchSample]) {
+            let mut actions = Vec::new();
+            for &sample in samples {
+                self.router
+                    .handle_sample(sample, self.editor.tool(), &mut actions);
+            }
+            dispatch_touch_actions(&mut self.editor, &actions, &mut self.overlay, self.now);
+        }
+
+        fn tick_hold(&mut self, now_ms: u64) -> bool {
+            let mut actions = Vec::new();
+            let editor = &self.editor;
+            let snapped =
+                self.router
+                    .tick_hold(now_ms, || is_preview_recognizable(editor), &mut actions);
+            dispatch_touch_actions(&mut self.editor, &actions, &mut self.overlay, self.now);
+            snapped
+        }
+    }
+
+    #[test]
+    fn app_dispatch_touch_actions_drives_editor_pen_pan_pinch_undo_redo_and_hold_recognize() {
+        // Arrange
+        use draw_sys::android::input::{ToolType, TouchPhase};
+
+        let sample = app_test_touch_sample;
+        let mut h = TouchTestHarness::new();
 
         // Act 1: stylus draws a straight line and holds 350 ms -> snaps to Shape::Line
-        router.handle_sample(
-            sample(1, ToolType::Stylus, TouchPhase::Down, 100.0, 100.0, 0),
-            editor.tool(),
-            &mut actions,
-        );
+        let mut stroke = vec![sample(
+            1,
+            ToolType::Stylus,
+            TouchPhase::Down,
+            100.0,
+            100.0,
+            0,
+        )];
         for step in 1..=8 {
             let x = 100.0 + step as f32 * 20.0;
-            router.handle_sample(
-                sample(1, ToolType::Stylus, TouchPhase::Move, x, 100.0, step * 10),
-                editor.tool(),
-                &mut actions,
-            );
+            stroke.push(sample(
+                1,
+                ToolType::Stylus,
+                TouchPhase::Move,
+                x,
+                100.0,
+                step * 10,
+            ));
         }
-        dispatch_touch_actions(&mut editor, &actions, &mut overlay, now);
-        actions.clear();
-        let snapped = router.tick_hold(450, || is_preview_recognizable(&editor), &mut actions);
-        dispatch_touch_actions(&mut editor, &actions, &mut overlay, now);
-        actions.clear();
-        router.handle_sample(
-            sample(1, ToolType::Stylus, TouchPhase::Up, 260.0, 100.0, 470),
-            editor.tool(),
-            &mut actions,
-        );
-        dispatch_touch_actions(&mut editor, &actions, &mut overlay, now);
+        h.feed(&stroke);
+        let snapped = h.tick_hold(450);
+        h.feed(&[sample(
+            1,
+            ToolType::Stylus,
+            TouchPhase::Up,
+            260.0,
+            100.0,
+            470,
+        )]);
 
         // Assert 1
         assert!(snapped);
-        assert!(overlay.pulse_progress(now).is_some());
-        assert_eq!(editor.document().len(), 1);
+        assert!(h.overlay.pulse_progress(h.now).is_some());
+        assert_eq!(h.editor.document().len(), 1);
         assert!(matches!(
-            editor.document().shapes().next().map(|(_, s)| s),
+            h.editor.document().shapes().next().map(|(_, s)| s),
             Some(Shape::Line { .. })
         ));
 
         // Act 2: finger pan after palm grace window
-        actions.clear();
-        let offset_before_pan = editor.camera().offset();
-        router.handle_sample(
+        let offset_before_pan = h.editor.camera().offset();
+        h.feed(&[
             sample(0, ToolType::Finger, TouchPhase::Down, 200.0, 200.0, 900),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(0, ToolType::Finger, TouchPhase::Move, 260.0, 240.0, 920),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(0, ToolType::Finger, TouchPhase::Up, 260.0, 240.0, 940),
-            editor.tool(),
-            &mut actions,
-        );
-        dispatch_touch_actions(&mut editor, &actions, &mut overlay, now);
+        ]);
         assert!(
-            !editor
+            !h.editor
                 .camera()
                 .offset()
                 .approx_eq(offset_before_pan, 1e-3)
         );
 
         // Act 3: two-finger pinch zoom
-        actions.clear();
-        let zoom_before = editor.camera().zoom();
-        router.handle_sample(
+        let zoom_before = h.editor.camera().zoom();
+        h.feed(&[
             sample(0, ToolType::Finger, TouchPhase::Down, 100.0, 200.0, 1000),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(1, ToolType::Finger, TouchPhase::Down, 200.0, 200.0, 1005),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(0, ToolType::Finger, TouchPhase::Move, 50.0, 200.0, 1025),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(1, ToolType::Finger, TouchPhase::Move, 250.0, 200.0, 1025),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(0, ToolType::Finger, TouchPhase::Up, 50.0, 200.0, 1045),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(1, ToolType::Finger, TouchPhase::Up, 250.0, 200.0, 1050),
-            editor.tool(),
-            &mut actions,
-        );
-        dispatch_touch_actions(&mut editor, &actions, &mut overlay, now);
-        assert!(editor.camera().zoom() > zoom_before);
+        ]);
+        assert!(h.editor.camera().zoom() > zoom_before);
 
         // Act 4: two-finger tap Undo reverts RecognizeShape back to Stroke
-        actions.clear();
-        router.handle_sample(
+        h.feed(&[
             sample(0, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 1200),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(1, ToolType::Finger, TouchPhase::Down, 160.0, 100.0, 1210),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(0, ToolType::Finger, TouchPhase::Up, 101.0, 100.0, 1270),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(1, ToolType::Finger, TouchPhase::Up, 161.0, 100.0, 1280),
-            editor.tool(),
-            &mut actions,
-        );
-        dispatch_touch_actions(&mut editor, &actions, &mut overlay, now);
+        ]);
         assert!(matches!(
-            editor.document().shapes().next().map(|(_, s)| s),
+            h.editor.document().shapes().next().map(|(_, s)| s),
             Some(Shape::Stroke { .. })
         ));
 
         // Act 5: three-finger tap Redo restores Shape::Line
-        actions.clear();
-        router.handle_sample(
+        h.feed(&[
             sample(0, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 1500),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(1, ToolType::Finger, TouchPhase::Down, 160.0, 100.0, 1510),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(2, ToolType::Finger, TouchPhase::Down, 220.0, 100.0, 1520),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(0, ToolType::Finger, TouchPhase::Up, 101.0, 100.0, 1570),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(1, ToolType::Finger, TouchPhase::Up, 161.0, 100.0, 1580),
-            editor.tool(),
-            &mut actions,
-        );
-        router.handle_sample(
             sample(2, ToolType::Finger, TouchPhase::Up, 221.0, 100.0, 1590),
-            editor.tool(),
-            &mut actions,
-        );
-        dispatch_touch_actions(&mut editor, &actions, &mut overlay, now);
+        ]);
         assert!(matches!(
-            editor.document().shapes().next().map(|(_, s)| s),
+            h.editor.document().shapes().next().map(|(_, s)| s),
             Some(Shape::Line { .. })
         ));
     }
@@ -4858,7 +4834,9 @@ mod tests {
             .join("docs/decisions/ADR-T230-1 Android touch and pen input arbitration.md");
 
         // Act
-        let text = std::fs::read_to_string(&path).expect("ADR-T230-1 must exist");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            panic!("ADR-T230-1 must exist at {}", path.display());
+        };
 
         // Assert
         for required in [

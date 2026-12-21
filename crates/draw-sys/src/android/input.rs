@@ -456,7 +456,16 @@ pub fn decode_motion_batch(batch: &MotionBatch, out: &mut Vec<TouchSample>) {
         MotionAction::HoverEnter | MotionAction::HoverMove | MotionAction::HoverExit => {
             TouchPhase::HoverMove
         }
-        _ => TouchPhase::Move,
+        MotionAction::Down
+        | MotionAction::Up
+        | MotionAction::Move
+        | MotionAction::Cancel
+        | MotionAction::PointerDown
+        | MotionAction::PointerUp
+        | MotionAction::Scroll
+        | MotionAction::ButtonPress
+        | MotionAction::ButtonRelease
+        | MotionAction::Other(_) => TouchPhase::Move,
     };
 
     for frame in &batch.history {
@@ -471,7 +480,7 @@ pub fn decode_motion_batch(batch: &MotionBatch, out: &mut Vec<TouchSample>) {
 
     for (idx, p) in batch.current.iter().enumerate() {
         let (phase, canceled) = match batch.action {
-            MotionAction::Down => {
+            MotionAction::Down | MotionAction::PointerDown => {
                 if idx == batch.action_index {
                     (TouchPhase::Down, false)
                 } else {
@@ -487,13 +496,6 @@ pub fn decode_motion_batch(batch: &MotionBatch, out: &mut Vec<TouchSample>) {
             }
             MotionAction::Move => (TouchPhase::Move, false),
             MotionAction::Cancel => (TouchPhase::Cancel, true),
-            MotionAction::PointerDown => {
-                if idx == batch.action_index {
-                    (TouchPhase::Down, false)
-                } else {
-                    (TouchPhase::Move, false)
-                }
-            }
             MotionAction::PointerUp => {
                 if idx == batch.action_index {
                     if flag_canceled {
