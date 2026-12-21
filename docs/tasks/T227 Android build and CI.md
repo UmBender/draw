@@ -1,11 +1,11 @@
 ---
 id: T227
 title: Android build and CI
-status: ready
+status: in-progress
 wave: 101
 branch: task/T227-android-build-and-ci
 depends_on: []
-adrs: []
+adrs: [ADR-T227-1]
 feature: ""
 tutorial: ""
 tags: [task, android, build, ci]
@@ -27,12 +27,17 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 
 ## Spec
 
-- **AC-1 (Toolchain ADR)** — Add `docs/decisions/ADR-T227-1 Android build toolchain and APK packaging.md` (status `accepted`) recording: `aarch64-linux-android` target, pinned NDK version and minimum API level (`minSdk = 26`, `targetSdk = 35` for Lenovo Tab M11 / Android 15), `cargo-ndk`, Gradle/AGP versions, `NativeActivity` entry point (or thin `AppCompatActivity` calling into Rust), `cdylib` crate setup, and keeping desktop builds unchanged under [[ADR-0014 Minimal dependencies and no unsafe]] and [[ADR-T82-1 Shipped binary limit of 20 MiB]].
-- **AC-2 (`pdf` feature gate)** — Declare `pdf = []` in `Cargo.toml` (off by default, empty until [[T233 PDF pages as backgrounds]]). `scripts/check.sh` and desktop builds are unaffected.
-- **AC-3 (Android library target & Gradle project)** — Add `packaging/android/` with Gradle wrapper metadata, `settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, `AndroidManifest.xml` (app id, label, icon, landscape/portrait orientation support, `minSdk` / `targetSdk`, debug-only signing config), and `proguard`/resource files needed to turn `libdraw.so` into a debug APK.
-- **AC-4 (CI workflow job)** — Add an `android` job in `.github/workflows/` that installs the NDK / `aarch64-linux-android` target / `cargo-ndk`, builds with warnings denied (`RUSTFLAGS="-D warnings"` or clippy for the target), packages a debug APK with Gradle, and uploads it as an artifact. Do not alter existing Linux/Windows jobs.
-- **AC-5 (Build/install script)** — Add `scripts/android.sh` (executable, `set -euo pipefail`) with subcommands (`check`, `build`, `install`, `log`) that invokes `cargo-ndk`, Gradle, and `adb` cleanly, failing with clear messages when a prerequisite tool is missing.
-- **AC-6 (Linux-testable checks)** — Unit/integration checks validate `Cargo.toml` (`pdf` feature exists and is not in `default`), `packaging/android/app/src/main/AndroidManifest.xml` (well-formed XML, activity and permissions), `scripts/android.sh` syntax (`bash -n`), and CI YAML structure. `scripts/check.sh` stays green.
+- **AC-1 (Toolchain ADR)** — Add `docs/decisions/ADR-T227-1 Android build toolchain and APK packaging.md` (status `accepted`) recording: `aarch64-linux-android` target (`arm64-v8a`), pinned NDK `27.2.12479018` (r27c) and API levels (`minSdk = 26`, `compileSdk = 35`, `targetSdk = 35` for Lenovo Tab M11 / Android 15), `cargo-ndk` (`4.1.2`), Gradle `8.11.1` / AGP `8.7.3` (wrapper properties without committing binary `gradle-wrapper.jar`), `android.app.NativeActivity` entry point with `android.app.lib_name = "draw"`, `[lib] crate-type = ["rlib", "cdylib"]`, and keeping desktop builds unchanged under [[ADR-0014 Minimal dependencies and no unsafe]] and [[ADR-T82-1 Shipped binary limit of 20 MiB]].
+  - Tests (`tests/android.rs`): `adr_t227_1_exists_and_records_toolchain_contract`.
+- **AC-2 (`pdf` feature gate and `cdylib` target)** — Declare `[features]` with `default = []` and `pdf = []` (off by default, empty until [[T233 PDF pages as backgrounds]]) and `[lib] crate-type = ["rlib", "cdylib"]` in root `Cargo.toml`. `scripts/check.sh`, `tests/deps.rs`, `tests/unsafe_levels.rs`, and desktop builds stay unaffected.
+  - Tests (`tests/android.rs`): `cargo_toml_declares_pdf_feature_off_by_default`, `cargo_toml_declares_rlib_and_cdylib`.
+- **AC-3 (Android Gradle project & manifest)** — Add `packaging/android/` with Gradle wrapper metadata (`gradle/wrapper/gradle-wrapper.properties` pinning Gradle `8.11.1`), `settings.gradle.kts`, `build.gradle.kts` (pinning AGP `8.7.3`), `app/build.gradle.kts` (`applicationId = "io.github.umbender.draw"`, `compileSdk = 35`, `minSdk = 26`, `targetSdk = 35`, `arm64-v8a` ABI filter, debug signing config without committed binary keystore), `app/proguard-rules.pro`, `packaging/android/.gitignore` (ignoring `.gradle/`, `build/`, `app/build/`, `app/src/main/jniLibs/`, `local.properties`), `app/src/main/AndroidManifest.xml` (`android.app.NativeActivity`, `android.app.lib_name = "draw"`, `MAIN`/`LAUNCHER` intent filter, portrait/landscape + resizable support, OpenGL ES 3.0 `uses-feature`, no `INTERNET` or legacy `WRITE_EXTERNAL_STORAGE` permissions), and pure-XML resources (`strings.xml`, `themes.xml`, API 26+ adaptive launcher icon drawables/mipmaps).
+  - Tests (`tests/android.rs`): `android_gradle_project_files_exist_and_pin_versions`, `android_manifest_is_well_formed_xml_with_activity_and_features`.
+- **AC-4 (CI workflow job)** — Add an `android` job in `.github/workflows/ci.yml` (`runs-on: ubuntu-latest`, SHA-pinned actions only, read-only permissions) that installs `aarch64-linux-android`, NDK `27.2.12479018` + SDK 35, and `cargo-ndk 4.1.2`, builds `libdraw.so` with `RUSTFLAGS="-D warnings"` and assembles the debug APK via `scripts/android.sh build`, and uploads `packaging/android/app/build/outputs/apk/debug/app-debug.apk` as artifact `android-debug-apk`. Existing Linux/Windows/coverage/msrv/site jobs remain untouched.
+  - Tests (`tests/android.rs`): `ci_android_job_builds_and_uploads_debug_apk`, plus existing `tests/ci.rs` guards (`workflow_actions_are_pinned_to_full_sha`, `workflow_permissions_are_read_only`).
+- **AC-5 (Build/install script)** — Add `scripts/android.sh` (executable, `#!/usr/bin/env bash`, `set -euo pipefail`) with subcommands `check`, `build`, `install`, `log`, and `--help` that auto-detects `ANDROID_HOME`/`ANDROID_NDK_HOME`, invokes `cargo-ndk` (`-t arm64-v8a -p 26`, `RUSTFLAGS="${RUSTFLAGS:--D warnings}"`), Gradle (`./gradlew` if local wrapper jar exists, else system `gradle`), and `adb`, failing with clear actionable stderr messages when any prerequisite tool or env var is missing.
+  - Tests (`tests/android.rs`): `android_script_has_valid_bash_syntax_and_strict_mode`, `android_script_supports_all_subcommands_and_reports_missing_tools`.
+- **AC-6 (Linux-testable checks)** — All checks in `tests/android.rs` run cleanly under `scripts/check.sh` on Linux (with `#[cfg(target_os = "linux")]` guarding only Unix executable-bit and bash-execution tests so Windows CI stays green), and `cargo ndk -t arm64-v8a -p 26 check --lib` passes locally.
 
 ## Out of scope
 
@@ -46,20 +51,27 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - `.github/workflows/` (Android job only)
 - `Cargo.toml` (`[features]`, `[lib]` / Android target cfg only)
 - `scripts/android.sh`
+- `tests/android.rs`
 - `docs/decisions/ADR-T227-1*.md`
 - `docs/tasks/T227 Android build and CI.md`
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T227): …`
+- [x] spec — `docs(T227): specify Android build and CI acceptance criteria`
 - [ ] tests — `test(T227): …`
-- [ ] models — `feat(T227): …`
+- [x] models — skipped (no new Rust data models or traits; T227 is build, packaging, and CI configuration only)
 - [ ] behaviour — `feat(T227): …`
 - [ ] quality — `chore(T227): …`
 - [ ] docs — `docs(T227): …`
 
 ## Learning path
 
-Settled in the spec step.
+None (`feature: ""`, `tutorial: ""`): T227 is build, packaging, and CI infrastructure; user-facing Android runtime behaviour begins in [[T229 Android platform]].
 
 ## Log
+
+- 2026-12-20 — Created branch `task/T227-android-build-and-ci` from `main`, wrote [[ADR-T227-1 Android build toolchain and APK packaging]], and refined AC-1..AC-6 with concrete tests in `tests/android.rs`.
+- 2026-12-20 — UNATTENDED CHOICE: Added new test file `tests/android.rs` to *Files owned* so AC-6 Linux-testable checks live in their own integration test without editing unowned `tests/ci.rs` or `tests/packaging.rs`.
+- 2026-12-20 — UNATTENDED CHOICE: Chose `android.app.NativeActivity` (zero Java/AndroidX dependencies, matching [[T229 Android platform]]'s `ANativeWindow`/`AInputQueue` design), pure-XML API 26+ adaptive launcher icons, and `gradle-wrapper.properties` without committing binary `gradle-wrapper.jar` (keeping all tracked files compatible with `.gitattributes` and `tests/ci.rs::gitattributes_keeps_lf_and_binary_goldens`).
+- 2026-12-20 — UNATTENDED CHOICE: Denied warnings on Android builds via `RUSTFLAGS="-D warnings"` (per AC-4) rather than `cargo clippy --target aarch64-linux-android`, because `src/shell/render.rs` and `src/shell/ui_text.rs` (outside T227's *Files owned*) currently trigger `clippy::missing_const_for_thread_local` on the Android target.
+- 2026-12-20 — Skipped `models` step: T227 adds no Rust types, structs, enums, or trait signatures.
