@@ -1131,4 +1131,130 @@ mod tests {
         assert!(platform.paused());
         assert_eq!(platform.close_state(), CloseState::SessionEnding);
     }
+
+    #[test]
+    fn adr_t234_1_exists_and_records_rotation_and_resize_contract() {
+        // Arrange
+        let adr_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/decisions/ADR-T234-1 Android rotation and EGL surface resize.md");
+
+        // Act
+        let text = fs::read_to_string(&adr_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", adr_path.display()));
+
+        // Assert
+        for required in [
+            "id: ADR-T234-1",
+            "status: accepted",
+            "SurfaceResizeState",
+            "SurfaceSyncAction",
+            "recreate_window_surface",
+            "is_surface_lost",
+            "with_android_edge_to_edge_floor",
+            "clear_window",
+            "take_redraw_needed",
+            "take_debug_log",
+            "__draw_android_main",
+        ] {
+            assert!(
+                text.contains(required),
+                "ADR-T234-1 missing required token `{required}`"
+            );
+        }
+    }
+
+    #[test]
+    fn android_platform_reconcile_surface_updates_metrics_redraw_and_debug_log() {
+        use self::egl::SurfaceSyncAction;
+        use self::lifecycle::{ANDROID_MIN_BOTTOM_INSET_DP, ANDROID_MIN_TOP_INSET_DP};
+
+        // Arrange: active landscape AndroidPlatform with edge-to-edge floor on.
+        let mut platform = AndroidPlatform::new();
+        platform.set_edge_to_edge_insets(true);
+        let _ = platform.push_cmd(AppCmd::Create);
+        let _ = platform.push_cmd(AppCmd::Start);
+        let _ = platform.push_cmd(AppCmd::Resume);
+        let _ = platform.push_cmd(AppCmd::InitWindow {
+            width_px: 1920,
+            height_px: 1200,
+            density_dpi: 240,
+        });
+        let mut drained = Vec::new();
+        platform.poll(&mut drained);
+        let _ = platform.take_redraw_needed();
+        while platform.take_debug_log().is_some() {}
+
+        // Act 1: initial settle at landscape.
+        let settled_land = platform.reconcile_surface(Some((1920, 1200)), Some((1920, 1200)));
+        assert_eq!(
+            settled_land,
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        let _ = platform.take_redraw_needed();
+        while platform.take_debug_log().is_some() {}
+
+        // Act 2: rotate to portrait with 1-frame EGL lag.
+        let lag = platform.reconcile_surface(Some((1200, 1920)), Some((1920, 1200)));
+
+        // Assert 2: renders at actual EGL size, flags redraw_needed, logs diagnostics.
+        assert_eq!(
+            lag,
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: false,
+                schedule_redraw: true,
+            }
+        );
+        assert!(platform.take_redraw_needed());
+        assert!(!platform.take_redraw_needed());
+        let lag_log = platform.take_debug_log();
+        assert!(
+            lag_log
+                .as_deref()
+                .is_some_and(|line| line.contains("1200x1920") && line.contains("1920x1200")),
+            "expected rotation diagnostic line, got {lag_log:?}"
+        );
+
+        // Act 3: EGL dequeues the portrait backbuffer.
+        drained.clear();
+        let settled_port = platform.reconcile_surface(Some((1200, 1920)), Some((1200, 1920)));
+        platform.poll(&mut drained);
+
+        // Assert 3: metrics updated to portrait, Resize event queued, insets floored, log emitted.
+        assert_eq!(
+            settled_port,
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert!(platform.take_redraw_needed());
+        let metrics = platform.window();
+        assert!(approx_eq(metrics.scale, 1.5));
+        assert!(approx_eq(metrics.width, 800.0));
+        assert!(approx_eq(metrics.height, 1280.0));
+        assert!(
+            drained.iter().any(|ev| matches!(
+                ev,
+                RawEvent::Resize(m) if approx_eq(m.width, 800.0) && approx_eq(m.height, 1280.0)
+            )),
+            "expected portrait Resize event, got {drained:?}"
+        );
+        let insets = Platform::safe_insets(&platform);
+        assert!(insets.top >= ANDROID_MIN_TOP_INSET_DP - 1e-4);
+        assert!(insets.bottom >= ANDROID_MIN_BOTTOM_INSET_DP - 1e-4);
+        assert!(approx_eq(insets.left, 0.0));
+        assert!(approx_eq(insets.right, 0.0));
+        assert!(platform.take_debug_log().is_some());
+
+        // Act 4: RedrawNeeded lifecycle command sets take_redraw_needed once.
+        let _ = platform.push_cmd(AppCmd::RedrawNeeded);
+        assert!(platform.take_redraw_needed());
+        assert!(!platform.take_redraw_needed());
+    }
 }

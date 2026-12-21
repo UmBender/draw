@@ -5765,4 +5765,384 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn cached_frame_rotation_clears_window_and_rebuilds_document_layer() {
+        use crate::shell::recording::{GpuCall, RecordingGpu};
+        use draw_gfx::gpu::{Command, View};
+
+        // Arrange: tablet shell starting in landscape 1280x800 @ 1.5x (1920x1200 px).
+        let mut ctx = RenderCtx::new(RecordingGpu::new());
+        let mut editor = Editor::new();
+        let mut frame = CachedFrame::new(1, false);
+        let shell = TabletShell::new(true);
+        let canvas_clear = hex_color(theme::CANVAS);
+
+        let has_window_clear = |calls: &[GpuCall], expected_view: View| {
+            calls.iter().any(|call| match call {
+                GpuCall::Submit { commands } => commands.iter().any(|cmd| {
+                    matches!(
+                        cmd,
+                        Command::BeginPass {
+                            target: None,
+                            view,
+                            clear: Some(color),
+                        } if approx_eq(view.width, expected_view.width, 1e-3)
+                            && approx_eq(view.height, expected_view.height, 1e-3)
+                            && approx_eq(color.r, canvas_clear.r, 1e-4)
+                            && approx_eq(color.g, canvas_clear.g, 1e-4)
+                            && approx_eq(color.b, canvas_clear.b, 1e-4)
+                            && approx_eq(color.a, canvas_clear.a, 1e-4)
+                    )
+                }),
+                GpuCall::CreateBuffer { .. }
+                | GpuCall::CreateTexture { .. }
+                | GpuCall::WriteTexture { .. }
+                | GpuCall::CreateTarget { .. }
+                | GpuCall::Pipeline { .. }
+                | GpuCall::SetFilter { .. }
+                | GpuCall::ReadTexture { .. } => false,
+            })
+        };
+
+        let target_sizes = |calls: &[GpuCall]| -> Vec<(u32, u32)> {
+            calls
+                .iter()
+                .filter_map(|call| match call {
+                    GpuCall::CreateTarget { desc, .. } => Some((desc.width, desc.height)),
+                    GpuCall::CreateBuffer { .. }
+                    | GpuCall::CreateTexture { .. }
+                    | GpuCall::WriteTexture { .. }
+                    | GpuCall::Pipeline { .. }
+                    | GpuCall::SetFilter { .. }
+                    | GpuCall::ReadTexture { .. }
+                    | GpuCall::Submit { .. } => None,
+                })
+                .collect()
+        };
+
+        // Act 1: initial landscape frame.
+        let land_vp = Vec2::new(1280.0, 800.0);
+        let land_view = View {
+            width: land_vp.x,
+            height: land_vp.y,
+        };
+        ctx.set_window(land_view, 1.5);
+        editor.handle(InputEvent::Resize { size: land_vp });
+        let _ = frame.present(&mut ctx, &editor, land_vp, 1.5, true, &[], &shell);
+        let land_calls = ctx.gpu_mut().take_calls();
+
+        // Assert 1: document layer is landscape and FBO 0 is cleared to theme::CANVAS.
+        let land_targets = target_sizes(&land_calls);
+        assert!(
+            land_targets.iter().any(|&(w, h)| w > h),
+            "expected landscape document target, got {land_targets:?}"
+        );
+        assert!(
+            has_window_clear(&land_calls, land_view),
+            "expected FBO 0 clear on initial landscape frame"
+        );
+
+        // Act 2: rotate to portrait 800x1280 @ 1.5x (1200x1920 px).
+        let port_vp = Vec2::new(800.0, 1280.0);
+        let port_view = View {
+            width: port_vp.x,
+            height: port_vp.y,
+        };
+        ctx.set_window(port_view, 1.5);
+        editor.handle(InputEvent::Resize { size: port_vp });
+        let _ = frame.present(&mut ctx, &editor, port_vp, 1.5, false, &[], &shell);
+        let port_calls = ctx.gpu_mut().take_calls();
+
+        // Assert 2: document layer rebuilt for portrait and FBO 0 cleared across portrait viewport.
+        let port_targets = target_sizes(&port_calls);
+        assert!(
+            port_targets.iter().any(|&(w, h)| h > w),
+            "expected rebuilt portrait document target, got {port_targets:?}"
+        );
+        assert!(
+            has_window_clear(&port_calls, port_view),
+            "expected FBO 0 clear on portrait rotation frame"
+        );
+
+        // Act 3: rotate back to landscape 1280x800 @ 1.5x.
+        ctx.set_window(land_view, 1.5);
+        editor.handle(InputEvent::Resize { size: land_vp });
+        let _ = frame.present(&mut ctx, &editor, land_vp, 1.5, false, &[], &shell);
+        let back_calls = ctx.gpu_mut().take_calls();
+
+        // Assert 3: document layer rebuilt for landscape again and FBO 0 cleared.
+        let back_targets = target_sizes(&back_calls);
+        assert!(
+            back_targets.iter().any(|&(w, h)| w > h),
+            "expected rebuilt landscape document target, got {back_targets:?}"
+        );
+        assert!(
+            has_window_clear(&back_calls, land_view),
+            "expected FBO 0 clear after rotating back to landscape"
+        );
+    }
+
+    #[test]
+    fn gather_input_applies_poll_resize_and_insets_in_same_frame() {
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        struct PollMutatingPlatform {
+            metrics: WindowMetrics,
+            insets: SafeInsets,
+            pending_rotation: Option<(WindowMetrics, SafeInsets)>,
+            redraw_needed: bool,
+            debug_log: Option<String>,
+        }
+
+        impl Platform for PollMutatingPlatform {
+            fn poll(&mut self, out: &mut Vec<RawEvent>) {
+                if let Some((metrics, insets)) = self.pending_rotation.take() {
+                    self.metrics = metrics;
+                    self.insets = insets;
+                    self.redraw_needed = true;
+                    self.debug_log = Some("android rotation 1200x1920".to_owned());
+                    out.push(RawEvent::Resize(metrics));
+                }
+            }
+
+            fn window(&mut self) -> WindowMetrics {
+                self.metrics
+            }
+
+            fn clipboard_text(&mut self) -> Option<String> {
+                None
+            }
+
+            fn set_clipboard_text(&mut self, _text: &str) {}
+
+            fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+            fn schedule_update(&mut self) {}
+
+            fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+                std::future::ready(())
+            }
+
+            fn safe_insets(&self) -> SafeInsets {
+                self.insets
+            }
+
+            fn take_redraw_needed(&mut self) -> bool {
+                std::mem::take(&mut self.redraw_needed)
+            }
+
+            fn take_debug_log(&mut self) -> Option<String> {
+                self.debug_log.take()
+            }
+        }
+
+        // Arrange: start in landscape; arm a rotation that only takes effect during poll().
+        let landscape = WindowMetrics {
+            width: 1280.0,
+            height: 800.0,
+            scale: 1.5,
+        };
+        let portrait = WindowMetrics {
+            width: 800.0,
+            height: 1280.0,
+            scale: 1.5,
+        };
+        let mut platform = PollMutatingPlatform {
+            metrics: landscape,
+            insets: SafeInsets {
+                top: 28.0,
+                bottom: 16.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            pending_rotation: None,
+            redraw_needed: false,
+            debug_log: None,
+        };
+        let mut editor = Editor::new();
+        let mut collector = Collector::new();
+        let mut laser = LaserLayer::new();
+        let mut state = InputState::default();
+
+        // Frame 1: settles landscape.
+        let frame1 = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+        assert!(frame1.viewport.approx_eq(Vec2::new(1280.0, 800.0), 1e-3));
+
+        // Act: arm portrait rotation + new insets delivered during Frame 2's poll().
+        platform.pending_rotation = Some((
+            portrait,
+            SafeInsets {
+                top: 32.0,
+                bottom: 20.0,
+                left: 0.0,
+                right: 0.0,
+            },
+        ));
+        let frame2 = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+
+        // Assert: metrics, viewport, editor, insets, and debug log all reflect portrait
+        // in the very same frame (no 1-frame lag).
+        assert!(approx_eq(frame2.metrics.width, 800.0, 1e-3));
+        assert!(approx_eq(frame2.metrics.height, 1280.0, 1e-3));
+        assert!(frame2.viewport.approx_eq(Vec2::new(800.0, 1280.0), 1e-3));
+        assert!(editor.viewport().approx_eq(Vec2::new(800.0, 1280.0), 1e-3));
+        assert!(approx_eq(state.tablet_shell.insets.top, 32.0, 1e-3));
+        assert!(approx_eq(state.tablet_shell.insets.bottom, 20.0, 1e-3));
+        assert!(frame2.dirty);
+        assert!(platform.debug_log.is_none());
+
+        // Act: redraw_needed alone (without resize) also marks the frame dirty.
+        platform.redraw_needed = true;
+        let frame3 = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+        assert!(frame3.dirty);
+    }
+
+    #[test]
+    fn presenter_present_records_device_lost_from_swap_failure() {
+        use crate::shell::recording::{PlatformCall, RecordingGpu, RecordingPlatform};
+        use draw_gfx::gpu::{
+            CommandList, Filter, Gpu, GpuError, PipelineDesc, TargetDesc, TextureDesc, Vertex,
+        };
+
+        /// Wrapper whose `present()` returns `GpuError::DeviceLost` without
+        /// setting a separate sticky `take_device_lost()` flag.
+        struct SwapLossGpu {
+            inner: RecordingGpu,
+            fail_next_present: bool,
+        }
+
+        impl Gpu for SwapLossGpu {
+            type Buffer = <RecordingGpu as Gpu>::Buffer;
+            type Texture = <RecordingGpu as Gpu>::Texture;
+            type Target = <RecordingGpu as Gpu>::Target;
+            type Pipeline = <RecordingGpu as Gpu>::Pipeline;
+
+            fn create_buffer(
+                &mut self,
+                vertices: &[Vertex],
+                indices: &[u32],
+            ) -> Result<Self::Buffer, GpuError> {
+                self.inner.create_buffer(vertices, indices)
+            }
+
+            fn create_texture(
+                &mut self,
+                desc: TextureDesc,
+                rgba: &[u8],
+            ) -> Result<Self::Texture, GpuError> {
+                self.inner.create_texture(desc, rgba)
+            }
+
+            fn write_texture(
+                &mut self,
+                texture: &Self::Texture,
+                rect: [u32; 4],
+                rgba: &[u8],
+            ) -> Result<(), GpuError> {
+                self.inner.write_texture(texture, rect, rgba)
+            }
+
+            fn create_target(&mut self, desc: TargetDesc) -> Result<Self::Target, GpuError> {
+                self.inner.create_target(desc)
+            }
+
+            fn target_texture(&self, target: &Self::Target) -> Self::Texture {
+                self.inner.target_texture(target)
+            }
+
+            fn set_filter(
+                &mut self,
+                texture: &Self::Texture,
+                filter: Filter,
+            ) -> Result<(), GpuError> {
+                self.inner.set_filter(texture, filter)
+            }
+
+            fn read_texture(&mut self, texture: &Self::Texture) -> Result<Vec<u8>, GpuError> {
+                self.inner.read_texture(texture)
+            }
+
+            fn pipeline(&mut self, desc: PipelineDesc) -> Self::Pipeline {
+                self.inner.pipeline(desc)
+            }
+
+            fn submit(&mut self, list: &CommandList<Self>) -> Result<(), GpuError> {
+                let mut inner_list: CommandList<RecordingGpu> = CommandList::new();
+                for cmd in list.commands() {
+                    inner_list.push(cmd.clone());
+                }
+                self.inner.submit(&inner_list)
+            }
+
+            fn present(&mut self) -> Result<(), GpuError> {
+                if std::mem::take(&mut self.fail_next_present) {
+                    return Err(GpuError::DeviceLost);
+                }
+                self.inner.present()
+            }
+        }
+
+        // Arrange: a cached frame with an active document target and a swap that returns DeviceLost.
+        let metrics = WindowMetrics {
+            width: 800.0,
+            height: 600.0,
+            scale: 1.0,
+        };
+        let mut platform = RecordingPlatform::new(metrics);
+        let mut ctx = RenderCtx::new(SwapLossGpu {
+            inner: RecordingGpu::new(),
+            fail_next_present: true,
+        });
+        let mut editor = Editor::new();
+        let mut frame = CachedFrame::new(1, false);
+        let shell = TabletShell::new(true);
+        ctx.sync_window(metrics);
+        editor.handle(InputEvent::Resize {
+            size: Vec2::new(metrics.width, metrics.height),
+        });
+        let _ = frame.present(
+            &mut ctx,
+            &editor,
+            Vec2::new(metrics.width, metrics.height),
+            1.0,
+            true,
+            &[],
+            &shell,
+        );
+        assert!(frame.document.is_some());
+        assert!(frame.key.is_some());
+
+        let mut presenter = Presenter::default();
+
+        // Act: present fails with DeviceLost, then recover runs.
+        presenter.present(&mut platform, ctx.gpu_mut(), true);
+        let lost_recorded = presenter.lost;
+        let _ctx = presenter.recover(&mut platform, ctx, &mut frame);
+
+        // Assert: Presenter recorded DeviceLost from gpu.present(), rebuilt caches, and scheduled a redraw.
+        assert!(lost_recorded);
+        assert!(!presenter.lost);
+        assert!(frame.document.is_none());
+        assert!(frame.key.is_none());
+        assert!(platform.calls().contains(&PlatformCall::ScheduleUpdate));
+    }
 }

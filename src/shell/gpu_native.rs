@@ -286,3 +286,94 @@ impl<P: CloseRequest> draw_sys::platform::Platform for Closing<P> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::ffi::c_void;
+    use std::rc::Rc;
+
+    use draw_gfx::gpu::{Gpu, GpuError};
+    use draw_sys::egl::{ContextError, EglContext, GlContext};
+
+    use super::{SizedGpu, WindowSize};
+
+    #[derive(Clone)]
+    struct TestSharedGl {
+        ctx: Rc<EglContext>,
+        size: Rc<Cell<(u32, u32)>>,
+        queries: Rc<Cell<usize>>,
+    }
+
+    impl TestSharedGl {
+        fn new(ctx: EglContext, initial: (u32, u32)) -> Self {
+            Self {
+                ctx: Rc::new(ctx),
+                size: Rc::new(Cell::new(initial)),
+                queries: Rc::new(Cell::new(0)),
+            }
+        }
+
+        fn set_size(&self, size: (u32, u32)) {
+            self.size.set(size);
+        }
+
+        fn queries(&self) -> usize {
+            self.queries.get()
+        }
+    }
+
+    impl GlContext for TestSharedGl {
+        fn make_current(&self) -> Result<(), ContextError> {
+            self.ctx.make_current()
+        }
+
+        fn swap_buffers(&self) -> Result<(), ContextError> {
+            self.ctx.swap_buffers()
+        }
+
+        fn proc_address(&self, name: &str) -> Option<*const c_void> {
+            self.ctx.proc_address(name)
+        }
+    }
+
+    impl WindowSize for TestSharedGl {
+        fn window_size(&self) -> (u32, u32) {
+            self.queries.set(self.queries.get().saturating_add(1));
+            self.size.get()
+        }
+    }
+
+    #[test]
+    fn sized_gpu_resize_window_syncs_shared_size() {
+        // Arrange: headless EGL context wrapped in a shared size handle.
+        let ctx = EglContext::headless(64, 64)
+            .unwrap_or_else(|err| panic!("headless EGL context required for test: {err}"));
+        let shared = TestSharedGl::new(ctx, (1920, 1200));
+        let mut gpu = SizedGpu::new(shared.clone())
+            .unwrap_or_else(|err| panic!("SizedGpu::new failed: {err}"));
+        assert_eq!(gpu.window_size(), (1920, 1200));
+
+        // Act / Assert: zero dimensions are rejected with BadSize.
+        assert_eq!(gpu.resize_window((0, 1200)), Err(GpuError::BadSize));
+        assert_eq!(gpu.resize_window((1920, 0)), Err(GpuError::BadSize));
+        assert_eq!(gpu.window_size(), (1920, 1200));
+
+        // Act / Assert: rotation updates shared size; resize_window queries it and syncs GlGpu.
+        shared.set_size((1200, 1920));
+        let queries_before = shared.queries();
+        assert_eq!(gpu.resize_window((1200, 1920)), Ok(()));
+        assert!(shared.queries() > queries_before);
+        assert_eq!(gpu.window_size(), (1200, 1920));
+
+        // Act / Assert: prefers authoritative live shared physical size over rounded logical size.
+        shared.set_size((1920, 1200));
+        assert_eq!(gpu.resize_window((1921, 1200)), Ok(()));
+        assert_eq!(gpu.window_size(), (1920, 1200));
+
+        // Act / Assert: falls back to requested size if shared reports transitional zero.
+        shared.set_size((0, 0));
+        assert_eq!(gpu.resize_window((1200, 1920)), Ok(()));
+        assert_eq!(gpu.window_size(), (1200, 1920));
+    }
+}

@@ -3601,4 +3601,115 @@ mod tests {
             "100 tablet UI layout cycles took {elapsed:?}"
         );
     }
+
+    #[test]
+    fn tablet_ui_reflows_expanded_and_medium_within_android_safe_insets_across_rotations() {
+        use draw_sys::android::AndroidPlatform;
+        use draw_sys::android::lifecycle::{
+            ANDROID_MIN_BOTTOM_INSET_DP, ANDROID_MIN_TOP_INSET_DP, AppCmd, ContentRect,
+        };
+        use draw_sys::platform::Platform;
+
+        // Arrange: Lenovo Tab M11 (1920x1200 <-> 1200x1920 @ 240 dpi = 1.5x)
+        // with Android 15 edge-to-edge inset floor enabled.
+        let mut platform = AndroidPlatform::new();
+        platform.set_edge_to_edge_insets(true);
+        let _ = platform.push_cmd(AppCmd::Create);
+        let _ = platform.push_cmd(AppCmd::Start);
+        let _ = platform.push_cmd(AppCmd::Resume);
+        let _ = platform.push_cmd(AppCmd::InitWindow {
+            width_px: 1920,
+            height_px: 1200,
+            density_dpi: 240,
+        });
+        let _ = platform.push_cmd(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 36,
+            right: 1920,
+            bottom: 1152,
+        }));
+
+        let mut editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(320.0, 260.0),
+            Vec2::new(480.0, 380.0),
+        );
+
+        let sequence = [
+            (1920_u32, 1200_u32, SizeClass::Expanded),
+            (1200, 1920, SizeClass::Medium),
+            (1920, 1200, SizeClass::Expanded),
+            (1200, 1920, SizeClass::Medium),
+            (1920, 1200, SizeClass::Expanded),
+            (1200, 1920, SizeClass::Medium),
+        ];
+
+        // Act / Assert: every rotation reflows cleanly inside safe_rect even when
+        // stale transposed ContentRect callbacks arrive from the prior orientation.
+        for (idx, &(w_px, h_px, expected_class)) in sequence.iter().enumerate() {
+            let _ = platform.push_cmd(AppCmd::WindowResized {
+                width_px: w_px,
+                height_px: h_px,
+            });
+            // Stale transposed ContentRect from the opposite orientation must be ignored.
+            let _ = platform.push_cmd(AppCmd::ContentRectChanged(ContentRect {
+                left: 0,
+                top: 42,
+                right: h_px.cast_signed(),
+                bottom: w_px.cast_signed().saturating_sub(24),
+            }));
+
+            let metrics = platform.window();
+            let viewport = Vec2::new(metrics.width, metrics.height);
+            let insets = Platform::safe_insets(&platform);
+            assert!(
+                insets.top >= ANDROID_MIN_TOP_INSET_DP - 1e-4,
+                "step {idx}: top inset {insets:?}"
+            );
+            assert!(
+                insets.bottom >= ANDROID_MIN_BOTTOM_INSET_DP - 1e-4,
+                "step {idx}: bottom inset {insets:?}"
+            );
+            assert!(
+                approx_eq(insets.left, 0.0, 1e-4) && approx_eq(insets.right, 0.0, 1e-4),
+                "step {idx}: unexpected horizontal inset {insets:?}"
+            );
+
+            editor.handle(InputEvent::Resize { size: viewport });
+            let safe = safe_rect(viewport, insets);
+
+            let mut state = TabletUiState::default();
+            let dock = layout_dock(viewport, insets, &state, &editor);
+            assert_eq!(dock.size_class, expected_class, "step {idx}");
+            assert!(
+                dock.frame.min.y >= ANDROID_MIN_TOP_INSET_DP - 1e-3,
+                "step {idx}: dock overlaps status bar: {:?}",
+                dock.frame
+            );
+            assert_inside(dock.frame, safe, "dock frame after rotation");
+            for ctrl in &dock.controls {
+                assert_inside(ctrl.rect, safe, "dock control after rotation");
+            }
+
+            for pop in [ActivePopover::Style, ActivePopover::Pages] {
+                state.popover = pop;
+                let popover = must(layout_popover(&dock, &state, &editor), "popover");
+                assert_inside(popover.frame, safe, "popover frame after rotation");
+                for ctrl in &popover.controls {
+                    assert_inside(ctrl.rect, safe, "popover control after rotation");
+                }
+            }
+
+            state.popover = ActivePopover::None;
+            let bar = must(
+                layout_selection_bar(viewport, insets, &dock, &state, &editor),
+                "selection bar",
+            );
+            assert_inside(bar.frame, safe, "selection bar frame after rotation");
+            for ctrl in &bar.controls {
+                assert_inside(ctrl.rect, safe, "selection bar control after rotation");
+            }
+        }
+    }
 }

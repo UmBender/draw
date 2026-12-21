@@ -762,4 +762,240 @@ mod tests {
         assert!(plans[2].es3_bit);
         assert!(plans[2].window_bit);
     }
+
+    #[test]
+    fn regression_t234_stuck_portrait_viewport_after_landscape_portrait_landscape() {
+        // Arrange: Mali-G52 bug #1 — L -> P -> L where EGL lags portrait by one
+        // frame after rotating back to landscape.
+        let mut resize = SurfaceResizeState::new();
+
+        // Act / Assert: initial landscape settles cleanly.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(resize.settled_size(), Some((1920, 1200)));
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Steady
+        );
+
+        // Rotate to portrait (1200x1920) and settle.
+        assert_eq!(
+            resize.reconcile(Some((1200, 1920)), Some((1200, 1920))),
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(resize.settled_size(), Some((1200, 1920)));
+
+        // Rotate back to landscape while EGL still reports portrait for one frame:
+        // must draw at actual backbuffer size (1200x1920) and wake a follow-up frame.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1200, 1920))),
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: false,
+                schedule_redraw: true,
+            }
+        );
+
+        // Next swap dequeues the 1920x1200 landscape buffer: settles immediately.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(resize.settled_size(), Some((1920, 1200)));
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Steady
+        );
+    }
+
+    #[test]
+    fn regression_t234_egl_query_lag_schedules_followup_and_settles_on_swap() {
+        // Arrange: Mali-G52 bug #2 — eglQuerySurface lags behind ANativeWindow
+        // until eglSwapBuffers dequeues the resized buffer.
+        let mut resize = SurfaceResizeState::new();
+        let _ = resize.reconcile(Some((1920, 1200)), Some((1920, 1200)));
+
+        // Act: rotate L -> P with 1-frame EGL lag, then swap dequeues portrait.
+        let lag = resize.reconcile(Some((1200, 1920)), Some((1920, 1200)));
+        let settled = resize.reconcile(Some((1200, 1920)), Some((1200, 1920)));
+        let steady = resize.reconcile(Some((1200, 1920)), Some((1200, 1920)));
+
+        // Assert: lag frame schedules redraw at real EGL size; next frame settles.
+        assert_eq!(
+            lag,
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: false,
+                schedule_redraw: true,
+            }
+        );
+        assert_eq!(
+            settled,
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(steady, SurfaceSyncAction::Steady);
+        assert_eq!(resize.settled_size(), Some((1200, 1920)));
+
+        // Act: if EGL stays stuck past MAX_SURFACE_LAG_FRAMES, escalate to RecreateSurface.
+        for _ in 0..MAX_SURFACE_LAG_FRAMES {
+            assert_eq!(
+                resize.reconcile(Some((1920, 1200)), Some((1200, 1920))),
+                SurfaceSyncAction::Present {
+                    size: (1200, 1920),
+                    size_changed: false,
+                    schedule_redraw: true,
+                }
+            );
+        }
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1200, 1920))),
+            SurfaceSyncAction::RecreateSurface {
+                target_size: (1920, 1200),
+            }
+        );
+    }
+
+    #[test]
+    fn regression_t234_repeated_rotations_recreate_surface_bounded_without_seam() {
+        // Arrange: Mali-G52 bug #3 — 12 consecutive rotations where EGL requires
+        // bounded surface recreation on every orientation change.
+        let mut resize = SurfaceResizeState::new();
+        let mut current = (1920_u32, 1200_u32);
+        let _ = resize.reconcile(Some(current), Some(current));
+
+        // Act / Assert: 12 consecutive rotations each reset their retry budget and
+        // never issue a mismatched viewport onto the old backbuffer.
+        for step in 0..12_u32 {
+            let next = if step % 2 == 0 {
+                (1200, 1920)
+            } else {
+                (1920, 1200)
+            };
+            for _ in 0..MAX_SURFACE_LAG_FRAMES {
+                let action = resize.reconcile(Some(next), Some(current));
+                assert_eq!(
+                    action,
+                    SurfaceSyncAction::Present {
+                        size: current,
+                        size_changed: false,
+                        schedule_redraw: true,
+                    }
+                );
+            }
+            assert_eq!(
+                resize.reconcile(Some(next), Some(current)),
+                SurfaceSyncAction::RecreateSurface { target_size: next }
+            );
+            resize.on_surface_recreated(Some(next));
+            assert_eq!(
+                resize.reconcile(Some(next), Some(next)),
+                SurfaceSyncAction::Present {
+                    size: next,
+                    size_changed: true,
+                    schedule_redraw: false,
+                }
+            );
+            assert_eq!(resize.settled_size(), Some(next));
+            current = next;
+        }
+
+        // Assert: recreation attempts are bounded per target size so a permanently
+        // mismatched driver never loops forever on RecreateSurface.
+        let stuck_target = (1200, 1920);
+        for _ in 0..MAX_SURFACE_LAG_FRAMES {
+            let _ = resize.reconcile(Some(stuck_target), Some(current));
+        }
+        assert_eq!(
+            resize.reconcile(Some(stuck_target), Some(current)),
+            SurfaceSyncAction::RecreateSurface {
+                target_size: stuck_target,
+            }
+        );
+        for _ in 0..MAX_SURFACE_RECREATE_ATTEMPTS {
+            resize.on_surface_recreated(Some(current));
+        }
+        let after_cap = resize.reconcile(Some(stuck_target), Some(current));
+        assert!(
+            !matches!(after_cap, SurfaceSyncAction::RecreateSurface { .. }),
+            "expected bounded recreation, got {after_cap:?}"
+        );
+    }
+
+    #[test]
+    fn surface_resize_ignores_zero_dimensions_and_honors_redraw_needed() {
+        // Arrange
+        let mut resize = SurfaceResizeState::new();
+
+        // Act / Assert: zero and missing sizes are ignored as transitional.
+        assert_eq!(resize.reconcile(None, None), SurfaceSyncAction::Steady);
+        assert_eq!(
+            resize.reconcile(Some((0, 1200)), Some((0, 0))),
+            SurfaceSyncAction::Steady
+        );
+        assert_eq!(
+            resize.reconcile(Some((1920, 0)), None),
+            SurfaceSyncAction::Steady
+        );
+        assert_eq!(resize.settled_size(), None);
+
+        // Settle at landscape, then feed zero dimensions: settled size preserved.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(
+            resize.reconcile(Some((0, 0)), Some((0, 1200))),
+            SurfaceSyncAction::Steady
+        );
+        assert_eq!(resize.settled_size(), Some((1920, 1200)));
+
+        // Explicit redraw_needed forces one Present with size_changed = true.
+        resize.mark_redraw_needed();
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Steady
+        );
+
+        // Detaching clears settled size so the next attach presents cleanly.
+        resize.on_surface_detached();
+        assert_eq!(resize.settled_size(), None);
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+    }
 }
