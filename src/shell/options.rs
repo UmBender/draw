@@ -104,6 +104,9 @@ pub struct Options {
     /// Whether to start the window in a detached background process and
     /// return to the shell at once (`--detach`).
     pub detach: bool,
+    /// Whether to enable the adaptive tablet touch interface (`--tablet-ui`,
+    /// T231, ADR-T231-1).
+    pub tablet_ui: bool,
 }
 
 impl Default for Options {
@@ -126,6 +129,7 @@ impl Default for Options {
             file: None,
             background: None,
             detach: false,
+            tablet_ui: false,
         }
     }
 }

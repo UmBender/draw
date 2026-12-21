@@ -7,12 +7,17 @@
 
 use crate::shell::{ui_shapes, ui_text};
 
+use crate::core::command::Command;
 use crate::core::command_palette::{CommandPalette, VISIBLE_ROWS, chord_label, visible_window};
 use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::core::keymap::KeyChord;
 use crate::shell::render::{hex_color, hex_color_alpha};
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::{DockEdge, Handedness};
 use crate::theme;
 use draw_gfx::gpu::{Color, Gpu};
+use draw_sys::android::lifecycle::SafeInsets;
 
 /// Widest the panel gets, in pixels.
 const PANEL_WIDTH_PX: f32 = 520.0;
@@ -193,6 +198,230 @@ fn draw_row_text<G: Gpu>(ctx: &mut RenderCtx<G>, label: &str, x: f32, y: f32, co
         TEXT_PX,
         color,
     );
+}
+
+// ---- Touch-friendly command palette & document menu (T231, M3) -------------
+
+/// Minimum height of one tappable command row in the touch palette, in dp (M3).
+pub const TOUCH_ROW_DP: f32 = 48.0;
+
+/// Vertical drag distance in dp before a finger touch turns into a list scroll
+/// instead of a row tap (M3).
+pub const TOUCH_DRAG_THRESHOLD_DP: f32 = 8.0;
+
+/// Category filter chips displayed in the touch command palette (M3, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaletteCategory {
+    /// Every command in the palette (default).
+    #[default]
+    All,
+    /// Drawing and editing tools.
+    Tools,
+    /// Colours, stroke width, and smoothing.
+    Style,
+    /// Selection, clipboard, undo/redo, z-order, align, and distribute.
+    Edit,
+    /// Camera zoom/reset/fit, pages, and toolbar visibility.
+    View,
+    /// Smart snap, grid snap, numbering, grid size, and shape recognition.
+    Helpers,
+}
+
+impl PaletteCategory {
+    /// All categories in display order.
+    pub const ALL: [Self; 6] = [
+        Self::All,
+        Self::Tools,
+        Self::Style,
+        Self::Edit,
+        Self::View,
+        Self::Helpers,
+    ];
+
+    /// Short ASCII chip label for this category.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        todo!("T231 behaviour: PaletteCategory::label")
+    }
+
+    /// Returns whether `command` belongs to this category.
+    #[must_use]
+    pub fn matches(self, command: Command) -> bool {
+        let _ = command;
+        todo!("T231 behaviour: PaletteCategory::matches")
+    }
+}
+
+/// Top-level quick document and tablet layout actions in the touch command
+/// palette (M3, L2, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickAction {
+    /// Save the `.draw` document (`Command::SaveFile`).
+    SaveFile,
+    /// Export the current view as PNG (`Command::ExportView`).
+    ExportPng,
+    /// Export the drawing as SVG (`Command::ExportSvg`).
+    ExportSvg,
+    /// Clear all unlocked shapes on the active page (`Command::ClearAll`).
+    ClearPage,
+    /// Unlock every locked shape (`Command::UnlockAll`).
+    UnlockAll,
+    /// Toggle finger-draws mode (`P2`).
+    ToggleFingerDraws,
+    /// Move the floating tablet dock to a chosen edge (`L2`).
+    SetDockEdge(DockEdge),
+    /// Toggle right-handed / left-handed dock mirroring (`L2`).
+    ToggleHandedness,
+}
+
+/// Interactive scroll, drag, and filter state for the touch command palette
+/// (M3, ADR-T231-1).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TouchPaletteState {
+    /// Active category filter chip.
+    pub category: PaletteCategory,
+    /// Vertical scroll offset of the command list in logical dp (`0.0..=max_scroll`).
+    pub scroll_px: f32,
+    /// Whether an active finger gesture has crossed [`TOUCH_DRAG_THRESHOLD_DP`]
+    /// and is scrolling the command list.
+    pub dragging: bool,
+    /// Pointer-down origin inside the command list, if a touch gesture is active.
+    pub(crate) pointer_down: Option<Vec2>,
+    /// Scroll offset at the start of the current pointer gesture.
+    pub(crate) scroll_at_down: f32,
+    /// Command row under `pointer_down` before dragging began.
+    pub(crate) pressed_command: Option<Command>,
+}
+
+impl TouchPaletteState {
+    /// Resets scroll offset and active drag tracking when reopening the palette.
+    pub fn reset(&mut self) {
+        todo!("T231 behaviour: TouchPaletteState::reset")
+    }
+}
+
+/// One laid-out category filter chip in [`TouchPaletteLayout`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CategoryChip {
+    /// Category represented by this chip.
+    pub category: PaletteCategory,
+    /// Hit and visual rectangle in logical dp (`>= 48 dp`).
+    pub rect: Aabb,
+}
+
+/// One laid-out quick action button in [`TouchPaletteLayout`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuickActionButton {
+    /// Quick action triggered on tap.
+    pub action: QuickAction,
+    /// Short ASCII label drawn inside the button.
+    pub label: &'static str,
+    /// Hit and visual rectangle in logical dp (`>= 48 dp`).
+    pub rect: Aabb,
+}
+
+/// One visible, tappable command row in [`TouchPaletteLayout`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchPaletteRow {
+    /// Editor command executed when tapped.
+    pub command: Command,
+    /// Human-readable command description.
+    pub description: &'static str,
+    /// Keymap shortcut chord for this command.
+    pub chord: KeyChord,
+    /// Hit and visual rectangle in logical dp (`height >= TOUCH_ROW_DP`).
+    pub rect: Aabb,
+}
+
+/// Complete layout of the touch command palette modal (M3, ADR-T231-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TouchPaletteLayout {
+    /// Outer modal panel clamped strictly inside safe insets.
+    pub panel: Aabb,
+    /// Category filter chips (`PaletteCategory::ALL`).
+    pub chips: Vec<CategoryChip>,
+    /// Quick document and tablet layout action buttons.
+    pub quick_actions: Vec<QuickActionButton>,
+    /// Scrollable command list viewport inside `panel`.
+    pub list_clip: Aabb,
+    /// Visible rows overlapping `list_clip`.
+    pub rows: Vec<TouchPaletteRow>,
+    /// Total number of filtered command rows matching query + category.
+    pub total_rows: usize,
+    /// Maximum vertical scroll offset in dp (`>= 0.0`).
+    pub max_scroll: f32,
+}
+
+/// Outcome of routing one [`InputEvent`] against the open touch command palette
+/// (M3, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchPaletteRoute {
+    /// Non-pointer event (e.g. keyboard): leave untouched for `Editor`.
+    Ignored,
+    /// Pointer event consumed with no visual change yet.
+    Swallow,
+    /// Palette state changed (category switched or list scrolled): redraw.
+    Redraw,
+    /// Outside tap dismissed the palette (`Command::Cancel`).
+    Dismiss,
+    /// Row tap selected an editor [`Command`].
+    Apply(Command),
+    /// Quick action button was tapped.
+    QuickAction(QuickAction),
+}
+
+/// Computes the touch command palette layout clamped strictly inside
+/// `safe_rect(viewport, insets)` (M3, ADR-T231-1).
+#[must_use]
+pub fn touch_layout(
+    viewport: Vec2,
+    insets: SafeInsets,
+    palette: &CommandPalette,
+    state: &TouchPaletteState,
+) -> TouchPaletteLayout {
+    let _ = (viewport, insets, palette, state);
+    todo!("T231 behaviour: command_palette::touch_layout")
+}
+
+/// Routes one [`InputEvent`] against the open touch command palette; returns
+/// [`TouchPaletteRoute::Ignored`] for all non-pointer events so desktop and
+/// hardware-keyboard navigation stays unchanged (M3, ADR-T231-1).
+#[must_use]
+pub fn route_touch_palette(
+    viewport: Vec2,
+    insets: SafeInsets,
+    palette: &CommandPalette,
+    state: &mut TouchPaletteState,
+    event: InputEvent,
+) -> TouchPaletteRoute {
+    let _ = (viewport, insets, palette, state, event);
+    todo!("T231 behaviour: command_palette::route_touch_palette")
+}
+
+/// Draws the touch-friendly command palette and document menu over `viewport`
+/// (M3, ADR-T231-1).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_touch<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    palette: &CommandPalette,
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TouchPaletteState,
+    finger_draws: bool,
+    dock_edge: DockEdge,
+    handedness: Handedness,
+) {
+    let _ = (
+        ctx,
+        palette,
+        viewport,
+        insets,
+        state,
+        finger_draws,
+        dock_edge,
+        handedness,
+    );
+    todo!("T231 behaviour: command_palette::draw_touch")
 }
 
 #[cfg(test)]

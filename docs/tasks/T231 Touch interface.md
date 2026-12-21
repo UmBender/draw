@@ -68,7 +68,7 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 
 - [x] spec — `docs(T231): specify touch interface acceptance criteria and ADR`
 - [x] tests — `test(T231): add failing tests for touch interface`
-- [ ] models — `feat(T231): …`
+- [x] models — `feat(T231): add touch interface models and signatures`
 - [ ] behaviour — `feat(T231): …`
 - [ ] quality — `chore(T231): …`
 - [ ] docs — `docs(T231): …`
@@ -85,3 +85,4 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 - 2026-12-21 — UNATTENDED CHOICE: Add `--tablet-ui` as a standalone boolean preview flag (`Options::tablet_ui`, default `false` on desktop, auto-enabled on `#[cfg(target_os = "android")]`) in `src/shell/options.rs` without touching `src/main.rs` (outside *Files owned*).
 - 2026-12-21 — UNATTENDED CHOICE: Set `feature: "Touch interface"` and `tutorial: "Touch interface"` for the Docs step (T230 deferred user-facing tablet documentation to T231).
 - 2026-12-21 — Tests step: added all 27 failing unit tests for AC-1..AC-7 across `src/shell/options.rs`, `src/shell/tablet_ui.rs`, `src/shell/command_palette.rs`, and `src/shell/app.rs` (intentionally red until Models/Behaviour steps).
+- 2026-12-21 — Models step: added documented types, constants, enums, and `todo!()` signatures for `--tablet-ui` in `src/shell/options.rs`, adaptive dock/popovers/selection bar/page drawer/safe-area/exclusion rects in `src/shell/tablet_ui.rs`, touch command palette in `src/shell/command_palette.rs`, and `TabletShell` / `dispatch_with_shell` in `src/shell/app.rs`; verified `cargo build` and `cargo test --no-run` compile cleanly with zero warnings.

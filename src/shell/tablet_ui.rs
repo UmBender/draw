@@ -2,6 +2,517 @@
 //! page & background drawer, contextual selection bar, safe-area clamping, and
 //! system gesture exclusion rects (T231, ADR-T231-1).
 
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+
+use crate::core::background::BackgroundImage;
+use crate::core::command::{Axis, Command, Side, Tool};
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::core::palette::ColorId;
+use crate::shell::render_ctx::RenderCtx;
+
+/// Minimum touch target dimension in density-independent pixels (Material 3, T1).
+pub const MIN_TARGET_DP: f32 = 48.0;
+
+/// Minimum recommended spacing between adjacent touch targets in dp (T1).
+pub const MIN_GAP_DP: f32 = 8.0;
+
+/// Enlarged corner resize handle touch hit box size in dp (T1).
+pub const HANDLE_HIT_DP: f32 = 48.0;
+
+/// Visual corner resize handle size in dp on tablet (T1).
+pub const HANDLE_VISUAL_DP: f32 = 18.0;
+
+/// Maximum per-vertical-edge system gesture exclusion height in dp allowed by
+/// Android (T2).
+pub const MAX_EXCLUSION_HEIGHT_DP: f32 = 200.0;
+
+/// Density-scaled touch layout metrics in dp and physical pixels (T1, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchMetrics {
+    /// Sanitized display density scale (`> 0.0` and finite, defaulting to `1.0`).
+    pub dpi_scale: f32,
+    /// Minimum touch target size in dp (`>= 48.0`).
+    pub min_target_dp: f32,
+    /// Minimum spacing between adjacent touch targets in dp.
+    pub min_gap_dp: f32,
+    /// Corner resize handle touch hit box width and height in dp.
+    pub handle_hit_dp: f32,
+    /// Visual corner resize handle width and height in dp.
+    pub handle_visual_dp: f32,
+}
+
+impl TouchMetrics {
+    /// Builds touch metrics for `dpi_scale`, sanitizing non-finite or
+    /// non-positive scales to `1.0`.
+    #[must_use]
+    pub fn for_dpi(dpi_scale: f32) -> Self {
+        let _ = dpi_scale;
+        todo!("T231 behaviour: TouchMetrics::for_dpi")
+    }
+
+    /// Converts a length in density-independent pixels `dp` to physical pixels.
+    /// Non-finite inputs return `0.0`.
+    #[must_use]
+    pub fn to_physical_px(self, dp: f32) -> f32 {
+        let _ = dp;
+        todo!("T231 behaviour: TouchMetrics::to_physical_px")
+    }
+
+    /// Returns the minimum `48 dp` target size in physical pixels.
+    #[must_use]
+    pub fn min_target_px(self) -> f32 {
+        todo!("T231 behaviour: TouchMetrics::min_target_px")
+    }
+}
+
+/// Physical-pixel screen rectangle excluded from Android system edge gestures
+/// (T2, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GestureExclusionRect {
+    /// Left edge in physical pixels (inclusive).
+    pub left: i32,
+    /// Top edge in physical pixels (inclusive).
+    pub top: i32,
+    /// Right edge in physical pixels (exclusive).
+    pub right: i32,
+    /// Bottom edge in physical pixels (exclusive).
+    pub bottom: i32,
+}
+
+/// Material 3 adaptive viewport width classes (L1, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeClass {
+    /// Landscape / wide tablet (`>= 840 dp`).
+    Expanded,
+    /// Portrait tablet (`600..840 dp`).
+    Medium,
+    /// Split-screen / narrow window (`< 600 dp`).
+    Compact,
+}
+
+impl SizeClass {
+    /// Classifies `width_dp` into [`SizeClass`]; non-finite or non-positive
+    /// widths map to [`SizeClass::Compact`].
+    #[must_use]
+    pub fn from_width_dp(width_dp: f32) -> Self {
+        let _ = width_dp;
+        todo!("T231 behaviour: SizeClass::from_width_dp")
+    }
+}
+
+/// Viewport edge where the floating tablet dock is anchored (L2, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DockEdge {
+    /// Horizontal floating island along the top safe edge (default).
+    #[default]
+    Top,
+    /// Vertical floating island along the left safe edge.
+    Left,
+    /// Vertical floating island along the right safe edge.
+    Right,
+}
+
+/// User handedness controlling dock mirror order and collapsed pill anchor
+/// (L2, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Handedness {
+    /// Standard right-handed layout (default).
+    #[default]
+    RightHanded,
+    /// Mirrored left-handed layout.
+    LeftHanded,
+}
+
+/// Mutually exclusive dock popover currently open (M1, M4, ADR-T231-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActivePopover {
+    /// No dock popover is open.
+    #[default]
+    None,
+    /// Colours, stroke width, smoothing, helper toggles, and Grid steppers.
+    Style,
+    /// Grouped geometric and editing tools (Medium / side-docked / Compact).
+    Shapes,
+    /// Reset view, Fit view, and shell-pinned minimap toggle.
+    Zoom,
+    /// Page switcher tiles and background layer drawer (M4).
+    Pages,
+}
+
+/// Sub-popover attached to the floating contextual selection bar (M2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectionSubPopover {
+    /// No selection bar sub-popover is open.
+    #[default]
+    None,
+    /// Six-colour swatch strip.
+    Color,
+    /// Overflow actions (Paste, Select All, Z-order, Align, Distribute).
+    Overflow,
+}
+
+/// Persistent shell UI state for the adaptive tablet touch interface (T231).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TabletUiState {
+    /// Current dock edge (`Top`, `Left`, or `Right`).
+    pub dock_edge: DockEdge,
+    /// Current handedness mirroring mode.
+    pub handedness: Handedness,
+    /// Currently open dock popover, if any.
+    pub popover: ActivePopover,
+    /// Currently open contextual selection bar sub-popover, if any.
+    pub selection_popover: SelectionSubPopover,
+    /// Whether the minimap overlay is pinned open from the Zoom popover.
+    pub minimap_pinned: bool,
+    /// Whether the user is currently dragging the dock grip handle to move edges.
+    pub dragging_grip: bool,
+}
+
+/// Semantic action or role of a button on the tablet dock or its popovers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockControlKind {
+    /// Drag grip handle used to move the dock between `Top`, `Left`, and `Right`.
+    Grip,
+    /// Select a drawing or editing tool.
+    Tool(Tool),
+    /// Select one of the palette colours.
+    ColorDot(ColorId),
+    /// Toggle a dock popover.
+    OpenPopover(ActivePopover),
+    /// Undo last action.
+    Undo,
+    /// Redo last undone action.
+    Redo,
+    /// Step to the previous page.
+    PagePrev,
+    /// Step to the next page.
+    PageNext,
+    /// Jump directly to a specific zero-based page index.
+    PageTile(usize),
+    /// Decrease stroke width (`Command::WidthDown`).
+    WidthDown,
+    /// Increase stroke width (`Command::WidthUp`).
+    WidthUp,
+    /// Cycle stroke smoothing (`Command::CycleSmoothing`).
+    CycleSmoothing,
+    /// Toggle Smart Snap (`Command::ToggleSmartSnap`).
+    SmartSnap,
+    /// Toggle Grid Snap / dot-grid guide (`Command::ToggleGridSnap`).
+    GridSnap,
+    /// Toggle auto-numbering (`Command::ToggleNumbering`).
+    Numbering,
+    /// Adjust Grid tool column count (`Command::GridCols`).
+    GridCols(i32),
+    /// Adjust Grid tool row count (`Command::GridRows`).
+    GridRows(i32),
+    /// Reset camera to 100% (`Command::ResetView`).
+    ResetView,
+    /// Fit all content in view (`Command::FitView`).
+    FitView,
+    /// Toggle the shell-pinned minimap overlay.
+    ToggleMinimap,
+    /// Clear the active page's background image.
+    ClearBackground,
+    /// Open the touch command palette & document menu (`...`).
+    OpenPalette,
+    /// Collapse or expand the floating dock (`Command::ToggleToolbar`).
+    ToggleCollapse,
+}
+
+/// One laid-out control inside the floating dock or a popover.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DockControl {
+    /// Semantic kind of this control.
+    pub kind: DockControlKind,
+    /// Hit and visual rectangle in logical dp.
+    pub rect: Aabb,
+}
+
+/// Complete layout of the floating dock island (or collapsed pill).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DockLayout {
+    /// Viewport width classification used for this layout.
+    pub size_class: SizeClass,
+    /// Edge where the dock is anchored.
+    pub edge: DockEdge,
+    /// Sanitized safe-area rectangle in logical dp.
+    pub safe: Aabb,
+    /// Outer dock island (or collapsed pill) rectangle in logical dp.
+    pub frame: Aabb,
+    /// Whether the dock is collapsed to a single floating pill.
+    pub collapsed: bool,
+    /// Laid-out dock controls (`>= 48 dp` each).
+    pub controls: Vec<DockControl>,
+}
+
+/// Occupancy state of one page tile in the page drawer (M4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageTileState {
+    /// Currently active page.
+    Current,
+    /// Non-current page that contains at least one shape.
+    Used,
+    /// Non-current page with no shapes.
+    Empty,
+}
+
+/// One laid-out page tile in the page & background drawer (M4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageTile {
+    /// Zero-based page index.
+    pub page: usize,
+    /// Current / Used / Empty visual state.
+    pub state: PageTileState,
+    /// Tile hit rectangle in logical dp (`>= 48 dp`).
+    pub rect: Aabb,
+}
+
+/// Display metadata for the active page's background image layer (M4, T228).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackgroundSummary {
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// Whether the background layer is locked.
+    pub locked: bool,
+}
+
+impl BackgroundSummary {
+    /// Extracts display metadata from `image`, or returns `None` when no
+    /// background image is loaded on the active page.
+    #[must_use]
+    pub fn from_image(image: Option<&BackgroundImage>) -> Option<Self> {
+        let _ = image;
+        todo!("T231 behaviour: BackgroundSummary::from_image")
+    }
+}
+
+/// Page switcher and background layer section inside the Pages popover (M4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageDrawerLayout {
+    /// Laid-out page tiles (`0..PAGE_COUNT`).
+    pub tiles: Vec<PageTile>,
+    /// Active page background metadata, if a background image is loaded.
+    pub background: Option<BackgroundSummary>,
+    /// Background section controls (dot-grid toggle, optional clear action).
+    pub controls: Vec<DockControl>,
+}
+
+/// Laid-out dock popover surface (`Style`, `Shapes`, `Zoom`, or `Pages`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PopoverLayout {
+    /// Which popover this layout describes.
+    pub kind: ActivePopover,
+    /// Outer popover card rectangle in logical dp, clamped inside `safe`.
+    pub frame: Aabb,
+    /// Flat list of all interactive `>= 48 dp` controls in this popover.
+    pub controls: Vec<DockControl>,
+    /// Structured page & background drawer details when `kind == Pages`.
+    pub page_drawer: Option<PageDrawerLayout>,
+}
+
+/// Semantic action of a button on the contextual selection bar or its
+/// sub-popovers (M2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionControlKind {
+    /// Duplicate the selection (`Command::Duplicate`).
+    Duplicate,
+    /// Copy the selection (`Command::Copy`).
+    Copy,
+    /// Cut the selection (`Command::Cut`).
+    Cut,
+    /// Toggle the 6-colour swatch sub-popover.
+    ToggleColor,
+    /// Lock the selection (`Command::LockSelection`).
+    Lock,
+    /// Delete the selection (`Command::DeleteSelection`).
+    Delete,
+    /// Toggle the overflow action sub-popover (`...`).
+    ToggleOverflow,
+    /// Apply a colour swatch to the selection (`Command::SetColor`).
+    Color(ColorId),
+    /// Paste clipboard (`Command::Paste`).
+    Paste,
+    /// Select all shapes (`Command::SelectAll`).
+    SelectAll,
+    /// Raise selection (`Command::RaiseSelection`).
+    Raise,
+    /// Lower selection (`Command::LowerSelection`).
+    Lower,
+    /// Move selection to top (`Command::SelectionToTop`).
+    ToTop,
+    /// Move selection to bottom (`Command::SelectionToBottom`).
+    ToBottom,
+    /// Align selected shapes (`Command::Align`).
+    Align(Side),
+    /// Distribute selected shapes (`Command::Distribute`).
+    Distribute(Axis),
+}
+
+/// One laid-out button on the contextual selection bar or its sub-popover.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectionControl {
+    /// Semantic action of this control.
+    pub kind: SelectionControlKind,
+    /// Hit and visual rectangle in logical dp (`>= 48 dp`).
+    pub rect: Aabb,
+}
+
+/// Laid-out floating contextual selection bar and optional sub-popover (M2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectionBarLayout {
+    /// Outer bar rectangle in logical dp, clamped inside `safe`.
+    pub frame: Aabb,
+    /// Primary bar controls (`>= 48 dp` each).
+    pub controls: Vec<SelectionControl>,
+    /// Optional sub-popover outer rectangle (`Color` or `Overflow`).
+    pub sub_frame: Option<Aabb>,
+    /// Controls inside the open sub-popover, if any.
+    pub sub_controls: Vec<SelectionControl>,
+}
+
+/// Outcome of routing one [`InputEvent`] through the tablet touch interface.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TabletRoute {
+    /// Tablet chrome did not consume the event; forward it to the editor.
+    Forward(InputEvent),
+    /// Apply an editor [`Command`].
+    Apply(Command),
+    /// Tablet UI state changed (popover toggled, grip dragged, minimap pinned);
+    /// redraw overlay without changing document state.
+    Redraw,
+    /// Event was consumed by tablet chrome with no further action.
+    Swallow,
+    /// Open the touch command palette modal.
+    OpenPalette,
+    /// Clear the active page's background image (`Editor::set_background(None)`).
+    ClearBackground,
+}
+
+/// Computes the usable safe rectangle inside `viewport` after applying
+/// sanitized `insets` (T2, ADR-T231-1).
+#[must_use]
+pub fn safe_rect(viewport: Vec2, insets: SafeInsets) -> Aabb {
+    let _ = (viewport, insets);
+    todo!("T231 behaviour: safe_rect")
+}
+
+/// Tests whether logical pointer `pos` hits the enlarged `48 dp × 48 dp` touch
+/// area around any of the four selection corner `handles`, returning the
+/// closest hit handle index and centre (T1, ADR-T231-1).
+#[must_use]
+pub fn hit_selection_handle(
+    handles: &[Vec2; 4],
+    pos: Vec2,
+    metrics: TouchMetrics,
+) -> Option<(usize, Vec2)> {
+    let _ = (handles, pos, metrics);
+    todo!("T231 behaviour: hit_selection_handle")
+}
+
+/// Computes physical-pixel Android system gesture exclusion rectangles for pen
+/// writing bands and side-docked grip handles, capped at
+/// [`MAX_EXCLUSION_HEIGHT_DP`] per vertical edge (T2, ADR-T231-1).
+#[must_use]
+pub fn system_gesture_exclusion_rects(
+    viewport: Vec2,
+    insets: SafeInsets,
+    dpi_scale: f32,
+    dock_edge: DockEdge,
+    dock_rect: Option<Aabb>,
+    pen_active: bool,
+) -> Vec<GestureExclusionRect> {
+    let _ = (
+        viewport, insets, dpi_scale, dock_edge, dock_rect, pen_active,
+    );
+    todo!("T231 behaviour: system_gesture_exclusion_rects")
+}
+
+/// Snaps a dragged grip handle position `pos` to the nearest allowed
+/// [`DockEdge`] inside `safe` (L2, ADR-T231-1).
+#[must_use]
+pub fn snap_dock_edge(pos: Vec2, safe: Aabb) -> DockEdge {
+    let _ = (pos, safe);
+    todo!("T231 behaviour: snap_dock_edge")
+}
+
+/// Lays out the floating tablet dock (or collapsed pill) strictly inside
+/// [`safe_rect`] for the given viewport, insets, UI state, and editor state
+/// (M1, L1, L2).
+#[must_use]
+pub fn layout_dock(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> DockLayout {
+    let _ = (viewport, insets, state, editor);
+    todo!("T231 behaviour: layout_dock")
+}
+
+/// Lays out the active dock popover (`Style`, `Shapes`, `Zoom`, or `Pages`),
+/// clamped strictly inside `dock.safe`, or returns `None` when no popover is
+/// open or the dock is collapsed (M1, M4).
+#[must_use]
+pub fn layout_popover(
+    dock: &DockLayout,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Option<PopoverLayout> {
+    let _ = (dock, state, editor);
+    todo!("T231 behaviour: layout_popover")
+}
+
+/// Lays out the floating contextual selection bar near the selection's screen
+/// bounds, avoiding `dock.frame` and clamping inside [`safe_rect`], or returns
+/// `None` when selection is empty or a drag, text edit, or palette is active
+/// (M2).
+#[must_use]
+pub fn layout_selection_bar(
+    viewport: Vec2,
+    insets: SafeInsets,
+    dock: &DockLayout,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Option<SelectionBarLayout> {
+    let _ = (viewport, insets, dock, state, editor);
+    todo!("T231 behaviour: layout_selection_bar")
+}
+
+/// Routes one [`InputEvent`] against the tablet floating dock, popovers,
+/// contextual selection bar, and enlarged corner resize handles (T1, M1, M2,
+/// M4, L2).
+#[must_use]
+pub fn route(
+    viewport: Vec2,
+    insets: SafeInsets,
+    metrics: TouchMetrics,
+    state: &mut TabletUiState,
+    editor: &Editor,
+    event: InputEvent,
+) -> TabletRoute {
+    let _ = (viewport, insets, metrics, state, editor, event);
+    todo!("T231 behaviour: tablet_ui::route")
+}
+
+/// Draws the floating tablet dock, active popover, contextual selection bar,
+/// and enlarged `18 dp` selection handles in the overlay pass (T1, M1, M2, M4).
+pub fn draw<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    viewport: Vec2,
+    insets: SafeInsets,
+    metrics: TouchMetrics,
+    state: &TabletUiState,
+) {
+    let _ = (ctx, editor, viewport, insets, metrics, state);
+    todo!("T231 behaviour: tablet_ui::draw")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

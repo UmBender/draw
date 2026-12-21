@@ -11,6 +11,7 @@
 //! (ADR-T29-1); an open text block's caret is part of the overlay.
 
 use draw_gfx::gpu::{Color, Filter, Gpu, GpuError, TargetDesc, View};
+use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 #[cfg(target_os = "linux")]
 use draw_sys::signal::{FatalSignal, QuitSignal};
@@ -44,7 +45,7 @@ use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::backend::{self, Backend};
-use crate::shell::command_palette;
+use crate::shell::command_palette::{self, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
@@ -64,6 +65,7 @@ use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
+use crate::shell::tablet_ui::TabletUiState;
 use crate::shell::toolbar::{self, Route};
 use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction};
 use crate::shell::{ui_shapes, ui_text};
@@ -1601,6 +1603,61 @@ fn dispatch(editor: &mut Editor, event: InputEvent, effects: &mut Vec<Effect>) -
         Route::Apply(command) => apply_editor(editor, command, effects),
         Route::Swallow => false,
     }
+}
+
+/// Returns whether the adaptive tablet touch interface is enabled for the
+/// current target and CLI `--tablet-ui` preview `flag` (T231, ADR-T231-1).
+#[must_use]
+pub fn tablet_ui_enabled(flag: bool) -> bool {
+    let _ = flag;
+    todo!("T231 behaviour: tablet_ui_enabled")
+}
+
+/// Shell-side state coordinating the adaptive tablet touch interface, safe
+/// insets, touch command palette, and finger-draws preference (T231,
+/// ADR-T231-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabletShell {
+    /// Whether tablet touch UI mode is active (vs. classic desktop toolbar).
+    pub enabled: bool,
+    /// Current screen-edge safe-area insets in logical dp (`T2`).
+    pub insets: SafeInsets,
+    /// Current display density scale (`T1`).
+    pub dpi_scale: f32,
+    /// Floating dock, popovers, selection bar, and minimap pin state.
+    pub ui: TabletUiState,
+    /// Touch command palette scroll, drag, and category filter state (`M3`).
+    pub palette: TouchPaletteState,
+    /// Whether finger touches draw strokes instead of panning (`P2` / `M3`).
+    pub finger_draws: bool,
+}
+
+impl TabletShell {
+    /// Creates a new tablet shell state with tablet UI `enabled`.
+    #[must_use]
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            insets: SafeInsets::default(),
+            dpi_scale: 1.0,
+            ui: TabletUiState::default(),
+            palette: TouchPaletteState::default(),
+            finger_draws: false,
+        }
+    }
+}
+
+/// Routes one [`InputEvent`] through either the adaptive tablet touch
+/// interface (when `shell.enabled`) or the classic desktop toolbar, then into
+/// [`Editor`] (T231, ADR-T231-1). Returns whether the view needs a redraw.
+pub fn dispatch_with_shell(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    event: InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let _ = (editor, shell, event, effects);
+    todo!("T231 behaviour: dispatch_with_shell")
 }
 
 /// Current overlay, camera, pixel size and cache key for one frame.
