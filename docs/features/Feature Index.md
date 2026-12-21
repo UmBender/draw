@@ -40,3 +40,4 @@ One note per user-visible feature, created by the task that implements it
 | [[Windows]] | [[T187 Windows ADRs and portable seams]], [[T188 Win32 window thread and message loop]], [[T189 Direct3D 11 Gpu]], [[T190 Windows keyboard and pointer]], [[T191 Windows pen and clipboard]], [[T192 Windows platform in main and the e2e suite]], [[T203 Windows clean exit and crash dump]], [[T204 Windows e2e suite and release gate]], [[T193 Windows installer, signing and packages]] | — | done |
 | [[Documentation site]] | [[T208 Documentation site]], [[T209 Shrink the README to point at the site]] | — | done |
 | [[Markdown conversion]] | [[T222 Full Markdown in the converter]], [[T225 Markdown containers, links, images and tables in the converter]] | — | done |
+| [[Background image layer]] | [[T228 Background image layer]] | [[Background image layer]] | done |

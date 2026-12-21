@@ -1,7 +1,7 @@
 ---
 id: T228
 title: Background image layer
-status: review
+status: done
 wave: 101
 branch: task/T228-background-image-layer
 depends_on: []

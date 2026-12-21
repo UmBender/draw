@@ -734,9 +734,9 @@ flowchart TD
 | [[T223 Audit what agent sessions read]] | done | — | `task/T223-audit-agent-sessions` |
 | [[T224 Fenced code blocks in text blocks]] | done | T221 | `task/T224-fenced-code-blocks-in-text-blocks` |
 | [[T225 Markdown containers, links, images and tables in the converter]] | done | T222 | `task/T225-markdown-containers-links-images-tables` |
-| [[T226 Tablet interaction proposal]] | todo | — | `task/T226-tablet-interaction-proposal` |
+| [[T226 Tablet interaction proposal]] | done | — | `task/T226-tablet-interaction-proposal` |
 | [[T227 Android build and CI]] | todo | — | `task/T227-android-build-and-ci` |
-| [[T228 Background image layer]] | todo | — | `task/T228-background-image-layer` |
+| [[T228 Background image layer]] | done | — | `task/T228-background-image-layer` |
 | [[T229 Android platform]] | todo | T227 | `task/T229-android-platform` |
 | [[T230 Touch and pen input on Android]] | todo | T229, T226 | `task/T230-touch-and-pen-input-on-android` |
 | [[T231 Touch interface]] | todo | T230, T226 | `task/T231-touch-interface` |

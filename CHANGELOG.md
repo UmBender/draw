@@ -58,6 +58,10 @@ All notable changes to draw are listed here. The format follows
   blocks, blockquotes, ordered/unordered/task lists (`□` / `■`), links
   with code-styled URLs, image placeholders, GFM tables (as filled-header
   grids), and thematic breaks (new page, or a line inside containers).
+- A page can hold a locked background image behind every stroke
+  (`draw page.png`, `draw --background page.png [file.draw]`), drawn under
+  all shapes, saved inline in `.draw` files (version 1) and snapshots, and
+  included in PNG and SVG exports.
 
 ### Changed
 

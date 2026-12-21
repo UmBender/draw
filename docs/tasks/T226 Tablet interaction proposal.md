@@ -1,7 +1,7 @@
 ---
 id: T226
 title: Tablet interaction proposal
-status: review
+status: done
 wave: 100
 branch: task/T226-tablet-interaction-proposal
 depends_on: []

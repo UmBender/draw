@@ -217,3 +217,4 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 206 | [[ADR-T224-1 Fenced code blocks in text blocks]] | accepted | decision | T221-1 | — |
 | 207 | [[ADR-T222-1 Markdown blocks to shapes]] | accepted | decision | 0014, T224-1 | — |
 | 208 | [[ADR-T225-1 Markdown containers to shapes]] | accepted | decision | 0014 | amends T222-1 |
+| 209 | [[ADR-T228-1 Background image layer and draw file format]] | accepted | decision | 0003, 0005, 0014, T24-5, T108-1, T140-1, T189-2 | amends T108-1 |
