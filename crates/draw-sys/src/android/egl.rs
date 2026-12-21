@@ -168,6 +168,8 @@ mod native {
     const EGL_CONTEXT_MAJOR_VERSION: EglInt = 0x3098;
     const EGL_CONTEXT_MINOR_VERSION: EglInt = 0x30FB;
     const EGL_OPENGL_ES_API: u32 = 0x30A0;
+    const EGL_WIDTH: EglInt = 0x3057;
+    const EGL_HEIGHT: EglInt = 0x3058;
 
     /// Loaded `libEGL.so` function table for Android window surfaces.
     #[derive(Debug)]
@@ -182,6 +184,7 @@ mod native {
         choose_config:
             unsafe extern "C" fn(EglPtr, *const EglInt, *mut EglPtr, EglInt, *mut EglInt) -> u32,
         get_config_attrib: unsafe extern "C" fn(EglPtr, EglPtr, EglInt, *mut EglInt) -> u32,
+        query_surface: unsafe extern "C" fn(EglPtr, EglPtr, EglInt, *mut EglInt) -> u32,
         create_context: unsafe extern "C" fn(EglPtr, EglPtr, EglPtr, *const EglInt) -> EglPtr,
         destroy_context: unsafe extern "C" fn(EglPtr, EglPtr) -> u32,
         // TEST: egl_surface_term_and_reinit_marks_device_lost_once
@@ -210,6 +213,7 @@ mod native {
                     bind_api: *lib.symbol("eglBindAPI")?,
                     choose_config: *lib.symbol("eglChooseConfig")?,
                     get_config_attrib: *lib.symbol("eglGetConfigAttrib")?,
+                    query_surface: *lib.symbol("eglQuerySurface")?,
                     create_context: *lib.symbol("eglCreateContext")?,
                     destroy_context: *lib.symbol("eglDestroyContext")?,
                     create_window_surface: *lib.symbol("eglCreateWindowSurface")?,
@@ -458,6 +462,32 @@ mod native {
             !self.surface.is_null() && self.state.borrow().has_surface()
         }
 
+        /// Queries the live physical `(width, height)` of the attached
+        /// `EGLSurface` via `eglQuerySurface`.
+        #[must_use]
+        pub fn query_surface_size(&self) -> Option<(u32, u32)> {
+            if self.surface.is_null() {
+                return None;
+            }
+            let mut width: EglInt = 0;
+            let mut height: EglInt = 0;
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `display` and `surface` are live EGL handles owned by `self`, and out pointers are valid.
+            let ok_w = unsafe {
+                (self.api.query_surface)(self.display, self.surface, EGL_WIDTH, &raw mut width)
+            };
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `display` and `surface` are live EGL handles owned by `self`, and out pointers are valid.
+            let ok_h = unsafe {
+                (self.api.query_surface)(self.display, self.surface, EGL_HEIGHT, &raw mut height)
+            };
+            if ok_w != 0 && ok_h != 0 && width > 0 && height > 0 {
+                Some((width as u32, height as u32))
+            } else {
+                None
+            }
+        }
+
         /// Takes and clears the sticky surface/device-loss flag (ADR-T189-2).
         pub fn take_surface_lost(&self) -> bool {
             self.state.borrow_mut().take_device_lost()
@@ -537,10 +567,107 @@ mod native {
             }
         }
     }
+
+    /// Cloneable handle to the active [`AndroidEglContext`] and its current
+    /// physical pixel size, shared between [`crate::android::AndroidPlatform`]
+    /// and the shell's `GlGpu`.
+    #[derive(Clone)]
+    pub struct SharedGl {
+        ctx: std::rc::Rc<RefCell<AndroidEglContext>>,
+        size: std::rc::Rc<std::cell::Cell<(u32, u32)>>,
+    }
+
+    impl std::fmt::Debug for SharedGl {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("SharedGl")
+                .field("size", &self.size.get())
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl SharedGl {
+        /// Wraps an initialized [`AndroidEglContext`] and its initial physical
+        /// window size.
+        #[must_use]
+        pub fn new(ctx: AndroidEglContext, size: (u32, u32)) -> Self {
+            Self {
+                ctx: std::rc::Rc::new(RefCell::new(ctx)),
+                size: std::rc::Rc::new(std::cell::Cell::new(size)),
+            }
+        }
+
+        /// Updates the tracked physical window size in pixels.
+        pub fn set_window_size(&self, size: (u32, u32)) {
+            self.size.set(size);
+        }
+
+        /// Current physical window size in pixels.
+        #[must_use]
+        pub fn window_size(&self) -> (u32, u32) {
+            self.size.get()
+        }
+
+        /// Attaches a new `ANativeWindow` surface to the shared EGL context.
+        ///
+        /// # Errors
+        /// Propagates [`ContextError`] from [`AndroidEglContext::attach_window`].
+        ///
+        /// # Safety
+        /// `window` must be a valid, live `ANativeWindow` pointer until
+        /// [`Self::detach_window`] is called.
+        // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+        pub unsafe fn attach_window(
+            &self,
+            window: *mut ANativeWindow,
+            android: &AndroidLib,
+        ) -> Result<(), ContextError> {
+            // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+            // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+            unsafe { self.ctx.borrow_mut().attach_window(window, android) }
+        }
+
+        /// Detaches the current `EGLSurface`.
+        pub fn detach_window(&self) {
+            self.ctx.borrow_mut().detach_window();
+        }
+
+        /// Whether an `EGLSurface` is currently attached.
+        #[must_use]
+        pub fn has_surface(&self) -> bool {
+            self.ctx.borrow().has_surface()
+        }
+
+        /// Queries the live physical `(width, height)` of the attached
+        /// `EGLSurface` via `eglQuerySurface`.
+        #[must_use]
+        pub fn query_surface_size(&self) -> Option<(u32, u32)> {
+            self.ctx.borrow().query_surface_size()
+        }
+
+        /// Takes and clears the sticky surface/device-loss flag.
+        #[must_use]
+        pub fn take_surface_lost(&self) -> bool {
+            self.ctx.borrow().take_surface_lost()
+        }
+    }
+
+    impl GlContext for SharedGl {
+        fn make_current(&self) -> Result<(), ContextError> {
+            self.ctx.borrow().make_current()
+        }
+
+        fn swap_buffers(&self) -> Result<(), ContextError> {
+            self.ctx.borrow().swap_buffers()
+        }
+
+        fn proc_address(&self, name: &str) -> Option<*const c_void> {
+            self.ctx.borrow().proc_address(name)
+        }
+    }
 }
 
 #[cfg(target_os = "android")]
-pub use native::AndroidEglContext;
+pub use native::{AndroidEglContext, SharedGl};
 
 #[cfg(test)]
 mod tests {

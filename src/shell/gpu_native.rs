@@ -11,32 +11,79 @@ use draw_gfx::gpu::{
     CommandList, Filter, Gpu, GpuError, PipelineDesc, TargetDesc, TextureDesc, Vertex,
 };
 use draw_sys::egl::GlContext;
+#[cfg(target_os = "linux")]
 use draw_sys::platform::Platform;
 
+#[cfg(target_os = "linux")]
 use crate::shell::diag::{self, Level};
 
 /// A shared GL handle that knows the current size of its window in pixels.
 pub trait WindowSize: GlContext + Clone {
     /// The size of the window in physical pixels.
     fn window_size(&self) -> (u32, u32);
+
+    /// Whether the underlying EGL surface/context was lost since the last call.
+    fn take_device_lost(&self) -> bool {
+        false
+    }
+
+    /// Presents the drawn frame when the GPU owns buffer swapping (Android);
+    /// desktop platforms swap in `Platform::next_frame`.
+    ///
+    /// # Errors
+    /// [`GpuError::DeviceLost`] or [`GpuError::Backend`] if swapping fails.
+    fn present_surface(&self) -> Result<(), GpuError> {
+        Ok(())
+    }
 }
 
+#[cfg(target_os = "linux")]
 impl WindowSize for draw_sys::x11::SharedGl {
     fn window_size(&self) -> (u32, u32) {
         Self::window_size(self)
     }
 }
 
+#[cfg(target_os = "linux")]
 impl WindowSize for draw_sys::wayland::SharedGl {
     fn window_size(&self) -> (u32, u32) {
         Self::window_size(self)
     }
 }
 
+#[cfg(target_os = "android")]
+impl WindowSize for draw_sys::android::egl::SharedGl {
+    fn window_size(&self) -> (u32, u32) {
+        Self::window_size(self)
+    }
+
+    fn take_device_lost(&self) -> bool {
+        Self::take_surface_lost(self)
+    }
+
+    fn present_surface(&self) -> Result<(), GpuError> {
+        if !self.has_surface() {
+            return Ok(());
+        }
+        self.swap_buffers().map_err(|err| {
+            if self.take_surface_lost() {
+                GpuError::DeviceLost
+            } else {
+                GpuError::Backend(err.to_string())
+            }
+        })
+    }
+}
+
 /// The OpenGL ES Gpu over the X11 window.
+#[cfg(target_os = "linux")]
 pub type X11Gpu = SizedGpu<draw_sys::x11::SharedGl>;
 /// The OpenGL ES Gpu over the Wayland window.
+#[cfg(target_os = "linux")]
 pub type WaylandGpu = SizedGpu<draw_sys::wayland::SharedGl>;
+/// The OpenGL ES Gpu over the Android `ANativeWindow` EGL surface.
+#[cfg(target_os = "android")]
+pub type AndroidGpu = SizedGpu<draw_sys::android::egl::SharedGl>;
 
 /// A [`GlGpu`] that follows the size of its window.
 #[derive(Debug)]
@@ -117,9 +164,18 @@ impl<C: WindowSize> Gpu for SizedGpu<C> {
         }
         self.inner.submit(&inner_list)
     }
+
+    fn take_device_lost(&mut self) -> bool {
+        self.shared.take_device_lost()
+    }
+
+    fn present(&mut self) -> Result<(), GpuError> {
+        self.shared.present_surface()
+    }
 }
 
 /// A native platform that can say its window was asked to close.
+#[cfg(target_os = "linux")]
 pub trait CloseRequest: Platform {
     /// Whether the window manager or compositor asked the window to close.
     fn close_requested(&self) -> bool;
@@ -130,6 +186,7 @@ pub trait CloseRequest: Platform {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl CloseRequest for draw_sys::x11::X11Platform {
     fn close_requested(&self) -> bool {
         Self::close_requested(self)
@@ -140,6 +197,7 @@ impl CloseRequest for draw_sys::x11::X11Platform {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl CloseRequest for draw_sys::wayland::WaylandPlatform {
     fn close_requested(&self) -> bool {
         Self::close_requested(self)
@@ -147,13 +205,16 @@ impl CloseRequest for draw_sys::wayland::WaylandPlatform {
 }
 
 /// The `X11Platform` of the native run, ending the process in order.
+#[cfg(target_os = "linux")]
 pub type ClosingX11 = Closing<draw_sys::x11::X11Platform>;
 /// The `WaylandPlatform` of the native run, ending the process in order.
+#[cfg(target_os = "linux")]
 pub type ClosingWayland = Closing<draw_sys::wayland::WaylandPlatform>;
 
 /// A native platform ending the process in order when the window is closed
 /// or a quit signal arrives: the frame loop of the app has no exit of its
 /// own. The signal flag is the one of [`draw_sys::signal`].
+#[cfg(target_os = "linux")]
 pub struct Closing<P: CloseRequest> {
     /// The wrapped platform.
     inner: P,
@@ -162,6 +223,7 @@ pub struct Closing<P: CloseRequest> {
     on_close: fn(Option<i32>),
 }
 
+#[cfg(target_os = "linux")]
 impl<P: CloseRequest> Closing<P> {
     /// Wraps `inner`; `on_close` ends the process.
     #[must_use]
@@ -173,6 +235,7 @@ impl<P: CloseRequest> Closing<P> {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl<P: CloseRequest> draw_sys::platform::Platform for Closing<P> {
     fn poll(&mut self, out: &mut Vec<draw_sys::platform::RawEvent>) {
         self.inner.poll(out);

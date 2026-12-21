@@ -1560,6 +1560,34 @@ fn route_selection_control(kind: SelectionControlKind, state: &mut TabletUiState
     }
 }
 
+/// Returns whether logical dp point `pos` lands on any active tablet touch UI
+/// surface (floating dock, collapsed pill, open popover, or selection bar), so
+/// single-finger taps reach the UI even when `finger_draws` is `false`.
+#[must_use]
+pub fn hits_ui(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+    pos: Vec2,
+) -> bool {
+    if !pos.is_finite() {
+        return false;
+    }
+    if state.dragging_grip
+        || state.popover != ActivePopover::None
+        || state.selection_popover != SelectionSubPopover::None
+    {
+        return true;
+    }
+    let dock = layout_dock(viewport, insets, state, editor);
+    if dock.frame.contains(pos) {
+        return true;
+    }
+    layout_selection_bar(viewport, insets, &dock, state, editor)
+        .is_some_and(|bar| bar.frame.contains(pos))
+}
+
 /// Routes one [`InputEvent`] against the tablet floating dock, popovers,
 /// contextual selection bar, and enlarged corner resize handles (T1, M1, M2,
 /// M4, L2).

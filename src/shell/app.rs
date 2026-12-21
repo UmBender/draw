@@ -11,6 +11,9 @@
 //! (ADR-T29-1); an open text block's caret is part of the overlay.
 
 use draw_gfx::gpu::{Color, Filter, Gpu, GpuError, TargetDesc, View};
+use draw_sys::android::input::{
+    MotionBatch, ToolType, TouchPhase, TouchSample, decode_motion_batch,
+};
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 #[cfg(target_os = "linux")]
@@ -30,7 +33,7 @@ use crate::core::command::Tool;
 use crate::core::document::ShapeId;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::{InputEvent, Key, Modifiers};
+use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::keymap::KeyChord;
 use crate::core::laser::{self, EditorState, Laser, Routed, Segment};
 use crate::core::minimap::{Fit, Minimap};
@@ -67,7 +70,7 @@ use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::tablet_ui::{self, Handedness, TabletRoute, TabletUiState, TouchMetrics};
 use crate::shell::toolbar::{self, Route};
-use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction};
+use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 
@@ -629,10 +632,24 @@ struct Gathered {
 }
 
 /// What the input phase keeps between frames.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct InputState {
     /// The events of the frame, reused so a frame does not allocate.
     raw: Vec<RawEvent>,
+    /// Multi-pointer touch/pen batches drained from Android `AInputQueue`.
+    motion_batches: Vec<MotionBatch>,
+    /// Decoded per-pointer touch/pen samples reused across frames.
+    touch_samples: Vec<TouchSample>,
+    /// Actions produced by [`TouchRouter`] reused across frames.
+    touch_actions: Vec<TouchAction>,
+    /// Touch/pen arbitration state machine (`P1`–`P4`, `G1`, `G2`, `G4`).
+    touch_router: TouchRouter,
+    /// Finger pointer id currently captured by the tablet touch UI.
+    ui_finger_id: Option<i32>,
+    /// Pending transient gesture notices to mirror into `TouchOverlay`.
+    pending_notices: Vec<GestureNotice>,
+    /// Pending hold-at-end shape recognition pulse positions.
+    pending_pulses: Vec<Vec2>,
     /// Effects accumulated while stepping the automaton during `gather_input`.
     effects: Vec<Effect>,
     /// The end-to-end hooks; inert unless the suite gives its files
@@ -640,6 +657,180 @@ struct InputState {
     hooks: Option<e2e::Hooks>,
     /// Adaptive tablet touch UI state (`--tablet-ui` or Android, T231).
     tablet_shell: TabletShell,
+}
+
+impl Default for InputState {
+    fn default() -> Self {
+        Self {
+            raw: Vec::new(),
+            motion_batches: Vec::new(),
+            touch_samples: Vec::new(),
+            touch_actions: Vec::new(),
+            touch_router: TouchRouter::new(TouchConfig::default()),
+            ui_finger_id: None,
+            pending_notices: Vec::new(),
+            pending_pulses: Vec::new(),
+            effects: Vec::new(),
+            hooks: None,
+            tablet_shell: TabletShell::default(),
+        }
+    }
+}
+
+/// Routes a single-finger [`TouchSample`] directly to the adaptive tablet UI
+/// when it lands on (or is already captured by) a UI surface. Returns
+/// `Some(dirty)` when the sample was consumed by the UI.
+fn try_route_finger_to_tablet_ui(
+    editor: &mut Editor,
+    state: &mut InputState,
+    sample: TouchSample,
+    safe_dpi: f32,
+) -> Option<bool> {
+    if !state.tablet_shell.enabled || sample.tool != ToolType::Finger {
+        return None;
+    }
+    let pos = Vec2::new(sample.x / safe_dpi, sample.y / safe_dpi);
+    let captured = match sample.phase {
+        TouchPhase::Down => {
+            let on_ui = editor.palette().is_some()
+                || tablet_ui::hits_ui(
+                    editor.viewport(),
+                    state.tablet_shell.insets,
+                    &state.tablet_shell.ui,
+                    editor,
+                    pos,
+                );
+            if on_ui && state.ui_finger_id.is_none() {
+                state.ui_finger_id = Some(sample.pointer_id);
+                true
+            } else {
+                false
+            }
+        }
+        TouchPhase::Move | TouchPhase::Up | TouchPhase::Cancel => {
+            state.ui_finger_id == Some(sample.pointer_id)
+        }
+        TouchPhase::HoverEnter | TouchPhase::HoverMove | TouchPhase::HoverExit => false,
+    };
+    if !captured {
+        return None;
+    }
+    let ui_event = match sample.phase {
+        TouchPhase::Down => Some(InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        }),
+        TouchPhase::Move => Some(InputEvent::PointerMove {
+            pos,
+            mods: Modifiers::NONE,
+        }),
+        TouchPhase::Up | TouchPhase::Cancel => {
+            state.ui_finger_id = None;
+            Some(InputEvent::PointerUp {
+                pos,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            })
+        }
+        TouchPhase::HoverEnter | TouchPhase::HoverMove | TouchPhase::HoverExit => None,
+    };
+    let dirty = ui_event.is_some_and(|ev| {
+        dispatch_with_shell(editor, &mut state.tablet_shell, ev, &mut state.effects)
+    });
+    Some(dirty)
+}
+
+/// Routes Android multi-pointer touch and pen [`MotionBatch`]es through the
+/// tablet touch UI (for finger taps on chrome) and [`TouchRouter`] (for canvas
+/// drawing, pan/zoom, palm rejection, and gestures).
+fn process_android_motion_batches<P: Platform>(
+    platform: &mut P,
+    editor: &mut Editor,
+    state: &mut InputState,
+    dpi: f32,
+) -> (bool, bool) {
+    let mut dirty = false;
+    let mut had_input = false;
+    state.motion_batches.clear();
+    platform.drain_motion_batches(&mut state.motion_batches);
+    if state.motion_batches.is_empty() && state.touch_router.pending_hold_deadline_ms().is_none() {
+        return (false, false);
+    }
+
+    let safe_dpi = if dpi.is_finite() && dpi > 0.0 {
+        dpi
+    } else {
+        1.0
+    };
+    state.touch_router.set_dpi(safe_dpi);
+    state
+        .touch_router
+        .set_finger_draws(state.tablet_shell.finger_draws);
+
+    state.touch_samples.clear();
+    for batch in &state.motion_batches {
+        decode_motion_batch(batch, &mut state.touch_samples);
+    }
+
+    let mut latest_time_ms: Option<u64> = None;
+    let samples = std::mem::take(&mut state.touch_samples);
+    for sample in samples {
+        latest_time_ms = Some(sample.time_ms);
+        had_input = true;
+
+        if let Some(ui_dirty) = try_route_finger_to_tablet_ui(editor, state, sample, safe_dpi) {
+            dirty |= ui_dirty;
+            continue;
+        }
+
+        state.touch_actions.clear();
+        state
+            .touch_router
+            .handle_sample(sample, editor.tool(), &mut state.touch_actions);
+        let actions = std::mem::take(&mut state.touch_actions);
+        for action in actions {
+            dirty |= apply_touch_action(editor, state, action);
+        }
+    }
+
+    if let Some(now_ms) = latest_time_ms {
+        state.touch_actions.clear();
+        state.touch_router.tick_hold(
+            now_ms,
+            || is_preview_recognizable(editor),
+            &mut state.touch_actions,
+        );
+        let actions = std::mem::take(&mut state.touch_actions);
+        for action in actions {
+            dirty |= apply_touch_action(editor, state, action);
+        }
+    }
+
+    if state.touch_router.pending_hold_deadline_ms().is_some() {
+        platform.schedule_update();
+    }
+
+    (dirty, had_input)
+}
+
+/// Applies one [`TouchAction`] through the tablet shell / editor and records
+/// overlay feedback notices or pulses.
+fn apply_touch_action(editor: &mut Editor, state: &mut InputState, action: TouchAction) -> bool {
+    match action {
+        TouchAction::Input(ev) => {
+            dispatch_with_shell(editor, &mut state.tablet_shell, ev, &mut state.effects)
+        }
+        TouchAction::Command(cmd) => apply_editor(editor, cmd, &mut state.effects),
+        TouchAction::Notice(notice) => {
+            state.pending_notices.push(notice);
+            true
+        }
+        TouchAction::ShapeRecognizedFeedback { pos } => {
+            state.pending_pulses.push(pos);
+            true
+        }
+    }
 }
 
 /// The input phase of a frame: the window metrics, the events of
@@ -666,6 +857,7 @@ fn gather_input<P: Platform>(
     }
     collector.set_dpi(dpi);
     state.tablet_shell.dpi = dpi;
+    state.tablet_shell.insets = platform.safe_insets();
     collector.set_now(Instant::now());
     state.raw.clear();
     platform.poll(&mut state.raw);
@@ -711,6 +903,10 @@ fn gather_input<P: Platform>(
                 dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
     }
+    let (touch_dirty, touch_had_input) =
+        process_android_motion_batches(platform, editor, state, dpi);
+    dirty |= touch_dirty;
+    had_input |= touch_had_input;
     Gathered {
         metrics,
         viewport,
@@ -756,10 +952,9 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = InputState {
-        raw: Vec::new(),
-        effects: Vec::new(),
         hooks: e2e::Hooks::from_files(&e2e_files),
         tablet_shell: TabletShell::new(tablet_ui_enabled(tablet_ui)),
+        ..InputState::default()
     };
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
@@ -791,6 +986,8 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut recorder,
             &mut frame,
             &mut laser,
+            &mut input,
+            &mut autosaver,
         );
         export_pending = arm_export(export_pending, &effects, &editor, &mut frame);
         ctx.sync_window(metrics);
@@ -832,6 +1029,68 @@ pub async fn run<P: Platform, G: Gpu>(
     }
 }
 
+/// Mirrors touch/pen hover cursor, gesture notices, and hold-at-end pulses
+/// into `frame.touch_overlay`, and flushes autosave if the platform paused.
+fn sync_touch_overlay<P: Platform, G: Gpu>(
+    platform: &mut P,
+    input: &mut InputState,
+    frame: &mut CachedFrame<G>,
+    autosaver: &mut Autosaver,
+    editor: &Editor,
+) -> bool {
+    if platform.take_flush_autosave() {
+        autosaver.flush(editor);
+    }
+    let now = Instant::now();
+    let mut dirty = false;
+    let next_hover = input.touch_router.hover_cursor();
+    if frame.touch_overlay.hover() != next_hover {
+        frame.touch_overlay.set_hover(next_hover);
+        dirty = true;
+    }
+    for notice in input.pending_notices.drain(..) {
+        frame.touch_overlay.set_notice(notice, now);
+        dirty = true;
+    }
+    for pos in input.pending_pulses.drain(..) {
+        frame.touch_overlay.trigger_pulse(pos, now);
+        dirty = true;
+    }
+    if frame.touch_overlay.is_animating(now) {
+        platform.schedule_update();
+        dirty = true;
+    }
+    dirty
+}
+
+/// Entry point called by `draw-sys`'s `ANativeActivity_onCreate` thread once
+/// the first `ANativeWindow` EGL surface is active (T229–T231).
+#[cfg(target_os = "android")]
+pub fn run_android(platform: draw_sys::android::AndroidPlatform) {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let Some(shared_gl) = platform.shared_gl() else {
+        return;
+    };
+    let Ok(gpu) = crate::shell::gpu_native::AndroidGpu::new(shared_gl) else {
+        return;
+    };
+
+    let mut options = Options::default();
+    options.tablet_ui = true;
+    let choice = tablet::choose(crate::shell::options::TabletMode::On, None);
+
+    let mut future = std::pin::pin!(run(platform, gpu, options, Backend::Android, choice));
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(()) = future.as_mut().poll(&mut cx) {
+            return;
+        }
+        std::thread::yield_now();
+    }
+}
+
 /// Builds the initial [`CachedFrame`], enabling the retained scene when
 /// `--renderer retained` is selected.
 fn init_cached_frame<G: Gpu>(
@@ -848,6 +1107,7 @@ fn init_cached_frame<G: Gpu>(
 
 /// Advances per-turn mark badge and laser trail timers, scheduling a wake
 /// while the laser is still fading.
+#[allow(clippy::too_many_arguments)]
 fn tick_turn_overlays<P: Platform, G: Gpu>(
     platform: &mut P,
     mark_asked: bool,
@@ -856,8 +1116,10 @@ fn tick_turn_overlays<P: Platform, G: Gpu>(
     recorder: &mut FrameRecorder,
     frame: &mut CachedFrame<G>,
     laser: &mut LaserLayer,
+    input: &mut InputState,
+    autosaver: &mut Autosaver,
 ) -> bool {
-    let mut dirty = false;
+    let mut dirty = sync_touch_overlay(platform, input, frame, autosaver, editor);
     if mark_asked && let Some(number) = recorder.mark(collector, editor) {
         frame.badge.show(number, Instant::now());
         dirty = true;
