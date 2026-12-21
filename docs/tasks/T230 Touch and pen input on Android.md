@@ -1,7 +1,7 @@
 ---
 id: T230
 title: Touch and pen input on Android
-status: in-progress
+status: review
 wave: 103
 branch: task/T230-touch-and-pen-input-on-android
 depends_on: [T229, T226]
@@ -67,7 +67,7 @@ Implements every accepted input and gesture idea from [[Tablet interaction propo
 - [x] models — `feat(T230): add touch and pen input models and signatures`
 - [x] behaviour — `feat(T230): implement touch and pen input behaviour`
 - [x] quality — `chore(T230): pass clippy, rustfmt, and Android cross-check`
-- [ ] docs — `docs(T230): …`
+- [x] docs — `docs(T230): finalize task note and mark for review`
 
 ## Learning path
 
@@ -84,3 +84,4 @@ None (`feature: ""`, `tutorial: ""`): T230 implements the Android touch/pen inpu
 - 2026-12-21 — Models step: added documented types, constants, and `todo!()` method signatures across `crates/draw-sys/src/android/input.rs`, `src/shell/input_map.rs`, `src/shell/touch.rs`, and `src/shell/app.rs`, and verified `cargo build`, `cargo test -p draw-sys --no-run`, and `cargo test --lib --no-run` compile cleanly with zero warnings.
 - 2026-12-21 — Behaviour step: implemented `decode_motion_batch` and `emit_pen_raw_events` in `crates/draw-sys/src/android/input.rs`, `Collector::replay_pen_samples` / `last_pen_axes` in `src/shell/input_map.rs`, the full `TouchRouter` state machine (`P1`–`P4`, `G1`, `G2`, `G4`) in `src/shell/touch.rs`, and `TouchOverlay`, `hover_cursor_ring_metrics`, `draw_touch_overlay`, `is_preview_recognizable`, and `dispatch_touch_actions` in `src/shell/app.rs`; all 56 `draw-sys` lib tests and 663 `draw` lib tests pass with zero warnings.
 - 2026-12-21 — Quality step: formatted workspace with `cargo fmt --all`, resolved clippy diagnostics (`wildcard_enum_match_arm` and `match_same_arms` in `crates/draw-sys/src/android/input.rs`, `too_many_lines` and `assert_is_empty` in `src/shell/touch.rs`, `too_many_lines` and `expect_used` in `src/shell/app.rs` tests), and verified `scripts/check.sh` (format, clippy, clippy-windows, workspace tests, compile-fail, docs) and `scripts/android.sh check` (`arm64-v8a` with `-D warnings`) are green.
+- 2026-12-21 — Docs step: verified AC-1..AC-7 (all 27 specified unit tests across `crates/draw-sys/src/android/input.rs`, `src/shell/input_map.rs`, `src/shell/touch.rs`, and `src/shell/app.rs`), `ADR-T230-1` (`status: accepted`), files owned (`git diff --name-only task/T229-android-platform..HEAD` stays strictly within *Files owned*; zero new dependencies; no shared indexes modified), and clean commit history; no feature or tutorial note applies (`feature: ""`, `tutorial: ""`; user-facing tablet docs follow in [[T231 Touch interface]]). Re-verified `scripts/check.sh` green and set `status: review`. Manual checks for owner: review the four `UNATTENDED CHOICE:` entries above, and verify on the Lenovo Tab M11 (TB330FU, Android 15 / Mali-G52 with stylus) once the `ffi.rs` NDK multi-pointer/historical/tilt symbol bridge noted in `ADR-T230-1` and full Android render loop are wired: pen drawing with pressure vs. finger pan/zoom and `finger_draws` toggle (`P1`), barrel button and flipped eraser end (`P2`), hardware/software palm rejection while hovering, drawing, and during the 350 ms grace window (`P3`), hover cursor ring sizing/tint and smooth high-rate historical strokes (`P4`), two-finger pinch-zoom/pan around midpoint (`G1`), two-finger tap Undo and three-finger tap Redo (`G2`), and hold-at-end shape recognition pulse without cutting off handwriting (`G4`).
