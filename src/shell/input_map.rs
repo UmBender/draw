@@ -225,6 +225,15 @@ pub struct PenSample {
     pub pressure: f32,
 }
 
+/// Tilt and orientation angles of the most recent stylus sample (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PenAxes {
+    /// Stylus tilt angle from surface normal in radians (`0.0..=FRAC_PI_2`).
+    pub tilt: f32,
+    /// Stylus orientation angle in radians.
+    pub orientation: f32,
+}
+
 /// How long a pen's left release is held back in case the tip bounces
 /// straight down again (ADR-T42-1).
 pub const PEN_BOUNCE_WINDOW: Duration = Duration::from_millis(60);
@@ -259,6 +268,8 @@ pub struct Collector {
     pen: VecDeque<PenSample>,
     /// Pressure of the last pointer event, as last emitted.
     pressure: Option<f32>,
+    /// Tilt and orientation of the most recent Android stylus sample (T230, ADR-T230-1).
+    pen_axes: Option<PenAxes>,
     /// Pen bounce window; zero holds nothing (ADR-T42-1).
     bounce_window: Duration,
     /// Frame time of the events being replayed.
@@ -292,6 +303,7 @@ impl Collector {
             wheel_units_per_notch: 1.0,
             pen: VecDeque::new(),
             pressure: None,
+            pen_axes: None,
             bounce_window: Duration::ZERO,
             now: Instant::now(),
             bounce: None,
@@ -333,6 +345,22 @@ impl Collector {
     pub fn set_pen_samples(&mut self, samples: impl IntoIterator<Item = PenSample>) {
         self.pen.clear();
         self.pen.extend(samples);
+    }
+
+    /// Replays decoded Android stylus/eraser samples (including historical
+    /// samples) through this collector and records the latest tilt and
+    /// orientation metadata (T230, ADR-T230-1).
+    pub fn replay_pen_samples(&mut self, samples: &[draw_sys::android::input::TouchSample]) {
+        let _ = samples;
+        todo!("T230: implement Collector::replay_pen_samples")
+    }
+
+    /// Returns the tilt and orientation of the most recently replayed stylus
+    /// sample, if any (T230, ADR-T230-1).
+    #[must_use]
+    pub fn last_pen_axes(&self) -> Option<PenAxes> {
+        let _ = &self.pen_axes;
+        todo!("T230: implement Collector::last_pen_axes")
     }
 
     /// Sets the pen bounce window (ADR-T42-1); zero turns it off.

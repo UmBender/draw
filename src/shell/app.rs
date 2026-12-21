@@ -63,6 +63,7 @@ use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::toolbar::{self, Route};
+use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 
@@ -2170,6 +2171,114 @@ fn draw_overlay<G: Gpu>(
     if let Some(sheet) = editor.sheet() {
         sheet::draw(ctx, sheet, viewport);
     }
+}
+
+/// Duration of the hold-at-end shape recognition confirmation pulse (T230, G4).
+pub const SHAPE_PULSE_DURATION: Duration = Duration::from_millis(280);
+
+/// Visual metrics for the stylus hover cursor overlay ring (T230, P4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoverCursorRing {
+    /// Center position in logical pixels.
+    pub center: Vec2,
+    /// Outer radius in logical pixels.
+    pub radius: f32,
+    /// Ring stroke width in logical pixels.
+    pub stroke_width: f32,
+    /// Ring colour (tinted by active palette colour or eraser cue).
+    pub color: Color,
+}
+
+/// Active fading pulse shown after hold-at-end shape recognition snaps (T230, G4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
+struct ShapeRecognizedPulse {
+    pos: Vec2,
+    started_at: Instant,
+}
+
+/// Transient touch/pen overlay state drawn above the canvas (T230, ADR-T230-1).
+#[derive(Debug, Clone, Default)]
+#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
+pub struct TouchOverlay {
+    hover: Option<HoverCursor>,
+    pulse: Option<ShapeRecognizedPulse>,
+    notice: Option<(GestureNotice, Instant)>,
+}
+
+impl TouchOverlay {
+    /// Updates or clears the active stylus hover cursor (P4).
+    pub fn set_hover(&mut self, cursor: Option<HoverCursor>) {
+        let _ = cursor;
+        todo!("T230: implement TouchOverlay::set_hover")
+    }
+
+    /// Returns the active stylus hover cursor, if any (P4).
+    #[must_use]
+    pub fn hover(&self) -> Option<HoverCursor> {
+        todo!("T230: implement TouchOverlay::hover")
+    }
+
+    /// Starts a fading confirmation pulse at logical `pos` (G4).
+    pub fn trigger_pulse(&mut self, pos: Vec2, now: Instant) {
+        let _ = (pos, now);
+        todo!("T230: implement TouchOverlay::trigger_pulse")
+    }
+
+    /// Returns the normalized progress (`0.0..=1.0`) of an active confirmation
+    /// pulse at `now`, or `None` once expired (G4).
+    #[must_use]
+    pub fn pulse_progress(&self, now: Instant) -> Option<f32> {
+        let _ = now;
+        todo!("T230: implement TouchOverlay::pulse_progress")
+    }
+
+    /// Returns the logical position of the active confirmation pulse, if any (G4).
+    #[must_use]
+    pub fn pulse_pos(&self) -> Option<Vec2> {
+        todo!("T230: implement TouchOverlay::pulse_pos")
+    }
+
+    /// Records a transient multi-finger gesture notice (G2).
+    pub fn set_notice(&mut self, notice: GestureNotice, now: Instant) {
+        let _ = (notice, now);
+        todo!("T230: implement TouchOverlay::set_notice")
+    }
+
+    /// Returns whether the touch overlay has an active animation requiring redraw.
+    #[must_use]
+    pub fn is_animating(&self, now: Instant) -> bool {
+        let _ = now;
+        todo!("T230: implement TouchOverlay::is_animating")
+    }
+}
+
+/// Computes the visual metrics of the stylus hover cursor ring from the active
+/// editor tool and stroke width (T230, P4).
+#[must_use]
+pub fn hover_cursor_ring_metrics(editor: &Editor, cursor: HoverCursor) -> HoverCursorRing {
+    let _ = (editor, cursor);
+    todo!("T230: implement hover_cursor_ring_metrics")
+}
+
+/// Returns whether the editor's active stroke preview currently matches a
+/// geometric shape under `core::recognize::recognize` (T230, G4).
+#[must_use]
+pub fn is_preview_recognizable(editor: &Editor) -> bool {
+    let _ = editor;
+    todo!("T230: implement is_preview_recognizable")
+}
+
+/// Dispatches [`TouchAction`] items produced by [`crate::shell::touch::TouchRouter`]
+/// into [`Editor`] and [`TouchOverlay`] (T230, ADR-T230-1).
+pub fn dispatch_touch_actions(
+    editor: &mut Editor,
+    actions: &[TouchAction],
+    overlay: &mut TouchOverlay,
+    now: Instant,
+) {
+    let _ = (editor, actions, overlay, now);
+    todo!("T230: implement dispatch_touch_actions")
 }
 
 /// The laser pointer with its clock and the trail to draw this frame

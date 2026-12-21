@@ -18,6 +18,21 @@ pub const AMOTION_EVENT_BUTTON_STYLUS_PRIMARY: i32 = 1 << 5;
 /// Secondary stylus button (`AMOTION_EVENT_BUTTON_STYLUS_SECONDARY`).
 pub const AMOTION_EVENT_BUTTON_STYLUS_SECONDARY: i32 = 1 << 6;
 
+/// Motion event flag indicating a cancelled pointer (`AMOTION_EVENT_FLAG_CANCELED`).
+pub const AMOTION_EVENT_FLAG_CANCELED: i32 = 0x20;
+/// Contact pressure axis (`AMOTION_EVENT_AXIS_PRESSURE`).
+pub const AMOTION_EVENT_AXIS_PRESSURE: i32 = 2;
+/// Normalized contact size axis (`AMOTION_EVENT_AXIS_SIZE`).
+pub const AMOTION_EVENT_AXIS_SIZE: i32 = 3;
+/// Major contact ellipse axis in pixels (`AMOTION_EVENT_AXIS_TOUCH_MAJOR`).
+pub const AMOTION_EVENT_AXIS_TOUCH_MAJOR: i32 = 4;
+/// Minor contact ellipse axis in pixels (`AMOTION_EVENT_AXIS_TOUCH_MINOR`).
+pub const AMOTION_EVENT_AXIS_TOUCH_MINOR: i32 = 5;
+/// Stylus or ellipse orientation angle in radians (`AMOTION_EVENT_AXIS_ORIENTATION`).
+pub const AMOTION_EVENT_AXIS_ORIENTATION: i32 = 8;
+/// Stylus tilt angle from surface normal in radians (`AMOTION_EVENT_AXIS_TILT`).
+pub const AMOTION_EVENT_AXIS_TILT: i32 = 25;
+
 /// Pointer tool kind reported by `AMotionEvent_getToolType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolType {
@@ -31,6 +46,8 @@ pub enum ToolType {
     Mouse,
     /// Stylus eraser (`AMOTION_EVENT_TOOL_TYPE_ERASER`).
     Eraser,
+    /// Resting palm contact (`AMOTION_EVENT_TOOL_TYPE_PALM`).
+    Palm,
 }
 
 impl ToolType {
@@ -42,6 +59,7 @@ impl ToolType {
             2 => Self::Stylus,
             3 => Self::Mouse,
             4 => Self::Eraser,
+            5 => Self::Palm,
             _ => Self::Unknown,
         }
     }
@@ -58,10 +76,18 @@ pub enum MotionAction {
     Move,
     /// Gesture cancelled (`AMOTION_EVENT_ACTION_CANCEL`).
     Cancel,
+    /// Secondary pointer down (`AMOTION_EVENT_ACTION_POINTER_DOWN`).
+    PointerDown,
+    /// Secondary pointer up (`AMOTION_EVENT_ACTION_POINTER_UP`).
+    PointerUp,
     /// Pointer hovered (`AMOTION_EVENT_ACTION_HOVER_MOVE`).
     HoverMove,
     /// Scroll wheel (`AMOTION_EVENT_ACTION_SCROLL`).
     Scroll,
+    /// Pointer entered hover proximity (`AMOTION_EVENT_ACTION_HOVER_ENTER`).
+    HoverEnter,
+    /// Pointer exited hover proximity (`AMOTION_EVENT_ACTION_HOVER_EXIT`).
+    HoverExit,
     /// Mouse button pressed (`AMOTION_EVENT_ACTION_BUTTON_PRESS`).
     ButtonPress,
     /// Mouse button released (`AMOTION_EVENT_ACTION_BUTTON_RELEASE`).
@@ -80,8 +106,12 @@ impl MotionAction {
             1 => Self::Up,
             2 => Self::Move,
             3 => Self::Cancel,
+            5 => Self::PointerDown,
+            6 => Self::PointerUp,
             7 => Self::HoverMove,
             8 => Self::Scroll,
+            9 => Self::HoverEnter,
+            10 => Self::HoverExit,
             11 => Self::ButtonPress,
             12 => Self::ButtonRelease,
             other => Self::Other(other),
@@ -142,7 +172,7 @@ fn map_mouse_button(mask: i32) -> RawButton {
 /// the mouse baseline.
 pub fn decode_motion_sample(sample: MotionSample, out: &mut Vec<RawEvent>) -> MotionDisposition {
     match sample.tool {
-        ToolType::Finger | ToolType::Stylus | ToolType::Eraser => {
+        ToolType::Finger | ToolType::Stylus | ToolType::Eraser | ToolType::Palm => {
             return MotionDisposition::DeferredToT230;
         }
         ToolType::Unknown => return MotionDisposition::Ignored,
@@ -231,8 +261,134 @@ pub fn decode_motion_sample(sample: MotionSample, out: &mut Vec<RawEvent>) -> Mo
             });
             MotionDisposition::Handled
         }
-        MotionAction::Cancel | MotionAction::Other(_) => MotionDisposition::Ignored,
+        MotionAction::Cancel
+        | MotionAction::PointerDown
+        | MotionAction::PointerUp
+        | MotionAction::HoverEnter
+        | MotionAction::HoverExit
+        | MotionAction::Other(_) => MotionDisposition::Ignored,
     }
+}
+
+/// Raw per-pointer snapshot from one frame of an Android `AMotionEvent` (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerSample {
+    /// Stable Android pointer id (`AMotionEvent_getPointerId`).
+    pub pointer_id: i32,
+    /// Pointer tool type (`AMotionEvent_getToolType`).
+    pub tool: ToolType,
+    /// Physical x coordinate in window pixels.
+    pub x: f32,
+    /// Physical y coordinate in window pixels.
+    pub y: f32,
+    /// Contact pressure (`AMOTION_EVENT_AXIS_PRESSURE`).
+    pub pressure: f32,
+    /// Normalized contact size (`AMOTION_EVENT_AXIS_SIZE`).
+    pub size: f32,
+    /// Major contact ellipse axis in physical pixels (`AMOTION_EVENT_AXIS_TOUCH_MAJOR`).
+    pub touch_major: f32,
+    /// Minor contact ellipse axis in physical pixels (`AMOTION_EVENT_AXIS_TOUCH_MINOR`).
+    pub touch_minor: f32,
+    /// Stylus tilt angle from surface normal in radians (`AMOTION_EVENT_AXIS_TILT`).
+    pub tilt: f32,
+    /// Stylus orientation angle in radians (`AMOTION_EVENT_AXIS_ORIENTATION`).
+    pub orientation: f32,
+}
+
+/// One historical sample frame inside an `AMotionEvent` batch (T230, ADR-T230-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoricalFrame {
+    /// Historical event timestamp in milliseconds.
+    pub time_ms: u64,
+    /// Pointer samples captured at [`Self::time_ms`].
+    pub pointers: Vec<PointerSample>,
+}
+
+/// Multi-pointer `AMotionEvent` batch including chronological historical frames (T230, ADR-T230-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MotionBatch {
+    /// Masked action (`AMotionEvent_getAction & 0xff`).
+    pub action: MotionAction,
+    /// Pointer index targeted by [`MotionAction::PointerDown`] or [`MotionAction::PointerUp`].
+    pub action_index: usize,
+    /// Raw `AMotionEvent_getFlags` bitmask.
+    pub flags: i32,
+    /// Raw `AMotionEvent_getButtonState` bitmask.
+    pub button_state: i32,
+    /// Current event timestamp in milliseconds.
+    pub time_ms: u64,
+    /// Chronological historical frames preceding [`Self::current`].
+    pub history: Vec<HistoricalFrame>,
+    /// Pointer samples at [`Self::time_ms`].
+    pub current: Vec<PointerSample>,
+}
+
+/// Normalized touch or hover lifecycle phase for a single pointer (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TouchPhase {
+    /// Contact began.
+    Down,
+    /// Contact moved.
+    Move,
+    /// Contact lifted normally.
+    Up,
+    /// Contact was cancelled (`ACTION_CANCEL` or `AMOTION_EVENT_FLAG_CANCELED`).
+    Cancel,
+    /// Stylus entered hover proximity.
+    HoverEnter,
+    /// Stylus moved while hovering.
+    HoverMove,
+    /// Stylus exited hover proximity.
+    HoverExit,
+}
+
+/// Sanitized, per-pointer sample emitted by [`decode_motion_batch`] (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchSample {
+    /// Stable Android pointer id.
+    pub pointer_id: i32,
+    /// Pointer tool type.
+    pub tool: ToolType,
+    /// Normalized touch or hover phase.
+    pub phase: TouchPhase,
+    /// Finite physical x coordinate in window pixels.
+    pub x: f32,
+    /// Finite physical y coordinate in window pixels.
+    pub y: f32,
+    /// Sanitized contact pressure clamped to `0.0..=1.0`.
+    pub pressure: f32,
+    /// Sanitized normalized contact size (`>= 0.0`).
+    pub size: f32,
+    /// Sanitized major contact axis in physical pixels (`>= 0.0`).
+    pub touch_major: f32,
+    /// Sanitized minor contact axis in physical pixels (`>= 0.0`).
+    pub touch_minor: f32,
+    /// Sanitized stylus tilt angle clamped to `0.0..=FRAC_PI_2` radians.
+    pub tilt: f32,
+    /// Sanitized stylus orientation angle in radians.
+    pub orientation: f32,
+    /// Whether `AMOTION_EVENT_BUTTON_STYLUS_PRIMARY` is held.
+    pub stylus_primary: bool,
+    /// Whether this pointer sample was cancelled (`ACTION_CANCEL` or `FLAG_CANCELED`).
+    pub canceled: bool,
+    /// Whether this sample was unpacked from [`MotionBatch::history`].
+    pub historical: bool,
+    /// Sample timestamp in milliseconds.
+    pub time_ms: u64,
+}
+
+/// Unpacks a multi-pointer [`MotionBatch`] — historical frames first, then
+/// `current` — into sanitized [`TouchSample`] values (T230, ADR-T230-1).
+pub fn decode_motion_batch(batch: &MotionBatch, out: &mut Vec<TouchSample>) {
+    let _ = (batch, out);
+    todo!("T230: implement decode_motion_batch")
+}
+
+/// Emits [`RawEvent::Tablet`] and paired pointer/button [`RawEvent`]s for every
+/// stylus and eraser sample in arrival order (T230, ADR-T162-1, ADR-T230-1).
+pub fn emit_pen_raw_events(samples: &[TouchSample], out: &mut Vec<RawEvent>) {
+    let _ = (samples, out);
+    todo!("T230: implement emit_pen_raw_events")
 }
 
 #[cfg(test)]

@@ -1,6 +1,278 @@
 //! Pure touch and pen input arbitration, palm rejection, pinch-zoom/pan,
 //! multi-finger tap, and hold-at-end shape recognition (T230, ADR-T230-1).
 
+use std::collections::HashSet;
+
+use draw_sys::android::input::TouchSample;
+
+use crate::core::command::{Command, Tool};
+use crate::core::geom::Vec2;
+use crate::core::input::{InputEvent, PointerButton};
+
+/// Default post-pen-lift palm rejection grace window in milliseconds (T230, P3).
+pub const DEFAULT_PALM_GRACE_MS: u64 = 350;
+/// Default major contact diameter threshold in logical dp above which touch is
+/// rejected as a palm (T230, P3).
+pub const DEFAULT_PALM_MAJOR_DP: f32 = 28.0;
+/// Default normalized contact size threshold above which touch is rejected as a
+/// palm (T230, P3).
+pub const DEFAULT_PALM_SIZE_THRESHOLD: f32 = 0.45;
+/// Default 1-finger pan deadzone in logical dp (T230, P1).
+pub const DEFAULT_PAN_SLOP_DP: f32 = 4.0;
+/// Default maximum duration in milliseconds for 2/3-finger tap Undo/Redo (T230, G2).
+pub const DEFAULT_TAP_MAX_MS: u64 = 250;
+/// Default maximum per-finger travel in logical dp for 2/3-finger tap Undo/Redo (T230, G2).
+pub const DEFAULT_TAP_SLOP_DP: f32 = 12.0;
+/// Default minimum 2-finger span in logical dp below which pinch zoom is ignored (T230, G1).
+pub const DEFAULT_PINCH_MIN_SPAN_DP: f32 = 8.0;
+/// Default pen dwell time in milliseconds before hold-at-end shape recognition fires (T230, G4).
+pub const DEFAULT_HOLD_DWELL_MS: u64 = 350;
+/// Default maximum pen tip drift in logical dp while holding for shape recognition (T230, G4).
+pub const DEFAULT_HOLD_RADIUS_DP: f32 = 8.0;
+/// Default minimum stroke travel in logical dp before hold-at-end recognition arms (T230, G4).
+pub const DEFAULT_HOLD_MIN_TRAVEL_DP: f32 = 12.0;
+
+/// Tunable thresholds and mode flags for [`TouchRouter`] (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchConfig {
+    /// When `false` (default on Android), fingers pan/zoom and only the stylus
+    /// draws; when `true`, a single finger draws with the active tool while
+    /// two-finger pinch/tap still work (P1, wired from M3 in T231).
+    pub finger_draws: bool,
+    /// Milliseconds after pen lift during which finger touches are rejected as
+    /// palm contacts (P3).
+    pub palm_grace_ms: u64,
+    /// Contact major-axis threshold in logical dp for software palm rejection (P3).
+    pub palm_major_dp: f32,
+    /// Normalized contact size threshold for software palm rejection (P3).
+    pub palm_size_threshold: f32,
+    /// Distance in logical dp a single finger must travel before starting a pan (P1).
+    pub pan_slop_dp: f32,
+    /// Maximum elapsed time in milliseconds for a 2- or 3-finger tap (G2).
+    pub tap_max_ms: u64,
+    /// Maximum per-finger travel in logical dp for a 2- or 3-finger tap (G2).
+    pub tap_slop_dp: f32,
+    /// Minimum two-finger span in logical dp required to emit pinch zoom (G1).
+    pub pinch_min_span_dp: f32,
+    /// Dwell duration in milliseconds for hold-at-end shape recognition (G4).
+    pub hold_dwell_ms: u64,
+    /// Maximum tip movement in logical dp during a shape-recognition dwell (G4).
+    pub hold_radius_dp: f32,
+    /// Minimum stroke travel in logical dp required to arm hold-at-end recognition (G4).
+    pub hold_min_travel_dp: f32,
+}
+
+impl Default for TouchConfig {
+    fn default() -> Self {
+        Self {
+            finger_draws: false,
+            palm_grace_ms: DEFAULT_PALM_GRACE_MS,
+            palm_major_dp: DEFAULT_PALM_MAJOR_DP,
+            palm_size_threshold: DEFAULT_PALM_SIZE_THRESHOLD,
+            pan_slop_dp: DEFAULT_PAN_SLOP_DP,
+            tap_max_ms: DEFAULT_TAP_MAX_MS,
+            tap_slop_dp: DEFAULT_TAP_SLOP_DP,
+            pinch_min_span_dp: DEFAULT_PINCH_MIN_SPAN_DP,
+            hold_dwell_ms: DEFAULT_HOLD_DWELL_MS,
+            hold_radius_dp: DEFAULT_HOLD_RADIUS_DP,
+            hold_min_travel_dp: DEFAULT_HOLD_MIN_TRAVEL_DP,
+        }
+    }
+}
+
+/// Active stylus hover cursor state in logical pixels (T230, P4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoverCursor {
+    /// Hover position in logical pixels.
+    pub pos: Vec2,
+    /// Whether the stylus is currently acting as an eraser (flipped tail or barrel button).
+    pub eraser: bool,
+    /// Stylus tilt angle from surface normal in radians.
+    pub tilt: f32,
+    /// Stylus orientation angle in radians.
+    pub orientation: f32,
+}
+
+/// Transient feedback notice emitted by multi-finger gesture shortcuts (T230, G2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GestureNotice {
+    /// Two-finger tap triggered Undo.
+    Undo,
+    /// Three-finger tap triggered Redo.
+    Redo,
+}
+
+/// Action emitted by [`TouchRouter`] for the shell to dispatch to [`crate::core::editor::Editor`]
+/// and the overlay (T230, ADR-T230-1).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TouchAction {
+    /// Core pointer, pressure, or scroll event.
+    Input(InputEvent),
+    /// Core editor command (`Cancel`, `Undo`, `Redo`, `RecognizeShape`).
+    Command(Command),
+    /// Transient user-facing notice for a completed gesture shortcut.
+    Notice(GestureNotice),
+    /// Hold-at-end shape recognition confirmation pulse at logical position `pos`.
+    ShapeRecognizedFeedback {
+        /// Logical canvas coordinates of the held stroke endpoint.
+        pos: Vec2,
+    },
+}
+
+/// Active stylus contact tracked by [`TouchRouter`].
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
+struct ActivePen {
+    pointer_id: i32,
+    button: PointerButton,
+    tool: Tool,
+    start_pos: Vec2,
+    last_pos: Vec2,
+    travel: f32,
+    hold_anchor: Vec2,
+    hold_since_ms: u64,
+    hold_checked: bool,
+    hold_snapped: bool,
+}
+
+/// Active touch finger tracked by [`TouchRouter`].
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
+struct ActiveFinger {
+    pointer_id: i32,
+    start_pos: Vec2,
+    pos: Vec2,
+    max_travel: f32,
+}
+
+/// Active multi-finger cohort for 2-finger Undo / 3-finger Redo detection (G2).
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
+struct TapCohort {
+    start_ms: u64,
+    max_fingers: usize,
+    disqualified: bool,
+}
+
+/// Current finger gesture state inside [`TouchRouter`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(dead_code, reason = "variants populated in T230 behaviour step")]
+enum FingerMode {
+    /// No finger gesture active.
+    Idle,
+    /// Fingers down; deciding between tap, pan, draw, or pinch.
+    Pending,
+    /// Single-finger drawing in `finger_draws` mode.
+    Drawing { pointer_id: i32 },
+    /// Single-finger middle-button pan active.
+    Panning { pointer_id: i32 },
+    /// Two-finger midpoint pan and pinch zoom active.
+    Pinching { prev_mid: Vec2, prev_span: f32 },
+    /// Gesture cancelled or palm-rejected until all fingers lift.
+    Suppressed,
+}
+
+/// Pure, platform-independent touch and pen arbitration state machine (T230, ADR-T230-1).
+#[derive(Debug, Clone)]
+#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
+pub struct TouchRouter {
+    config: TouchConfig,
+    dpi: f32,
+    hover: Option<HoverCursor>,
+    pen: Option<ActivePen>,
+    last_pen_up_ms: Option<u64>,
+    rejected_pointers: HashSet<i32>,
+    fingers: Vec<ActiveFinger>,
+    finger_mode: FingerMode,
+    tap_cohort: Option<TapCohort>,
+}
+
+impl Default for TouchRouter {
+    fn default() -> Self {
+        Self::new(TouchConfig::default())
+    }
+}
+
+impl TouchRouter {
+    /// Creates a new touch router with the given [`TouchConfig`] at DPI `1.0`.
+    #[must_use]
+    pub fn new(config: TouchConfig) -> Self {
+        Self {
+            config,
+            dpi: 1.0,
+            hover: None,
+            pen: None,
+            last_pen_up_ms: None,
+            rejected_pointers: HashSet::new(),
+            fingers: Vec::new(),
+            finger_mode: FingerMode::Idle,
+            tap_cohort: None,
+        }
+    }
+
+    /// Returns the active [`TouchConfig`].
+    #[must_use]
+    pub fn config(&self) -> TouchConfig {
+        self.config
+    }
+
+    /// Sets the DPI scale factor (physical pixels per logical dp); non-finite or
+    /// non-positive values are ignored.
+    pub fn set_dpi(&mut self, dpi: f32) {
+        let _ = dpi;
+        todo!("T230: implement TouchRouter::set_dpi")
+    }
+
+    /// Returns whether single-finger drawing mode (`finger_draws`) is enabled (P1).
+    #[must_use]
+    pub fn finger_draws(&self) -> bool {
+        todo!("T230: implement TouchRouter::finger_draws")
+    }
+
+    /// Enables or disables single-finger drawing mode (`finger_draws`, P1 / M3).
+    pub fn set_finger_draws(&mut self, enabled: bool) {
+        let _ = enabled;
+        todo!("T230: implement TouchRouter::set_finger_draws")
+    }
+
+    /// Returns the active stylus hover cursor, if the pen is hovering (P4).
+    #[must_use]
+    pub fn hover_cursor(&self) -> Option<HoverCursor> {
+        todo!("T230: implement TouchRouter::hover_cursor")
+    }
+
+    /// Processes one sanitized [`TouchSample`] for the currently selected [`Tool`]
+    /// and appends any resulting [`TouchAction`]s to `out`.
+    pub fn handle_sample(&mut self, sample: TouchSample, tool: Tool, out: &mut Vec<TouchAction>) {
+        let _ = (sample, tool, out);
+        todo!("T230: implement TouchRouter::handle_sample")
+    }
+
+    /// Returns the timestamp in milliseconds when the current hold-at-end shape
+    /// recognition dwell timer will mature, or `None` if no dwell is armed (G4).
+    #[must_use]
+    pub fn pending_hold_deadline_ms(&self) -> Option<u64> {
+        todo!("T230: implement TouchRouter::pending_hold_deadline_ms")
+    }
+
+    /// Checks whether the hold-at-end shape recognition dwell timer has matured
+    /// at `now_ms`. When armed and `can_recognize()` returns `true`, commits the
+    /// stroke and emits [`Command::RecognizeShape`] plus
+    /// [`TouchAction::ShapeRecognizedFeedback`], returning `true` (G4).
+    pub fn tick_hold<F>(
+        &mut self,
+        now_ms: u64,
+        can_recognize: F,
+        out: &mut Vec<TouchAction>,
+    ) -> bool
+    where
+        F: FnOnce() -> bool,
+    {
+        let _ = (now_ms, can_recognize, out);
+        todo!("T230: implement TouchRouter::tick_hold")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

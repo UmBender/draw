@@ -64,7 +64,7 @@ Implements every accepted input and gesture idea from [[Tablet interaction propo
 
 - [x] spec — `docs(T230): specify touch and pen input acceptance criteria and ADR`
 - [x] tests — `test(T230): add failing tests for touch and pen input`
-- [ ] models — `feat(T230): …`
+- [x] models — `feat(T230): add touch and pen input models and signatures`
 - [ ] behaviour — `feat(T230): …`
 - [ ] quality — `chore(T230): …`
 - [ ] docs — `docs(T230): …`
@@ -81,3 +81,4 @@ None (`feature: ""`, `tutorial: ""`): T230 implements the Android touch/pen inpu
 - 2026-12-20 — UNATTENDED CHOICE: In `G4` hold-at-end shape recognition, check `editor.preview().as_ref().and_then(core::recognize::recognize).is_some()` on the 350 ms dwell before emitting `PointerUp` + `Command::RecognizeShape`, so pausing mid-word on unrecognized handwriting never severs a stroke while recognizable geometric shapes snap cleanly with an overlay confirmation pulse.
 - 2026-12-20 — UNATTENDED CHOICE: Keep `feature: ""` and `tutorial: ""` (matching T227 and T229), deferring user-facing tablet documentation until T231 completes the Android touch UI.
 - 2026-12-20 — Tests step: added all 27 failing unit tests across `crates/draw-sys/src/android/input.rs`, `src/shell/input_map.rs`, `src/shell/touch.rs`, and `src/shell/app.rs` covering AC-1..AC-7 (`P1`–`P4`, `G1`, `G2`, `G4`, and `ADR-T230-1`) and verified `cargo test --no-run` and `cargo test -p draw-sys --no-run` fail only on the unimplemented T230 types and functions.
+- 2026-12-21 — Models step: added documented types, constants, and `todo!()` method signatures across `crates/draw-sys/src/android/input.rs`, `src/shell/input_map.rs`, `src/shell/touch.rs`, and `src/shell/app.rs`, and verified `cargo build`, `cargo test -p draw-sys --no-run`, and `cargo test --lib --no-run` compile cleanly with zero warnings.
