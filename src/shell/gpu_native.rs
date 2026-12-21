@@ -66,7 +66,7 @@ impl WindowSize for draw_sys::android::egl::SharedGl {
             return Ok(());
         }
         self.swap_buffers().map_err(|err| {
-            if self.take_surface_lost() {
+            if self.is_surface_lost() {
                 GpuError::DeviceLost
             } else {
                 GpuError::Backend(err.to_string())
@@ -167,7 +167,11 @@ impl<C: WindowSize> Gpu for SizedGpu<C> {
     }
 
     fn submit(&mut self, list: &CommandList<Self>) -> Result<(), GpuError> {
-        self.inner.set_window_size(self.shared.window_size());
+        let live = self.shared.window_size();
+        if live.0 > 0 && live.1 > 0 {
+            self.window_size = live;
+            self.inner.set_window_size(live);
+        }
         // The list is typed by this wrapper and the inner Gpu takes its own
         // type with the same handles: the commands are copied over.
         let mut inner_list: CommandList<GlGpu<C>> = CommandList::new();
@@ -182,8 +186,14 @@ impl<C: WindowSize> Gpu for SizedGpu<C> {
     }
 
     fn resize_window(&mut self, size: (u32, u32)) -> Result<(), GpuError> {
-        let _ = size;
-        todo!("implement SizedGpu::resize_window in behaviour step")
+        if size.0 == 0 || size.1 == 0 {
+            return Err(GpuError::BadSize);
+        }
+        let live = self.shared.window_size();
+        let effective = if live.0 > 0 && live.1 > 0 { live } else { size };
+        self.window_size = effective;
+        self.inner.set_window_size(effective);
+        Ok(())
     }
 
     fn present(&mut self) -> Result<(), GpuError> {

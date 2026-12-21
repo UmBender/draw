@@ -10,7 +10,7 @@
 //! camera settles (ADR-T26-1). The embedded font is loaded at start-up
 //! (ADR-T29-1); an open text block's caret is part of the overlay.
 
-use draw_gfx::gpu::{Color, Filter, Gpu, GpuError, TargetDesc, View};
+use draw_gfx::gpu::{Color, Command, Filter, Geometry, Gpu, GpuError, TargetDesc, View};
 use draw_sys::android::input::{
     MotionBatch, ToolType, TouchPhase, TouchSample, decode_motion_batch,
 };
@@ -621,6 +621,8 @@ struct Gathered {
     dpi: f32,
     /// The editor changed.
     dirty: bool,
+    /// The platform explicitly asked for a full redraw (ADR-T234-1).
+    redraw_needed: bool,
     /// The dump chord was pressed.
     dump_asked: bool,
     /// The mark chord was pressed.
@@ -843,11 +845,33 @@ fn gather_input<P: Platform>(
     state: &mut InputState,
     laser: &mut LaserLayer,
 ) -> Gathered {
+    let mut dirty = false;
+    state.effects.clear();
+    state.raw.clear();
+    // Poll platform events before reading `window()` and `safe_insets()` so
+    // any rotation or resize drained during `poll()` takes effect in this very
+    // frame (ADR-T234-1).
+    platform.poll(&mut state.raw);
+    while let Some(line) = platform.take_debug_log() {
+        diag::log(Level::Debug, &line);
+    }
+    let redraw_needed = platform.take_redraw_needed();
+    dirty |= redraw_needed;
     let metrics = platform.window();
     let viewport = Vec2::new(metrics.width, metrics.height);
     let dpi = metrics.scale;
-    let mut dirty = false;
-    state.effects.clear();
+    let prev_insets = state.tablet_shell.insets;
+    let insets = platform.safe_insets();
+    if (prev_insets.top - insets.top).abs() > f32::EPSILON
+        || (prev_insets.bottom - insets.bottom).abs() > f32::EPSILON
+        || (prev_insets.left - insets.left).abs() > f32::EPSILON
+        || (prev_insets.right - insets.right).abs() > f32::EPSILON
+    {
+        dirty = true;
+    }
+    collector.set_dpi(dpi);
+    state.tablet_shell.dpi = dpi;
+    state.tablet_shell.insets = insets;
     if !viewport.approx_eq(editor.viewport(), RESIZE_EPS_PX) {
         dirty |= step_editor(
             editor,
@@ -855,12 +879,7 @@ fn gather_input<P: Platform>(
             &mut state.effects,
         );
     }
-    collector.set_dpi(dpi);
-    state.tablet_shell.dpi = dpi;
-    state.tablet_shell.insets = platform.safe_insets();
     collector.set_now(Instant::now());
-    state.raw.clear();
-    platform.poll(&mut state.raw);
     for event in state.raw.drain(..) {
         collector.handle(event);
     }
@@ -912,6 +931,7 @@ fn gather_input<P: Platform>(
         viewport,
         dpi,
         dirty,
+        redraw_needed,
         dump_asked,
         mark_asked,
         had_input,
@@ -967,6 +987,7 @@ pub async fn run<P: Platform, G: Gpu>(
             viewport,
             dpi,
             mut dirty,
+            redraw_needed,
             dump_asked,
             mark_asked,
             had_input,
@@ -978,6 +999,9 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input,
             &mut laser,
         );
+        if redraw_needed {
+            frame.rerender = true;
+        }
         dirty |= tick_turn_overlays(
             &mut platform,
             mark_asked,
@@ -1239,6 +1263,9 @@ impl Presenter {
             return;
         }
         let result = gpu.resize_window((width, height));
+        if matches!(result, Err(GpuError::DeviceLost)) {
+            self.lost = true;
+        }
         went_well(result, &mut self.resize_failure, "window resize");
     }
 
@@ -1248,9 +1275,15 @@ impl Presenter {
     fn present<P: Platform, G: Gpu>(&mut self, platform: &mut P, gpu: &mut G, drawn: bool) {
         // What was drawn went with a lost device; the new one has no image.
         self.lost |= gpu.take_device_lost();
-        let presented = drawn
-            && !self.lost
-            && went_well(gpu.present(), &mut self.present_failure, "window present");
+        let presented = if drawn && !self.lost {
+            let result = gpu.present();
+            if matches!(result, Err(GpuError::DeviceLost)) {
+                self.lost = true;
+            }
+            went_well(result, &mut self.present_failure, "window present")
+        } else {
+            false
+        };
         if presented && !self.shown {
             self.shown = true;
             diag::log(Level::Info, "first frame presented");
@@ -2285,11 +2318,21 @@ impl<G: Gpu> CachedFrame<G> {
         if redraw == Redraw::Moved {
             // The moved layer may not cover the window; wake again until the
             // camera settles (ADR-T26-1).
-            ctx.clear_window(hex_color(theme::CANVAS));
             self.wake = true;
         }
         let dest = blit_rect(&cached.camera, &camera, self.layer);
-        blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
+        // Always clear FBO 0 and blit the cached layer in a single pass so
+        // stale triple-buffered swapchain pixels never bleed through on
+        // resize/rotation while preserving the 2-submit frame budget
+        // (ADR-T234-1).
+        blit_layer(
+            ctx,
+            document,
+            &mut self.filter,
+            blit_filter(redraw),
+            dest,
+            hex_color(theme::CANVAS),
+        );
         draw_overlay(
             ctx,
             editor,
@@ -2340,6 +2383,7 @@ impl<G: Gpu> CachedFrame<G> {
     ) {
         let margin = layer_margin(size);
         if self.key.as_ref().is_none_or(|cached| cached.size != size) {
+            self.document = None;
             self.document = self.new_target(ctx, layer_size(size, margin));
             self.filter = FRAME_FILTER;
         }
@@ -2421,6 +2465,9 @@ impl<G: Gpu> CachedFrame<G> {
                 scene.draw_revision(ctx, revision, &shapes, &overlay.hidden, cam, port);
             }
         };
+        if self.key.as_ref().is_some_and(|cached| cached.size != size) {
+            self.document = None;
+        }
         if forced {
             let margin = layer_margin(size);
             if self.key.as_ref().is_none_or(|cached| cached.size != size) || self.document.is_none()
@@ -2558,14 +2605,16 @@ impl<G: Gpu> CachedFrame<G> {
     }
 }
 
-/// Blits the layer `document` over `dest` (if any), after switching its
-/// texture from the filter `current` to `wanted`.
+/// Clears `FBO 0` to `clear` and blits the layer `document` over `dest` (if
+/// any) in a single pass, after switching its texture from `current` to
+/// `wanted` (ADR-T234-1).
 fn blit_layer<G: Gpu>(
     ctx: &mut RenderCtx<G>,
     document: &G::Target,
     current: &mut Filter,
     wanted: Filter,
     dest: Option<Aabb>,
+    clear: Color,
 ) {
     let texture = ctx.gpu_mut().target_texture(document);
     if wanted != *current {
@@ -2574,16 +2623,22 @@ fn blit_layer<G: Gpu>(
             *current = wanted;
         }
     }
-    if let Some(dest) = dest {
-        blit(ctx, &texture, dest);
-    }
-}
-
-/// Draws a resolved layer `texture` stretched over `dest`, in window
-/// pixels.
-fn blit<G: Gpu>(ctx: &mut RenderCtx<G>, texture: &G::Texture, dest: Aabb) {
-    // GL textures start at the bottom row.
-    ctx.draw_texture_quad(texture, dest, true);
+    let draws = if let Some(dest) = dest {
+        // GL textures start at the bottom row.
+        let (vertices, indices) = render::texture_quad(dest, true, [255; 4]);
+        vec![Command::Draw {
+            pipeline: ctx.alpha_pipeline(),
+            texture: Some(texture),
+            geometry: Geometry::Inline {
+                vertices: vertices.to_vec(),
+                indices: indices.to_vec(),
+            },
+        }]
+    } else {
+        Vec::new()
+    };
+    let list = render::wrap_pass::<G>(None, ctx.window(), Some(clear), draws);
+    ctx.submit(&list);
 }
 
 /// Framebuffer size in physical pixels for a logical `viewport`, at least 1×1.

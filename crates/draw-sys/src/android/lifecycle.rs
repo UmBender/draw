@@ -76,8 +76,13 @@ impl SafeInsets {
     /// edge-to-edge status/navigation bar minimum floor (ADR-T234-1).
     #[must_use]
     pub fn with_android_edge_to_edge_floor(self) -> Self {
-        let _ = self;
-        todo!("implement SafeInsets::with_android_edge_to_edge_floor in behaviour step")
+        let clean = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+        Self {
+            top: clean(self.top).max(ANDROID_MIN_TOP_INSET_DP),
+            bottom: clean(self.bottom).max(ANDROID_MIN_BOTTOM_INSET_DP),
+            left: clean(self.left),
+            right: clean(self.right),
+        }
     }
 }
 
@@ -228,6 +233,15 @@ impl LifecycleState {
         }
     }
 
+    /// Clears a cached content rectangle from a previous window size so stale
+    /// coordinates are never recomputed against rotated dimensions (ADR-T234-1).
+    fn clear_stale_insets(&mut self) -> bool {
+        self.content_rect = None;
+        let prev = self.insets;
+        self.insets = SafeInsets::default();
+        insets_differ(prev, self.insets)
+    }
+
     /// Applies one [`AppCmd`] transition and returns its side effects.
     pub fn apply(&mut self, cmd: AppCmd) -> LifecycleEffects {
         let mut effects = LifecycleEffects::default();
@@ -258,11 +272,18 @@ impl LifecycleState {
                 height_px,
                 density_dpi,
             } => {
+                let size_changed = self.width_px != width_px || self.height_px != height_px;
                 self.has_window = true;
                 self.width_px = width_px;
                 self.height_px = height_px;
                 self.scale = dpi_scale(density_dpi);
-                self.recompute_insets();
+                if size_changed {
+                    effects.insets_changed = self.clear_stale_insets();
+                } else {
+                    let prev = self.insets;
+                    self.recompute_insets();
+                    effects.insets_changed = insets_differ(prev, self.insets);
+                }
                 effects.surface = SurfaceAction::Create;
                 effects.resize = Some(self.window_metrics());
             }
@@ -274,11 +295,14 @@ impl LifecycleState {
                 width_px,
                 height_px,
             } => {
+                if width_px == 0 || height_px == 0 {
+                    return effects;
+                }
                 let changed = self.width_px != width_px || self.height_px != height_px;
-                self.width_px = width_px;
-                self.height_px = height_px;
-                self.recompute_insets();
                 if changed {
+                    self.width_px = width_px;
+                    self.height_px = height_px;
+                    effects.insets_changed = self.clear_stale_insets();
                     effects.resize = Some(self.window_metrics());
                 }
             }
@@ -288,20 +312,32 @@ impl LifecycleState {
                 density_dpi,
             } => {
                 let new_scale = dpi_scale(density_dpi);
-                let changed = self.width_px != width_px
-                    || self.height_px != height_px
-                    || (self.scale - new_scale).abs() > f32::EPSILON;
-                self.width_px = width_px;
-                self.height_px = height_px;
-                self.scale = new_scale;
-                self.recompute_insets();
-                if changed {
+                let scale_changed = (self.scale - new_scale).abs() > f32::EPSILON;
+                let has_valid_size = width_px > 0 && height_px > 0;
+                let size_changed =
+                    has_valid_size && (self.width_px != width_px || self.height_px != height_px);
+                if size_changed {
+                    self.width_px = width_px;
+                    self.height_px = height_px;
+                    self.scale = new_scale;
+                    effects.insets_changed = self.clear_stale_insets();
+                    effects.resize = Some(self.window_metrics());
+                } else if scale_changed {
+                    self.scale = new_scale;
+                    let prev = self.insets;
+                    self.recompute_insets();
+                    effects.insets_changed = insets_differ(prev, self.insets);
                     effects.resize = Some(self.window_metrics());
                 }
             }
             AppCmd::ContentRectChanged(rect) => {
+                if is_transposed_content_rect(self.width_px, self.height_px, rect) {
+                    return effects;
+                }
                 self.content_rect = Some(rect);
+                let prev = self.insets;
                 self.recompute_insets();
+                effects.insets_changed = insets_differ(prev, self.insets);
             }
             AppCmd::GainedFocus => {
                 self.focused = true;
@@ -315,7 +351,7 @@ impl LifecycleState {
                 effects.trim_caches = true;
             }
             AppCmd::RedrawNeeded => {
-                todo!("implement AppCmd::RedrawNeeded in behaviour step");
+                effects.redraw_needed = true;
             }
         }
         effects
@@ -378,6 +414,28 @@ impl LifecycleState {
     pub fn safe_insets(&self) -> SafeInsets {
         self.insets
     }
+}
+
+/// Returns whether two [`SafeInsets`] differ meaningfully along any edge.
+fn insets_differ(prev: SafeInsets, next: SafeInsets) -> bool {
+    (prev.top - next.top).abs() > f32::EPSILON
+        || (prev.bottom - next.bottom).abs() > f32::EPSILON
+        || (prev.left - next.left).abs() > f32::EPSILON
+        || (prev.right - next.right).abs() > f32::EPSILON
+}
+
+/// Detects an out-of-order `ContentRect` from the previous orientation: one
+/// axis overflows the current window while the orthogonal axis falls short
+/// (ADR-T234-1).
+fn is_transposed_content_rect(width_px: u32, height_px: u32, rect: ContentRect) -> bool {
+    if width_px == 0 || height_px == 0 || width_px == height_px {
+        return false;
+    }
+    let w = i64::from(width_px);
+    let h = i64::from(height_px);
+    let right = i64::from(rect.right);
+    let bottom = i64::from(rect.bottom);
+    (right > w && bottom < h) || (bottom > h && right < w)
 }
 
 #[cfg(test)]

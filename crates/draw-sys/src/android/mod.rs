@@ -24,7 +24,6 @@ use self::storage::{AndroidPaths, SafQueue};
 /// Android implementation of [`crate::platform::Platform`] with a pure,
 /// host-testable command/event harness.
 #[derive(Debug, Default)]
-#[allow(dead_code)]
 pub struct AndroidPlatform {
     lifecycle: LifecycleState,
     surface: SurfaceState,
@@ -59,9 +58,11 @@ impl AndroidPlatform {
         match effects.surface {
             SurfaceAction::Create => {
                 let _ = self.surface.on_init_window();
+                self.resize.mark_redraw_needed();
             }
             SurfaceAction::Destroy => {
                 self.surface.on_term_window();
+                self.resize.on_surface_detached();
             }
             SurfaceAction::None => {}
         }
@@ -73,6 +74,15 @@ impl AndroidPlatform {
         }
         if effects.flush_autosave {
             self.flush_autosave = true;
+        }
+        if effects.redraw_needed {
+            self.redraw_needed = true;
+            self.resize.mark_redraw_needed();
+            self.schedule_update();
+        }
+        if effects.insets_changed {
+            self.redraw_needed = true;
+            self.schedule_update();
         }
         effects
     }
@@ -114,14 +124,85 @@ impl AndroidPlatform {
         window_size: Option<(u32, u32)>,
         egl_size: Option<(u32, u32)>,
     ) -> SurfaceSyncAction {
-        let _ = (window_size, egl_size);
-        todo!("implement AndroidPlatform::reconcile_surface in behaviour step")
+        let action = self.resize.reconcile(window_size, egl_size);
+        match action {
+            SurfaceSyncAction::Steady => {}
+            SurfaceSyncAction::Present {
+                size: (width_px, height_px),
+                size_changed,
+                schedule_redraw,
+            } => {
+                let effects = self.push_cmd(AppCmd::WindowResized {
+                    width_px,
+                    height_px,
+                });
+                if size_changed || schedule_redraw || effects.resize.is_some() {
+                    self.redraw_needed = true;
+                    self.schedule_update();
+                }
+                if size_changed || schedule_redraw {
+                    self.push_surface_debug_log(window_size, egl_size, action);
+                }
+            }
+            SurfaceSyncAction::RecreateSurface { .. } => {
+                self.redraw_needed = true;
+                self.schedule_update();
+                self.push_surface_debug_log(window_size, egl_size, action);
+            }
+        }
+        action
+    }
+
+    fn fmt_opt_size(size: Option<(u32, u32)>) -> String {
+        match size {
+            Some((w, h)) => format!("{w}x{h}"),
+            None => "none".to_owned(),
+        }
+    }
+
+    fn push_surface_debug_log(
+        &mut self,
+        window_size: Option<(u32, u32)>,
+        egl_size: Option<(u32, u32)>,
+        action: SurfaceSyncAction,
+    ) {
+        let metrics = self.lifecycle.window_metrics();
+        let insets = self.safe_insets();
+        let size_class = if metrics.width >= 840.0 {
+            "Expanded"
+        } else if metrics.width >= 600.0 {
+            "Medium"
+        } else {
+            "Compact"
+        };
+        if self.debug_logs.len() >= 64 {
+            let _ = self.debug_logs.pop_front();
+        }
+        self.debug_logs.push_back(format!(
+            "android surface sync: win={} egl={} logical={:.0}x{:.0} dpi={:.2} insets=({:.0},{:.0},{:.0},{:.0}) class={} action={:?}",
+            Self::fmt_opt_size(window_size),
+            Self::fmt_opt_size(egl_size),
+            metrics.width,
+            metrics.height,
+            metrics.scale,
+            insets.top,
+            insets.bottom,
+            insets.left,
+            insets.right,
+            size_class,
+            action,
+        ));
     }
 
     /// Current safe-area insets in logical dp (ready for T231).
     #[must_use]
     pub fn safe_insets(&self) -> SafeInsets {
-        self.lifecycle.safe_insets()
+        let insets = self.lifecycle.safe_insets();
+        if self.edge_to_edge_insets {
+            insets.with_android_edge_to_edge_floor()
+        } else {
+            insets
+        }
     }
 
     /// Takes and clears the sticky EGL surface/device-loss flag (ADR-T189-2).
@@ -155,13 +236,14 @@ impl AndroidPlatform {
 impl Platform for AndroidPlatform {
     fn poll(&mut self, out: &mut Vec<RawEvent>) {
         #[cfg(target_os = "android")]
-        self.pump_native(0);
+        {
+            self.pump_native(0);
+            self.sync_live_window_size();
+        }
         out.extend(self.events.drain(..));
     }
 
     fn window(&mut self) -> WindowMetrics {
-        #[cfg(target_os = "android")]
-        self.sync_live_window_size();
         self.lifecycle.window_metrics()
     }
 
@@ -212,15 +294,7 @@ impl Platform for AndroidPlatform {
     }
 
     fn safe_insets(&self) -> SafeInsets {
-        let mut insets = self.lifecycle.safe_insets();
-        #[cfg(target_os = "android")]
-        if self.runtime.is_some() {
-            // Android 15 edge-to-edge NativeActivity reports full-window
-            // ContentRect (zero insets); reserve minimum status/nav bar clearance.
-            insets.top = insets.top.max(28.0);
-            insets.bottom = insets.bottom.max(16.0);
-        }
-        insets
+        Self::safe_insets(self)
     }
 
     fn drain_motion_batches(&mut self, out: &mut Vec<MotionBatch>) {
@@ -251,7 +325,7 @@ mod native_entry {
     use std::thread;
 
     use super::AndroidPlatform;
-    use super::egl::{AndroidEglContext, SharedGl};
+    use super::egl::{AndroidEglContext, SharedGl, SurfaceSyncAction};
     use super::ffi::{
         AAssetManager, AInputQueue, ALooper, ANativeActivity, ANativeWindow, ARect, AndroidLib,
     };
@@ -270,7 +344,6 @@ mod native_entry {
         pub(super) shared_gl: Option<SharedGl>,
         active_window: *mut ANativeWindow,
         active_input_queue: *mut AInputQueue,
-        surface_sync_retries: u8,
     }
 
     impl std::fmt::Debug for NativeRuntime {
@@ -476,57 +549,72 @@ mod native_entry {
     }
 
     impl AndroidPlatform {
-        /// Queries the live `ANativeWindow` pixel dimensions (falling back to
-        /// `eglQuerySurface`) and emits `AppCmd::WindowResized` whenever
-        /// rotation or resize changed the window size. If Mali's `EGLSurface`
-        /// backbuffer still lags behind `ANativeWindow`, schedules a bounded
-        /// follow-up frame so the freshly reallocated buffer is redrawn.
+        /// Queries live `ANativeWindow` and `eglQuerySurface` pixel dimensions
+        /// and reconciles them via [`Self::reconcile_surface`] (ADR-T234-1).
+        ///
+        /// Runs once per frame inside [`Platform::poll`] after NDK events are
+        /// drained so `SharedGl::window_size()`, `WindowMetrics`, and
+        /// `SafeInsets` always match the dequeued backbuffer.
         pub(super) fn sync_live_window_size(&mut self) {
-            let Some(rt) = self.runtime.as_mut() else {
-                return;
-            };
-            let win_size = if rt.active_window.is_null() {
-                None
-            } else {
-                // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
-                // SAFETY: `active_window` is live until `TermWindow`.
-                let size = unsafe { rt.android.window_size(rt.active_window) };
-                (size.0 > 0 && size.1 > 0).then_some(size)
-            };
-            let egl_size = rt.shared_gl.as_ref().and_then(SharedGl::query_surface_size);
-            let Some((width_px, height_px)) = win_size.or(egl_size) else {
-                return;
-            };
-
-            let gl_changed = rt
-                .shared_gl
-                .as_ref()
-                .is_some_and(|gl| gl.window_size() != (width_px, height_px));
-            if let Some(gl) = rt.shared_gl.as_ref() {
-                gl.set_window_size((width_px, height_px));
-            }
-
-            let egl_lagging = egl_size.is_some_and(|sz| sz != (width_px, height_px));
-            let mut recreated = false;
-            if egl_lagging && !rt.active_window.is_null() && rt.surface_sync_retries < 2 {
-                if let Some(gl) = rt.shared_gl.as_ref() {
-                    // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+            let (win_size, egl_size, has_window, has_gl) = {
+                let Some(rt) = self.runtime.as_ref() else {
+                    return;
+                };
+                let win_size = if rt.active_window.is_null() {
+                    None
+                } else {
+                    // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
                     // SAFETY: `active_window` is live until `TermWindow`.
-                    if unsafe { gl.attach_window(rt.active_window, &rt.android) }.is_ok() {
-                        rt.surface_sync_retries += 1;
-                        recreated = true;
+                    let size = unsafe { rt.android.window_size(rt.active_window) };
+                    (size.0 > 0 && size.1 > 0).then_some(size)
+                };
+                let egl_size = rt.shared_gl.as_ref().and_then(SharedGl::query_surface_size);
+                (
+                    win_size,
+                    egl_size,
+                    !rt.active_window.is_null(),
+                    rt.shared_gl.is_some(),
+                )
+            };
+
+            match self.reconcile_surface(win_size, egl_size) {
+                SurfaceSyncAction::Steady => {}
+                SurfaceSyncAction::Present { size, .. } => {
+                    if let Some(gl) = self.runtime.as_ref().and_then(|rt| rt.shared_gl.as_ref()) {
+                        gl.set_window_size(size);
                     }
                 }
-            } else if !egl_lagging {
-                rt.surface_sync_retries = 0;
-            }
-
-            let effects = self.push_cmd(AppCmd::WindowResized {
-                width_px,
-                height_px,
-            });
-            if gl_changed || effects.resize.is_some() || recreated {
-                self.schedule_update();
+                SurfaceSyncAction::RecreateSurface { target_size } => {
+                    if !has_window || !has_gl {
+                        return;
+                    }
+                    let queried = {
+                        let Some(rt) = self.runtime.as_ref() else {
+                            return;
+                        };
+                        let Some(gl) = rt.shared_gl.as_ref() else {
+                            return;
+                        };
+                        // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+                        // SAFETY: `active_window` is live until `TermWindow`.
+                        unsafe { gl.recreate_window_surface(rt.active_window, &rt.android) }
+                            .ok()
+                            .flatten()
+                    };
+                    self.resize.on_surface_recreated(queried);
+                    let follow_up = self.reconcile_surface(Some(target_size), queried);
+                    let active = match follow_up {
+                        SurfaceSyncAction::Present { size, .. } => Some(size),
+                        SurfaceSyncAction::Steady | SurfaceSyncAction::RecreateSurface { .. } => {
+                            queried
+                        }
+                    };
+                    if let Some(size) = active
+                        && let Some(gl) = self.runtime.as_ref().and_then(|rt| rt.shared_gl.as_ref())
+                    {
+                        gl.set_window_size(size);
+                    }
+                }
             }
         }
 
@@ -569,7 +657,7 @@ mod native_entry {
                         let _ = self.push_cmd(app_cmd);
                     }
                     NativeCmd::RedrawNeeded => {
-                        self.schedule_update();
+                        let _ = self.push_cmd(AppCmd::RedrawNeeded);
                     }
                     NativeCmd::InitWindow {
                         window: SendPtr(window),
@@ -583,15 +671,20 @@ mod native_entry {
                             // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
                             // SAFETY: `asset_manager` is valid for the activity's lifetime.
                             let density_dpi = unsafe { rt.android.density_dpi(asset_manager) };
+                            let mut active_size = (width_px, height_px);
                             if let Some(gl) = rt.shared_gl.as_ref() {
-                                gl.set_window_size((width_px, height_px));
                                 // TEST: egl_surface_term_and_reinit_marks_device_lost_once
                                 // SAFETY: `window` stays valid until `detach_window` runs on `TermWindow`.
-                                let _ = unsafe { gl.attach_window(window, &rt.android) };
+                                if unsafe { gl.attach_window(window, &rt.android) }.is_ok()
+                                    && let Some(egl_sz) = gl.query_surface_size()
+                                {
+                                    active_size = egl_sz;
+                                }
+                                gl.set_window_size(active_size);
                             }
                             let _ = self.push_cmd(AppCmd::InitWindow {
-                                width_px,
-                                height_px,
+                                width_px: active_size.0,
+                                height_px: active_size.1,
                                 density_dpi,
                             });
                         }
@@ -608,16 +701,8 @@ mod native_entry {
                         window: SendPtr(window),
                     } => {
                         if !window.is_null() {
-                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
-                            // SAFETY: `window` is live until `TermWindow`.
-                            let (width_px, height_px) = unsafe { rt.android.window_size(window) };
-                            if let Some(gl) = rt.shared_gl.as_ref() {
-                                gl.set_window_size((width_px, height_px));
-                            }
-                            let _ = self.push_cmd(AppCmd::WindowResized {
-                                width_px,
-                                height_px,
-                            });
+                            rt.active_window = window;
+                            self.schedule_update();
                         }
                     }
                     NativeCmd::ConfigChanged {
@@ -626,24 +711,12 @@ mod native_entry {
                         // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
                         // SAFETY: `asset_manager` is valid for the activity's lifetime.
                         let density_dpi = unsafe { rt.android.density_dpi(asset_manager) };
-                        let (width_px, height_px) = if rt.active_window.is_null() {
-                            (0, 0)
-                        } else {
-                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
-                            // SAFETY: `active_window` is live until `TermWindow`.
-                            unsafe { rt.android.window_size(rt.active_window) }
-                        };
-                        if let Some(gl) = rt.shared_gl.as_ref()
-                            && width_px > 0
-                            && height_px > 0
-                        {
-                            gl.set_window_size((width_px, height_px));
-                        }
                         let _ = self.push_cmd(AppCmd::ConfigChanged {
-                            width_px,
-                            height_px,
+                            width_px: 0,
+                            height_px: 0,
                             density_dpi,
                         });
+                        self.schedule_update();
                     }
                     NativeCmd::InputQueueCreated(SendPtr(queue)) => {
                         if !queue.is_null() && !rt.looper.is_null() {
@@ -687,7 +760,6 @@ mod native_entry {
                 }
             }
             self.runtime = Some(rt);
-            self.sync_live_window_size();
         }
     }
 
@@ -723,6 +795,7 @@ mod native_entry {
             .map(|ctx| SharedGl::new(ctx, (0, 0)));
 
         let mut platform = AndroidPlatform::new();
+        platform.set_edge_to_edge_insets(true);
         if let Some(paths) = initial_paths {
             platform.set_paths(paths);
         }
@@ -733,7 +806,6 @@ mod native_entry {
             shared_gl,
             active_window: null_mut(),
             active_input_queue: null_mut(),
-            surface_sync_retries: 0,
         }));
         let _ = platform.push_cmd(AppCmd::Create);
 
