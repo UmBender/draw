@@ -34,11 +34,13 @@ use crate::core::keymap::KeyChord;
 use crate::core::laser::{self, EditorState, Laser, Routed, Segment};
 use crate::core::minimap::{Fit, Minimap};
 use crate::core::palette::{Rgba, palette};
+use crate::core::recognize;
 use crate::core::shape::Shape;
 use crate::core::snapshot::Snapshot;
 use crate::core::snapshot_image::{self, ImagePlan};
 use crate::core::svg::document_to_svg;
 use crate::core::tools::Overlay;
+use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::backend::{self, Backend};
@@ -63,6 +65,7 @@ use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::toolbar::{self, Route};
+use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 
@@ -1676,6 +1679,8 @@ struct CachedFrame<G: Gpu> {
     retained: Option<RetainedScene<G::Buffer>>,
     /// The badge of the last diagnostics mark (ADR-T200-1).
     badge: MarkBadge,
+    /// Touch/pen hover cursor and hold-at-end confirmation pulse (T230, ADR-T230-1).
+    touch_overlay: TouchOverlay,
 }
 
 impl<G: Gpu> CachedFrame<G> {
@@ -1701,6 +1706,7 @@ impl<G: Gpu> CachedFrame<G> {
             overview_key: None,
             retained: None,
             badge: MarkBadge::default(),
+            touch_overlay: TouchOverlay::default(),
         }
     }
 
@@ -1800,6 +1806,7 @@ impl<G: Gpu> CachedFrame<G> {
         let dest = blit_rect(&cached.camera, &camera, self.layer);
         blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
@@ -1901,6 +1908,7 @@ impl<G: Gpu> CachedFrame<G> {
         ctx.clear_window(hex_color(theme::CANVAS));
         draw_scene(ctx, &camera, viewport);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
@@ -2169,6 +2177,208 @@ fn draw_overlay<G: Gpu>(
     }
     if let Some(sheet) = editor.sheet() {
         sheet::draw(ctx, sheet, viewport);
+    }
+}
+
+/// Duration of the hold-at-end shape recognition confirmation pulse (T230, G4).
+pub const SHAPE_PULSE_DURATION: Duration = Duration::from_millis(280);
+
+/// Minimum logical radius of the stylus hover cursor ring in logical pixels (T230, P4).
+const HOVER_MIN_RADIUS_PX: f32 = 3.0;
+
+/// Stroke width of the stylus hover cursor ring in logical pixels (T230, P4).
+const HOVER_RING_STROKE_PX: f32 = 1.5;
+
+/// Visual metrics for the stylus hover cursor overlay ring (T230, P4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoverCursorRing {
+    /// Center position in logical pixels.
+    pub center: Vec2,
+    /// Outer radius in logical pixels.
+    pub radius: f32,
+    /// Ring stroke width in logical pixels.
+    pub stroke_width: f32,
+    /// Ring colour (tinted by active palette colour or eraser cue).
+    pub color: Color,
+}
+
+/// Active fading pulse shown after hold-at-end shape recognition snaps (T230, G4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ShapeRecognizedPulse {
+    pos: Vec2,
+    started_at: Instant,
+}
+
+/// Transient touch/pen overlay state drawn above the canvas (T230, ADR-T230-1).
+#[derive(Debug, Clone, Default)]
+pub struct TouchOverlay {
+    hover: Option<HoverCursor>,
+    pulse: Option<ShapeRecognizedPulse>,
+    notice: Option<(GestureNotice, Instant)>,
+}
+
+impl TouchOverlay {
+    /// Updates or clears the active stylus hover cursor (P4).
+    pub fn set_hover(&mut self, cursor: Option<HoverCursor>) {
+        self.hover = cursor;
+    }
+
+    /// Returns the active stylus hover cursor, if any (P4).
+    #[must_use]
+    pub fn hover(&self) -> Option<HoverCursor> {
+        self.hover
+    }
+
+    /// Starts a fading confirmation pulse at logical `pos` (G4).
+    pub fn trigger_pulse(&mut self, pos: Vec2, now: Instant) {
+        if pos.x.is_finite() && pos.y.is_finite() {
+            self.pulse = Some(ShapeRecognizedPulse {
+                pos,
+                started_at: now,
+            });
+        }
+    }
+
+    /// Returns the normalized progress (`0.0..=1.0`) of an active confirmation
+    /// pulse at `now`, or `None` once expired (G4).
+    #[must_use]
+    pub fn pulse_progress(&self, now: Instant) -> Option<f32> {
+        let pulse = self.pulse?;
+        let elapsed = now.saturating_duration_since(pulse.started_at);
+        if elapsed >= SHAPE_PULSE_DURATION {
+            return None;
+        }
+        let total = SHAPE_PULSE_DURATION.as_secs_f32();
+        Some((elapsed.as_secs_f32() / total).clamp(0.0, 1.0))
+    }
+
+    /// Returns the logical position of the active confirmation pulse, if any (G4).
+    #[must_use]
+    pub fn pulse_pos(&self) -> Option<Vec2> {
+        self.pulse.map(|p| p.pos)
+    }
+
+    /// Records a transient multi-finger gesture notice (G2).
+    pub fn set_notice(&mut self, notice: GestureNotice, now: Instant) {
+        self.notice = Some((notice, now));
+    }
+
+    /// Returns the most recently recorded multi-finger gesture notice, if any (G2).
+    #[must_use]
+    pub fn notice(&self) -> Option<(GestureNotice, Instant)> {
+        self.notice
+    }
+
+    /// Returns whether the touch overlay has an active animation requiring redraw.
+    #[must_use]
+    pub fn is_animating(&self, now: Instant) -> bool {
+        self.pulse_progress(now).is_some()
+    }
+}
+
+/// Computes the visual metrics of the stylus hover cursor ring from the active
+/// editor tool and stroke width (T230, P4).
+#[must_use]
+pub fn hover_cursor_ring_metrics(editor: &Editor, cursor: HoverCursor) -> HoverCursorRing {
+    let is_eraser = cursor.eraser || editor.tool() == Tool::Eraser;
+    let radius = if is_eraser {
+        ERASER_TOLERANCE_PX
+    } else {
+        (editor.style().width_px * 0.5).max(HOVER_MIN_RADIUS_PX)
+    };
+    let color = if is_eraser {
+        hex_color_alpha(theme::RED, 0xb8)
+    } else {
+        let base = rgba_color(palette(editor.style().color));
+        Color::rgba(base.r, base.g, base.b, 0.7)
+    };
+    HoverCursorRing {
+        center: cursor.pos,
+        radius,
+        stroke_width: HOVER_RING_STROKE_PX,
+        color,
+    }
+}
+
+/// Draws the touch/pen hover cursor ring and hold-at-end confirmation pulse in
+/// the overlay pass (T230, ADR-T230-1).
+pub fn draw_touch_overlay<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    overlay: &TouchOverlay,
+    now: Instant,
+) {
+    let hover = overlay.hover();
+    let pulse = overlay.pulse_pos().zip(overlay.pulse_progress(now));
+    if hover.is_none() && pulse.is_none() {
+        return;
+    }
+    let mut batch = Batch::new(CtxSink::new(ctx));
+    if let Some(cursor) = hover {
+        let ring = hover_cursor_ring_metrics(editor, cursor);
+        if ring.center.x.is_finite()
+            && ring.center.y.is_finite()
+            && ring.radius.is_finite()
+            && ring.radius > 0.0
+        {
+            let rect = Aabb::from_corners(
+                ring.center - Vec2::new(ring.radius, ring.radius),
+                ring.center + Vec2::new(ring.radius, ring.radius),
+            );
+            ui_shapes::push_ring(&mut batch, rect, ring.radius, ring.stroke_width, ring.color);
+        }
+    }
+    if let Some((pos, progress)) = pulse
+        && pos.x.is_finite()
+        && pos.y.is_finite()
+    {
+        let radius = 10.0 + progress * 14.0;
+        let alpha = (1.0 - progress).clamp(0.0, 1.0) * 0.85;
+        let base = rgba_color(palette(editor.style().color));
+        let color = Color::rgba(base.r, base.g, base.b, alpha);
+        let rect = Aabb::from_corners(
+            pos - Vec2::new(radius, radius),
+            pos + Vec2::new(radius, radius),
+        );
+        ui_shapes::push_ring(&mut batch, rect, radius, 2.0, color);
+    }
+    batch.finish();
+}
+
+/// Returns whether the editor's active stroke preview currently matches a
+/// geometric shape under `core::recognize::recognize` (T230, G4).
+#[must_use]
+pub fn is_preview_recognizable(editor: &Editor) -> bool {
+    editor
+        .preview()
+        .as_ref()
+        .and_then(recognize::recognize)
+        .is_some()
+}
+
+/// Dispatches [`TouchAction`] items produced by [`crate::shell::touch::TouchRouter`]
+/// into [`Editor`] and [`TouchOverlay`] (T230, ADR-T230-1).
+pub fn dispatch_touch_actions(
+    editor: &mut Editor,
+    actions: &[TouchAction],
+    overlay: &mut TouchOverlay,
+    now: Instant,
+) {
+    for action in actions {
+        match action {
+            TouchAction::Input(ev) => {
+                editor.handle(ev.clone());
+            }
+            TouchAction::Command(cmd) => {
+                editor.apply(*cmd);
+            }
+            TouchAction::Notice(notice) => {
+                overlay.set_notice(*notice, now);
+            }
+            TouchAction::ShapeRecognizedFeedback { pos } => {
+                overlay.trigger_pulse(*pos, now);
+            }
+        }
     }
 }
 
@@ -4389,5 +4599,263 @@ mod tests {
         assert!(error.is_none(), "{error:?}");
         let loaded = snapshot.map(Editor::from_snapshot);
         assert_eq!(loaded, Some(editor));
+    }
+
+    // T230: Android touch/pen overlay and dispatch.
+
+    #[test]
+    fn app_hover_cursor_ring_metrics_follow_tool_width_and_eraser() {
+        // Arrange
+        use crate::core::command::Command;
+        use crate::core::geom::approx_eq;
+        use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
+        use crate::shell::touch::HoverCursor;
+
+        let mut editor = Editor::new();
+        let pen_cursor = HoverCursor {
+            pos: Vec2::new(120.0, 80.0),
+            eraser: false,
+            tilt: 0.2,
+            orientation: 0.0,
+        };
+        let eraser_cursor = HoverCursor {
+            eraser: true,
+            ..pen_cursor
+        };
+
+        // Act
+        let default_ring = hover_cursor_ring_metrics(&editor, pen_cursor);
+        for _ in 0..5 {
+            editor.apply(Command::WidthUp);
+        }
+        let thick_ring = hover_cursor_ring_metrics(&editor, pen_cursor);
+        let barrel_eraser_ring = hover_cursor_ring_metrics(&editor, eraser_cursor);
+        editor.apply(Command::SetTool(Tool::Eraser));
+        let tool_eraser_ring = hover_cursor_ring_metrics(&editor, pen_cursor);
+
+        // Assert
+        assert!(default_ring.center.approx_eq(Vec2::new(120.0, 80.0), 1e-4));
+        assert!(default_ring.radius >= 3.0);
+        assert!(thick_ring.radius > default_ring.radius);
+        assert!(approx_eq(
+            thick_ring.radius,
+            editor.style().width_px * 0.5,
+            1e-4
+        ));
+        assert!(approx_eq(
+            barrel_eraser_ring.radius,
+            ERASER_TOLERANCE_PX,
+            1e-4
+        ));
+        assert!(approx_eq(
+            tool_eraser_ring.radius,
+            ERASER_TOLERANCE_PX,
+            1e-4
+        ));
+        assert_ne!(default_ring.color, barrel_eraser_ring.color);
+    }
+
+    fn app_test_touch_sample(
+        pointer_id: i32,
+        tool: draw_sys::android::input::ToolType,
+        phase: draw_sys::android::input::TouchPhase,
+        x: f32,
+        y: f32,
+        time_ms: u64,
+    ) -> draw_sys::android::input::TouchSample {
+        use draw_sys::android::input::{ToolType, TouchPhase, TouchSample};
+        TouchSample {
+            pointer_id,
+            tool,
+            phase,
+            x,
+            y,
+            pressure: if matches!(tool, ToolType::Stylus | ToolType::Eraser) {
+                0.6
+            } else {
+                1.0
+            },
+            size: 0.05,
+            touch_major: 10.0,
+            touch_minor: 10.0,
+            tilt: 0.0,
+            orientation: 0.0,
+            stylus_primary: false,
+            canceled: phase == TouchPhase::Cancel,
+            historical: false,
+            time_ms,
+        }
+    }
+
+    struct TouchTestHarness {
+        router: crate::shell::touch::TouchRouter,
+        editor: Editor,
+        overlay: TouchOverlay,
+        now: Instant,
+    }
+
+    impl TouchTestHarness {
+        fn new() -> Self {
+            Self {
+                router: crate::shell::touch::TouchRouter::new(
+                    crate::shell::touch::TouchConfig::default(),
+                ),
+                editor: Editor::new(),
+                overlay: TouchOverlay::default(),
+                now: Instant::now(),
+            }
+        }
+
+        fn feed(&mut self, samples: &[draw_sys::android::input::TouchSample]) {
+            let mut actions = Vec::new();
+            for &sample in samples {
+                self.router
+                    .handle_sample(sample, self.editor.tool(), &mut actions);
+            }
+            dispatch_touch_actions(&mut self.editor, &actions, &mut self.overlay, self.now);
+        }
+
+        fn tick_hold(&mut self, now_ms: u64) -> bool {
+            let mut actions = Vec::new();
+            let editor = &self.editor;
+            let snapped =
+                self.router
+                    .tick_hold(now_ms, || is_preview_recognizable(editor), &mut actions);
+            dispatch_touch_actions(&mut self.editor, &actions, &mut self.overlay, self.now);
+            snapped
+        }
+    }
+
+    #[test]
+    fn app_dispatch_touch_actions_drives_editor_pen_pan_pinch_undo_redo_and_hold_recognize() {
+        // Arrange
+        use draw_sys::android::input::{ToolType, TouchPhase};
+
+        let sample = app_test_touch_sample;
+        let mut h = TouchTestHarness::new();
+
+        // Act 1: stylus draws a straight line and holds 350 ms -> snaps to Shape::Line
+        let mut stroke = vec![sample(
+            1,
+            ToolType::Stylus,
+            TouchPhase::Down,
+            100.0,
+            100.0,
+            0,
+        )];
+        for step in 1..=8 {
+            let x = 100.0 + step as f32 * 20.0;
+            stroke.push(sample(
+                1,
+                ToolType::Stylus,
+                TouchPhase::Move,
+                x,
+                100.0,
+                step * 10,
+            ));
+        }
+        h.feed(&stroke);
+        let snapped = h.tick_hold(450);
+        h.feed(&[sample(
+            1,
+            ToolType::Stylus,
+            TouchPhase::Up,
+            260.0,
+            100.0,
+            470,
+        )]);
+
+        // Assert 1
+        assert!(snapped);
+        assert!(h.overlay.pulse_progress(h.now).is_some());
+        assert_eq!(h.editor.document().len(), 1);
+        assert!(matches!(
+            h.editor.document().shapes().next().map(|(_, s)| s),
+            Some(Shape::Line { .. })
+        ));
+
+        // Act 2: finger pan after palm grace window
+        let offset_before_pan = h.editor.camera().offset();
+        h.feed(&[
+            sample(0, ToolType::Finger, TouchPhase::Down, 200.0, 200.0, 900),
+            sample(0, ToolType::Finger, TouchPhase::Move, 260.0, 240.0, 920),
+            sample(0, ToolType::Finger, TouchPhase::Up, 260.0, 240.0, 940),
+        ]);
+        assert!(
+            !h.editor
+                .camera()
+                .offset()
+                .approx_eq(offset_before_pan, 1e-3)
+        );
+
+        // Act 3: two-finger pinch zoom
+        let zoom_before = h.editor.camera().zoom();
+        h.feed(&[
+            sample(0, ToolType::Finger, TouchPhase::Down, 100.0, 200.0, 1000),
+            sample(1, ToolType::Finger, TouchPhase::Down, 200.0, 200.0, 1005),
+            sample(0, ToolType::Finger, TouchPhase::Move, 50.0, 200.0, 1025),
+            sample(1, ToolType::Finger, TouchPhase::Move, 250.0, 200.0, 1025),
+            sample(0, ToolType::Finger, TouchPhase::Up, 50.0, 200.0, 1045),
+            sample(1, ToolType::Finger, TouchPhase::Up, 250.0, 200.0, 1050),
+        ]);
+        assert!(h.editor.camera().zoom() > zoom_before);
+
+        // Act 4: two-finger tap Undo reverts RecognizeShape back to Stroke
+        h.feed(&[
+            sample(0, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 1200),
+            sample(1, ToolType::Finger, TouchPhase::Down, 160.0, 100.0, 1210),
+            sample(0, ToolType::Finger, TouchPhase::Up, 101.0, 100.0, 1270),
+            sample(1, ToolType::Finger, TouchPhase::Up, 161.0, 100.0, 1280),
+        ]);
+        assert!(matches!(
+            h.editor.document().shapes().next().map(|(_, s)| s),
+            Some(Shape::Stroke { .. })
+        ));
+
+        // Act 5: three-finger tap Redo restores Shape::Line
+        h.feed(&[
+            sample(0, ToolType::Finger, TouchPhase::Down, 100.0, 100.0, 1500),
+            sample(1, ToolType::Finger, TouchPhase::Down, 160.0, 100.0, 1510),
+            sample(2, ToolType::Finger, TouchPhase::Down, 220.0, 100.0, 1520),
+            sample(0, ToolType::Finger, TouchPhase::Up, 101.0, 100.0, 1570),
+            sample(1, ToolType::Finger, TouchPhase::Up, 161.0, 100.0, 1580),
+            sample(2, ToolType::Finger, TouchPhase::Up, 221.0, 100.0, 1590),
+        ]);
+        assert!(matches!(
+            h.editor.document().shapes().next().map(|(_, s)| s),
+            Some(Shape::Line { .. })
+        ));
+    }
+
+    #[test]
+    fn adr_t230_1_exists_and_records_arbitration_contract() {
+        // Arrange
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs/decisions/ADR-T230-1 Android touch and pen input arbitration.md");
+
+        // Act
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            panic!("ADR-T230-1 must exist at {}", path.display());
+        };
+
+        // Assert
+        for required in [
+            "id: ADR-T230-1",
+            "P1",
+            "P2",
+            "P3",
+            "P4",
+            "G1",
+            "G2",
+            "G4",
+            "decode_motion_batch",
+            "TouchRouter",
+            "TouchOverlay",
+        ] {
+            assert!(
+                text.contains(required),
+                "ADR-T230-1 missing required contract token `{required}`"
+            );
+        }
     }
 }

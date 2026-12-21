@@ -18,6 +18,21 @@ pub const AMOTION_EVENT_BUTTON_STYLUS_PRIMARY: i32 = 1 << 5;
 /// Secondary stylus button (`AMOTION_EVENT_BUTTON_STYLUS_SECONDARY`).
 pub const AMOTION_EVENT_BUTTON_STYLUS_SECONDARY: i32 = 1 << 6;
 
+/// Motion event flag indicating a cancelled pointer (`AMOTION_EVENT_FLAG_CANCELED`).
+pub const AMOTION_EVENT_FLAG_CANCELED: i32 = 0x20;
+/// Contact pressure axis (`AMOTION_EVENT_AXIS_PRESSURE`).
+pub const AMOTION_EVENT_AXIS_PRESSURE: i32 = 2;
+/// Normalized contact size axis (`AMOTION_EVENT_AXIS_SIZE`).
+pub const AMOTION_EVENT_AXIS_SIZE: i32 = 3;
+/// Major contact ellipse axis in pixels (`AMOTION_EVENT_AXIS_TOUCH_MAJOR`).
+pub const AMOTION_EVENT_AXIS_TOUCH_MAJOR: i32 = 4;
+/// Minor contact ellipse axis in pixels (`AMOTION_EVENT_AXIS_TOUCH_MINOR`).
+pub const AMOTION_EVENT_AXIS_TOUCH_MINOR: i32 = 5;
+/// Stylus or ellipse orientation angle in radians (`AMOTION_EVENT_AXIS_ORIENTATION`).
+pub const AMOTION_EVENT_AXIS_ORIENTATION: i32 = 8;
+/// Stylus tilt angle from surface normal in radians (`AMOTION_EVENT_AXIS_TILT`).
+pub const AMOTION_EVENT_AXIS_TILT: i32 = 25;
+
 /// Pointer tool kind reported by `AMotionEvent_getToolType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolType {
@@ -31,6 +46,8 @@ pub enum ToolType {
     Mouse,
     /// Stylus eraser (`AMOTION_EVENT_TOOL_TYPE_ERASER`).
     Eraser,
+    /// Resting palm contact (`AMOTION_EVENT_TOOL_TYPE_PALM`).
+    Palm,
 }
 
 impl ToolType {
@@ -42,6 +59,7 @@ impl ToolType {
             2 => Self::Stylus,
             3 => Self::Mouse,
             4 => Self::Eraser,
+            5 => Self::Palm,
             _ => Self::Unknown,
         }
     }
@@ -58,10 +76,18 @@ pub enum MotionAction {
     Move,
     /// Gesture cancelled (`AMOTION_EVENT_ACTION_CANCEL`).
     Cancel,
+    /// Secondary pointer down (`AMOTION_EVENT_ACTION_POINTER_DOWN`).
+    PointerDown,
+    /// Secondary pointer up (`AMOTION_EVENT_ACTION_POINTER_UP`).
+    PointerUp,
     /// Pointer hovered (`AMOTION_EVENT_ACTION_HOVER_MOVE`).
     HoverMove,
     /// Scroll wheel (`AMOTION_EVENT_ACTION_SCROLL`).
     Scroll,
+    /// Pointer entered hover proximity (`AMOTION_EVENT_ACTION_HOVER_ENTER`).
+    HoverEnter,
+    /// Pointer exited hover proximity (`AMOTION_EVENT_ACTION_HOVER_EXIT`).
+    HoverExit,
     /// Mouse button pressed (`AMOTION_EVENT_ACTION_BUTTON_PRESS`).
     ButtonPress,
     /// Mouse button released (`AMOTION_EVENT_ACTION_BUTTON_RELEASE`).
@@ -80,8 +106,12 @@ impl MotionAction {
             1 => Self::Up,
             2 => Self::Move,
             3 => Self::Cancel,
+            5 => Self::PointerDown,
+            6 => Self::PointerUp,
             7 => Self::HoverMove,
             8 => Self::Scroll,
+            9 => Self::HoverEnter,
+            10 => Self::HoverExit,
             11 => Self::ButtonPress,
             12 => Self::ButtonRelease,
             other => Self::Other(other),
@@ -142,7 +172,7 @@ fn map_mouse_button(mask: i32) -> RawButton {
 /// the mouse baseline.
 pub fn decode_motion_sample(sample: MotionSample, out: &mut Vec<RawEvent>) -> MotionDisposition {
     match sample.tool {
-        ToolType::Finger | ToolType::Stylus | ToolType::Eraser => {
+        ToolType::Finger | ToolType::Stylus | ToolType::Eraser | ToolType::Palm => {
             return MotionDisposition::DeferredToT230;
         }
         ToolType::Unknown => return MotionDisposition::Ignored,
@@ -231,7 +261,324 @@ pub fn decode_motion_sample(sample: MotionSample, out: &mut Vec<RawEvent>) -> Mo
             });
             MotionDisposition::Handled
         }
-        MotionAction::Cancel | MotionAction::Other(_) => MotionDisposition::Ignored,
+        MotionAction::Cancel
+        | MotionAction::PointerDown
+        | MotionAction::PointerUp
+        | MotionAction::HoverEnter
+        | MotionAction::HoverExit
+        | MotionAction::Other(_) => MotionDisposition::Ignored,
+    }
+}
+
+/// Raw per-pointer snapshot from one frame of an Android `AMotionEvent` (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerSample {
+    /// Stable Android pointer id (`AMotionEvent_getPointerId`).
+    pub pointer_id: i32,
+    /// Pointer tool type (`AMotionEvent_getToolType`).
+    pub tool: ToolType,
+    /// Physical x coordinate in window pixels.
+    pub x: f32,
+    /// Physical y coordinate in window pixels.
+    pub y: f32,
+    /// Contact pressure (`AMOTION_EVENT_AXIS_PRESSURE`).
+    pub pressure: f32,
+    /// Normalized contact size (`AMOTION_EVENT_AXIS_SIZE`).
+    pub size: f32,
+    /// Major contact ellipse axis in physical pixels (`AMOTION_EVENT_AXIS_TOUCH_MAJOR`).
+    pub touch_major: f32,
+    /// Minor contact ellipse axis in physical pixels (`AMOTION_EVENT_AXIS_TOUCH_MINOR`).
+    pub touch_minor: f32,
+    /// Stylus tilt angle from surface normal in radians (`AMOTION_EVENT_AXIS_TILT`).
+    pub tilt: f32,
+    /// Stylus orientation angle in radians (`AMOTION_EVENT_AXIS_ORIENTATION`).
+    pub orientation: f32,
+}
+
+/// One historical sample frame inside an `AMotionEvent` batch (T230, ADR-T230-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoricalFrame {
+    /// Historical event timestamp in milliseconds.
+    pub time_ms: u64,
+    /// Pointer samples captured at [`Self::time_ms`].
+    pub pointers: Vec<PointerSample>,
+}
+
+/// Multi-pointer `AMotionEvent` batch including chronological historical frames (T230, ADR-T230-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MotionBatch {
+    /// Masked action (`AMotionEvent_getAction & 0xff`).
+    pub action: MotionAction,
+    /// Pointer index targeted by [`MotionAction::PointerDown`] or [`MotionAction::PointerUp`].
+    pub action_index: usize,
+    /// Raw `AMotionEvent_getFlags` bitmask.
+    pub flags: i32,
+    /// Raw `AMotionEvent_getButtonState` bitmask.
+    pub button_state: i32,
+    /// Current event timestamp in milliseconds.
+    pub time_ms: u64,
+    /// Chronological historical frames preceding [`Self::current`].
+    pub history: Vec<HistoricalFrame>,
+    /// Pointer samples at [`Self::time_ms`].
+    pub current: Vec<PointerSample>,
+}
+
+/// Normalized touch or hover lifecycle phase for a single pointer (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TouchPhase {
+    /// Contact began.
+    Down,
+    /// Contact moved.
+    Move,
+    /// Contact lifted normally.
+    Up,
+    /// Contact was cancelled (`ACTION_CANCEL` or `AMOTION_EVENT_FLAG_CANCELED`).
+    Cancel,
+    /// Stylus entered hover proximity.
+    HoverEnter,
+    /// Stylus moved while hovering.
+    HoverMove,
+    /// Stylus exited hover proximity.
+    HoverExit,
+}
+
+/// Sanitized, per-pointer sample emitted by [`decode_motion_batch`] (T230, ADR-T230-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchSample {
+    /// Stable Android pointer id.
+    pub pointer_id: i32,
+    /// Pointer tool type.
+    pub tool: ToolType,
+    /// Normalized touch or hover phase.
+    pub phase: TouchPhase,
+    /// Finite physical x coordinate in window pixels.
+    pub x: f32,
+    /// Finite physical y coordinate in window pixels.
+    pub y: f32,
+    /// Sanitized contact pressure clamped to `0.0..=1.0`.
+    pub pressure: f32,
+    /// Sanitized normalized contact size (`>= 0.0`).
+    pub size: f32,
+    /// Sanitized major contact axis in physical pixels (`>= 0.0`).
+    pub touch_major: f32,
+    /// Sanitized minor contact axis in physical pixels (`>= 0.0`).
+    pub touch_minor: f32,
+    /// Sanitized stylus tilt angle clamped to `0.0..=FRAC_PI_2` radians.
+    pub tilt: f32,
+    /// Sanitized stylus orientation angle in radians.
+    pub orientation: f32,
+    /// Whether `AMOTION_EVENT_BUTTON_STYLUS_PRIMARY` is held.
+    pub stylus_primary: bool,
+    /// Whether this pointer sample was cancelled (`ACTION_CANCEL` or `FLAG_CANCELED`).
+    pub canceled: bool,
+    /// Whether this sample was unpacked from [`MotionBatch::history`].
+    pub historical: bool,
+    /// Sample timestamp in milliseconds.
+    pub time_ms: u64,
+}
+
+fn sanitize_pressure(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_non_negative(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
+fn sanitize_tilt(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, std::f32::consts::FRAC_PI_2)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_finite(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+fn sanitize_pointer(
+    p: &PointerSample,
+    phase: TouchPhase,
+    stylus_primary: bool,
+    canceled: bool,
+    historical: bool,
+    time_ms: u64,
+) -> Option<TouchSample> {
+    if !p.x.is_finite() || !p.y.is_finite() {
+        return None;
+    }
+    Some(TouchSample {
+        pointer_id: p.pointer_id,
+        tool: p.tool,
+        phase,
+        x: p.x,
+        y: p.y,
+        pressure: sanitize_pressure(p.pressure),
+        size: sanitize_non_negative(p.size),
+        touch_major: sanitize_non_negative(p.touch_major),
+        touch_minor: sanitize_non_negative(p.touch_minor),
+        tilt: sanitize_tilt(p.tilt),
+        orientation: sanitize_finite(p.orientation),
+        stylus_primary,
+        canceled,
+        historical,
+        time_ms,
+    })
+}
+
+/// Unpacks a multi-pointer [`MotionBatch`] — historical frames first, then
+/// `current` — into sanitized [`TouchSample`] values (T230, ADR-T230-1).
+pub fn decode_motion_batch(batch: &MotionBatch, out: &mut Vec<TouchSample>) {
+    match batch.action {
+        MotionAction::Scroll
+        | MotionAction::ButtonPress
+        | MotionAction::ButtonRelease
+        | MotionAction::Other(_) => return,
+        MotionAction::Down
+        | MotionAction::Up
+        | MotionAction::Move
+        | MotionAction::Cancel
+        | MotionAction::PointerDown
+        | MotionAction::PointerUp
+        | MotionAction::HoverEnter
+        | MotionAction::HoverMove
+        | MotionAction::HoverExit => {}
+    }
+
+    let stylus_primary = (batch.button_state & AMOTION_EVENT_BUTTON_STYLUS_PRIMARY) != 0;
+    let flag_canceled = (batch.flags & AMOTION_EVENT_FLAG_CANCELED) != 0;
+    let hist_phase = match batch.action {
+        MotionAction::HoverEnter | MotionAction::HoverMove | MotionAction::HoverExit => {
+            TouchPhase::HoverMove
+        }
+        MotionAction::Down
+        | MotionAction::Up
+        | MotionAction::Move
+        | MotionAction::Cancel
+        | MotionAction::PointerDown
+        | MotionAction::PointerUp
+        | MotionAction::Scroll
+        | MotionAction::ButtonPress
+        | MotionAction::ButtonRelease
+        | MotionAction::Other(_) => TouchPhase::Move,
+    };
+
+    for frame in &batch.history {
+        for p in &frame.pointers {
+            if let Some(sample) =
+                sanitize_pointer(p, hist_phase, stylus_primary, false, true, frame.time_ms)
+            {
+                out.push(sample);
+            }
+        }
+    }
+
+    for (idx, p) in batch.current.iter().enumerate() {
+        let (phase, canceled) = match batch.action {
+            MotionAction::Down | MotionAction::PointerDown => {
+                if idx == batch.action_index {
+                    (TouchPhase::Down, false)
+                } else {
+                    (TouchPhase::Move, false)
+                }
+            }
+            MotionAction::Up => {
+                if flag_canceled {
+                    (TouchPhase::Cancel, true)
+                } else {
+                    (TouchPhase::Up, false)
+                }
+            }
+            MotionAction::Move => (TouchPhase::Move, false),
+            MotionAction::Cancel => (TouchPhase::Cancel, true),
+            MotionAction::PointerUp => {
+                if idx == batch.action_index {
+                    if flag_canceled {
+                        (TouchPhase::Cancel, true)
+                    } else {
+                        (TouchPhase::Up, false)
+                    }
+                } else {
+                    (TouchPhase::Move, false)
+                }
+            }
+            MotionAction::HoverEnter => (TouchPhase::HoverEnter, false),
+            MotionAction::HoverMove => (TouchPhase::HoverMove, false),
+            MotionAction::HoverExit => (TouchPhase::HoverExit, false),
+            MotionAction::Scroll
+            | MotionAction::ButtonPress
+            | MotionAction::ButtonRelease
+            | MotionAction::Other(_) => continue,
+        };
+        if let Some(sample) =
+            sanitize_pointer(p, phase, stylus_primary, canceled, false, batch.time_ms)
+        {
+            out.push(sample);
+        }
+    }
+}
+
+/// Emits [`RawEvent::Tablet`] and paired pointer/button [`RawEvent`]s for every
+/// stylus and eraser sample in arrival order (T230, ADR-T162-1, ADR-T230-1).
+pub fn emit_pen_raw_events(samples: &[TouchSample], out: &mut Vec<RawEvent>) {
+    for sample in samples {
+        if !matches!(sample.tool, ToolType::Stylus | ToolType::Eraser) {
+            continue;
+        }
+        if !sample.x.is_finite() || !sample.y.is_finite() {
+            continue;
+        }
+        let pressure = sanitize_pressure(sample.pressure);
+        let button = if sample.tool == ToolType::Eraser || sample.stylus_primary {
+            RawButton::Right
+        } else {
+            RawButton::Left
+        };
+        match sample.phase {
+            TouchPhase::Down => {
+                out.push(RawEvent::Tablet {
+                    x: sample.x,
+                    y: sample.y,
+                    pressure,
+                });
+                out.push(RawEvent::Button {
+                    button,
+                    x: sample.x,
+                    y: sample.y,
+                    down: true,
+                });
+            }
+            TouchPhase::Move => {
+                out.push(RawEvent::Tablet {
+                    x: sample.x,
+                    y: sample.y,
+                    pressure,
+                });
+                out.push(RawEvent::PointerMove {
+                    x: sample.x,
+                    y: sample.y,
+                });
+            }
+            TouchPhase::Up | TouchPhase::Cancel => {
+                out.push(RawEvent::Tablet {
+                    x: sample.x,
+                    y: sample.y,
+                    pressure,
+                });
+                out.push(RawEvent::Button {
+                    button,
+                    x: sample.x,
+                    y: sample.y,
+                    down: false,
+                });
+            }
+            TouchPhase::HoverEnter | TouchPhase::HoverMove | TouchPhase::HoverExit => {}
+        }
     }
 }
 
@@ -388,5 +735,274 @@ mod tests {
             assert_eq!(disposition, MotionDisposition::DeferredToT230);
         }
         assert_eq!(events, Vec::new());
+    }
+
+    fn pointer_sample(id: i32, tool: ToolType, x: f32, y: f32, pressure: f32) -> PointerSample {
+        PointerSample {
+            pointer_id: id,
+            tool,
+            x,
+            y,
+            pressure,
+            size: 0.05,
+            touch_major: 10.0,
+            touch_minor: 10.0,
+            tilt: 0.0,
+            orientation: 0.0,
+        }
+    }
+
+    #[test]
+    fn input_batch_decodes_stylus_primary_button_and_eraser_tool() {
+        // Arrange
+        let barrel_batch = MotionBatch {
+            action: MotionAction::Down,
+            action_index: 0,
+            flags: 0,
+            button_state: AMOTION_EVENT_BUTTON_STYLUS_PRIMARY,
+            time_ms: 10,
+            history: Vec::new(),
+            current: vec![pointer_sample(7, ToolType::Stylus, 100.0, 200.0, 0.7)],
+        };
+        let eraser_batch = MotionBatch {
+            action: MotionAction::Down,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 20,
+            history: Vec::new(),
+            current: vec![pointer_sample(8, ToolType::from_ndk(4), 150.0, 250.0, 0.5)],
+        };
+        let mut samples = Vec::new();
+        let mut raw = Vec::new();
+
+        // Act
+        decode_motion_batch(&barrel_batch, &mut samples);
+        decode_motion_batch(&eraser_batch, &mut samples);
+        emit_pen_raw_events(&samples, &mut raw);
+
+        // Assert
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].tool, ToolType::Stylus);
+        assert_eq!(samples[0].phase, TouchPhase::Down);
+        assert!(samples[0].stylus_primary);
+        assert!(!samples[0].canceled);
+        assert!(approx_eq(samples[0].pressure, 0.7));
+
+        assert_eq!(samples[1].tool, ToolType::Eraser);
+        assert_eq!(samples[1].phase, TouchPhase::Down);
+        assert!(!samples[1].stylus_primary);
+        assert!(approx_eq(samples[1].pressure, 0.5));
+
+        assert_eq!(raw.len(), 4);
+        assert!(matches!(
+            raw[0],
+            RawEvent::Tablet { x, y, pressure }
+                if approx_eq(x, 100.0) && approx_eq(y, 200.0) && approx_eq(pressure, 0.7)
+        ));
+        assert!(matches!(
+            raw[1],
+            RawEvent::Button {
+                button: RawButton::Right,
+                down: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            raw[2],
+            RawEvent::Tablet { x, y, pressure }
+                if approx_eq(x, 150.0) && approx_eq(y, 250.0) && approx_eq(pressure, 0.5)
+        ));
+        assert!(matches!(
+            raw[3],
+            RawEvent::Button {
+                button: RawButton::Right,
+                down: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn input_batch_maps_action_cancel_and_flag_canceled_and_palm_tool() {
+        // Arrange
+        assert_eq!(ToolType::from_ndk(5), ToolType::Palm);
+        assert_eq!(MotionAction::from_ndk(5), MotionAction::PointerDown);
+        assert_eq!(MotionAction::from_ndk(6), MotionAction::PointerUp);
+        assert_eq!(MotionAction::from_ndk(9), MotionAction::HoverEnter);
+        assert_eq!(MotionAction::from_ndk(10), MotionAction::HoverExit);
+
+        let action_cancel = MotionBatch {
+            action: MotionAction::Cancel,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 50,
+            history: Vec::new(),
+            current: vec![
+                pointer_sample(0, ToolType::Finger, 10.0, 20.0, 1.0),
+                pointer_sample(1, ToolType::Finger, 30.0, 40.0, 1.0),
+            ],
+        };
+        let flag_cancel = MotionBatch {
+            action: MotionAction::PointerUp,
+            action_index: 1,
+            flags: AMOTION_EVENT_FLAG_CANCELED,
+            button_state: 0,
+            time_ms: 60,
+            history: Vec::new(),
+            current: vec![
+                pointer_sample(0, ToolType::Finger, 10.0, 20.0, 1.0),
+                pointer_sample(1, ToolType::Palm, 80.0, 90.0, 1.0),
+            ],
+        };
+        let mut cancel_out = Vec::new();
+        let mut flag_out = Vec::new();
+
+        // Act
+        decode_motion_batch(&action_cancel, &mut cancel_out);
+        decode_motion_batch(&flag_cancel, &mut flag_out);
+
+        // Assert
+        assert_eq!(cancel_out.len(), 2);
+        assert!(
+            cancel_out
+                .iter()
+                .all(|s| s.phase == TouchPhase::Cancel && s.canceled)
+        );
+        assert_eq!(flag_out.len(), 2);
+        assert_eq!(flag_out[0].phase, TouchPhase::Move);
+        assert!(!flag_out[0].canceled);
+        assert_eq!(flag_out[1].phase, TouchPhase::Cancel);
+        assert!(flag_out[1].canceled);
+        assert_eq!(flag_out[1].tool, ToolType::Palm);
+    }
+
+    #[test]
+    fn input_batch_unpacks_historical_samples_with_pressure_tilt_and_orientation() {
+        // Arrange
+        let mut h0 = pointer_sample(1, ToolType::Stylus, 10.0, 20.0, 0.2);
+        h0.tilt = 0.3;
+        h0.orientation = 0.5;
+        let mut h1 = pointer_sample(1, ToolType::Stylus, 15.0, 25.0, 0.5);
+        h1.tilt = 0.35;
+        h1.orientation = 0.6;
+        let mut cur = pointer_sample(1, ToolType::Stylus, 20.0, 30.0, 0.8);
+        cur.tilt = 0.4;
+        cur.orientation = 0.7;
+
+        let batch = MotionBatch {
+            action: MotionAction::Move,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 116,
+            history: vec![
+                HistoricalFrame {
+                    time_ms: 100,
+                    pointers: vec![h0],
+                },
+                HistoricalFrame {
+                    time_ms: 108,
+                    pointers: vec![h1],
+                },
+            ],
+            current: vec![cur],
+        };
+        let mut samples = Vec::new();
+        let mut raw = Vec::new();
+
+        // Act
+        decode_motion_batch(&batch, &mut samples);
+        emit_pen_raw_events(&samples, &mut raw);
+
+        // Assert
+        assert_eq!(samples.len(), 3);
+        assert_eq!(
+            samples.iter().map(|s| s.time_ms).collect::<Vec<_>>(),
+            vec![100, 108, 116]
+        );
+        assert!(samples[0].historical);
+        assert!(samples[1].historical);
+        assert!(!samples[2].historical);
+        assert!(approx_eq(samples[0].pressure, 0.2));
+        assert!(approx_eq(samples[0].tilt, 0.3));
+        assert!(approx_eq(samples[0].orientation, 0.5));
+        assert!(approx_eq(samples[1].pressure, 0.5));
+        assert!(approx_eq(samples[1].tilt, 0.35));
+        assert!(approx_eq(samples[1].orientation, 0.6));
+        assert!(approx_eq(samples[2].pressure, 0.8));
+        assert!(approx_eq(samples[2].tilt, 0.4));
+        assert!(approx_eq(samples[2].orientation, 0.7));
+
+        assert_eq!(raw.len(), 6);
+        assert!(matches!(raw[0], RawEvent::Tablet { x, .. } if approx_eq(x, 10.0)));
+        assert!(matches!(raw[1], RawEvent::PointerMove { x, .. } if approx_eq(x, 10.0)));
+        assert!(matches!(raw[2], RawEvent::Tablet { x, .. } if approx_eq(x, 15.0)));
+        assert!(matches!(raw[3], RawEvent::PointerMove { x, .. } if approx_eq(x, 15.0)));
+        assert!(matches!(raw[4], RawEvent::Tablet { x, .. } if approx_eq(x, 20.0)));
+        assert!(matches!(raw[5], RawEvent::PointerMove { x, .. } if approx_eq(x, 20.0)));
+    }
+
+    #[test]
+    fn input_batch_sanitizes_non_finite_coords_and_axes() {
+        // Arrange
+        let nan_x = pointer_sample(0, ToolType::Stylus, f32::NAN, 10.0, 0.5);
+        let inf_y = pointer_sample(1, ToolType::Stylus, 10.0, f32::INFINITY, 0.5);
+        let dirty = PointerSample {
+            pointer_id: 2,
+            tool: ToolType::Stylus,
+            x: 30.0,
+            y: 40.0,
+            pressure: 1.8,
+            size: f32::NAN,
+            touch_major: -5.0,
+            touch_minor: f32::NEG_INFINITY,
+            tilt: 5.0,
+            orientation: f32::NAN,
+        };
+        let nan_pressure = PointerSample {
+            pointer_id: 3,
+            tool: ToolType::Stylus,
+            x: 50.0,
+            y: 60.0,
+            pressure: f32::NAN,
+            size: -0.2,
+            touch_major: f32::INFINITY,
+            touch_minor: -1.0,
+            tilt: -0.5,
+            orientation: f32::INFINITY,
+        };
+        let batch = MotionBatch {
+            action: MotionAction::Move,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 200,
+            history: Vec::new(),
+            current: vec![nan_x, inf_y, dirty, nan_pressure],
+        };
+        let mut samples = Vec::new();
+
+        // Act
+        decode_motion_batch(&batch, &mut samples);
+
+        // Assert
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].pointer_id, 2);
+        assert!(approx_eq(samples[0].pressure, 1.0));
+        assert!(approx_eq(samples[0].size, 0.0));
+        assert!(approx_eq(samples[0].touch_major, 0.0));
+        assert!(approx_eq(samples[0].touch_minor, 0.0));
+        assert!(approx_eq(samples[0].tilt, std::f32::consts::FRAC_PI_2));
+        assert!(approx_eq(samples[0].orientation, 0.0));
+
+        assert_eq!(samples[1].pointer_id, 3);
+        assert!(approx_eq(samples[1].pressure, 0.0));
+        assert!(approx_eq(samples[1].size, 0.0));
+        assert!(approx_eq(samples[1].touch_major, 0.0));
+        assert!(approx_eq(samples[1].touch_minor, 0.0));
+        assert!(approx_eq(samples[1].tilt, 0.0));
+        assert!(approx_eq(samples[1].orientation, 0.0));
     }
 }
