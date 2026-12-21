@@ -746,7 +746,7 @@ fn assert_script_happy_paths(tmp: &Path, auto_home: &Path, full_bin: &Path) {
     for needle in [
         "cargo ndk",
         "-t arm64-v8a",
-        "-p 26",
+        "-P 26",
         "check",
         "--lib",
         "RUSTFLAGS=-D warnings",
@@ -763,7 +763,7 @@ fn assert_script_happy_paths(tmp: &Path, auto_home: &Path, full_bin: &Path) {
     for needle in [
         "cargo ndk",
         "-t arm64-v8a",
-        "-p 26",
+        "-P 26",
         "jniLibs",
         "build",
         "--lib",
@@ -804,7 +804,7 @@ fn assert_script_happy_paths(tmp: &Path, auto_home: &Path, full_bin: &Path) {
 
 /// T227 AC-5: `scripts/android.sh` supports `check`, `build`, `install`,
 /// `log`, and `--help`, auto-detects `ANDROID_HOME`/`ANDROID_NDK_HOME`,
-/// passes `-t arm64-v8a -p 26` and `RUSTFLAGS="-D warnings"`, and reports
+/// passes `-t arm64-v8a -P 26` and `RUSTFLAGS="-D warnings"`, and reports
 /// actionable errors when any prerequisite tool or env var is missing.
 #[test]
 fn android_script_supports_all_subcommands_and_reports_missing_tools() {

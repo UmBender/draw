@@ -35,9 +35,9 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
   - Tests (`tests/android.rs`): `android_gradle_project_files_exist_and_pin_versions`, `android_manifest_is_well_formed_xml_with_activity_and_features`.
 - **AC-4 (CI workflow job)** — Add an `android` job in `.github/workflows/ci.yml` (`runs-on: ubuntu-latest`, SHA-pinned actions only, read-only permissions) that installs `aarch64-linux-android`, NDK `27.2.12479018` + SDK 35, and `cargo-ndk 4.1.2`, builds `libdraw.so` with `RUSTFLAGS="-D warnings"` and assembles the debug APK via `scripts/android.sh build`, and uploads `packaging/android/app/build/outputs/apk/debug/app-debug.apk` as artifact `android-debug-apk`. Existing Linux/Windows/coverage/msrv/site jobs remain untouched.
   - Tests (`tests/android.rs`): `ci_android_job_builds_and_uploads_debug_apk`, plus existing `tests/ci.rs` guards (`workflow_actions_are_pinned_to_full_sha`, `workflow_permissions_are_read_only`).
-- **AC-5 (Build/install script)** — Add `scripts/android.sh` (executable, `#!/usr/bin/env bash`, `set -euo pipefail`) with subcommands `check`, `build`, `install`, `log`, and `--help` that auto-detects `ANDROID_HOME`/`ANDROID_NDK_HOME`, invokes `cargo-ndk` (`-t arm64-v8a -p 26`, `RUSTFLAGS="${RUSTFLAGS:--D warnings}"`), Gradle (`./gradlew` if local wrapper jar exists, else system `gradle`), and `adb`, failing with clear actionable stderr messages when any prerequisite tool or env var is missing.
+- **AC-5 (Build/install script)** — Add `scripts/android.sh` (executable, `#!/usr/bin/env bash`, `set -euo pipefail`) with subcommands `check`, `build`, `install`, `log`, and `--help` that auto-detects `ANDROID_HOME`/`ANDROID_NDK_HOME`, invokes `cargo-ndk` (`-t arm64-v8a -P 26`, `RUSTFLAGS="${RUSTFLAGS:--D warnings}"`), Gradle (`./gradlew` if local wrapper jar exists, else system `gradle`), and `adb`, failing with clear actionable stderr messages when any prerequisite tool or env var is missing.
   - Tests (`tests/android.rs`): `android_script_has_valid_bash_syntax_and_strict_mode`, `android_script_supports_all_subcommands_and_reports_missing_tools`.
-- **AC-6 (Linux-testable checks)** — All checks in `tests/android.rs` run cleanly under `scripts/check.sh` on Linux (with `#[cfg(target_os = "linux")]` guarding only Unix executable-bit and bash-execution tests so Windows CI stays green), and `cargo ndk -t arm64-v8a -p 26 check --lib` passes locally.
+- **AC-6 (Linux-testable checks)** — All checks in `tests/android.rs` run cleanly under `scripts/check.sh` on Linux (with `#[cfg(target_os = "linux")]` guarding only Unix executable-bit and bash-execution tests so Windows CI stays green), and `cargo ndk -t arm64-v8a -P 26 check --lib` passes locally.
 
 ## Out of scope
 
@@ -60,7 +60,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - [x] spec — `docs(T227): specify Android build and CI acceptance criteria`
 - [x] tests — `test(T227): add failing tests for Android build, packaging, and CI`
 - [x] models — skipped (no new Rust data models or traits; T227 is build, packaging, and CI configuration only)
-- [ ] behaviour — `feat(T227): …`
+- [x] behaviour — `feat(T227): add Android Gradle project, cargo-ndk script, and CI job`
 - [ ] quality — `chore(T227): …`
 - [ ] docs — `docs(T227): …`
 
@@ -76,3 +76,4 @@ None (`feature: ""`, `tutorial: ""`): T227 is build, packaging, and CI infrastru
 - 2026-12-20 — UNATTENDED CHOICE: Denied warnings on Android builds via `RUSTFLAGS="-D warnings"` (per AC-4) rather than `cargo clippy --target aarch64-linux-android`, because `src/shell/render.rs` and `src/shell/ui_text.rs` (outside T227's *Files owned*) currently trigger `clippy::missing_const_for_thread_local` on the Android target.
 - 2026-12-20 — Skipped `models` step: T227 adds no Rust types, structs, enums, or trait signatures.
 - 2026-12-20 — Added failing integration tests in `tests/android.rs` covering AC-1..AC-6 (`1 passed; 7 failed` as expected before implementation; `cargo fmt` and Linux/Windows `cargo clippy --test android -D warnings` clean).
+- 2026-12-20 — Implemented T227 behaviour: `[lib] crate-type = ["rlib", "cdylib"]` and dormant `[features] pdf = []` in `Cargo.toml`, `packaging/android/` Gradle 8.11.1 / AGP 8.7.3 skeleton (`NativeActivity`, API 26..35, `arm64-v8a`, pure-XML adaptive icon and resources), `.github/workflows/ci.yml` `android` job, and `scripts/android.sh`. Fixed `-p 26` to `-P 26` in `scripts/android.sh`, `tests/android.rs`, and AC-5/AC-6 because `cargo-ndk 4.1.2` uses `-P`/`--platform` while `-p` passes through to Cargo as `--package` (verified locally with `cargo ndk -t arm64-v8a -P 26 check --lib`).
