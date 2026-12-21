@@ -1,7 +1,7 @@
 ---
 id: T231
 title: Touch interface
-status: review
+status: done
 wave: 104
 branch: task/T231-touch-interface
 depends_on: [T230, T226]

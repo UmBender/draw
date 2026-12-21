@@ -1,7 +1,7 @@
 ---
 id: T229
 title: Android platform
-status: review
+status: done
 wave: 102
 branch: task/T229-android-platform
 depends_on: [T227]

@@ -1,7 +1,7 @@
 ---
 id: T227
 title: Android build and CI
-status: review
+status: done
 wave: 101
 branch: task/T227-android-build-and-ci
 depends_on: []

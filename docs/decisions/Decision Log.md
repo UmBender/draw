@@ -218,3 +218,7 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 207 | [[ADR-T222-1 Markdown blocks to shapes]] | accepted | decision | 0014, T224-1 | — |
 | 208 | [[ADR-T225-1 Markdown containers to shapes]] | accepted | decision | 0014 | amends T222-1 |
 | 209 | [[ADR-T228-1 Background image layer and draw file format]] | accepted | decision | 0003, 0005, 0014, T24-5, T108-1, T140-1, T189-2 | amends T108-1 |
+| 210 | [[ADR-T227-1 Android build toolchain and APK packaging]] | accepted | decision | 0003, 0014, T82-1, T132-1, T140-1, T145-1 | — |
+| 211 | [[ADR-T229-1 Android Platform backend and lifecycle]] | accepted | decision | 0003, 0014, T108-1, T132-1, T140-1, T142-1, T145-1, T162-1, T187-4, T189-2, T227-1 | — |
+| 212 | [[ADR-T230-1 Android touch and pen input arbitration]] | accepted | decision | 0003, 0013, 0014, T12-1, T24-5, T26-1, T35-2, T109-1, T117-1, T140-1, T162-1, T229-1 | — |
+| 213 | [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]] | accepted | decision | 0003, 0012, 0014, T12-1, T24-2, T24-5, T51-1, T91-1, T110-1, T111-1, T124-1, T125-1, T126-1, T140-1, T154-1, T228-1, T229-1, T230-1 | — |

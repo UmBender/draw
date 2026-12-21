@@ -1,7 +1,7 @@
 ---
 id: T230
 title: Touch and pen input on Android
-status: review
+status: done
 wave: 103
 branch: task/T230-touch-and-pen-input-on-android
 depends_on: [T229, T226]

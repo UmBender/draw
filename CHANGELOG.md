@@ -62,6 +62,26 @@ All notable changes to draw are listed here. The format follows
   (`draw page.png`, `draw --background page.png [file.draw]`), drawn under
   all shapes, saved inline in `.draw` files (version 1) and snapshots, and
   included in PNG and SVG exports.
+- Android build, packaging, and CI infrastructure: `aarch64-linux-android`
+  `cdylib` target, dormant `pdf` feature gate, Gradle `NativeActivity`
+  project in `packaging/android/`, `scripts/android.sh` (`check`, `build`,
+  `install`, `log`), and an `android` CI job uploading the debug APK.
+- Android `Platform` backend in `crates/draw-sys/src/android/`: zero-dep
+  NDK `NativeActivity` glue, EGL surface lifecycle over `ANativeWindow`
+  with device-loss recovery, pause/stop autosave flush, safe-area inset
+  math, app storage and SAF hooks, and keyboard/mouse input baseline.
+- Android touch and pen input arbitration (`src/shell/touch.rs`): pen
+  draws while fingers pan/zoom (with optional `finger_draws` toggle),
+  barrel button and flipped tail eraser, hardware/software palm rejection
+  with grace window, hover cursor ring and historical high-rate pen
+  samples, two-finger pinch-zoom/pan, two/three-finger tap Undo/Redo, and
+  hold-at-end stroke shape recognition.
+- Adaptive tablet touch interface (`src/shell/tablet_ui.rs`, previewable on
+  desktop with `--tablet-ui`): density-scaled `48 dp` touch targets and
+  enlarged resize handles, safe-inset clamping and system gesture
+  exclusion rects, movable floating dock (`Top`/`Left`/`Right` and
+  handedness mirroring) with Style/Shapes/Zoom/Pages popovers, contextual
+  selection bar, and a touch-friendly scrollable command palette.
 
 ### Changed
 
