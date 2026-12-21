@@ -11,6 +11,7 @@
 //! (ADR-T29-1); an open text block's caret is part of the overlay.
 
 use draw_gfx::gpu::{Color, Filter, Gpu, GpuError, TargetDesc, View};
+use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 #[cfg(target_os = "linux")]
 use draw_sys::signal::{FatalSignal, QuitSignal};
@@ -29,7 +30,7 @@ use crate::core::command::Tool;
 use crate::core::document::ShapeId;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::{InputEvent, Key};
+use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::core::keymap::KeyChord;
 use crate::core::laser::{self, EditorState, Laser, Routed, Segment};
 use crate::core::minimap::{Fit, Minimap};
@@ -44,7 +45,7 @@ use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::backend::{self, Backend};
-use crate::shell::command_palette;
+use crate::shell::command_palette::{self, QuickAction, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
@@ -64,6 +65,7 @@ use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
+use crate::shell::tablet_ui::{self, Handedness, TabletRoute, TabletUiState, TouchMetrics};
 use crate::shell::toolbar::{self, Route};
 use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction};
 use crate::shell::{ui_shapes, ui_text};
@@ -636,6 +638,8 @@ struct InputState {
     /// The end-to-end hooks; inert unless the suite gives its files
     /// (ADR-T75-1).
     hooks: Option<e2e::Hooks>,
+    /// Adaptive tablet touch UI state (`--tablet-ui` or Android, T231).
+    tablet_shell: TabletShell,
 }
 
 /// The input phase of a frame: the window metrics, the events of
@@ -661,6 +665,7 @@ fn gather_input<P: Platform>(
         );
     }
     collector.set_dpi(dpi);
+    state.tablet_shell.dpi = dpi;
     collector.set_now(Instant::now());
     state.raw.clear();
     platform.poll(&mut state.raw);
@@ -702,7 +707,8 @@ fn gather_input<P: Platform>(
         } else if is_snapshot_chord(&event) {
             report_snapshot(editor);
         } else {
-            dirty |= dispatch(editor, event, &mut state.effects);
+            dirty |=
+                dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
     }
     Gathered {
@@ -736,6 +742,7 @@ pub async fn run<P: Platform, G: Gpu>(
         frame_times,
         e2e: e2e_files,
         renderer,
+        tablet_ui,
         ..
     } = options;
     let mut ctx = RenderCtx::new(gpu);
@@ -746,15 +753,13 @@ pub async fn run<P: Platform, G: Gpu>(
     editor = restored_editor(editor, &launch, snapshot.as_deref(), state_dir.as_deref());
     let mut save_path = open_startup_inputs(&mut editor, file_arg, background_arg);
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
-    let mut frame = CachedFrame::new(msaa_samples, frame_times);
-    if renderer == Renderer::Retained {
-        frame.retained = Some(RetainedScene::new());
-    }
+    let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = InputState {
         raw: Vec::new(),
         effects: Vec::new(),
         hooks: e2e::Hooks::from_files(&e2e_files),
+        tablet_shell: TabletShell::new(tablet_ui_enabled(tablet_ui)),
     };
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
@@ -778,17 +783,16 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input,
             &mut laser,
         );
-        if mark_asked && let Some(number) = recorder.mark(&mut collector, &editor) {
-            frame.badge.show(number, Instant::now());
-            dirty = true;
-        }
-        // The badge goes at the first frame after its time; it wakes none.
-        dirty |= frame.badge.expire(Instant::now());
+        dirty |= tick_turn_overlays(
+            &mut platform,
+            mark_asked,
+            &mut collector,
+            &editor,
+            &mut recorder,
+            &mut frame,
+            &mut laser,
+        );
         export_pending = arm_export(export_pending, &effects, &editor, &mut frame);
-        dirty |= laser.tick();
-        if laser.fading() {
-            platform.schedule_update();
-        }
         ctx.sync_window(metrics);
         output.resize(ctx.gpu_mut(), metrics);
         serve_effects(
@@ -800,7 +804,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut svg_writes,
             &mut save_path,
         );
-        let presented = present_turn(
+        let _ = present_turn(
             &mut platform,
             &mut ctx,
             &mut output,
@@ -818,14 +822,53 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut autosaver,
             dump_asked,
             input.hooks.as_mut(),
+            &input.tablet_shell,
         )
         .await;
-        let _ = presented;
         if should_exit(platform.close_state(), &mut autosaver, &editor) {
             return;
         }
         ctx = output.recover(&mut platform, ctx, &mut frame);
     }
+}
+
+/// Builds the initial [`CachedFrame`], enabling the retained scene when
+/// `--renderer retained` is selected.
+fn init_cached_frame<G: Gpu>(
+    msaa_samples: i32,
+    frame_times: bool,
+    renderer: Renderer,
+) -> CachedFrame<G> {
+    let mut frame = CachedFrame::new(msaa_samples, frame_times);
+    if renderer == Renderer::Retained {
+        frame.retained = Some(RetainedScene::new());
+    }
+    frame
+}
+
+/// Advances per-turn mark badge and laser trail timers, scheduling a wake
+/// while the laser is still fading.
+fn tick_turn_overlays<P: Platform, G: Gpu>(
+    platform: &mut P,
+    mark_asked: bool,
+    collector: &mut Collector,
+    editor: &Editor,
+    recorder: &mut FrameRecorder,
+    frame: &mut CachedFrame<G>,
+    laser: &mut LaserLayer,
+) -> bool {
+    let mut dirty = false;
+    if mark_asked && let Some(number) = recorder.mark(collector, editor) {
+        frame.badge.show(number, Instant::now());
+        dirty = true;
+    }
+    // The badge goes at the first frame after its time; it wakes none.
+    dirty |= frame.badge.expire(Instant::now());
+    dirty |= laser.tick();
+    if laser.fading() {
+        platform.schedule_update();
+    }
+    dirty
 }
 
 /// Opens the startup file and optional `--background` PNG arguments, returning
@@ -1013,6 +1056,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     autosaver: &mut Autosaver,
     dump_asked: bool,
     hooks: Option<&mut e2e::Hooks>,
+    tablet_shell: &TabletShell,
 ) -> Option<(Redraw, Duration)> {
     let skip_idle = platform.skips_idle_swap()
         && !export_pending.any()
@@ -1028,7 +1072,15 @@ async fn present_turn<P: Platform, G: Gpu, T>(
         frame.rerender |= dirty;
         None
     } else {
-        let presented = frame.present(ctx, editor, viewport, dpi, dirty, &laser.trail);
+        let presented = frame.present(
+            ctx,
+            editor,
+            viewport,
+            dpi,
+            dirty,
+            &laser.trail,
+            tablet_shell,
+        );
         if frame.wake {
             platform.schedule_update();
         }
@@ -1603,6 +1655,187 @@ fn dispatch(editor: &mut Editor, event: InputEvent, effects: &mut Vec<Effect>) -
     }
 }
 
+/// Returns whether the adaptive tablet touch interface is enabled for the
+/// current target and CLI `--tablet-ui` preview `flag` (T231, ADR-T231-1).
+#[must_use]
+pub fn tablet_ui_enabled(flag: bool) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let _ = flag;
+        true
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        flag
+    }
+}
+
+/// Shell-side state coordinating the adaptive tablet touch interface, safe
+/// insets, touch command palette, and finger-draws preference (T231,
+/// ADR-T231-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabletShell {
+    /// Whether tablet touch UI mode is active (vs. classic desktop toolbar).
+    pub enabled: bool,
+    /// Current screen-edge safe-area insets in logical dp (`T2`).
+    pub insets: SafeInsets,
+    /// Current display density scale (`T1`).
+    pub dpi: f32,
+    /// Floating dock, popovers, selection bar, and minimap pin state.
+    pub ui: TabletUiState,
+    /// Touch command palette scroll, drag, and category filter state (`M3`).
+    pub palette: TouchPaletteState,
+    /// Whether finger touches draw strokes instead of panning (`P2` / `M3`).
+    pub finger_draws: bool,
+}
+
+impl Default for TabletShell {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
+impl TabletShell {
+    /// Creates a new tablet shell state with tablet UI `enabled`.
+    #[must_use]
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            insets: SafeInsets::default(),
+            dpi: 1.0,
+            ui: TabletUiState::default(),
+            palette: TouchPaletteState::default(),
+            finger_draws: false,
+        }
+    }
+}
+
+/// Routes one [`InputEvent`] against the open touch command palette and
+/// executes any chosen command or document quick action.
+fn dispatch_touch_palette(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    event: InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let Some(palette) = editor.palette() else {
+        return false;
+    };
+    let route = command_palette::route_touch_palette(
+        editor.viewport(),
+        shell.insets,
+        palette,
+        &mut shell.palette,
+        event.clone(),
+    );
+    let dismiss_palette = InputEvent::KeyDown {
+        key: Key::Escape,
+        mods: Modifiers::NONE,
+    };
+    match route {
+        TouchPaletteRoute::Ignored => step_editor(editor, event, effects),
+        TouchPaletteRoute::Swallow => false,
+        TouchPaletteRoute::Redraw => true,
+        TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
+        TouchPaletteRoute::Apply(cmd) => {
+            let mut dirty = step_editor(editor, dismiss_palette, effects);
+            dirty |= apply_editor(editor, cmd, effects);
+            dirty
+        }
+        TouchPaletteRoute::QuickAction(action) => {
+            dispatch_touch_quick_action(editor, shell, action, dismiss_palette, effects)
+        }
+    }
+}
+
+/// Executes one touch palette [`QuickAction`].
+fn dispatch_touch_quick_action(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    action: QuickAction,
+    dismiss_palette: InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let cmd = match action {
+        QuickAction::SaveFile => Some(crate::core::command::Command::SaveFile),
+        QuickAction::ExportPng => Some(crate::core::command::Command::ExportView),
+        QuickAction::ExportSvg => Some(crate::core::command::Command::ExportSvg),
+        QuickAction::ClearPage => Some(crate::core::command::Command::ClearAll),
+        QuickAction::UnlockAll => Some(crate::core::command::Command::UnlockAll),
+        QuickAction::ToggleFingerDraws => {
+            shell.finger_draws = !shell.finger_draws;
+            None
+        }
+        QuickAction::SetDockEdge(edge) => {
+            shell.ui.dock_edge = edge;
+            None
+        }
+        QuickAction::ToggleHandedness => {
+            shell.ui.handedness = match shell.ui.handedness {
+                Handedness::RightHanded => Handedness::LeftHanded,
+                Handedness::LeftHanded => Handedness::RightHanded,
+            };
+            None
+        }
+    };
+    if let Some(cmd) = cmd {
+        let mut dirty = step_editor(editor, dismiss_palette, effects);
+        dirty |= apply_editor(editor, cmd, effects);
+        dirty
+    } else {
+        true
+    }
+}
+
+/// Routes one [`InputEvent`] through either the adaptive tablet touch
+/// interface (when `shell.enabled`) or the classic desktop toolbar, then into
+/// [`Editor`] (T231, ADR-T231-1). Returns whether the view needs a redraw.
+pub fn dispatch_with_shell(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    event: InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    if !shell.enabled {
+        return dispatch(editor, event, effects);
+    }
+
+    if editor.palette().is_some() {
+        return dispatch_touch_palette(editor, shell, event, effects);
+    }
+
+    let metrics = TouchMetrics::for_dpi(shell.dpi);
+    match tablet_ui::route(
+        editor.viewport(),
+        shell.insets,
+        metrics,
+        &mut shell.ui,
+        editor,
+        event,
+    ) {
+        TabletRoute::Forward(ev) => step_editor(editor, ev, effects),
+        TabletRoute::Apply(cmd) => apply_editor(editor, cmd, effects),
+        TabletRoute::Redraw => true,
+        TabletRoute::Swallow => false,
+        TabletRoute::OpenPalette => {
+            shell.palette.reset();
+            step_editor(
+                editor,
+                InputEvent::KeyDown {
+                    key: Key::P,
+                    mods: Modifiers {
+                        shift: true,
+                        ctrl: true,
+                        alt: false,
+                    },
+                },
+                effects,
+            )
+        }
+        TabletRoute::ClearBackground => editor.set_background(None),
+    }
+}
+
 /// Current overlay, camera, pixel size and cache key for one frame.
 fn layer_state(
     editor: &Editor,
@@ -1716,6 +1949,7 @@ impl<G: Gpu> CachedFrame<G> {
     /// says whether input changed editor state; `trail` is the laser,
     /// drawn last. Returns what the frame re-rendered and its CPU time,
     /// for the flight recorder (ADR-T47-1).
+    #[allow(clippy::too_many_arguments)]
     fn present(
         &mut self,
         ctx: &mut RenderCtx<G>,
@@ -1724,11 +1958,20 @@ impl<G: Gpu> CachedFrame<G> {
         dpi: f32,
         dirty: bool,
         trail: &[Segment],
+        tablet_shell: &TabletShell,
     ) -> Option<(Redraw, Duration)> {
         self.wake = false;
         if let Some(mut scene) = self.retained.take() {
-            let result =
-                self.present_retained(ctx, editor, &mut scene, viewport, dpi, dirty, trail);
+            let result = self.present_retained(
+                ctx,
+                editor,
+                &mut scene,
+                viewport,
+                dpi,
+                dirty,
+                trail,
+                tablet_shell,
+            );
             self.retained = Some(scene);
             return result;
         }
@@ -1763,33 +2006,13 @@ impl<G: Gpu> CachedFrame<G> {
             Redraw::Moved | Redraw::Overlay | Redraw::None => None,
         };
         if let Some(from) = from {
-            let margin = layer_margin(size);
-            if self.key.as_ref().is_none_or(|cached| cached.size != size) {
-                self.document = self.new_target(ctx, layer_size(size, margin));
-                self.filter = FRAME_FILTER;
-            }
-            let pad = margin as f32 / sanitize_dpi(dpi);
-            let extent = Vec2::new(viewport.x + 2.0 * pad, viewport.y + 2.0 * pad);
-            let layer_camera = layer_camera(&camera, pad);
-            let rendering = Instant::now();
-            if let Some(document) = &self.document {
-                // The background only when the layer starts from scratch.
-                let clear = (from == 0).then(|| hex_color(theme::CANVAS));
-                render_into(ctx, document, extent, clear, |ctx| {
-                    draw_document(ctx, editor, &layer_camera, &overlay, extent, from);
-                });
-            }
-            if redraw == Redraw::Full {
-                self.last_full = Some(rendering.elapsed());
-            }
-            self.layer = Aabb::from_corners(
-                Vec2::new(-pad, -pad),
-                Vec2::new(viewport.x + pad, viewport.y + pad),
+            self.update_document_layer(
+                ctx, editor, &camera, &overlay, viewport, size, dpi, redraw, from, key,
             );
-            self.key = Some(key);
         }
-        // Nothing while the minimap is hidden (ADR-T110-1).
-        let minimap = editor.minimap();
+        // Nothing while the minimap is hidden (ADR-T110-1), unless pinned
+        // from the tablet Zoom popover (T231, ADR-T231-1).
+        let minimap = effective_minimap(editor, &camera, viewport, tablet_shell);
         let overview = minimap
             .as_ref()
             .and_then(|map| self.update_overview(ctx, editor, map, dpi));
@@ -1805,7 +2028,14 @@ impl<G: Gpu> CachedFrame<G> {
         }
         let dest = blit_rect(&cached.camera, &camera, self.layer);
         blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
-        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_overlay(
+            ctx,
+            editor,
+            &overlay,
+            viewport,
+            self.preview_aa,
+            tablet_shell,
+        );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
@@ -1830,6 +2060,48 @@ impl<G: Gpu> CachedFrame<G> {
         Some((redraw, elapsed))
     }
 
+    /// Re-renders the cached document layer (full or append from `from`) and
+    /// updates the cached frame bounds and key.
+    #[allow(clippy::too_many_arguments)]
+    fn update_document_layer(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        editor: &Editor,
+        camera: &Camera,
+        overlay: &Overlay,
+        viewport: Vec2,
+        size: (u32, u32),
+        dpi: f32,
+        redraw: Redraw,
+        from: usize,
+        key: LayerKey,
+    ) {
+        let margin = layer_margin(size);
+        if self.key.as_ref().is_none_or(|cached| cached.size != size) {
+            self.document = self.new_target(ctx, layer_size(size, margin));
+            self.filter = FRAME_FILTER;
+        }
+        let pad = margin as f32 / sanitize_dpi(dpi);
+        let extent = Vec2::new(viewport.x + 2.0 * pad, viewport.y + 2.0 * pad);
+        let layer_camera = layer_camera(camera, pad);
+        let rendering = Instant::now();
+        if let Some(document) = &self.document {
+            // The background only when the layer starts from scratch.
+            let clear = (from == 0).then(|| hex_color(theme::CANVAS));
+            render_into(ctx, document, extent, clear, |ctx| {
+                draw_document(ctx, editor, &layer_camera, overlay, extent, from);
+            });
+        }
+        if redraw == Redraw::Full {
+            self.last_full = Some(rendering.elapsed());
+        }
+        self.layer = Aabb::from_corners(
+            Vec2::new(-pad, -pad),
+            Vec2::new(viewport.x + pad, viewport.y + pad),
+        );
+        self.key = Some(key);
+    }
+
     /// The frame of `--renderer retained` (T172): the document's chunks
     /// drawn straight on the window under the camera uniform, then the
     /// overlay, the laser and the minimap. No layer, no settle, no blit.
@@ -1843,6 +2115,7 @@ impl<G: Gpu> CachedFrame<G> {
         dpi: f32,
         dirty: bool,
         trail: &[Segment],
+        tablet_shell: &TabletShell,
     ) -> Option<(Redraw, Duration)> {
         // The same plan as the layer path, so a frame woken by a mouse
         // move over an unchanged document is not logged as a re-render.
@@ -1868,7 +2141,7 @@ impl<G: Gpu> CachedFrame<G> {
         let cleared = render::begin_text_frame();
         render::take_text_stats();
         let started = Instant::now();
-        let minimap = editor.minimap();
+        let minimap = effective_minimap(editor, &camera, viewport, tablet_shell);
         let overview = minimap
             .as_ref()
             .and_then(|map| self.update_overview(ctx, editor, map, dpi));
@@ -1907,7 +2180,14 @@ impl<G: Gpu> CachedFrame<G> {
         self.drawn = true;
         ctx.clear_window(hex_color(theme::CANVAS));
         draw_scene(ctx, &camera, viewport);
-        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_overlay(
+            ctx,
+            editor,
+            &overlay,
+            viewport,
+            self.preview_aa,
+            tablet_shell,
+        );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
@@ -2103,6 +2383,25 @@ fn draw_document<G: Gpu>(
     ctx.draw_shapes(shapes, camera, viewport);
 }
 
+/// Resolves the active minimap, including the tablet Zoom popover's
+/// shell-pinned minimap toggle (T231, ADR-T231-1).
+fn effective_minimap(
+    editor: &Editor,
+    camera: &Camera,
+    viewport: Vec2,
+    tablet_shell: &TabletShell,
+) -> Option<Minimap> {
+    editor.minimap().or_else(|| {
+        (tablet_shell.enabled && tablet_shell.ui.minimap_pinned)
+            .then(|| {
+                let view = camera.visible_world_rect(viewport);
+                let content = crate::core::minimap::content_bounds(editor.document());
+                Minimap::new(viewport, content, view)
+            })
+            .flatten()
+    })
+}
+
 /// Draws what lies above the document: gesture overlay, guides, selection,
 /// marquee and toolbar.
 fn draw_overlay<G: Gpu>(
@@ -2111,6 +2410,7 @@ fn draw_overlay<G: Gpu>(
     overlay: &Overlay,
     viewport: Vec2,
     preview_aa: PreviewAa,
+    tablet_shell: &TabletShell,
 ) {
     let camera = editor.camera();
     // The open text block shows its source, formulas untypeset (ADR-T30-1).
@@ -2169,11 +2469,34 @@ fn draw_overlay<G: Gpu>(
         );
         batch.finish();
     }
-    if editor.toolbar_visible() {
-        toolbar::draw(ctx, editor, viewport);
-    }
-    if let Some(palette) = editor.palette() {
-        command_palette::draw(ctx, palette, viewport);
+    if tablet_shell.enabled {
+        tablet_ui::draw(
+            ctx,
+            editor,
+            viewport,
+            tablet_shell.insets,
+            TouchMetrics::for_dpi(tablet_shell.dpi),
+            &tablet_shell.ui,
+        );
+        if let Some(palette) = editor.palette() {
+            command_palette::draw_touch(
+                ctx,
+                palette,
+                viewport,
+                tablet_shell.insets,
+                &tablet_shell.palette,
+                tablet_shell.finger_draws,
+                tablet_shell.ui.dock_edge,
+                tablet_shell.ui.handedness,
+            );
+        }
+    } else {
+        if editor.toolbar_visible() {
+            toolbar::draw(ctx, editor, viewport);
+        }
+        if let Some(palette) = editor.palette() {
+            command_palette::draw(ctx, palette, viewport);
+        }
     }
     if let Some(sheet) = editor.sheet() {
         sheet::draw(ctx, sheet, viewport);
@@ -4855,6 +5178,328 @@ mod tests {
             assert!(
                 text.contains(required),
                 "ADR-T230-1 missing required contract token `{required}`"
+            );
+        }
+    }
+
+    // T231: adaptive tablet touch interface and overlay routing.
+
+    #[test]
+    fn app_tablet_ui_handle_snap_enlarges_resize_target_without_changing_desktop() {
+        // Arrange
+        use crate::core::command::Command;
+        use crate::core::input::{Modifiers, PointerButton};
+
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut base = Editor::new();
+        base.handle(InputEvent::Resize { size: viewport });
+        base.apply(Command::SetTool(Tool::Rect));
+        base.handle(InputEvent::PointerDown {
+            pos: Vec2::new(300.0, 300.0),
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        });
+        base.handle(InputEvent::PointerMove {
+            pos: Vec2::new(500.0, 460.0),
+            mods: Modifiers::NONE,
+        });
+        base.handle(InputEvent::PointerUp {
+            pos: Vec2::new(500.0, 460.0),
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        });
+        base.apply(Command::SetTool(Tool::Select));
+        base.apply(Command::SelectAll);
+
+        let orig_bounds = must(base.selection_bounds(), "selection bounds");
+        let handles = must(base.selection_handles(), "selection handles");
+        let br = must(
+            handles
+                .into_iter()
+                .max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y))),
+            "bottom-right handle",
+        );
+
+        // 16 dp outside the corner: misses desktop 10 px handle, hits tablet 48 dp box.
+        let near = br + Vec2::new(16.0, 16.0);
+        let dragged = br + Vec2::new(66.0, 66.0);
+        let drag_events = [
+            InputEvent::PointerDown {
+                pos: near,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerMove {
+                pos: dragged,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerUp {
+                pos: dragged,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        ];
+
+        // Act 1: desktop mode does NOT snap
+        let mut desktop_editor = base.clone();
+        let mut desktop_shell = TabletShell::new(false);
+        let mut effects = Vec::new();
+        for ev in drag_events.clone() {
+            dispatch_with_shell(&mut desktop_editor, &mut desktop_shell, ev, &mut effects);
+        }
+        let desktop_shape_bounds = must(desktop_editor.document().shapes().next(), "rect shape")
+            .1
+            .bounds();
+
+        // Act 2: tablet UI mode snaps PointerDown to handle center and resizes
+        let mut tablet_editor = base;
+        let mut tablet_shell = TabletShell::new(true);
+        for ev in drag_events {
+            dispatch_with_shell(&mut tablet_editor, &mut tablet_shell, ev, &mut effects);
+        }
+        let tablet_shape_bounds = must(tablet_editor.document().shapes().next(), "rect shape")
+            .1
+            .bounds();
+
+        // Assert
+        assert!(
+            desktop_shape_bounds.max.approx_eq(orig_bounds.max, 1e-2),
+            "desktop should not resize from 16px outside handle: {desktop_shape_bounds:?} vs {orig_bounds:?}"
+        );
+        assert!(
+            tablet_shape_bounds.max.x > orig_bounds.max.x + 30.0
+                && tablet_shape_bounds.max.y > orig_bounds.max.y + 30.0,
+            "tablet should resize via 48dp handle snap: {tablet_shape_bounds:?} vs {orig_bounds:?}"
+        );
+    }
+
+    #[test]
+    fn app_desktop_mode_keeps_classic_toolbar_when_tablet_ui_is_off() {
+        // Arrange
+        use crate::core::input::{Modifiers, PointerButton};
+
+        #[cfg(not(target_os = "android"))]
+        assert!(!tablet_ui_enabled(false));
+        assert!(tablet_ui_enabled(true));
+
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut editor = Editor::new();
+        editor.handle(InputEvent::Resize { size: viewport });
+        let mut shell = TabletShell::new(false);
+        let mut effects = Vec::new();
+
+        // Act 1: click classic left toolbar Rect button
+        let rect_btn = must(
+            toolbar::layout(viewport)
+                .into_iter()
+                .find(|b| b.kind == toolbar::ButtonKind::Tool(Tool::Rect)),
+            "classic Rect button",
+        );
+        dispatch_with_shell(
+            &mut editor,
+            &mut shell,
+            InputEvent::PointerDown {
+                pos: rect_btn.rect.center(),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+            &mut effects,
+        );
+        assert_eq!(editor.tool(), Tool::Rect);
+
+        // Act 2: drag across top-center where tablet dock would sit -> draws on canvas
+        for ev in [
+            InputEvent::PointerDown {
+                pos: Vec2::new(600.0, 24.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerMove {
+                pos: Vec2::new(720.0, 120.0),
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerUp {
+                pos: Vec2::new(720.0, 120.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        ] {
+            dispatch_with_shell(&mut editor, &mut shell, ev, &mut effects);
+        }
+
+        // Assert
+        assert_eq!(editor.document().len(), 1);
+    }
+
+    fn must<T>(opt: Option<T>, msg: &str) -> T {
+        let Some(value) = opt else {
+            panic!("{msg}");
+        };
+        value
+    }
+
+    fn dock_control_center(
+        dock: &crate::shell::tablet_ui::DockLayout,
+        kind: crate::shell::tablet_ui::DockControlKind,
+        label: &str,
+    ) -> Vec2 {
+        must(dock.controls.iter().find(|c| c.kind == kind), label)
+            .rect
+            .center()
+    }
+
+    #[test]
+    fn app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_page_drawer() {
+        // Arrange
+        use crate::core::command::Command;
+        use crate::core::input::{Modifiers, PointerButton};
+        use crate::shell::command_palette::{QuickAction, touch_layout};
+        use crate::shell::tablet_ui::{
+            ActivePopover, DockControlKind, SelectionControlKind, layout_dock, layout_popover,
+            layout_selection_bar,
+        };
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut editor = Editor::new();
+        editor.handle(InputEvent::Resize { size: viewport });
+        let mut shell = TabletShell::new(true);
+        shell.insets = SafeInsets {
+            top: 24.0,
+            bottom: 16.0,
+            left: 0.0,
+            right: 0.0,
+        };
+        let mut effects = Vec::new();
+        let down = |pos: Vec2| InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        };
+
+        // Act 1: tap Rect tool on dock and draw a shape
+        let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
+        let rect_pos = dock_control_center(&dock, DockControlKind::Tool(Tool::Rect), "dock Rect");
+        dispatch_with_shell(&mut editor, &mut shell, down(rect_pos), &mut effects);
+        assert_eq!(editor.tool(), Tool::Rect);
+
+        for ev in [
+            down(Vec2::new(320.0, 320.0)),
+            InputEvent::PointerMove {
+                pos: Vec2::new(500.0, 460.0),
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerUp {
+                pos: Vec2::new(500.0, 460.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        ] {
+            dispatch_with_shell(&mut editor, &mut shell, ev, &mut effects);
+        }
+        assert_eq!(editor.document().len(), 1);
+        editor.apply(Command::SetTool(Tool::Select));
+        editor.apply(Command::SelectAll);
+
+        // Act 2: tap Duplicate on contextual selection bar
+        let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
+        let bar = must(
+            layout_selection_bar(viewport, shell.insets, &dock, &shell.ui, &editor),
+            "selection bar visible",
+        );
+        let dup_pos = must(
+            bar.controls
+                .iter()
+                .find(|c| c.kind == SelectionControlKind::Duplicate),
+            "Duplicate button",
+        )
+        .rect
+        .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(dup_pos), &mut effects);
+        assert_eq!(editor.document().len(), 2);
+
+        // Act 3: open Pages drawer and switch to page 1
+        let pages_pos = dock_control_center(
+            &dock,
+            DockControlKind::OpenPopover(ActivePopover::Pages),
+            "Pages pill",
+        );
+        dispatch_with_shell(&mut editor, &mut shell, down(pages_pos), &mut effects);
+        assert_eq!(shell.ui.popover, ActivePopover::Pages);
+        let pop = must(layout_popover(&dock, &shell.ui, &editor), "Pages popover");
+        let tile1_pos = must(pop.page_drawer.as_ref(), "page drawer").tiles[1]
+            .rect
+            .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(tile1_pos), &mut effects);
+        assert_eq!(editor.page(), 1);
+        assert!(editor.page_has_shapes(0));
+        assert!(!editor.page_has_shapes(1));
+
+        // Act 4: open touch command palette, toggle Finger draws, dismiss on outside tap
+        let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
+        let palette_pos = dock_control_center(&dock, DockControlKind::OpenPalette, "OpenPalette");
+        dispatch_with_shell(&mut editor, &mut shell, down(palette_pos), &mut effects);
+        let pal = must(editor.palette(), "open palette");
+
+        let pal_layout = touch_layout(viewport, shell.insets, pal, &shell.palette);
+        let finger_pos = must(
+            pal_layout
+                .quick_actions
+                .iter()
+                .find(|a| a.action == QuickAction::ToggleFingerDraws),
+            "ToggleFingerDraws quick action",
+        )
+        .rect
+        .center();
+        assert!(!shell.finger_draws);
+        dispatch_with_shell(&mut editor, &mut shell, down(finger_pos), &mut effects);
+        assert!(shell.finger_draws);
+
+        dispatch_with_shell(
+            &mut editor,
+            &mut shell,
+            down(Vec2::new(2.0, 2.0)),
+            &mut effects,
+        );
+        assert!(editor.palette().is_none());
+    }
+
+    #[test]
+    fn adr_t231_1_exists_and_records_touch_interface_contract() {
+        // Arrange
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "docs/decisions/ADR-T231-1 Adaptive tablet touch interface and overlay routing.md",
+        );
+
+        // Act
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            panic!("ADR-T231-1 must exist at {}", path.display());
+        };
+
+        // Assert
+        for required in [
+            "id: ADR-T231-1",
+            "T1",
+            "T2",
+            "M1",
+            "M2",
+            "M3",
+            "M4",
+            "L1",
+            "L2",
+            "TouchMetrics",
+            "safe_rect",
+            "system_gesture_exclusion_rects",
+            "SizeClass",
+            "DockEdge",
+            "Handedness",
+            "PaletteCategory",
+            "QuickAction",
+            "TouchPaletteState",
+        ] {
+            assert!(
+                text.contains(required),
+                "ADR-T231-1 missing required contract token `{required}`"
             );
         }
     }

@@ -62,6 +62,7 @@ pub struct E2eFiles {
 }
 
 /// What the command line asks for, with a value for every setting.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     /// What the session log says (`--log`).
@@ -104,6 +105,9 @@ pub struct Options {
     /// Whether to start the window in a detached background process and
     /// return to the shell at once (`--detach`).
     pub detach: bool,
+    /// Whether to enable the adaptive tablet touch interface (`--tablet-ui`,
+    /// T231, ADR-T231-1).
+    pub tablet_ui: bool,
 }
 
 impl Default for Options {
@@ -126,6 +130,7 @@ impl Default for Options {
             file: None,
             background: None,
             detach: false,
+            tablet_ui: false,
         }
     }
 }
@@ -285,6 +290,12 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                     return Err("`--detach` takes no value".to_owned());
                 }
                 options.detach = true;
+            }
+            "tablet-ui" => {
+                if inline.is_some() {
+                    return Err("`--tablet-ui` takes no value".to_owned());
+                }
+                options.tablet_ui = true;
             }
             "recover" => {
                 rest.push(OsString::from("--recover"));
@@ -472,5 +483,29 @@ mod tests {
             parsed(&["--background=a.png", "B.PNG"]),
             Parsed::Refused(_)
         ));
+    }
+
+    #[test]
+    fn options_parse_accepts_tablet_ui_flag_and_refuses_value() {
+        // Arrange / Act
+        assert!(!Options::default().tablet_ui);
+
+        let Parsed::Run(flag_only) = parsed(&["--tablet-ui"]) else {
+            panic!("refused --tablet-ui");
+        };
+        let Parsed::Run(with_file) = parsed(&["--tablet-ui", "notes.draw"]) else {
+            panic!("refused --tablet-ui with file");
+        };
+        let refused = parsed(&["--tablet-ui=true"]);
+
+        // Assert
+        assert!(flag_only.tablet_ui);
+        assert_eq!(flag_only.file, None);
+        assert!(with_file.tablet_ui);
+        assert_eq!(with_file.file, Some(PathBuf::from("notes.draw")));
+        assert!(
+            matches!(refused, Parsed::Refused(ref msg) if msg.contains("--tablet-ui")),
+            "{refused:?}"
+        );
     }
 }
