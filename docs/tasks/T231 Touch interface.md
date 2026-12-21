@@ -1,7 +1,7 @@
 ---
 id: T231
 title: Touch interface
-status: in-progress
+status: review
 wave: 104
 branch: task/T231-touch-interface
 depends_on: [T230, T226]
@@ -71,7 +71,7 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 - [x] models — `feat(T231): add touch interface models and signatures`
 - [x] behaviour — `feat(T231): implement touch interface behaviour`
 - [x] quality — `chore(T231): pass clippy, rustfmt, and Android cross-check`
-- [ ] docs — `docs(T231): …`
+- [x] docs — `docs(T231): add feature note, tutorial, and mark for review`
 
 ## Learning path
 
@@ -88,3 +88,4 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 - 2026-12-21 — Models step: added documented types, constants, enums, and `todo!()` signatures for `--tablet-ui` in `src/shell/options.rs`, adaptive dock/popovers/selection bar/page drawer/safe-area/exclusion rects in `src/shell/tablet_ui.rs`, touch command palette in `src/shell/command_palette.rs`, and `TabletShell` / `dispatch_with_shell` in `src/shell/app.rs`; verified `cargo build` and `cargo test --no-run` compile cleanly with zero warnings.
 - 2026-12-21 — Behaviour step: implemented `--tablet-ui` flag parsing in `src/shell/options.rs`, density-scaled 48 dp touch metrics, enlarged handle hit-testing, safe-inset clamping, 200 dp-capped gesture exclusion rects, adaptive Expanded/Medium/Compact floating dock, Style/Shapes/Zoom/Pages popovers, contextual selection bar, and overlay rendering in `src/shell/tablet_ui.rs`, touch command palette layout, category filtering, drag scrolling, quick actions, and rendering in `src/shell/command_palette.rs`, and `TabletShell` / `dispatch_with_shell` / overlay & pinned-minimap wiring in `src/shell/app.rs` (renaming `TabletShell::dpi_scale` to `dpi` to satisfy `drawing_reads_the_window_size_from_the_platform`); full `cargo test` suite is green.
 - 2026-12-21 — Quality step: formatted all touch interface modules with `cargo fmt --all`, split long functions in `src/shell/app.rs`, `src/shell/command_palette.rs`, and `src/shell/tablet_ui.rs` to satisfy `clippy::too_many_lines`, fixed `clippy::trivially_copy_pass_by_ref`, `clippy::expect_used`, `clippy::assert_is_empty`, and the `guard_finds_no_colour_literal_outside_theme` false positive on `SelectionSubPopover::Color`, and verified both `scripts/check.sh` (format, clippy, clippy-windows, workspace tests, compile-fail, docs) and `scripts/android.sh check` (`arm64-v8a`, `-D warnings`) are green.
+- 2026-12-21 — Docs step: added [[Touch interface]] feature note (`docs/features/Touch interface.md`) and tutorial (`docs/tutorials/Touch interface.md`, step 231 after [[Background image layer]]), verified AC-1..AC-7 tests, `ADR-T231-1`, *Files owned* compliance, `scripts/check.sh`, and `scripts/android.sh check`, and set `status: review`. Manual checks pending on the physical Lenovo Tab M11 (TB330FU, Android 15 / ZUI 17): verify `--tablet-ui` visual ergonomics on desktop and on-device touch target feel (`48 dp` dock/popovers/selection bar/palette rows, `18 dp` handles), rotation across landscape/portrait/split-screen (`Expanded`/`Medium`/`Compact`), grip drag edge snapping (`Top`/`Left`/`Right`) and left-handed mirroring, edge-to-edge `SafeInsets` and system gesture exclusion bands, and overlay frame times on Mali-G52.

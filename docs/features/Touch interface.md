@@ -1,0 +1,97 @@
+---
+title: Touch interface
+task: "[[T231 Touch interface]]"
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]"]
+tutorial: "[[Touch interface]]"
+shortcuts: []
+tags: [feature]
+---
+
+# Touch interface
+
+## What it does
+
+On Android tablets (and on desktop when started with `--tablet-ui`), `draw`
+replaces the 32 px desktop toolbar with an adaptive, touch-sized floating
+interface. Every command needed without a keyboard — drawing tools, colours,
+stroke width, smoothing, snap/grid helpers, undo/redo, page switching,
+background info, selection actions, file save/export, and layout edge controls
+— is reachable through density-scaled `48 dp` touch targets while leaving the
+desktop UI unchanged when tablet mode is off.
+
+## How to use
+
+| Action | Touch / CLI path |
+|--------|------------------|
+| Preview tablet UI on Linux or Windows | `draw --tablet-ui [file.draw]` |
+| Switch drawing tools | Tap a tool button on the floating dock (or open the **Shapes** popover in Medium/Compact/side-dock layouts) |
+| Pick colour, width, smoothing, or helpers | Tap a colour dot or open the **Style** popover (`Width -/+`, smoothing cycle, Smart Snap, Grid Snap, Numbering, and Grid `cols`/`rows` steppers when the Grid tool is active) |
+| Undo / redo | Tap **Undo** / **Redo** on the dock (in addition to T230 two/three-finger tap gestures) |
+| Switch pages or inspect the page background | Tap `<` / `>` on the page pill or tap the page pill to open the **Pages** drawer (6 page tiles showing Current/Used/Empty state, background dimensions/lock state, dot-grid toggle, and **Clear** background) |
+| Reset zoom, fit view, or pin the minimap | Tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`) |
+| Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `...` overflow for Paste, Select All, Z-order, Align, and Distribute) |
+| Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode) |
+| Open the command palette & document menu | Tap `...` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
+| Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `...` menu |
+| Collapse the dock out of the way | Tap the collapse toggle on the dock to shrink it to a floating corner pill inside the safe area |
+
+## How it works
+
+- **Activation (`src/shell/options.rs`, `src/shell/app.rs`):** `Options::tablet_ui`
+  parses the standalone `--tablet-ui` flag (default `false` on desktop,
+  refusing any value). `tablet_ui_enabled` returns `true` by default on
+  `#[cfg(target_os = "android")]` and equals `options.tablet_ui` on desktop.
+  When disabled, `app.rs` routes exclusively through the unchanged desktop
+  `src/shell/toolbar.rs` and `command_palette::draw`.
+- **Density-scaled targets & enlarged handles (`src/shell/tablet_ui.rs`,
+  `src/shell/app.rs`):** `TouchMetrics::for_dpi` sanitizes non-finite or
+  non-positive density scales to `1.0`, enforces `MIN_TARGET_DP = 48.0` and
+  `MIN_GAP_DP = 8.0`, and converts dp lengths to physical pixels with
+  `to_physical_px`. `hit_selection_handle` tests a `48 dp × 48 dp` box around
+  each corner returned by `Editor::selection_handles()`; in tablet mode,
+  `dispatch_with_shell` snaps a matching `PointerDown` to the handle centre so
+  `draw-core` starts corner resizing without inflating desktop's `10 px` hit
+  boxes.
+- **Safe insets & Android gesture exclusion (`src/shell/tablet_ui.rs`):**
+  `safe_rect` clamps `draw_sys::android::lifecycle::SafeInsets` against the
+  viewport (sanitizing negative, non-finite, or overlapping insets), and every
+  dock, popover, selection bar, page drawer, and touch palette clamps strictly
+  inside it. `system_gesture_exclusion_rects` produces physical-pixel
+  `GestureExclusionRect` entries for pen writing bands and side-docked grip
+  handles, capped at Android's `200 dp` per vertical edge.
+- **Adaptive floating dock, popovers, selection bar & page drawer
+  (`src/shell/tablet_ui.rs`):** `SizeClass::from_width_dp` reflows across
+  `Expanded` (`>= 840 dp`), `Medium` (`600–839 dp`), and `Compact` (`< 600 dp`)
+  widths, while `DockEdge::{Top, Left, Right}` and `Handedness` orient and
+  mirror controls (with `snap_dock_edge` for grip drags). Mutually exclusive
+  popovers (`Style`, `Shapes`, `Zoom`, `Pages`) keep the canvas unobstructed;
+  `Pages` shows `PageTileState::{Current, Used, Empty}` tiles and
+  `BackgroundSummary::from_image(editor.background())` wired to
+  [[Background image layer]] (`T228`). `layout_selection_bar` floats above (or
+  flips below) the selection bounds when selection is non-empty and no drag,
+  text edit, or palette is active.
+- **Touch command palette (`src/shell/command_palette.rs`):** Layers
+  `PaletteCategory`, `QuickAction`, `TouchPaletteState`, `touch_layout`,
+  `route_touch_palette`, and `draw_touch` on top of `CommandPalette`. Vertical
+  finger drags exceeding `8 dp` scroll clamped to `0.0..=max_scroll` without
+  firing a row tap; tapping outside dispatches `Command::Cancel`; all keyboard
+  events return `TouchPaletteRoute::Ignored` so desktop and hardware-keyboard
+  navigation remain unchanged.
+- **Overlay pass rendering (`src/shell/app.rs`, `src/shell/tablet_ui.rs`,
+  `src/shell/command_palette.rs`):** All tablet chrome renders in the single
+  overlay pass through `ui_shapes`, `ui_text`, and `RenderCtx` with Kanagawa
+  Dragon theme tokens (no macroquad draw calls, no new crate dependencies).
+
+See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]].
+
+## Limits
+
+- On-screen soft keyboard and TeX accessory bar (`K1`), radial quick menu
+  (`M5`), and handwriting-to-TeX (`K2`) are out of scope (`K1`/`M5` deferred,
+  `K2` rejected in [[T226 Tablet interaction proposal]]).
+- Live Android JNI forwarding of `View.setSystemGestureExclusionRects` and
+  window `SafeInsets` into `run()` and ergonomic testing on the physical
+  Lenovo Tab M11 (TB330FU) are verified on-device after merging the Android
+  stack.
+- PDF page selection in the `Pages` drawer awaits [[T233 PDF pages as backgrounds]],
+  which plugs into `BackgroundSummary`.
