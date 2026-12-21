@@ -7,7 +7,12 @@
 #![allow(unsafe_code)]
 
 use std::ffi::{c_char, c_int, c_void};
+use std::ptr::null_mut;
 
+use crate::android::input::{
+    MotionAction, MotionDisposition, MotionSample, ToolType, decode_motion_sample,
+};
+use crate::android::keymap::decode_key_event;
 use crate::loader::{Library, LoadError};
 
 /// `ALOOPER_PREPARE_ALLOW_NON_CALLBACKS` (`<android/looper.h>`).
@@ -201,7 +206,7 @@ pub struct AndroidLib {
     motion_event_get_y: unsafe extern "C" fn(*const AInputEvent, usize) -> f32,
     // TEST: input_mouse_scroll_maps_to_raw_wheel_event
     motion_event_get_button_state: unsafe extern "C" fn(*const AInputEvent) -> i32,
-    motion_event_get_action_button: unsafe extern "C" fn(*const AInputEvent) -> i32,
+    motion_event_get_action_button: Option<unsafe extern "C" fn(*const AInputEvent) -> i32>,
     motion_event_get_axis_value: unsafe extern "C" fn(*const AInputEvent, i32, usize) -> f32,
     motion_event_get_pressure: unsafe extern "C" fn(*const AInputEvent, usize) -> f32,
     // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
@@ -220,7 +225,57 @@ impl AndroidLib {
     /// Returns [`LoadError`] if `libandroid.so` or any required symbol is
     /// unavailable.
     pub fn load() -> Result<Self, LoadError> {
-        todo!("T229 behaviour step")
+        let lib = Library::open("libandroid.so")?;
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: each symbol signature matches the Android NDK C ABI in
+        // `<android/native_window.h>`, `<android/looper.h>`, `<android/input.h>`,
+        // and `<android/configuration.h>`, and `_library` keeps `libandroid.so` loaded.
+        let loaded = unsafe {
+            Self {
+                window_get_width: *lib.symbol("ANativeWindow_getWidth")?,
+                window_get_height: *lib.symbol("ANativeWindow_getHeight")?,
+                window_set_buffers_geometry: *lib.symbol("ANativeWindow_setBuffersGeometry")?,
+                looper_prepare: *lib.symbol("ALooper_prepare")?,
+                looper_poll_once: *lib.symbol("ALooper_pollOnce")?,
+                looper_wake: *lib.symbol("ALooper_wake")?,
+                input_queue_attach_looper: *lib.symbol("AInputQueue_attachLooper")?,
+                input_queue_detach_looper: *lib.symbol("AInputQueue_detachLooper")?,
+                input_queue_get_event: *lib.symbol("AInputQueue_getEvent")?,
+                input_queue_pre_dispatch_event: *lib.symbol("AInputQueue_preDispatchEvent")?,
+                input_queue_finish_event: *lib.symbol("AInputQueue_finishEvent")?,
+                input_event_get_type: *lib.symbol("AInputEvent_getType")?,
+                key_event_get_action: *lib.symbol("AKeyEvent_getAction")?,
+                key_event_get_key_code: *lib.symbol("AKeyEvent_getKeyCode")?,
+                key_event_get_meta_state: *lib.symbol("AKeyEvent_getMetaState")?,
+                key_event_get_repeat_count: *lib.symbol("AKeyEvent_getRepeatCount")?,
+                motion_event_get_action: *lib.symbol("AMotionEvent_getAction")?,
+                motion_event_get_tool_type: *lib.symbol("AMotionEvent_getToolType")?,
+                motion_event_get_x: *lib.symbol("AMotionEvent_getX")?,
+                motion_event_get_y: *lib.symbol("AMotionEvent_getY")?,
+                motion_event_get_button_state: *lib.symbol("AMotionEvent_getButtonState")?,
+                motion_event_get_action_button: lib
+                    .symbol("AMotionEvent_getActionButton")
+                    .ok()
+                    .map(|sym| *sym),
+                motion_event_get_axis_value: *lib.symbol("AMotionEvent_getAxisValue")?,
+                motion_event_get_pressure: *lib.symbol("AMotionEvent_getPressure")?,
+                configuration_new: *lib.symbol("AConfiguration_new")?,
+                configuration_from_asset_manager: *lib
+                    .symbol("AConfiguration_fromAssetManager")?,
+                configuration_get_density: *lib.symbol("AConfiguration_getDensity")?,
+                configuration_delete: *lib.symbol("AConfiguration_delete")?,
+                _library: Library::open("libandroid.so")?,
+            }
+        };
+        drop(lib);
+        Ok(loaded)
+    }
+
+    /// Raw `ALooper_wake` function pointer for waking the looper from the UI thread.
+    // TEST: android_platform_pure_harness_implements_platform_trait
+    #[must_use]
+    pub(crate) fn looper_wake_fn(&self) -> unsafe extern "C" fn(*mut ALooper) {
+        self.looper_wake
     }
 
     /// Configures `ANativeWindow` buffer geometry (`ANativeWindow_setBuffersGeometry`).
@@ -235,42 +290,9 @@ impl AndroidLib {
         height: i32,
         format: i32,
     ) -> i32 {
-        let _ = (
-            window,
-            width,
-            height,
-            format,
-            self.window_get_width,
-            self.window_get_height,
-            self.window_set_buffers_geometry,
-            self.looper_prepare,
-            self.looper_poll_once,
-            self.looper_wake,
-            self.input_queue_attach_looper,
-            self.input_queue_detach_looper,
-            self.input_queue_get_event,
-            self.input_queue_pre_dispatch_event,
-            self.input_queue_finish_event,
-            self.input_event_get_type,
-            self.key_event_get_action,
-            self.key_event_get_key_code,
-            self.key_event_get_meta_state,
-            self.key_event_get_repeat_count,
-            self.motion_event_get_action,
-            self.motion_event_get_tool_type,
-            self.motion_event_get_x,
-            self.motion_event_get_y,
-            self.motion_event_get_button_state,
-            self.motion_event_get_action_button,
-            self.motion_event_get_axis_value,
-            self.motion_event_get_pressure,
-            self.configuration_new,
-            self.configuration_from_asset_manager,
-            self.configuration_get_density,
-            self.configuration_delete,
-            &self._library,
-        );
-        todo!("T229 behaviour step")
+        // TEST: egl_surface_init_creates_first_generation_without_device_loss
+        // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+        unsafe { (self.window_set_buffers_geometry)(window, width, height, format) }
     }
 
     /// Returns the window's physical `(width, height)` in pixels.
@@ -279,8 +301,16 @@ impl AndroidLib {
     /// `window` must be a live, non-null `ANativeWindow` pointer.
     // TEST: lifecycle_create_start_resume_init_window_becomes_active
     pub unsafe fn window_size(&self, window: *mut ANativeWindow) -> (u32, u32) {
-        let _ = window;
-        todo!("T229 behaviour step")
+        // TEST: lifecycle_create_start_resume_init_window_becomes_active
+        // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+        let width = unsafe { (self.window_get_width)(window) };
+        // TEST: lifecycle_create_start_resume_init_window_becomes_active
+        // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+        let height = unsafe { (self.window_get_height)(window) };
+        (
+            u32::try_from(width).unwrap_or(0),
+            u32::try_from(height).unwrap_or(0),
+        )
     }
 
     /// Queries the current screen density in DPI from `asset_manager`.
@@ -289,19 +319,44 @@ impl AndroidLib {
     /// `asset_manager` must be a valid, non-null `AAssetManager` pointer.
     // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
     pub unsafe fn density_dpi(&self, asset_manager: *mut AAssetManager) -> u32 {
-        let _ = asset_manager;
-        todo!("T229 behaviour step")
+        if asset_manager.is_null() {
+            return 160;
+        }
+        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+        // SAFETY: `AConfiguration_new` allocates a fresh configuration object.
+        let config = unsafe { (self.configuration_new)() };
+        if config.is_null() {
+            return 160;
+        }
+        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+        // SAFETY: `config` is non-null from `AConfiguration_new` and caller guarantees `asset_manager` is valid.
+        unsafe { (self.configuration_from_asset_manager)(config, asset_manager) };
+        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+        // SAFETY: `config` is initialized above.
+        let density = unsafe { (self.configuration_get_density)(config) };
+        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+        // SAFETY: `config` was allocated by `AConfiguration_new` and is deleted once here.
+        unsafe { (self.configuration_delete)(config) };
+
+        if density == ACONFIGURATION_DENSITY_DEFAULT || density == ACONFIGURATION_DENSITY_NONE {
+            160
+        } else {
+            u32::try_from(density).unwrap_or(160)
+        }
     }
 
     /// Prepares the thread-local `ALooper`.
     pub fn looper_prepare(&self) -> *mut ALooper {
-        todo!("T229 behaviour step")
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: `ALOOPER_PREPARE_ALLOW_NON_CALLBACKS` is a valid flag for `ALooper_prepare`.
+        unsafe { (self.looper_prepare)(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS) }
     }
 
     /// Polls the thread-local `ALooper` once (`timeout_ms = -1` blocks).
     pub fn looper_poll_once(&self, timeout_ms: i32) -> i32 {
-        let _ = timeout_ms;
-        todo!("T229 behaviour step")
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: passing null out-pointers tells `ALooper_pollOnce` to omit fd/events/data.
+        unsafe { (self.looper_poll_once)(timeout_ms, null_mut(), null_mut(), null_mut()) }
     }
 
     /// Wakes a blocked `ALooper`.
@@ -310,8 +365,11 @@ impl AndroidLib {
     /// `looper` must be a valid `ALooper` pointer that outlives the call.
     // TEST: android_platform_pure_harness_implements_platform_trait
     pub unsafe fn looper_wake(&self, looper: *mut ALooper) {
-        let _ = looper;
-        todo!("T229 behaviour step")
+        if !looper.is_null() {
+            // TEST: android_platform_pure_harness_implements_platform_trait
+            // SAFETY: caller guarantees `looper` is a valid, live `ALooper` pointer.
+            unsafe { (self.looper_wake)(looper) };
+        }
     }
 
     /// Attaches an `AInputQueue` to `looper` with identifier `ident`.
@@ -325,8 +383,9 @@ impl AndroidLib {
         looper: *mut ALooper,
         ident: c_int,
     ) {
-        let _ = (queue, looper, ident);
-        todo!("T229 behaviour step")
+        // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+        // SAFETY: caller guarantees `queue` and `looper` are live, non-null NDK handles.
+        unsafe { (self.input_queue_attach_looper)(queue, looper, ident, None, null_mut()) };
     }
 
     /// Detaches an `AInputQueue` from its looper.
@@ -335,8 +394,9 @@ impl AndroidLib {
     /// `queue` must be a live, non-null `AInputQueue` pointer.
     // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
     pub unsafe fn detach_input_queue(&self, queue: *mut AInputQueue) {
-        let _ = queue;
-        todo!("T229 behaviour step")
+        // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+        // SAFETY: caller guarantees `queue` is a live, non-null `AInputQueue` pointer.
+        unsafe { (self.input_queue_detach_looper)(queue) };
     }
 
     /// Drains pending events from `queue`, decoding keys and baseline mouse
@@ -351,7 +411,73 @@ impl AndroidLib {
         queue: *mut AInputQueue,
         out: &mut Vec<crate::platform::RawEvent>,
     ) {
-        let _ = (queue, out);
-        todo!("T229 behaviour step")
+        let mut event: *mut AInputEvent = null_mut();
+        // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+        // SAFETY: `queue` is a valid `AInputQueue` and `event` is a valid out pointer.
+        while unsafe { (self.input_queue_get_event)(queue, &raw mut event) } >= 0 {
+            if event.is_null() {
+                continue;
+            }
+            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+            // SAFETY: `event` was just returned by `AInputQueue_getEvent` for `queue`.
+            if unsafe { (self.input_queue_pre_dispatch_event)(queue, event) } != 0 {
+                continue;
+            }
+
+            // TEST: keymap_letters_digits_and_editing_keys_map_to_raw_keys
+            // SAFETY: `event` is a valid `AInputEvent` owned by this queue iteration until finished.
+            let event_type = unsafe { (self.input_event_get_type)(event) };
+            let handled = match event_type {
+                AINPUT_EVENT_TYPE_KEY => {
+                    // TEST: keymap_letters_digits_and_editing_keys_map_to_raw_keys
+                    // SAFETY: `event_type == AINPUT_EVENT_TYPE_KEY`, so `AKeyEvent_*` accessors are valid.
+                    let (action, keycode, meta_state, repeat_count) = unsafe {
+                        (
+                            (self.key_event_get_action)(event),
+                            (self.key_event_get_key_code)(event),
+                            (self.key_event_get_meta_state)(event),
+                            (self.key_event_get_repeat_count)(event),
+                        )
+                    };
+                    decode_key_event(action, keycode, meta_state, repeat_count, out);
+                    1
+                }
+                AINPUT_EVENT_TYPE_MOTION => {
+                    // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                    // SAFETY: `event_type == AINPUT_EVENT_TYPE_MOTION`, so `AMotionEvent_*` accessors at pointer index 0 are valid.
+                    let sample = unsafe {
+                        let action_button = self
+                            .motion_event_get_action_button
+                            .map_or(0, |getter| getter(event));
+                        MotionSample {
+                            action: MotionAction::from_ndk((self.motion_event_get_action)(event)),
+                            tool: ToolType::from_ndk((self.motion_event_get_tool_type)(event, 0)),
+                            x: (self.motion_event_get_x)(event, 0),
+                            y: (self.motion_event_get_y)(event, 0),
+                            button_state: (self.motion_event_get_button_state)(event),
+                            action_button,
+                            scroll_x: (self.motion_event_get_axis_value)(
+                                event,
+                                AMOTION_EVENT_AXIS_HSCROLL,
+                                0,
+                            ),
+                            scroll_y: (self.motion_event_get_axis_value)(
+                                event,
+                                AMOTION_EVENT_AXIS_VSCROLL,
+                                0,
+                            ),
+                            pressure: (self.motion_event_get_pressure)(event, 0),
+                        }
+                    };
+                    c_int::from(decode_motion_sample(sample, out) == MotionDisposition::Handled)
+                }
+                _ => 0,
+            };
+
+            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+            // SAFETY: `event` was not pre-dispatched and must be finished exactly once.
+            unsafe { (self.input_queue_finish_event)(queue, event, handled) };
+            event = null_mut();
+        }
     }
 }

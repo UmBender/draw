@@ -33,25 +33,19 @@ impl SurfaceState {
     /// Creates an unattached surface state at generation `0`.
     #[must_use]
     pub fn new() -> Self {
-        todo!("T229 behaviour step")
+        Self::default()
     }
 
     /// Whether a native window surface is currently attached.
     #[must_use]
     pub fn has_surface(&self) -> bool {
-        let _ = (
-            self.has_surface,
-            self.generation,
-            self.device_lost,
-            self.last_loss_reason,
-        );
-        todo!("T229 behaviour step")
+        self.has_surface
     }
 
     /// Number of surface generations created so far.
     #[must_use]
     pub fn generation(&self) -> u64 {
-        todo!("T229 behaviour step")
+        self.generation
     }
 
     /// Records `APP_CMD_INIT_WINDOW`, returning the new surface generation.
@@ -59,12 +53,18 @@ impl SurfaceState {
     /// Recreating a surface after a previous generation marks `device_lost`
     /// with [`SurfaceLossReason::Recreated`].
     pub fn on_init_window(&mut self) -> u64 {
-        todo!("T229 behaviour step")
+        if self.generation > 0 {
+            self.device_lost = true;
+            self.last_loss_reason = Some(SurfaceLossReason::Recreated);
+        }
+        self.generation = self.generation.saturating_add(1);
+        self.has_surface = true;
+        self.generation
     }
 
     /// Records `APP_CMD_TERM_WINDOW`, marking the surface as detached.
     pub fn on_term_window(&mut self) {
-        todo!("T229 behaviour step")
+        self.has_surface = false;
     }
 
     /// Inspects an EGL error code from `eglSwapBuffers` or `eglMakeCurrent`.
@@ -72,19 +72,30 @@ impl SurfaceState {
     /// Marks `device_lost` and returns `true` for [`EGL_CONTEXT_LOST`] and
     /// [`EGL_BAD_SURFACE`]; returns `false` for other codes.
     pub fn on_egl_error(&mut self, error: i32) -> bool {
-        let _ = error;
-        todo!("T229 behaviour step")
+        match error {
+            EGL_CONTEXT_LOST => {
+                self.device_lost = true;
+                self.last_loss_reason = Some(SurfaceLossReason::ContextLost);
+                true
+            }
+            EGL_BAD_SURFACE => {
+                self.device_lost = true;
+                self.last_loss_reason = Some(SurfaceLossReason::BadSurface);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Takes and clears the sticky device-loss flag (ADR-T189-2).
     pub fn take_device_lost(&mut self) -> bool {
-        todo!("T229 behaviour step")
+        std::mem::replace(&mut self.device_lost, false)
     }
 
     /// Most recent surface-loss reason, if any.
     #[must_use]
     pub fn last_loss_reason(&self) -> Option<SurfaceLossReason> {
-        todo!("T229 behaviour step")
+        self.last_loss_reason
     }
 }
 
@@ -106,22 +117,57 @@ impl EglConfigPlan {
     /// then plain RGBA8 (all OpenGL ES 3.0 window configs).
     #[must_use]
     pub fn candidates() -> [Self; 3] {
-        todo!("T229 behaviour step")
+        [
+            Self {
+                samples: 4,
+                alpha_bits: 0,
+                es3_bit: true,
+                window_bit: true,
+            },
+            Self {
+                samples: 0,
+                alpha_bits: 0,
+                es3_bit: true,
+                window_bit: true,
+            },
+            Self {
+                samples: 0,
+                alpha_bits: 8,
+                es3_bit: true,
+                window_bit: true,
+            },
+        ]
     }
 }
 
 #[cfg(target_os = "android")]
 mod native {
     use std::cell::RefCell;
-    use std::ffi::{c_char, c_void};
+    use std::ffi::{CString, c_char, c_void};
+    use std::ptr::{null, null_mut};
 
-    use super::{EglConfigPlan, SurfaceState};
+    use super::{EGL_BAD_SURFACE, EglConfigPlan, SurfaceState};
     use crate::android::ffi::{ANativeWindow, AndroidLib};
     use crate::egl::{ContextError, GlContext};
     use crate::loader::Library;
 
     type EglPtr = *mut c_void;
     type EglInt = i32;
+
+    const EGL_NONE: EglInt = 0x3038;
+    const EGL_SURFACE_TYPE: EglInt = 0x3033;
+    const EGL_RENDERABLE_TYPE: EglInt = 0x3040;
+    const EGL_WINDOW_BIT: EglInt = 0x4;
+    const EGL_OPENGL_ES3_BIT: EglInt = 0x40;
+    const EGL_RED_SIZE: EglInt = 0x3022;
+    const EGL_GREEN_SIZE: EglInt = 0x3023;
+    const EGL_BLUE_SIZE: EglInt = 0x3024;
+    const EGL_ALPHA_SIZE: EglInt = 0x3021;
+    const EGL_SAMPLES: EglInt = 0x3031;
+    const EGL_NATIVE_VISUAL_ID: EglInt = 0x302E;
+    const EGL_CONTEXT_MAJOR_VERSION: EglInt = 0x3098;
+    const EGL_CONTEXT_MINOR_VERSION: EglInt = 0x30FB;
+    const EGL_OPENGL_ES_API: u32 = 0x30A0;
 
     /// Loaded `libEGL.so` function table for Android window surfaces.
     #[derive(Debug)]
@@ -133,18 +179,63 @@ mod native {
         initialize: unsafe extern "C" fn(EglPtr, *mut EglInt, *mut EglInt) -> u32,
         bind_api: unsafe extern "C" fn(u32) -> u32,
         // TEST: egl_config_candidates_prefer_msaa_then_opaque_then_rgba8
-        choose_config: unsafe extern "C" fn(EglPtr, *const EglInt, *mut EglPtr, EglInt, *mut EglInt) -> u32,
+        choose_config:
+            unsafe extern "C" fn(EglPtr, *const EglInt, *mut EglPtr, EglInt, *mut EglInt) -> u32,
         get_config_attrib: unsafe extern "C" fn(EglPtr, EglPtr, EglInt, *mut EglInt) -> u32,
         create_context: unsafe extern "C" fn(EglPtr, EglPtr, EglPtr, *const EglInt) -> EglPtr,
         destroy_context: unsafe extern "C" fn(EglPtr, EglPtr) -> u32,
         // TEST: egl_surface_term_and_reinit_marks_device_lost_once
-        create_window_surface: unsafe extern "C" fn(EglPtr, EglPtr, EglPtr, *const EglInt) -> EglPtr,
+        create_window_surface:
+            unsafe extern "C" fn(EglPtr, EglPtr, EglPtr, *const EglInt) -> EglPtr,
         destroy_surface: unsafe extern "C" fn(EglPtr, EglPtr) -> u32,
         make_current: unsafe extern "C" fn(EglPtr, EglPtr, EglPtr, EglPtr) -> u32,
         // TEST: egl_surface_swap_error_context_lost_or_bad_surface_marks_device_lost
         swap_buffers: unsafe extern "C" fn(EglPtr, EglPtr) -> u32,
         terminate: unsafe extern "C" fn(EglPtr) -> u32,
         _library: Library,
+    }
+
+    impl AndroidEglApi {
+        fn load() -> Result<Self, ContextError> {
+            let lib = Library::open("libEGL.so")?;
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: each symbol signature matches the standard Android EGL 1.5 C ABI,
+            // and `_library` keeps `libEGL.so` open for as long as the function pointers live.
+            let api = unsafe {
+                Self {
+                    get_proc_address: *lib.symbol("eglGetProcAddress")?,
+                    get_error: *lib.symbol("eglGetError")?,
+                    get_display: *lib.symbol("eglGetDisplay")?,
+                    initialize: *lib.symbol("eglInitialize")?,
+                    bind_api: *lib.symbol("eglBindAPI")?,
+                    choose_config: *lib.symbol("eglChooseConfig")?,
+                    get_config_attrib: *lib.symbol("eglGetConfigAttrib")?,
+                    create_context: *lib.symbol("eglCreateContext")?,
+                    destroy_context: *lib.symbol("eglDestroyContext")?,
+                    create_window_surface: *lib.symbol("eglCreateWindowSurface")?,
+                    destroy_surface: *lib.symbol("eglDestroySurface")?,
+                    make_current: *lib.symbol("eglMakeCurrent")?,
+                    swap_buffers: *lib.symbol("eglSwapBuffers")?,
+                    terminate: *lib.symbol("eglTerminate")?,
+                    _library: Library::open("libEGL.so")?,
+                }
+            };
+            drop(lib);
+            Ok(api)
+        }
+
+        fn last_error(&self) -> EglInt {
+            // TEST: egl_surface_swap_error_context_lost_or_bad_surface_marks_device_lost
+            // SAFETY: `eglGetError` takes no arguments and is always safe to call.
+            unsafe { (self.get_error)() }
+        }
+
+        fn failed(&self, call: &'static str) -> ContextError {
+            ContextError::Call {
+                call,
+                code: self.last_error(),
+            }
+        }
     }
 
     /// Android EGL/OpenGL ES 3.0 context bound to an `ANativeWindow` surface.
@@ -168,8 +259,124 @@ mod native {
         /// Returns [`ContextError`] if `libEGL.so` cannot be loaded or no
         /// OpenGL ES 3.0 config/context can be created.
         pub fn new() -> Result<Self, ContextError> {
-            let _ = EglConfigPlan::candidates;
-            todo!("T229 behaviour step")
+            let api = AndroidEglApi::load()?;
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `null_mut()` requests `EGL_DEFAULT_DISPLAY`.
+            let display = unsafe { (api.get_display)(null_mut()) };
+            if display.is_null() {
+                return Err(ContextError::NoDisplay);
+            }
+
+            let mut major = 0;
+            let mut minor = 0;
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `display` came from `eglGetDisplay` and `major`/`minor` are valid out pointers.
+            if unsafe { (api.initialize)(display, &raw mut major, &raw mut minor) } == 0 {
+                return Err(api.failed("eglInitialize"));
+            }
+
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `EGL_OPENGL_ES_API` is a valid EGL client API constant.
+            if unsafe { (api.bind_api)(EGL_OPENGL_ES_API) } == 0 {
+                let err = api.failed("eglBindAPI");
+                // TEST: egl_surface_init_creates_first_generation_without_device_loss
+                // SAFETY: `display` was initialized above and no contexts/surfaces exist yet.
+                let _ = unsafe { (api.terminate)(display) };
+                return Err(err);
+            }
+
+            let mut chosen_config: EglPtr = null_mut();
+            for plan in EglConfigPlan::candidates() {
+                let mut attrs = Vec::with_capacity(16);
+                if plan.window_bit {
+                    attrs.extend_from_slice(&[EGL_SURFACE_TYPE, EGL_WINDOW_BIT]);
+                }
+                if plan.es3_bit {
+                    attrs.extend_from_slice(&[EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT]);
+                }
+                attrs.extend_from_slice(&[
+                    EGL_RED_SIZE,
+                    8,
+                    EGL_GREEN_SIZE,
+                    8,
+                    EGL_BLUE_SIZE,
+                    8,
+                    EGL_ALPHA_SIZE,
+                    plan.alpha_bits,
+                ]);
+                if plan.samples > 0 {
+                    attrs.extend_from_slice(&[EGL_SAMPLES, plan.samples]);
+                }
+                attrs.push(EGL_NONE);
+
+                let mut config: EglPtr = null_mut();
+                let mut count: EglInt = 0;
+                // TEST: egl_config_candidates_prefer_msaa_then_opaque_then_rgba8
+                // SAFETY: `attrs` is `EGL_NONE`-terminated, `config` holds 1 slot, and `count` is a valid out pointer.
+                let ok = unsafe {
+                    (api.choose_config)(display, attrs.as_ptr(), &raw mut config, 1, &raw mut count)
+                };
+                if ok != 0 && count >= 1 && !config.is_null() {
+                    chosen_config = config;
+                    break;
+                }
+            }
+
+            if chosen_config.is_null() {
+                // TEST: egl_config_candidates_prefer_msaa_then_opaque_then_rgba8
+                // SAFETY: `display` was initialized above and has no live resources.
+                let _ = unsafe { (api.terminate)(display) };
+                return Err(ContextError::Unsupported("an RGBA8 OpenGL ES 3 config"));
+            }
+
+            let mut native_visual_id: EglInt = 0;
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `display` and `chosen_config` came from EGL and `native_visual_id` is a valid out pointer.
+            if unsafe {
+                (api.get_config_attrib)(
+                    display,
+                    chosen_config,
+                    EGL_NATIVE_VISUAL_ID,
+                    &raw mut native_visual_id,
+                )
+            } == 0
+            {
+                let err = api.failed("eglGetConfigAttrib");
+                // TEST: egl_surface_init_creates_first_generation_without_device_loss
+                // SAFETY: `display` was initialized above and has no live contexts/surfaces.
+                let _ = unsafe { (api.terminate)(display) };
+                return Err(err);
+            }
+
+            let ctx_attrs = [
+                EGL_CONTEXT_MAJOR_VERSION,
+                3,
+                EGL_CONTEXT_MINOR_VERSION,
+                0,
+                EGL_NONE,
+            ];
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `display` and `chosen_config` came from EGL, and `ctx_attrs` is `EGL_NONE`-terminated.
+            let context = unsafe {
+                (api.create_context)(display, chosen_config, null_mut(), ctx_attrs.as_ptr())
+            };
+            if context.is_null() {
+                let err = api.failed("eglCreateContext");
+                // TEST: egl_surface_init_creates_first_generation_without_device_loss
+                // SAFETY: `display` was initialized above and context creation failed.
+                let _ = unsafe { (api.terminate)(display) };
+                return Err(err);
+            }
+
+            Ok(Self {
+                api,
+                display,
+                config: chosen_config,
+                native_visual_id,
+                context,
+                surface: null_mut(),
+                state: RefCell::new(SurfaceState::new()),
+            })
         }
 
         /// Configures the `ANativeWindow` buffer geometry and creates an
@@ -189,73 +396,146 @@ mod native {
             window: *mut ANativeWindow,
             android: &AndroidLib,
         ) -> Result<(), ContextError> {
-            let _ = (
-                window,
-                android,
-                &self.api,
-                self.display,
-                self.config,
-                self.native_visual_id,
-                self.context,
-                self.surface,
-                &self.state,
-            );
-            todo!("T229 behaviour step")
+            if window.is_null() {
+                return Err(ContextError::NoDisplay);
+            }
+            if !self.surface.is_null() {
+                self.detach_window();
+            }
+
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+            let _ = unsafe {
+                android.window_set_buffers_geometry(window, 0, 0, self.native_visual_id)
+            };
+
+            // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+            // SAFETY: `self.display` and `self.config` are valid EGL handles and `window` is a valid `ANativeWindow*`.
+            let surface = unsafe {
+                (self.api.create_window_surface)(self.display, self.config, window.cast(), null())
+            };
+            if surface.is_null() {
+                let code = self.api.last_error();
+                let _ = self.state.borrow_mut().on_egl_error(code);
+                return Err(ContextError::Call {
+                    call: "eglCreateWindowSurface",
+                    code,
+                });
+            }
+
+            self.surface = surface;
+            if let Err(err) = self.make_current() {
+                // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+                // SAFETY: `self.surface` was created above and failed to bind.
+                let _ = unsafe { (self.api.destroy_surface)(self.display, self.surface) };
+                self.surface = null_mut();
+                return Err(err);
+            }
+
+            let _ = self.state.borrow_mut().on_init_window();
+            Ok(())
         }
 
         /// Destroys the current `EGLSurface`, unbinds it from the thread, and
         /// marks the surface detached.
         pub fn detach_window(&mut self) {
-            let _ = (
-                self.api.get_proc_address,
-                self.api.get_error,
-                self.api.get_display,
-                self.api.initialize,
-                self.api.bind_api,
-                self.api.choose_config,
-                self.api.get_config_attrib,
-                self.api.create_context,
-                self.api.destroy_context,
-                self.api.create_window_surface,
-                self.api.destroy_surface,
-                self.api.make_current,
-                self.api.swap_buffers,
-                self.api.terminate,
-                &self.api._library,
-            );
-            todo!("T229 behaviour step")
+            // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+            // SAFETY: unbinding the current thread's EGL context with null handles is valid on a live display.
+            let _ = unsafe {
+                (self.api.make_current)(self.display, null_mut(), null_mut(), null_mut())
+            };
+            if !self.surface.is_null() {
+                // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+                // SAFETY: `self.surface` belongs to `self.display` and is no longer current.
+                let _ = unsafe { (self.api.destroy_surface)(self.display, self.surface) };
+                self.surface = null_mut();
+            }
+            self.state.borrow_mut().on_term_window();
         }
 
         /// Whether an `EGLSurface` is currently attached.
         #[must_use]
         pub fn has_surface(&self) -> bool {
-            todo!("T229 behaviour step")
+            !self.surface.is_null() && self.state.borrow().has_surface()
         }
 
         /// Takes and clears the sticky surface/device-loss flag (ADR-T189-2).
         pub fn take_surface_lost(&self) -> bool {
-            todo!("T229 behaviour step")
+            self.state.borrow_mut().take_device_lost()
         }
     }
 
     impl GlContext for AndroidEglContext {
         fn make_current(&self) -> Result<(), ContextError> {
-            todo!("T229 behaviour step")
+            if self.surface.is_null() {
+                let _ = self.state.borrow_mut().on_egl_error(EGL_BAD_SURFACE);
+                return Err(ContextError::Call {
+                    call: "eglMakeCurrent",
+                    code: EGL_BAD_SURFACE,
+                });
+            }
+            // TEST: egl_surface_swap_error_context_lost_or_bad_surface_marks_device_lost
+            // SAFETY: `display`, `surface`, and `context` are live EGL handles owned by `self`.
+            let ok = unsafe {
+                (self.api.make_current)(self.display, self.surface, self.surface, self.context)
+            };
+            if ok == 0 {
+                let code = self.api.last_error();
+                let _ = self.state.borrow_mut().on_egl_error(code);
+                return Err(ContextError::Call {
+                    call: "eglMakeCurrent",
+                    code,
+                });
+            }
+            Ok(())
         }
 
         fn swap_buffers(&self) -> Result<(), ContextError> {
-            todo!("T229 behaviour step")
+            if self.surface.is_null() {
+                let _ = self.state.borrow_mut().on_egl_error(EGL_BAD_SURFACE);
+                return Err(ContextError::Call {
+                    call: "eglSwapBuffers",
+                    code: EGL_BAD_SURFACE,
+                });
+            }
+            // TEST: egl_surface_swap_error_context_lost_or_bad_surface_marks_device_lost
+            // SAFETY: `display` and `surface` are live EGL handles owned by `self`.
+            let ok = unsafe { (self.api.swap_buffers)(self.display, self.surface) };
+            if ok == 0 {
+                let code = self.api.last_error();
+                let _ = self.state.borrow_mut().on_egl_error(code);
+                return Err(ContextError::Call {
+                    call: "eglSwapBuffers",
+                    code,
+                });
+            }
+            Ok(())
         }
 
         fn proc_address(&self, name: &str) -> Option<*const c_void> {
-            let _ = name;
-            todo!("T229 behaviour step")
+            let c_name = CString::new(name).ok()?;
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `c_name` is a valid NUL-terminated ASCII/UTF-8 symbol name.
+            let ptr = unsafe { (self.api.get_proc_address)(c_name.as_ptr()) };
+            (!ptr.is_null()).then_some(ptr)
         }
     }
 
     impl Drop for AndroidEglContext {
         fn drop(&mut self) {
             self.detach_window();
+            if !self.context.is_null() {
+                // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+                // SAFETY: `self.context` belongs to `self.display` and was unbound by `detach_window`.
+                let _ = unsafe { (self.api.destroy_context)(self.display, self.context) };
+                self.context = null_mut();
+            }
+            if !self.display.is_null() {
+                // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+                // SAFETY: surface and context have already been destroyed on `self.display`.
+                let _ = unsafe { (self.api.terminate)(self.display) };
+                self.display = null_mut();
+            }
         }
     }
 }

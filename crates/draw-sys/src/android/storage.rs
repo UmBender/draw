@@ -44,39 +44,52 @@ impl AndroidPaths {
         external: Option<&Path>,
         internal: Option<&Path>,
     ) -> Result<Self, StorageError> {
-        let _ = (external, internal);
-        todo!("T229 behaviour step")
+        fn non_empty(path: Option<&Path>) -> Option<&Path> {
+            path.filter(|p| !p.as_os_str().is_empty())
+        }
+        if let Some(ext) = non_empty(external) {
+            Ok(Self {
+                root: ext.to_path_buf(),
+                uses_external: true,
+            })
+        } else if let Some(int) = non_empty(internal) {
+            Ok(Self {
+                root: int.to_path_buf(),
+                uses_external: false,
+            })
+        } else {
+            Err(StorageError::NoDataDirectory)
+        }
     }
 
     /// Whether the resolved root uses app-private external storage.
     #[must_use]
     pub fn uses_external_storage(&self) -> bool {
-        let _ = (&self.root, self.uses_external);
-        todo!("T229 behaviour step")
+        self.uses_external
     }
 
     /// Root app-private files directory.
     #[must_use]
     pub fn root(&self) -> &Path {
-        todo!("T229 behaviour step")
+        &self.root
     }
 
     /// Directory for saved `.draw` documents (`<root>/documents`).
     #[must_use]
     pub fn documents_dir(&self) -> PathBuf {
-        todo!("T229 behaviour step")
+        self.root.join("documents")
     }
 
     /// Directory for autosave snapshots (`<root>/autosave`).
     #[must_use]
     pub fn autosave_dir(&self) -> PathBuf {
-        todo!("T229 behaviour step")
+        self.root.join("autosave")
     }
 
     /// Directory for transient caches (`<root>/cache`).
     #[must_use]
     pub fn cache_dir(&self) -> PathBuf {
-        todo!("T229 behaviour step")
+        self.root.join("cache")
     }
 }
 
@@ -97,7 +110,12 @@ impl SafMimeType {
     /// Standard MIME type string passed to SAF intents.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        todo!("T229 behaviour step")
+        match self {
+            Self::DrawDocument => "application/octet-stream",
+            Self::PngImage => "image/png",
+            Self::SvgImage => "image/svg+xml",
+            Self::PdfDocument => "application/pdf",
+        }
     }
 }
 
@@ -113,15 +131,22 @@ impl SafDocumentUri {
     /// `content://`, has an empty authority/path, or contains whitespace or
     /// control characters.
     pub fn parse(raw: &str) -> Result<Self, StorageError> {
-        let _ = raw;
-        todo!("T229 behaviour step")
+        let Some(rest) = raw.strip_prefix("content://") else {
+            return Err(StorageError::InvalidSafUri(raw.to_owned()));
+        };
+        if rest.is_empty()
+            || rest.starts_with('/')
+            || raw.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return Err(StorageError::InvalidSafUri(raw.to_owned()));
+        }
+        Ok(Self(raw.to_owned()))
     }
 
     /// Returns the validated URI string.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        let _ = &self.0;
-        todo!("T229 behaviour step")
+        &self.0
     }
 }
 
@@ -187,13 +212,22 @@ impl SafQueue {
     /// Creates an empty SAF queue.
     #[must_use]
     pub fn new() -> Self {
-        todo!("T229 behaviour step")
+        Self::default()
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        self.next_id = self.next_id.saturating_add(1).max(1);
+        self.next_id
     }
 
     /// Enqueues an `ACTION_OPEN_DOCUMENT` request and returns its request id.
     pub fn request_open(&mut self, mime_type: SafMimeType) -> u64 {
-        let _ = (mime_type, self.next_id, &self.requests, &self.results);
-        todo!("T229 behaviour step")
+        let id = self.alloc_id();
+        self.requests.push_back(SafRequest {
+            id,
+            action: SafAction::OpenDocument { mime_type },
+        });
+        id
     }
 
     /// Enqueues an `ACTION_CREATE_DOCUMENT` request and returns its request id.
@@ -202,30 +236,36 @@ impl SafQueue {
         suggested_name: impl Into<String>,
         mime_type: SafMimeType,
     ) -> u64 {
-        let _ = (suggested_name.into(), mime_type);
-        todo!("T229 behaviour step")
+        let id = self.alloc_id();
+        self.requests.push_back(SafRequest {
+            id,
+            action: SafAction::CreateDocument {
+                suggested_name: suggested_name.into(),
+                mime_type,
+            },
+        });
+        id
     }
 
     /// Number of pending requests waiting to be dispatched to Android.
     #[must_use]
     pub fn pending_requests(&self) -> usize {
-        todo!("T229 behaviour step")
+        self.requests.len()
     }
 
     /// Pops the oldest pending SAF request for the activity layer to dispatch.
     pub fn pop_request(&mut self) -> Option<SafRequest> {
-        todo!("T229 behaviour step")
+        self.requests.pop_front()
     }
 
     /// Delivers a completed SAF result from the activity layer.
     pub fn deliver_result(&mut self, result: SafResult) {
-        let _ = result;
-        todo!("T229 behaviour step")
+        self.results.push_back(result);
     }
 
     /// Polls the oldest delivered SAF result for the shell to handle.
     pub fn poll_result(&mut self) -> Option<SafResult> {
-        todo!("T229 behaviour step")
+        self.results.pop_front()
     }
 }
 

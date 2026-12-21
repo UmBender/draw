@@ -99,15 +99,80 @@ pub const AKEYCODE_NUMPAD_ENTER: i32 = 160;
 /// Maps an Android `AKEYCODE_*` value to a [`RawKey`].
 #[must_use]
 pub fn map_keycode(keycode: i32) -> RawKey {
-    let _ = keycode;
-    todo!("T229 behaviour step")
+    match keycode {
+        AKEYCODE_A..=AKEYCODE_Z => {
+            let offset = u8::try_from(keycode - AKEYCODE_A).unwrap_or(0);
+            RawKey::Letter(char::from(b'A' + offset))
+        }
+        AKEYCODE_0..=AKEYCODE_9 => {
+            let digit = u8::try_from(keycode - AKEYCODE_0).unwrap_or(0);
+            RawKey::Digit(digit)
+        }
+        AKEYCODE_ESCAPE => RawKey::Escape,
+        AKEYCODE_SPACE => RawKey::Space,
+        AKEYCODE_TAB => RawKey::Tab,
+        AKEYCODE_DEL => RawKey::Backspace,
+        AKEYCODE_FORWARD_DEL => RawKey::Delete,
+        AKEYCODE_ENTER | AKEYCODE_NUMPAD_ENTER => RawKey::Enter,
+        AKEYCODE_MOVE_HOME => RawKey::Home,
+        AKEYCODE_MOVE_END => RawKey::End,
+        AKEYCODE_DPAD_LEFT => RawKey::ArrowLeft,
+        AKEYCODE_DPAD_RIGHT => RawKey::ArrowRight,
+        AKEYCODE_DPAD_UP => RawKey::ArrowUp,
+        AKEYCODE_DPAD_DOWN => RawKey::ArrowDown,
+        AKEYCODE_LEFT_BRACKET => RawKey::BracketLeft,
+        AKEYCODE_RIGHT_BRACKET => RawKey::BracketRight,
+        AKEYCODE_SHIFT_LEFT => RawKey::LeftShift,
+        AKEYCODE_SHIFT_RIGHT => RawKey::RightShift,
+        AKEYCODE_CTRL_LEFT => RawKey::LeftControl,
+        AKEYCODE_CTRL_RIGHT => RawKey::RightControl,
+        AKEYCODE_ALT_LEFT => RawKey::LeftAlt,
+        AKEYCODE_ALT_RIGHT => RawKey::RightAlt,
+        other => RawKey::Other(u32::try_from(other).unwrap_or(0)),
+    }
 }
 
 /// Decodes Android `AMETA_*` flags into [`RawMods`].
 #[must_use]
 pub fn decode_mods(meta_state: i32) -> RawMods {
-    let _ = meta_state;
-    todo!("T229 behaviour step")
+    RawMods {
+        shift: (meta_state & (AMETA_SHIFT_ON | AMETA_SHIFT_LEFT_ON | AMETA_SHIFT_RIGHT_ON)) != 0,
+        ctrl: (meta_state & (AMETA_CTRL_ON | AMETA_CTRL_LEFT_ON | AMETA_CTRL_RIGHT_ON)) != 0,
+        alt: (meta_state & (AMETA_ALT_ON | AMETA_ALT_LEFT_ON | AMETA_ALT_RIGHT_ON)) != 0,
+    }
+}
+
+fn printable_char(keycode: i32, shift: bool) -> Option<char> {
+    const SHIFTED_DIGITS: [char; 10] = [')', '!', '@', '#', '$', '%', '^', '&', '*', '('];
+    match keycode {
+        AKEYCODE_A..=AKEYCODE_Z => {
+            let offset = u8::try_from(keycode - AKEYCODE_A).ok()?;
+            let base = if shift { b'A' } else { b'a' };
+            Some(char::from(base + offset))
+        }
+        AKEYCODE_0..=AKEYCODE_9 => {
+            let offset = usize::try_from(keycode - AKEYCODE_0).ok()?;
+            if shift {
+                SHIFTED_DIGITS.get(offset).copied()
+            } else {
+                let digit = u8::try_from(offset).ok()?;
+                Some(char::from(b'0' + digit))
+            }
+        }
+        AKEYCODE_SPACE => Some(' '),
+        AKEYCODE_COMMA => Some(if shift { '<' } else { ',' }),
+        AKEYCODE_PERIOD => Some(if shift { '>' } else { '.' }),
+        AKEYCODE_GRAVE => Some(if shift { '~' } else { '`' }),
+        AKEYCODE_MINUS => Some(if shift { '_' } else { '-' }),
+        AKEYCODE_EQUALS => Some(if shift { '+' } else { '=' }),
+        AKEYCODE_LEFT_BRACKET => Some(if shift { '{' } else { '[' }),
+        AKEYCODE_RIGHT_BRACKET => Some(if shift { '}' } else { ']' }),
+        AKEYCODE_BACKSLASH => Some(if shift { '|' } else { '\\' }),
+        AKEYCODE_SEMICOLON => Some(if shift { ':' } else { ';' }),
+        AKEYCODE_APOSTROPHE => Some(if shift { '"' } else { '\'' }),
+        AKEYCODE_SLASH => Some(if shift { '?' } else { '/' }),
+        _ => None,
+    }
 }
 
 /// Decodes an Android `AKeyEvent` into [`RawEvent::Key`] and (for printable
@@ -119,8 +184,27 @@ pub fn decode_key_event(
     repeat_count: i32,
     out: &mut Vec<RawEvent>,
 ) {
-    let _ = (action, keycode, meta_state, repeat_count, out);
-    todo!("T229 behaviour step")
+    let down = match action {
+        AKEY_EVENT_ACTION_DOWN => true,
+        AKEY_EVENT_ACTION_UP => false,
+        _ => return,
+    };
+    let key = map_keycode(keycode);
+    let mods = decode_mods(meta_state);
+    let repeat = down && repeat_count > 0;
+    out.push(RawEvent::Key {
+        key,
+        mods,
+        down,
+        repeat,
+    });
+    if down
+        && !mods.ctrl
+        && !mods.alt
+        && let Some(ch) = printable_char(keycode, mods.shift)
+    {
+        out.push(RawEvent::Char { ch, mods, repeat });
+    }
 }
 
 #[cfg(test)]

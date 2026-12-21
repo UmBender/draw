@@ -60,7 +60,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - [x] spec — `docs(T229): specify Android platform acceptance criteria and ADR`
 - [x] tests — `test(T229): add failing tests for Android platform`
 - [x] models — `feat(T229): add Android platform models and NDK signatures`
-- [ ] behaviour — `feat(T229): …`
+- [x] behaviour — `feat(T229): implement Android platform, EGL, lifecycle, and input`
 - [ ] quality — `chore(T229): …`
 - [ ] docs — `docs(T229): …`
 
@@ -77,3 +77,4 @@ None (`feature: ""`, `tutorial: ""`): T229 is Android platform infrastructure (w
 - 2026-12-20 — UNATTENDED CHOICE: Keep `feature: ""` and `tutorial: ""` (platform infrastructure task, mirroring [[T227 Android build and CI]]).
 - 2026-12-20 — Tests step: added all 29 failing unit tests for AC-1..AC-6 across `crates/draw-sys/src/android/` (`mod.rs`, `lifecycle.rs`, `egl.rs`, `storage.rs`, `keymap.rs`, `input.rs`) and `src/shell/backend.rs`, verified `cargo test -p draw-sys --lib` and `cargo test --lib shell::backend` fail to compile on the unimplemented types/functions.
 - 2026-12-20 — Models step: widened `loader` and `egl` in `crates/draw-sys/src/lib.rs` to `#[cfg(any(target_os = "linux", target_os = "android"))]`, added documented models, constants, signatures, and `todo!()` stubs across `crates/draw-sys/src/android/` (`mod.rs`, `lifecycle.rs`, `egl.rs`, `storage.rs`, `keymap.rs`, `input.rs`, `ffi.rs`) and `src/shell/backend.rs`; verified `cargo build`, `cargo test -p draw-sys --test unsafe_refs`, test compilation, and `scripts/android.sh check` (`aarch64-linux-android`, `-D warnings`) all pass cleanly.
+- 2026-12-20 — Behaviour step: implemented `LifecycleState` and `SafeInsets` math, `SurfaceState` / `EglConfigPlan` and `cfg(android)` `AndroidEglContext`, `AndroidPaths` and `SafQueue`/`SafDocumentUri`, `AKeyEvent` keymap decoder, baseline mouse `AMotionEvent` decoder with T230 stub, `cfg(android)` `AndroidLib` NDK glue and `ANativeActivity_onCreate` thread bridge, `AndroidPlatform` (`Platform` impl), and `src/shell/backend.rs` Android helpers; verified `cargo test --workspace` and `scripts/android.sh check` (`arm64-v8a`, `-D warnings`) are green.

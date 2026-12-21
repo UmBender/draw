@@ -68,8 +68,12 @@ pub fn ignored_on_windows(requested: Option<Backend>) -> Option<String> {
 /// `None` when no backend was asked for.
 #[must_use]
 pub fn ignored_on_android(requested: Option<Backend>) -> Option<String> {
-    let _ = requested;
-    todo!("T229 behaviour step")
+    requested.map(|backend| {
+        format!(
+            "--backend {} is ignored on Android: the flag only picks a Linux backend",
+            backend.name()
+        )
+    })
 }
 
 /// Wheel units the Android `AMotionEvent` scroll axes report per wheel notch.
@@ -80,7 +84,7 @@ pub const ANDROID_WHEEL_UNITS_PER_NOTCH: f32 = 1.0;
 #[cfg(target_os = "android")]
 #[must_use]
 pub fn android_platform() -> draw_sys::android::AndroidPlatform {
-    todo!("T229 behaviour step")
+    draw_sys::android::AndroidPlatform::new()
 }
 
 /// The backend for `requested` (`--backend`, `None` when not given) in a

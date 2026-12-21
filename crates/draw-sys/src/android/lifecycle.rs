@@ -44,8 +44,29 @@ impl SafeInsets {
         rect: ContentRect,
         scale: f32,
     ) -> Self {
-        let _ = (width_px, height_px, rect, scale);
-        todo!("T229 behaviour step")
+        if !scale.is_finite() || scale <= 0.0 {
+            return Self::default();
+        }
+        let width = i64::from(width_px);
+        let height = i64::from(height_px);
+        let left_px = i64::from(rect.left).clamp(0, width);
+        let top_px = i64::from(rect.top).clamp(0, height);
+        let right_edge = i64::from(rect.right).clamp(0, width);
+        let bottom_edge = i64::from(rect.bottom).clamp(0, height);
+        let right_px = (width - right_edge).max(0);
+        let bottom_px = (height - bottom_edge).max(0);
+
+        let to_dp = |px: i64| -> f32 {
+            let dp = (px as f32) / scale;
+            if dp.is_finite() && dp >= 0.0 { dp } else { 0.0 }
+        };
+
+        Self {
+            top: to_dp(top_px),
+            bottom: to_dp(bottom_px),
+            left: to_dp(left_px),
+            right: to_dp(right_px),
+        }
     }
 }
 
@@ -134,8 +155,15 @@ pub struct LifecycleEffects {
 /// falling back to `1.0` for zero or invalid values.
 #[must_use]
 pub fn dpi_scale(density_dpi: u32) -> f32 {
-    let _ = density_dpi;
-    todo!("T229 behaviour step")
+    if density_dpi == 0 || density_dpi == 0xffff {
+        return 1.0;
+    }
+    let scale = (density_dpi as f32) / BASELINE_DPI;
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
 }
 
 /// Pure Android activity lifecycle state machine.
@@ -162,67 +190,167 @@ impl LifecycleState {
     /// Creates an initial lifecycle state before `Create` / `InitWindow`.
     #[must_use]
     pub fn new() -> Self {
-        todo!("T229 behaviour step")
+        Self {
+            resumed: false,
+            has_window: false,
+            focused: false,
+            close_state: CloseState::Open,
+            width_px: 0,
+            height_px: 0,
+            scale: 1.0,
+            content_rect: None,
+            insets: SafeInsets::default(),
+        }
+    }
+
+    /// Recomputes safe-area insets when a content rectangle has been reported.
+    fn recompute_insets(&mut self) {
+        if let Some(rect) = self.content_rect {
+            self.insets =
+                SafeInsets::from_content_rect(self.width_px, self.height_px, rect, self.scale);
+        }
     }
 
     /// Applies one [`AppCmd`] transition and returns its side effects.
     pub fn apply(&mut self, cmd: AppCmd) -> LifecycleEffects {
-        let _ = (
-            cmd,
-            self.resumed,
-            self.has_window,
-            self.focused,
-            self.close_state,
-            self.width_px,
-            self.height_px,
-            self.scale,
-            self.content_rect,
-            self.insets,
-        );
-        todo!("T229 behaviour step")
+        let mut effects = LifecycleEffects::default();
+        match cmd {
+            AppCmd::Create | AppCmd::Start => {}
+            AppCmd::Resume => {
+                self.resumed = true;
+            }
+            AppCmd::Pause | AppCmd::Stop => {
+                self.resumed = false;
+                effects.flush_autosave = true;
+            }
+            AppCmd::SaveState => {
+                effects.flush_autosave = true;
+            }
+            AppCmd::Destroy => {
+                self.resumed = false;
+                if self.has_window {
+                    self.has_window = false;
+                    effects.surface = SurfaceAction::Destroy;
+                }
+                self.focused = false;
+                self.close_state = CloseState::SessionEnding;
+                effects.flush_autosave = true;
+            }
+            AppCmd::InitWindow {
+                width_px,
+                height_px,
+                density_dpi,
+            } => {
+                self.has_window = true;
+                self.width_px = width_px;
+                self.height_px = height_px;
+                self.scale = dpi_scale(density_dpi);
+                self.recompute_insets();
+                effects.surface = SurfaceAction::Create;
+                effects.resize = Some(self.window_metrics());
+            }
+            AppCmd::TermWindow => {
+                self.has_window = false;
+                effects.surface = SurfaceAction::Destroy;
+            }
+            AppCmd::WindowResized {
+                width_px,
+                height_px,
+            } => {
+                let changed = self.width_px != width_px || self.height_px != height_px;
+                self.width_px = width_px;
+                self.height_px = height_px;
+                self.recompute_insets();
+                if changed {
+                    effects.resize = Some(self.window_metrics());
+                }
+            }
+            AppCmd::ConfigChanged {
+                width_px,
+                height_px,
+                density_dpi,
+            } => {
+                let new_scale = dpi_scale(density_dpi);
+                let changed = self.width_px != width_px
+                    || self.height_px != height_px
+                    || (self.scale - new_scale).abs() > f32::EPSILON;
+                self.width_px = width_px;
+                self.height_px = height_px;
+                self.scale = new_scale;
+                self.recompute_insets();
+                if changed {
+                    effects.resize = Some(self.window_metrics());
+                }
+            }
+            AppCmd::ContentRectChanged(rect) => {
+                self.content_rect = Some(rect);
+                self.recompute_insets();
+            }
+            AppCmd::GainedFocus => {
+                self.focused = true;
+                effects.focus = Some(true);
+            }
+            AppCmd::LostFocus => {
+                self.focused = false;
+                effects.focus = Some(false);
+            }
+            AppCmd::LowMemory => {
+                effects.trim_caches = true;
+            }
+        }
+        effects
     }
 
     /// Whether rendering should be paused (activity not resumed, no window,
     /// or session ending).
     #[must_use]
     pub fn paused(&self) -> bool {
-        todo!("T229 behaviour step")
+        !self.resumed || !self.has_window || self.close_state != CloseState::Open
     }
 
     /// Whether a native window surface is currently attached.
     #[must_use]
     pub fn has_window(&self) -> bool {
-        todo!("T229 behaviour step")
+        self.has_window
     }
 
     /// Whether the activity is in the resumed state.
     #[must_use]
     pub fn resumed(&self) -> bool {
-        todo!("T229 behaviour step")
+        self.resumed
     }
 
     /// Whether the activity window currently has input focus.
     #[must_use]
     pub fn focused(&self) -> bool {
-        todo!("T229 behaviour step")
+        self.focused
     }
 
     /// Current close state (`Open` until `Destroy` sets `SessionEnding`).
     #[must_use]
     pub fn close_state(&self) -> CloseState {
-        todo!("T229 behaviour step")
+        self.close_state
     }
 
     /// Current logical window metrics.
     #[must_use]
     pub fn window_metrics(&self) -> WindowMetrics {
-        todo!("T229 behaviour step")
+        let scale = if self.scale.is_finite() && self.scale > 0.0 {
+            self.scale
+        } else {
+            1.0
+        };
+        WindowMetrics {
+            width: (self.width_px as f32) / scale,
+            height: (self.height_px as f32) / scale,
+            scale,
+        }
     }
 
     /// Current safe-area insets in logical dp.
     #[must_use]
     pub fn safe_insets(&self) -> SafeInsets {
-        todo!("T229 behaviour step")
+        self.insets
     }
 }
 

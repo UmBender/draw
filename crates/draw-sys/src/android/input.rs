@@ -1,7 +1,7 @@
 //! Pure baseline mouse `AMotionEvent` decoder and touch/stylus stub entry
 //! point for T230 (T229, ADR-T229-1).
 
-use crate::platform::RawEvent;
+use crate::platform::{RawButton, RawEvent};
 
 /// Primary mouse button (`AMOTION_EVENT_BUTTON_PRIMARY`).
 pub const AMOTION_EVENT_BUTTON_PRIMARY: i32 = 1 << 0;
@@ -37,8 +37,13 @@ impl ToolType {
     /// Converts a raw NDK `AMOTION_EVENT_TOOL_TYPE_*` constant into [`ToolType`].
     #[must_use]
     pub fn from_ndk(raw: i32) -> Self {
-        let _ = raw;
-        todo!("T229 behaviour step")
+        match raw {
+            1 => Self::Finger,
+            2 => Self::Stylus,
+            3 => Self::Mouse,
+            4 => Self::Eraser,
+            _ => Self::Unknown,
+        }
     }
 }
 
@@ -69,8 +74,18 @@ impl MotionAction {
     /// Extracts the masked action from a raw `AMotionEvent_getAction` value.
     #[must_use]
     pub fn from_ndk(raw_action: i32) -> Self {
-        let _ = raw_action;
-        todo!("T229 behaviour step")
+        const ACTION_MASK: i32 = 0xff;
+        match raw_action & ACTION_MASK {
+            0 => Self::Down,
+            1 => Self::Up,
+            2 => Self::Move,
+            3 => Self::Cancel,
+            7 => Self::HoverMove,
+            8 => Self::Scroll,
+            11 => Self::ButtonPress,
+            12 => Self::ButtonRelease,
+            other => Self::Other(other),
+        }
     }
 }
 
@@ -108,14 +123,116 @@ pub enum MotionDisposition {
     DeferredToT230,
 }
 
+fn map_mouse_button(mask: i32) -> RawButton {
+    if (mask & AMOTION_EVENT_BUTTON_PRIMARY) != 0 {
+        RawButton::Left
+    } else if (mask & AMOTION_EVENT_BUTTON_SECONDARY) != 0 {
+        RawButton::Right
+    } else if (mask & AMOTION_EVENT_BUTTON_TERTIARY) != 0 {
+        RawButton::Middle
+    } else {
+        RawButton::Other
+    }
+}
+
 /// Decodes a baseline mouse [`MotionSample`] into [`RawEvent`] values.
 ///
 /// Touch (`Finger`) and pen (`Stylus` / `Eraser`) samples return
 /// [`MotionDisposition::DeferredToT230`] so T230 can hook in without altering
 /// the mouse baseline.
 pub fn decode_motion_sample(sample: MotionSample, out: &mut Vec<RawEvent>) -> MotionDisposition {
-    let _ = (sample, out);
-    todo!("T229 behaviour step")
+    match sample.tool {
+        ToolType::Finger | ToolType::Stylus | ToolType::Eraser => {
+            return MotionDisposition::DeferredToT230;
+        }
+        ToolType::Unknown => return MotionDisposition::Ignored,
+        ToolType::Mouse => {}
+    }
+
+    if !sample.x.is_finite() || !sample.y.is_finite() {
+        return MotionDisposition::Ignored;
+    }
+
+    match sample.action {
+        MotionAction::Move | MotionAction::HoverMove => {
+            out.push(RawEvent::PointerMove {
+                x: sample.x,
+                y: sample.y,
+            });
+            MotionDisposition::Handled
+        }
+        MotionAction::ButtonPress => {
+            let mask = if sample.action_button != 0 {
+                sample.action_button
+            } else {
+                sample.button_state
+            };
+            out.push(RawEvent::Button {
+                button: map_mouse_button(mask),
+                x: sample.x,
+                y: sample.y,
+                down: true,
+            });
+            MotionDisposition::Handled
+        }
+        MotionAction::ButtonRelease => {
+            let mask = if sample.action_button != 0 {
+                sample.action_button
+            } else {
+                sample.button_state
+            };
+            out.push(RawEvent::Button {
+                button: map_mouse_button(mask),
+                x: sample.x,
+                y: sample.y,
+                down: false,
+            });
+            MotionDisposition::Handled
+        }
+        MotionAction::Down => {
+            let button = if sample.action_button != 0 {
+                map_mouse_button(sample.action_button)
+            } else if sample.button_state != 0 {
+                map_mouse_button(sample.button_state)
+            } else {
+                RawButton::Left
+            };
+            out.push(RawEvent::Button {
+                button,
+                x: sample.x,
+                y: sample.y,
+                down: true,
+            });
+            MotionDisposition::Handled
+        }
+        MotionAction::Up => {
+            let button = if sample.action_button != 0 {
+                map_mouse_button(sample.action_button)
+            } else if sample.button_state != 0 {
+                map_mouse_button(sample.button_state)
+            } else {
+                RawButton::Left
+            };
+            out.push(RawEvent::Button {
+                button,
+                x: sample.x,
+                y: sample.y,
+                down: false,
+            });
+            MotionDisposition::Handled
+        }
+        MotionAction::Scroll => {
+            if !sample.scroll_x.is_finite() || !sample.scroll_y.is_finite() {
+                return MotionDisposition::Ignored;
+            }
+            out.push(RawEvent::Wheel {
+                dx: sample.scroll_x,
+                dy: sample.scroll_y,
+            });
+            MotionDisposition::Handled
+        }
+        MotionAction::Cancel | MotionAction::Other(_) => MotionDisposition::Ignored,
+    }
 }
 
 #[cfg(test)]
