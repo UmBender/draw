@@ -290,6 +290,12 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                 }
                 options.detach = true;
             }
+            "tablet-ui" => {
+                if inline.is_some() {
+                    return Err("`--tablet-ui` takes no value".to_owned());
+                }
+                options.tablet_ui = true;
+            }
             "recover" => {
                 rest.push(OsString::from("--recover"));
                 let value = inline.or_else(|| {

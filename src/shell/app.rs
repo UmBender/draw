@@ -30,7 +30,7 @@ use crate::core::command::Tool;
 use crate::core::document::ShapeId;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::{InputEvent, Key};
+use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::core::keymap::KeyChord;
 use crate::core::laser::{self, EditorState, Laser, Routed, Segment};
 use crate::core::minimap::{Fit, Minimap};
@@ -45,7 +45,7 @@ use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::backend::{self, Backend};
-use crate::shell::command_palette::{self, TouchPaletteState};
+use crate::shell::command_palette::{self, QuickAction, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
@@ -65,7 +65,7 @@ use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
-use crate::shell::tablet_ui::TabletUiState;
+use crate::shell::tablet_ui::{self, Handedness, TabletRoute, TabletUiState, TouchMetrics};
 use crate::shell::toolbar::{self, Route};
 use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction};
 use crate::shell::{ui_shapes, ui_text};
@@ -638,6 +638,8 @@ struct InputState {
     /// The end-to-end hooks; inert unless the suite gives its files
     /// (ADR-T75-1).
     hooks: Option<e2e::Hooks>,
+    /// Adaptive tablet touch UI state (`--tablet-ui` or Android, T231).
+    tablet_shell: TabletShell,
 }
 
 /// The input phase of a frame: the window metrics, the events of
@@ -663,6 +665,7 @@ fn gather_input<P: Platform>(
         );
     }
     collector.set_dpi(dpi);
+    state.tablet_shell.dpi = dpi;
     collector.set_now(Instant::now());
     state.raw.clear();
     platform.poll(&mut state.raw);
@@ -704,7 +707,7 @@ fn gather_input<P: Platform>(
         } else if is_snapshot_chord(&event) {
             report_snapshot(editor);
         } else {
-            dirty |= dispatch(editor, event, &mut state.effects);
+            dirty |= dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
     }
     Gathered {
@@ -738,6 +741,7 @@ pub async fn run<P: Platform, G: Gpu>(
         frame_times,
         e2e: e2e_files,
         renderer,
+        tablet_ui,
         ..
     } = options;
     let mut ctx = RenderCtx::new(gpu);
@@ -757,6 +761,7 @@ pub async fn run<P: Platform, G: Gpu>(
         raw: Vec::new(),
         effects: Vec::new(),
         hooks: e2e::Hooks::from_files(&e2e_files),
+        tablet_shell: TabletShell::new(tablet_ui_enabled(tablet_ui)),
     };
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
@@ -820,6 +825,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut autosaver,
             dump_asked,
             input.hooks.as_mut(),
+            &input.tablet_shell,
         )
         .await;
         let _ = presented;
@@ -1015,6 +1021,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     autosaver: &mut Autosaver,
     dump_asked: bool,
     hooks: Option<&mut e2e::Hooks>,
+    tablet_shell: &TabletShell,
 ) -> Option<(Redraw, Duration)> {
     let skip_idle = platform.skips_idle_swap()
         && !export_pending.any()
@@ -1030,7 +1037,8 @@ async fn present_turn<P: Platform, G: Gpu, T>(
         frame.rerender |= dirty;
         None
     } else {
-        let presented = frame.present(ctx, editor, viewport, dpi, dirty, &laser.trail);
+        let presented =
+            frame.present(ctx, editor, viewport, dpi, dirty, &laser.trail, tablet_shell);
         if frame.wake {
             platform.schedule_update();
         }
@@ -1609,8 +1617,15 @@ fn dispatch(editor: &mut Editor, event: InputEvent, effects: &mut Vec<Effect>) -
 /// current target and CLI `--tablet-ui` preview `flag` (T231, ADR-T231-1).
 #[must_use]
 pub fn tablet_ui_enabled(flag: bool) -> bool {
-    let _ = flag;
-    todo!("T231 behaviour: tablet_ui_enabled")
+    #[cfg(target_os = "android")]
+    {
+        let _ = flag;
+        true
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        flag
+    }
 }
 
 /// Shell-side state coordinating the adaptive tablet touch interface, safe
@@ -1623,13 +1638,19 @@ pub struct TabletShell {
     /// Current screen-edge safe-area insets in logical dp (`T2`).
     pub insets: SafeInsets,
     /// Current display density scale (`T1`).
-    pub dpi_scale: f32,
+    pub dpi: f32,
     /// Floating dock, popovers, selection bar, and minimap pin state.
     pub ui: TabletUiState,
     /// Touch command palette scroll, drag, and category filter state (`M3`).
     pub palette: TouchPaletteState,
     /// Whether finger touches draw strokes instead of panning (`P2` / `M3`).
     pub finger_draws: bool,
+}
+
+impl Default for TabletShell {
+    fn default() -> Self {
+        Self::new(false)
+    }
 }
 
 impl TabletShell {
@@ -1639,7 +1660,7 @@ impl TabletShell {
         Self {
             enabled,
             insets: SafeInsets::default(),
-            dpi_scale: 1.0,
+            dpi: 1.0,
             ui: TabletUiState::default(),
             palette: TouchPaletteState::default(),
             finger_draws: false,
@@ -1656,8 +1677,110 @@ pub fn dispatch_with_shell(
     event: InputEvent,
     effects: &mut Vec<Effect>,
 ) -> bool {
-    let _ = (editor, shell, event, effects);
-    todo!("T231 behaviour: dispatch_with_shell")
+    if !shell.enabled {
+        return dispatch(editor, event, effects);
+    }
+
+    if let Some(palette) = editor.palette() {
+        let route = command_palette::route_touch_palette(
+            editor.viewport(),
+            shell.insets,
+            palette,
+            &mut shell.palette,
+            event.clone(),
+        );
+        let dismiss_palette = InputEvent::KeyDown {
+            key: Key::Escape,
+            mods: Modifiers::NONE,
+        };
+        return match route {
+            TouchPaletteRoute::Ignored => step_editor(editor, event, effects),
+            TouchPaletteRoute::Swallow => false,
+            TouchPaletteRoute::Redraw => true,
+            TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
+            TouchPaletteRoute::Apply(cmd) => {
+                let mut dirty = step_editor(editor, dismiss_palette, effects);
+                dirty |= apply_editor(editor, cmd, effects);
+                dirty
+            }
+            TouchPaletteRoute::QuickAction(action) => match action {
+                QuickAction::SaveFile => {
+                    let mut dirty = step_editor(editor, dismiss_palette, effects);
+                    dirty |= apply_editor(editor, crate::core::command::Command::SaveFile, effects);
+                    dirty
+                }
+                QuickAction::ExportPng => {
+                    let mut dirty = step_editor(editor, dismiss_palette, effects);
+                    dirty |=
+                        apply_editor(editor, crate::core::command::Command::ExportView, effects);
+                    dirty
+                }
+                QuickAction::ExportSvg => {
+                    let mut dirty = step_editor(editor, dismiss_palette, effects);
+                    dirty |=
+                        apply_editor(editor, crate::core::command::Command::ExportSvg, effects);
+                    dirty
+                }
+                QuickAction::ClearPage => {
+                    let mut dirty = step_editor(editor, dismiss_palette, effects);
+                    dirty |= apply_editor(editor, crate::core::command::Command::ClearAll, effects);
+                    dirty
+                }
+                QuickAction::UnlockAll => {
+                    let mut dirty = step_editor(editor, dismiss_palette, effects);
+                    dirty |=
+                        apply_editor(editor, crate::core::command::Command::UnlockAll, effects);
+                    dirty
+                }
+                QuickAction::ToggleFingerDraws => {
+                    shell.finger_draws = !shell.finger_draws;
+                    true
+                }
+                QuickAction::SetDockEdge(edge) => {
+                    shell.ui.dock_edge = edge;
+                    true
+                }
+                QuickAction::ToggleHandedness => {
+                    shell.ui.handedness = match shell.ui.handedness {
+                        Handedness::RightHanded => Handedness::LeftHanded,
+                        Handedness::LeftHanded => Handedness::RightHanded,
+                    };
+                    true
+                }
+            },
+        };
+    }
+
+    let metrics = TouchMetrics::for_dpi(shell.dpi);
+    match tablet_ui::route(
+        editor.viewport(),
+        shell.insets,
+        metrics,
+        &mut shell.ui,
+        editor,
+        event,
+    ) {
+        TabletRoute::Forward(ev) => step_editor(editor, ev, effects),
+        TabletRoute::Apply(cmd) => apply_editor(editor, cmd, effects),
+        TabletRoute::Redraw => true,
+        TabletRoute::Swallow => false,
+        TabletRoute::OpenPalette => {
+            shell.palette.reset();
+            step_editor(
+                editor,
+                InputEvent::KeyDown {
+                    key: Key::P,
+                    mods: Modifiers {
+                        shift: true,
+                        ctrl: true,
+                        alt: false,
+                    },
+                },
+                effects,
+            )
+        }
+        TabletRoute::ClearBackground => editor.set_background(None),
+    }
 }
 
 /// Current overlay, camera, pixel size and cache key for one frame.
@@ -1773,6 +1896,7 @@ impl<G: Gpu> CachedFrame<G> {
     /// says whether input changed editor state; `trail` is the laser,
     /// drawn last. Returns what the frame re-rendered and its CPU time,
     /// for the flight recorder (ADR-T47-1).
+    #[allow(clippy::too_many_arguments)]
     fn present(
         &mut self,
         ctx: &mut RenderCtx<G>,
@@ -1781,11 +1905,20 @@ impl<G: Gpu> CachedFrame<G> {
         dpi: f32,
         dirty: bool,
         trail: &[Segment],
+        tablet_shell: &TabletShell,
     ) -> Option<(Redraw, Duration)> {
         self.wake = false;
         if let Some(mut scene) = self.retained.take() {
-            let result =
-                self.present_retained(ctx, editor, &mut scene, viewport, dpi, dirty, trail);
+            let result = self.present_retained(
+                ctx,
+                editor,
+                &mut scene,
+                viewport,
+                dpi,
+                dirty,
+                trail,
+                tablet_shell,
+            );
             self.retained = Some(scene);
             return result;
         }
@@ -1845,8 +1978,9 @@ impl<G: Gpu> CachedFrame<G> {
             );
             self.key = Some(key);
         }
-        // Nothing while the minimap is hidden (ADR-T110-1).
-        let minimap = editor.minimap();
+        // Nothing while the minimap is hidden (ADR-T110-1), unless pinned
+        // from the tablet Zoom popover (T231, ADR-T231-1).
+        let minimap = effective_minimap(editor, &camera, viewport, tablet_shell);
         let overview = minimap
             .as_ref()
             .and_then(|map| self.update_overview(ctx, editor, map, dpi));
@@ -1862,7 +1996,7 @@ impl<G: Gpu> CachedFrame<G> {
         }
         let dest = blit_rect(&cached.camera, &camera, self.layer);
         blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
-        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa, tablet_shell);
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
@@ -1900,6 +2034,7 @@ impl<G: Gpu> CachedFrame<G> {
         dpi: f32,
         dirty: bool,
         trail: &[Segment],
+        tablet_shell: &TabletShell,
     ) -> Option<(Redraw, Duration)> {
         // The same plan as the layer path, so a frame woken by a mouse
         // move over an unchanged document is not logged as a re-render.
@@ -1925,7 +2060,7 @@ impl<G: Gpu> CachedFrame<G> {
         let cleared = render::begin_text_frame();
         render::take_text_stats();
         let started = Instant::now();
-        let minimap = editor.minimap();
+        let minimap = effective_minimap(editor, &camera, viewport, tablet_shell);
         let overview = minimap
             .as_ref()
             .and_then(|map| self.update_overview(ctx, editor, map, dpi));
@@ -1964,7 +2099,7 @@ impl<G: Gpu> CachedFrame<G> {
         self.drawn = true;
         ctx.clear_window(hex_color(theme::CANVAS));
         draw_scene(ctx, &camera, viewport);
-        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa, tablet_shell);
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
@@ -2160,6 +2295,25 @@ fn draw_document<G: Gpu>(
     ctx.draw_shapes(shapes, camera, viewport);
 }
 
+/// Resolves the active minimap, including the tablet Zoom popover's
+/// shell-pinned minimap toggle (T231, ADR-T231-1).
+fn effective_minimap(
+    editor: &Editor,
+    camera: &Camera,
+    viewport: Vec2,
+    tablet_shell: &TabletShell,
+) -> Option<Minimap> {
+    editor.minimap().or_else(|| {
+        (tablet_shell.enabled && tablet_shell.ui.minimap_pinned)
+            .then(|| {
+                let view = camera.visible_world_rect(viewport);
+                let content = crate::core::minimap::content_bounds(editor.document());
+                Minimap::new(viewport, content, view)
+            })
+            .flatten()
+    })
+}
+
 /// Draws what lies above the document: gesture overlay, guides, selection,
 /// marquee and toolbar.
 fn draw_overlay<G: Gpu>(
@@ -2168,6 +2322,7 @@ fn draw_overlay<G: Gpu>(
     overlay: &Overlay,
     viewport: Vec2,
     preview_aa: PreviewAa,
+    tablet_shell: &TabletShell,
 ) {
     let camera = editor.camera();
     // The open text block shows its source, formulas untypeset (ADR-T30-1).
@@ -2226,11 +2381,34 @@ fn draw_overlay<G: Gpu>(
         );
         batch.finish();
     }
-    if editor.toolbar_visible() {
-        toolbar::draw(ctx, editor, viewport);
-    }
-    if let Some(palette) = editor.palette() {
-        command_palette::draw(ctx, palette, viewport);
+    if tablet_shell.enabled {
+        tablet_ui::draw(
+            ctx,
+            editor,
+            viewport,
+            tablet_shell.insets,
+            TouchMetrics::for_dpi(tablet_shell.dpi),
+            &tablet_shell.ui,
+        );
+        if let Some(palette) = editor.palette() {
+            command_palette::draw_touch(
+                ctx,
+                palette,
+                viewport,
+                tablet_shell.insets,
+                &tablet_shell.palette,
+                tablet_shell.finger_draws,
+                tablet_shell.ui.dock_edge,
+                tablet_shell.ui.handedness,
+            );
+        }
+    } else {
+        if editor.toolbar_visible() {
+            toolbar::draw(ctx, editor, viewport);
+        }
+        if let Some(palette) = editor.palette() {
+            command_palette::draw(ctx, palette, viewport);
+        }
     }
     if let Some(sheet) = editor.sheet() {
         sheet::draw(ctx, sheet, viewport);

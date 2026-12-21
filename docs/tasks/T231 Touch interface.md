@@ -69,7 +69,7 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 - [x] spec — `docs(T231): specify touch interface acceptance criteria and ADR`
 - [x] tests — `test(T231): add failing tests for touch interface`
 - [x] models — `feat(T231): add touch interface models and signatures`
-- [ ] behaviour — `feat(T231): …`
+- [x] behaviour — `feat(T231): implement touch interface behaviour`
 - [ ] quality — `chore(T231): …`
 - [ ] docs — `docs(T231): …`
 
@@ -86,3 +86,4 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 - 2026-12-21 — UNATTENDED CHOICE: Set `feature: "Touch interface"` and `tutorial: "Touch interface"` for the Docs step (T230 deferred user-facing tablet documentation to T231).
 - 2026-12-21 — Tests step: added all 27 failing unit tests for AC-1..AC-7 across `src/shell/options.rs`, `src/shell/tablet_ui.rs`, `src/shell/command_palette.rs`, and `src/shell/app.rs` (intentionally red until Models/Behaviour steps).
 - 2026-12-21 — Models step: added documented types, constants, enums, and `todo!()` signatures for `--tablet-ui` in `src/shell/options.rs`, adaptive dock/popovers/selection bar/page drawer/safe-area/exclusion rects in `src/shell/tablet_ui.rs`, touch command palette in `src/shell/command_palette.rs`, and `TabletShell` / `dispatch_with_shell` in `src/shell/app.rs`; verified `cargo build` and `cargo test --no-run` compile cleanly with zero warnings.
+- 2026-12-21 — Behaviour step: implemented `--tablet-ui` flag parsing in `src/shell/options.rs`, density-scaled 48 dp touch metrics, enlarged handle hit-testing, safe-inset clamping, 200 dp-capped gesture exclusion rects, adaptive Expanded/Medium/Compact floating dock, Style/Shapes/Zoom/Pages popovers, contextual selection bar, and overlay rendering in `src/shell/tablet_ui.rs`, touch command palette layout, category filtering, drag scrolling, quick actions, and rendering in `src/shell/command_palette.rs`, and `TabletShell` / `dispatch_with_shell` / overlay & pinned-minimap wiring in `src/shell/app.rs` (renaming `TabletShell::dpi_scale` to `dpi` to satisfy `drawing_reads_the_window_size_from_the_platform`); full `cargo test` suite is green.
