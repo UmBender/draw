@@ -24,6 +24,7 @@ pub mod render_ctx;
 pub mod retained;
 pub mod sheet;
 pub mod tablet;
+pub mod tablet_ui;
 pub mod toolbar;
 pub mod touch;
 pub mod ui_shapes;

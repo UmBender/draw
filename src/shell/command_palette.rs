@@ -257,4 +257,348 @@ mod tests {
         let rect = panel(Vec2::new(5.0, 5.0), 1);
         assert!(rect.width() >= 0.0);
     }
+
+    // T231 (M3): touch-friendly command palette & document menu.
+
+    fn assert_inside(inner: Aabb, outer: Aabb, label: &str) {
+        assert!(
+            inner.min.x >= outer.min.x - 1e-3
+                && inner.min.y >= outer.min.y - 1e-3
+                && inner.max.x <= outer.max.x + 1e-3
+                && inner.max.y <= outer.max.y + 1e-3,
+            "{label}: {inner:?} not inside {outer:?}"
+        );
+    }
+
+    #[test]
+    fn touch_palette_layout_fits_safe_insets_with_48dp_rows_chips_and_quick_actions() {
+        // Arrange
+        use crate::shell::tablet_ui::{DockEdge, MIN_TARGET_DP, safe_rect};
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let viewport = Vec2::new(1024.0, 768.0);
+        let insets = SafeInsets {
+            top: 32.0,
+            bottom: 24.0,
+            left: 16.0,
+            right: 16.0,
+        };
+        let safe = safe_rect(viewport, insets);
+        let palette = CommandPalette::new();
+        let state = TouchPaletteState::default();
+
+        // Act
+        let layout = touch_layout(viewport, insets, &palette, &state);
+
+        // Assert
+        assert_inside(layout.panel, safe, "touch palette panel");
+        assert_eq!(layout.chips.len(), PaletteCategory::ALL.len());
+        for chip in &layout.chips {
+            assert_inside(chip.rect, layout.panel, "category chip");
+            assert!(chip.rect.height() >= MIN_TARGET_DP - 1e-3, "{chip:?}");
+            assert!(chip.rect.width() >= MIN_TARGET_DP - 1e-3, "{chip:?}");
+        }
+        for required in [
+            QuickAction::SaveFile,
+            QuickAction::ExportPng,
+            QuickAction::ExportSvg,
+            QuickAction::ClearPage,
+            QuickAction::UnlockAll,
+            QuickAction::ToggleFingerDraws,
+            QuickAction::SetDockEdge(DockEdge::Top),
+            QuickAction::SetDockEdge(DockEdge::Left),
+            QuickAction::SetDockEdge(DockEdge::Right),
+            QuickAction::ToggleHandedness,
+        ] {
+            let btn = layout
+                .quick_actions
+                .iter()
+                .find(|btn| btn.action == required)
+                .unwrap_or_else(|| panic!("missing quick action {required:?}"));
+            assert_inside(btn.rect, layout.panel, "quick action");
+            assert!(btn.rect.height() >= MIN_TARGET_DP - 1e-3, "{btn:?}");
+            assert!(btn.rect.width() >= MIN_TARGET_DP - 1e-3, "{btn:?}");
+        }
+        assert!(!layout.rows.is_empty());
+        for row in &layout.rows {
+            assert!(row.rect.height() >= TOUCH_ROW_DP - 1e-3, "{row:?}");
+            assert!(row.rect.width() >= MIN_TARGET_DP - 1e-3, "{row:?}");
+        }
+        assert!(layout.max_scroll > 0.0);
+    }
+
+    #[test]
+    fn touch_palette_routes_category_filter_row_tap_quick_actions_and_outside_dismiss() {
+        // Arrange
+        use crate::core::input::{InputEvent, Modifiers, PointerButton};
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let viewport = Vec2::new(1024.0, 768.0);
+        let insets = SafeInsets {
+            top: 24.0,
+            bottom: 16.0,
+            left: 12.0,
+            right: 12.0,
+        };
+        let palette = CommandPalette::new();
+        let mut state = TouchPaletteState::default();
+        let initial = touch_layout(viewport, insets, &palette, &state);
+        let all_count = initial.total_rows;
+
+        // Act 1: tap Tools category chip
+        let tools_chip = initial
+            .chips
+            .iter()
+            .find(|c| c.category == PaletteCategory::Tools)
+            .expect("Tools chip");
+        let chip_route = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerDown {
+                pos: tools_chip.rect.center(),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        );
+        let filtered = touch_layout(viewport, insets, &palette, &state);
+
+        // Assert 1
+        assert_eq!(chip_route, TouchPaletteRoute::Redraw);
+        assert_eq!(state.category, PaletteCategory::Tools);
+        assert!(filtered.total_rows > 0 && filtered.total_rows < all_count);
+        for row in &filtered.rows {
+            assert!(
+                PaletteCategory::Tools.matches(row.command),
+                "non-Tools command {:?} leaked into Tools category",
+                row.command
+            );
+        }
+
+        // Act 2: tap first visible row (PointerDown + PointerUp without drag)
+        let first_row = filtered.rows.first().expect("first filtered row");
+        let down = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerDown {
+                pos: first_row.rect.center(),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        );
+        let up = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerUp {
+                pos: first_row.rect.center(),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        );
+
+        // Assert 2
+        assert_eq!(down, TouchPaletteRoute::Swallow);
+        assert_eq!(up, TouchPaletteRoute::Apply(first_row.command));
+
+        // Act 3: tap QuickAction::ToggleFingerDraws and SaveFile
+        let finger_btn = filtered
+            .quick_actions
+            .iter()
+            .find(|b| b.action == QuickAction::ToggleFingerDraws)
+            .expect("ToggleFingerDraws quick action");
+        let save_btn = filtered
+            .quick_actions
+            .iter()
+            .find(|b| b.action == QuickAction::SaveFile)
+            .expect("SaveFile quick action");
+        assert_eq!(
+            route_touch_palette(
+                viewport,
+                insets,
+                &palette,
+                &mut state,
+                InputEvent::PointerDown {
+                    pos: finger_btn.rect.center(),
+                    button: PointerButton::Left,
+                    mods: Modifiers::NONE,
+                },
+            ),
+            TouchPaletteRoute::QuickAction(QuickAction::ToggleFingerDraws)
+        );
+        assert_eq!(
+            route_touch_palette(
+                viewport,
+                insets,
+                &palette,
+                &mut state,
+                InputEvent::PointerDown {
+                    pos: save_btn.rect.center(),
+                    button: PointerButton::Left,
+                    mods: Modifiers::NONE,
+                },
+            ),
+            TouchPaletteRoute::QuickAction(QuickAction::SaveFile)
+        );
+
+        // Act 4: tap outside panel dismisses
+        let outside = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerDown {
+                pos: Vec2::new(2.0, 2.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        );
+        assert_eq!(outside, TouchPaletteRoute::Dismiss);
+    }
+
+    #[test]
+    fn touch_palette_finger_drag_scrolls_clamped_without_firing_row_tap() {
+        // Arrange
+        use crate::core::input::{InputEvent, Modifiers, PointerButton};
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let viewport = Vec2::new(900.0, 640.0);
+        let insets = SafeInsets::default();
+        let palette = CommandPalette::new();
+        let mut state = TouchPaletteState::default();
+        let layout = touch_layout(viewport, insets, &palette, &state);
+        assert!(layout.max_scroll > 50.0);
+        let start = layout.list_clip.center();
+
+        // Act 1: finger drags upward (> 8 dp) to scroll list down, then lifts
+        let down = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerDown {
+                pos: start,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        );
+        let dragged = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerMove {
+                pos: Vec2::new(start.x, start.y - 120.0),
+                mods: Modifiers::NONE,
+            },
+        );
+        let scrolled_after_drag = state.scroll_px;
+        let up = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerUp {
+                pos: Vec2::new(start.x, start.y - 120.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        );
+
+        // Assert 1
+        assert_eq!(down, TouchPaletteRoute::Swallow);
+        assert_eq!(dragged, TouchPaletteRoute::Redraw);
+        assert!(scrolled_after_drag > 0.0 && scrolled_after_drag <= layout.max_scroll);
+        assert_eq!(up, TouchPaletteRoute::Swallow);
+        assert!(!state.dragging);
+
+        // Act 2: extreme upward and downward drags stay clamped to 0..=max_scroll
+        let _ = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerDown {
+                pos: start,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        );
+        let _ = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerMove {
+                pos: Vec2::new(start.x, start.y - 100_000.0),
+                mods: Modifiers::NONE,
+            },
+        );
+        assert!(approx_eq(state.scroll_px, layout.max_scroll, 1e-2));
+
+        let _ = route_touch_palette(
+            viewport,
+            insets,
+            &palette,
+            &mut state,
+            InputEvent::PointerMove {
+                pos: Vec2::new(start.x, start.y + 100_000.0),
+                mods: Modifiers::NONE,
+            },
+        );
+        assert!(approx_eq(state.scroll_px, 0.0, 1e-2));
+    }
+
+    #[test]
+    fn touch_palette_ignores_keyboard_events_leaving_desktop_navigation_unchanged() {
+        // Arrange
+        use crate::core::input::{InputEvent, Key, Modifiers};
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let viewport = Vec2::new(1024.0, 768.0);
+        let insets = SafeInsets::default();
+        let palette = CommandPalette::new();
+        let mut state = TouchPaletteState::default();
+        let snapshot = state.clone();
+
+        let keyboard_events = [
+            InputEvent::KeyDown {
+                key: Key::ArrowDown,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::KeyDown {
+                key: Key::ArrowUp,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::KeyDown {
+                key: Key::Enter,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::KeyDown {
+                key: Key::Escape,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::KeyDown {
+                key: Key::Backspace,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::Char {
+                ch: 'r',
+                mods: Modifiers::NONE,
+            },
+        ];
+
+        // Act / Assert
+        for event in keyboard_events {
+            assert_eq!(
+                route_touch_palette(viewport, insets, &palette, &mut state, event),
+                TouchPaletteRoute::Ignored
+            );
+            assert_eq!(state, snapshot);
+        }
+    }
 }

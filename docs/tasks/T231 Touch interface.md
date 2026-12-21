@@ -67,7 +67,7 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T231): specify touch interface acceptance criteria and ADR`
-- [ ] tests — `test(T231): …`
+- [x] tests — `test(T231): add failing tests for touch interface`
 - [ ] models — `feat(T231): …`
 - [ ] behaviour — `feat(T231): …`
 - [ ] quality — `chore(T231): …`
@@ -84,3 +84,4 @@ Implements every accepted touch UI idea from [[Tablet interaction proposal]]: **
 - 2026-12-21 — UNATTENDED CHOICE: Reuse `draw_sys::android::lifecycle::SafeInsets` directly in `src/shell/tablet_ui.rs` and `src/shell/command_palette.rs` so all logical dp layout rectangles, safe-inset clamping, and `Editor::viewport()` / `InputEvent` coordinates share one consistent unit (`1 dp = dpi_scale px`), scaling physical outputs (`GestureExclusionRect`) via `TouchMetrics::to_physical_px`.
 - 2026-12-21 — UNATTENDED CHOICE: Add `--tablet-ui` as a standalone boolean preview flag (`Options::tablet_ui`, default `false` on desktop, auto-enabled on `#[cfg(target_os = "android")]`) in `src/shell/options.rs` without touching `src/main.rs` (outside *Files owned*).
 - 2026-12-21 — UNATTENDED CHOICE: Set `feature: "Touch interface"` and `tutorial: "Touch interface"` for the Docs step (T230 deferred user-facing tablet documentation to T231).
+- 2026-12-21 — Tests step: added all 27 failing unit tests for AC-1..AC-7 across `src/shell/options.rs`, `src/shell/tablet_ui.rs`, `src/shell/command_palette.rs`, and `src/shell/app.rs` (intentionally red until Models/Behaviour steps).

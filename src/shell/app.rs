@@ -4858,4 +4858,327 @@ mod tests {
             );
         }
     }
+
+    // T231: adaptive tablet touch interface and overlay routing.
+
+    #[test]
+    fn app_tablet_ui_handle_snap_enlarges_resize_target_without_changing_desktop() {
+        // Arrange
+        use crate::core::command::Command;
+        use crate::core::input::{Modifiers, PointerButton};
+
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut base = Editor::new();
+        base.handle(InputEvent::Resize { size: viewport });
+        base.apply(Command::SetTool(Tool::Rect));
+        base.handle(InputEvent::PointerDown {
+            pos: Vec2::new(300.0, 300.0),
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        });
+        base.handle(InputEvent::PointerMove {
+            pos: Vec2::new(500.0, 460.0),
+            mods: Modifiers::NONE,
+        });
+        base.handle(InputEvent::PointerUp {
+            pos: Vec2::new(500.0, 460.0),
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        });
+        base.apply(Command::SetTool(Tool::Select));
+        base.apply(Command::SelectAll);
+
+        let orig_bounds = base.selection_bounds().expect("selection bounds");
+        let handles = base.selection_handles().expect("selection handles");
+        let br = handles
+            .into_iter()
+            .max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))
+            .expect("bottom-right handle");
+
+        // 16 dp outside the corner: misses desktop 10 px handle, hits tablet 48 dp box.
+        let near = br + Vec2::new(16.0, 16.0);
+        let dragged = br + Vec2::new(66.0, 66.0);
+        let drag_events = [
+            InputEvent::PointerDown {
+                pos: near,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerMove {
+                pos: dragged,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerUp {
+                pos: dragged,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        ];
+
+        // Act 1: desktop mode does NOT snap
+        let mut desktop_editor = base.clone();
+        let mut desktop_shell = TabletShell::new(false);
+        let mut effects = Vec::new();
+        for ev in drag_events.clone() {
+            dispatch_with_shell(&mut desktop_editor, &mut desktop_shell, ev, &mut effects);
+        }
+        let desktop_shape_bounds = desktop_editor
+            .document()
+            .shapes()
+            .next()
+            .expect("rect shape")
+            .1
+            .bounds();
+
+        // Act 2: tablet UI mode snaps PointerDown to handle center and resizes
+        let mut tablet_editor = base;
+        let mut tablet_shell = TabletShell::new(true);
+        for ev in drag_events {
+            dispatch_with_shell(&mut tablet_editor, &mut tablet_shell, ev, &mut effects);
+        }
+        let tablet_shape_bounds = tablet_editor
+            .document()
+            .shapes()
+            .next()
+            .expect("rect shape")
+            .1
+            .bounds();
+
+        // Assert
+        assert!(
+            desktop_shape_bounds.max.approx_eq(orig_bounds.max, 1e-2),
+            "desktop should not resize from 16px outside handle: {desktop_shape_bounds:?} vs {orig_bounds:?}"
+        );
+        assert!(
+            tablet_shape_bounds.max.x > orig_bounds.max.x + 30.0
+                && tablet_shape_bounds.max.y > orig_bounds.max.y + 30.0,
+            "tablet should resize via 48dp handle snap: {tablet_shape_bounds:?} vs {orig_bounds:?}"
+        );
+    }
+
+    #[test]
+    fn app_desktop_mode_keeps_classic_toolbar_when_tablet_ui_is_off() {
+        // Arrange
+        use crate::core::input::{Modifiers, PointerButton};
+
+        #[cfg(not(target_os = "android"))]
+        assert!(!tablet_ui_enabled(false));
+        assert!(tablet_ui_enabled(true));
+
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut editor = Editor::new();
+        editor.handle(InputEvent::Resize { size: viewport });
+        let mut shell = TabletShell::new(false);
+        let mut effects = Vec::new();
+
+        // Act 1: click classic left toolbar Rect button
+        let rect_btn = toolbar::layout(viewport)
+            .into_iter()
+            .find(|b| b.kind == toolbar::ButtonKind::Tool(Tool::Rect))
+            .expect("classic Rect button");
+        dispatch_with_shell(
+            &mut editor,
+            &mut shell,
+            InputEvent::PointerDown {
+                pos: rect_btn.rect.center(),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+            &mut effects,
+        );
+        assert_eq!(editor.tool(), Tool::Rect);
+
+        // Act 2: drag across top-center where tablet dock would sit -> draws on canvas
+        for ev in [
+            InputEvent::PointerDown {
+                pos: Vec2::new(600.0, 24.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerMove {
+                pos: Vec2::new(720.0, 120.0),
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerUp {
+                pos: Vec2::new(720.0, 120.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        ] {
+            dispatch_with_shell(&mut editor, &mut shell, ev, &mut effects);
+        }
+
+        // Assert
+        assert_eq!(editor.document().len(), 1);
+    }
+
+    #[test]
+    fn app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_page_drawer() {
+        // Arrange
+        use crate::core::command::Command;
+        use crate::core::input::{Modifiers, PointerButton};
+        use crate::shell::command_palette::{QuickAction, touch_layout};
+        use crate::shell::tablet_ui::{
+            ActivePopover, DockControlKind, SelectionControlKind, layout_dock, layout_popover,
+            layout_selection_bar,
+        };
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut editor = Editor::new();
+        editor.handle(InputEvent::Resize { size: viewport });
+        let mut shell = TabletShell::new(true);
+        shell.insets = SafeInsets {
+            top: 24.0,
+            bottom: 16.0,
+            left: 0.0,
+            right: 0.0,
+        };
+        let mut effects = Vec::new();
+        let down = |pos: Vec2| InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        };
+
+        // Act 1: tap Rect tool on dock and draw a shape
+        let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
+        let rect_pos = dock
+            .controls
+            .iter()
+            .find(|c| c.kind == DockControlKind::Tool(Tool::Rect))
+            .expect("dock Rect tool")
+            .rect
+            .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(rect_pos), &mut effects);
+        assert_eq!(editor.tool(), Tool::Rect);
+
+        for ev in [
+            down(Vec2::new(320.0, 320.0)),
+            InputEvent::PointerMove {
+                pos: Vec2::new(500.0, 460.0),
+                mods: Modifiers::NONE,
+            },
+            InputEvent::PointerUp {
+                pos: Vec2::new(500.0, 460.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            },
+        ] {
+            dispatch_with_shell(&mut editor, &mut shell, ev, &mut effects);
+        }
+        assert_eq!(editor.document().len(), 1);
+        editor.apply(Command::SetTool(Tool::Select));
+        editor.apply(Command::SelectAll);
+
+        // Act 2: tap Duplicate on contextual selection bar
+        let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
+        let bar = layout_selection_bar(viewport, shell.insets, &dock, &shell.ui, &editor)
+            .expect("selection bar visible");
+        let dup_pos = bar
+            .controls
+            .iter()
+            .find(|c| c.kind == SelectionControlKind::Duplicate)
+            .expect("Duplicate button")
+            .rect
+            .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(dup_pos), &mut effects);
+        assert_eq!(editor.document().len(), 2);
+
+        // Act 3: open Pages drawer and switch to page 1
+        let pages_pos = dock
+            .controls
+            .iter()
+            .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Pages))
+            .expect("Pages pill")
+            .rect
+            .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(pages_pos), &mut effects);
+        assert_eq!(shell.ui.popover, ActivePopover::Pages);
+        let pop = layout_popover(&dock, &shell.ui, &editor).expect("Pages popover");
+        let tile1_pos = pop.page_drawer.as_ref().expect("page drawer").tiles[1]
+            .rect
+            .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(tile1_pos), &mut effects);
+        assert_eq!(editor.page(), 1);
+        assert!(editor.page_has_shapes(0));
+        assert!(!editor.page_has_shapes(1));
+
+        // Act 4: open touch command palette, toggle Finger draws, dismiss on outside tap
+        let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
+        let palette_pos = dock
+            .controls
+            .iter()
+            .find(|c| c.kind == DockControlKind::OpenPalette)
+            .expect("OpenPalette button")
+            .rect
+            .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(palette_pos), &mut effects);
+        assert!(editor.palette().is_some());
+
+        let pal_layout = touch_layout(
+            viewport,
+            shell.insets,
+            editor.palette().expect("open palette"),
+            &shell.palette,
+        );
+        let finger_pos = pal_layout
+            .quick_actions
+            .iter()
+            .find(|a| a.action == QuickAction::ToggleFingerDraws)
+            .expect("ToggleFingerDraws quick action")
+            .rect
+            .center();
+        assert!(!shell.finger_draws);
+        dispatch_with_shell(&mut editor, &mut shell, down(finger_pos), &mut effects);
+        assert!(shell.finger_draws);
+
+        dispatch_with_shell(
+            &mut editor,
+            &mut shell,
+            down(Vec2::new(2.0, 2.0)),
+            &mut effects,
+        );
+        assert!(editor.palette().is_none());
+    }
+
+    #[test]
+    fn adr_t231_1_exists_and_records_touch_interface_contract() {
+        // Arrange
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "docs/decisions/ADR-T231-1 Adaptive tablet touch interface and overlay routing.md",
+        );
+
+        // Act
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            panic!("ADR-T231-1 must exist at {}", path.display());
+        };
+
+        // Assert
+        for required in [
+            "id: ADR-T231-1",
+            "T1",
+            "T2",
+            "M1",
+            "M2",
+            "M3",
+            "M4",
+            "L1",
+            "L2",
+            "TouchMetrics",
+            "safe_rect",
+            "system_gesture_exclusion_rects",
+            "SizeClass",
+            "DockEdge",
+            "Handedness",
+            "PaletteCategory",
+            "QuickAction",
+            "TouchPaletteState",
+        ] {
+            assert!(
+                text.contains(required),
+                "ADR-T231-1 missing required contract token `{required}`"
+            );
+        }
+    }
 }

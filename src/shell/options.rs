@@ -473,4 +473,28 @@ mod tests {
             Parsed::Refused(_)
         ));
     }
+
+    #[test]
+    fn options_parse_accepts_tablet_ui_flag_and_refuses_value() {
+        // Arrange / Act
+        assert!(!Options::default().tablet_ui);
+
+        let Parsed::Run(flag_only) = parsed(&["--tablet-ui"]) else {
+            panic!("refused --tablet-ui");
+        };
+        let Parsed::Run(with_file) = parsed(&["--tablet-ui", "notes.draw"]) else {
+            panic!("refused --tablet-ui with file");
+        };
+        let refused = parsed(&["--tablet-ui=true"]);
+
+        // Assert
+        assert!(flag_only.tablet_ui);
+        assert_eq!(flag_only.file, None);
+        assert!(with_file.tablet_ui);
+        assert_eq!(with_file.file, Some(PathBuf::from("notes.draw")));
+        assert!(
+            matches!(refused, Parsed::Refused(ref msg) if msg.contains("--tablet-ui")),
+            "{refused:?}"
+        );
+    }
 }
