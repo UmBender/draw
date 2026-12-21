@@ -1,7 +1,7 @@
 ---
 id: T229
 title: Android platform
-status: in-progress
+status: review
 wave: 102
 branch: task/T229-android-platform
 depends_on: [T227]
@@ -62,7 +62,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - [x] models — `feat(T229): add Android platform models and NDK signatures`
 - [x] behaviour — `feat(T229): implement Android platform, EGL, lifecycle, and input`
 - [x] quality — `chore(T229): pass clippy, rustfmt, and Android cross-check`
-- [ ] docs — `docs(T229): …`
+- [x] docs — `docs(T229): finalize task note and mark for review`
 
 ## Learning path
 
@@ -79,3 +79,4 @@ None (`feature: ""`, `tutorial: ""`): T229 is Android platform infrastructure (w
 - 2026-12-20 — Models step: widened `loader` and `egl` in `crates/draw-sys/src/lib.rs` to `#[cfg(any(target_os = "linux", target_os = "android"))]`, added documented models, constants, signatures, and `todo!()` stubs across `crates/draw-sys/src/android/` (`mod.rs`, `lifecycle.rs`, `egl.rs`, `storage.rs`, `keymap.rs`, `input.rs`, `ffi.rs`) and `src/shell/backend.rs`; verified `cargo build`, `cargo test -p draw-sys --test unsafe_refs`, test compilation, and `scripts/android.sh check` (`aarch64-linux-android`, `-D warnings`) all pass cleanly.
 - 2026-12-20 — Behaviour step: implemented `LifecycleState` and `SafeInsets` math, `SurfaceState` / `EglConfigPlan` and `cfg(android)` `AndroidEglContext`, `AndroidPaths` and `SafQueue`/`SafDocumentUri`, `AKeyEvent` keymap decoder, baseline mouse `AMotionEvent` decoder with T230 stub, `cfg(android)` `AndroidLib` NDK glue and `ANativeActivity_onCreate` thread bridge, `AndroidPlatform` (`Platform` impl), and `src/shell/backend.rs` Android helpers; verified `cargo test --workspace` and `scripts/android.sh check` (`arm64-v8a`, `-D warnings`) are green.
 - 2026-12-20 — Quality step: formatted `crates/draw-sys/src/android/{egl,ffi,lifecycle}.rs` with `cargo fmt`, replaced wildcard enum match arms and `assert!(events.is_empty())` in `crates/draw-sys/src/android/input.rs` tests to satisfy `clippy -D warnings`, confirmed zero `todo!()` macros remain, and verified `scripts/check.sh` (format, clippy, clippy-windows, workspace tests, compile-fail, rustdoc) and `scripts/android.sh check` (`arm64-v8a`, `-D warnings`) are all green.
+- 2026-12-20 — Docs step: verified AC-1..AC-6, `ADR-T229-1` (`status: accepted`), files owned (`git diff --name-only task/T227-android-build-and-ci..HEAD` stays strictly within *Files owned*; zero new dependencies; no shared indexes modified), and clean commit history; no feature or tutorial note applies (`feature: ""`, `tutorial: ""`, platform infrastructure task). Re-verified `scripts/check.sh` green and set `status: review`. Manual checks for owner: review the four `UNATTENDED CHOICE:` entries above, and verify on the Lenovo Tab M11 (TB330FU, Android 15 / Mali-G52) via `scripts/android.sh build` and `scripts/android.sh install` (`ANativeActivity` startup, EGL surface create/destroy/recreate on pause/resume, autosave flush on pause, rotation/resize and safe-area insets, and Bluetooth keyboard/mouse baseline) once the full Android render loop (`crates/draw-gfx/src/gpu.rs` and `src/shell/gpu_native.rs` `cfg` widening noted in `ADR-T229-1`) is wired.
