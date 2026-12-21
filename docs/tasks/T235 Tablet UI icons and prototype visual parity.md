@@ -89,7 +89,7 @@ Builds on [[ADR-0014 Minimal dependencies and no unsafe]] (zero external icon/SV
 
 - [x] spec — `docs(T235): specify tablet UI icons and prototype parity criteria`
 - [x] tests — `test(T235): add failing tests for tablet UI icons and visual layout`
-- [ ] models — `feat(T235): add shared vector icon primitives`
+- [x] models — `feat(T235): add shared vector icon primitives`
 - [ ] behaviour — `feat(T235): render vector icons and prototype-aligned tablet UI`
 - [ ] quality — `chore(T235): pass clippy, rustfmt, and Android cross-check`
 - [ ] docs — `docs(T235): finalize task note and mark for review`

@@ -205,9 +205,37 @@ fn draw_row_text<G: Gpu>(ctx: &mut RenderCtx<G>, label: &str, x: f32, y: f32, co
 /// Minimum height of one tappable command row in the touch palette, in dp (M3).
 pub const TOUCH_ROW_DP: f32 = 48.0;
 
+/// Corner radius of the floating touch command palette panel in dp, matching
+/// the visual prototype.
+pub const TOUCH_PANEL_RADIUS_DP: f32 = 18.0;
+
 /// Vertical drag distance in dp before a finger touch turns into a list scroll
 /// instead of a row tap (M3).
 pub const TOUCH_DRAG_THRESHOLD_DP: f32 = 8.0;
+
+/// Returns the stadium pill corner radius (`rect.height() * 0.5`) for a touch
+/// category filter chip, or `0.0` for degenerate or non-finite rectangles.
+#[must_use]
+pub fn touch_chip_radius(rect: Aabb) -> f32 {
+    let _ = rect;
+    todo!("T235: touch_chip_radius")
+}
+
+/// Returns whether a touch palette [`QuickAction`] is destructive and should
+/// render with `theme::RED` warning tint.
+#[must_use]
+pub fn quick_action_is_destructive(action: QuickAction) -> bool {
+    let _ = action;
+    todo!("T235: quick_action_is_destructive")
+}
+
+/// Returns whether a [`Command`] row in the touch palette is destructive and
+/// should render with `theme::RED` warning tint.
+#[must_use]
+pub fn command_is_destructive(command: Command) -> bool {
+    let _ = command;
+    todo!("T235: command_is_destructive")
+}
 
 /// Category filter chips displayed in the touch command palette (M3, ADR-T231-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

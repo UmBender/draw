@@ -5,6 +5,7 @@
 //! ([`rounded_fill`], [`rounded_ring`]); [`fill`] and [`ring`] draw the
 //! triangles through a [`RenderCtx`].
 
+use crate::core::command::Tool;
 use crate::core::geom::{Aabb, Vec2};
 use crate::shell::render::{Batch, CtxSink, MeshSink};
 use crate::shell::render_ctx::RenderCtx;
@@ -186,6 +187,289 @@ pub fn ring<G: Gpu>(ctx: &mut RenderCtx<G>, rect: Aabb, radius: f32, width: f32,
     let mut batch = Batch::new(CtxSink::new(ctx));
     push_ring(&mut batch, rect, radius, width, color);
     batch.finish();
+}
+
+/// Crisp vector icons built from pure triangle geometry (zero external icon/SVG
+/// dependencies, ADR-0014).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Icon {
+    /// Freehand pen tool.
+    Pen,
+    /// Eraser tool.
+    Eraser,
+    /// Straight line tool.
+    Line,
+    /// Arrow tool.
+    Arrow,
+    /// Rectangle tool.
+    Rect,
+    /// Ellipse tool.
+    Ellipse,
+    /// Grid tool.
+    Grid,
+    /// Text tool.
+    Text,
+    /// Selection pointer tool.
+    Select,
+    /// Flood-fill bucket tool.
+    Bucket,
+    /// Hand pan tool.
+    Hand,
+    /// Grouped shapes popover button.
+    Shapes,
+    /// Style / stroke-sliders popover button.
+    Style,
+    /// Curved undo arrow.
+    Undo,
+    /// Curved redo arrow.
+    Redo,
+    /// Drag-handle grip dots.
+    Grip,
+    /// Horizontal ellipsis overflow menu (`...`).
+    Overflow,
+    /// Upward chevron.
+    ChevronUp,
+    /// Downward chevron.
+    ChevronDown,
+    /// Leftward chevron.
+    ChevronLeft,
+    /// Rightward chevron.
+    ChevronRight,
+    /// Duplicate selection action.
+    Duplicate,
+    /// Copy to clipboard action.
+    Copy,
+    /// Cut selection action.
+    Cut,
+    /// Lock selection action.
+    Lock,
+    /// Unlock selection action.
+    Unlock,
+    /// Delete / trash action.
+    Delete,
+    /// Paste from clipboard action.
+    Paste,
+    /// Select-all action.
+    SelectAll,
+    /// Raise z-order by one step.
+    Raise,
+    /// Lower z-order by one step.
+    Lower,
+    /// Bring selection to top of z-order.
+    ToTop,
+    /// Send selection to bottom of z-order.
+    ToBottom,
+    /// Align selected shapes to the left edge.
+    AlignLeft,
+    /// Align selected shapes to the right edge.
+    AlignRight,
+    /// Align selected shapes to the top edge.
+    AlignTop,
+    /// Align selected shapes to the bottom edge.
+    AlignBottom,
+    /// Distribute selected shapes horizontally.
+    DistributeHorizontal,
+    /// Distribute selected shapes vertically.
+    DistributeVertical,
+    /// Decrement / minus icon.
+    Minus,
+    /// Increment / plus icon.
+    Plus,
+    /// Smart snap / magnet toggle icon.
+    SmartSnap,
+    /// Grid snap / dot-grid toggle icon.
+    GridSnap,
+    /// Auto-numbering toggle icon.
+    Numbering,
+    /// Reset camera zoom to 100%.
+    ResetView,
+    /// Fit all drawing content inside the viewport.
+    FitView,
+    /// Minimap overlay toggle icon.
+    Minimap,
+    /// Clear active page background image icon.
+    ClearBackground,
+}
+
+impl Icon {
+    /// Every [`Icon`] variant in canonical order.
+    pub const ALL: &'static [Self] = &[
+        Self::Pen,
+        Self::Eraser,
+        Self::Line,
+        Self::Arrow,
+        Self::Rect,
+        Self::Ellipse,
+        Self::Grid,
+        Self::Text,
+        Self::Select,
+        Self::Bucket,
+        Self::Hand,
+        Self::Shapes,
+        Self::Style,
+        Self::Undo,
+        Self::Redo,
+        Self::Grip,
+        Self::Overflow,
+        Self::ChevronUp,
+        Self::ChevronDown,
+        Self::ChevronLeft,
+        Self::ChevronRight,
+        Self::Duplicate,
+        Self::Copy,
+        Self::Cut,
+        Self::Lock,
+        Self::Unlock,
+        Self::Delete,
+        Self::Paste,
+        Self::SelectAll,
+        Self::Raise,
+        Self::Lower,
+        Self::ToTop,
+        Self::ToBottom,
+        Self::AlignLeft,
+        Self::AlignRight,
+        Self::AlignTop,
+        Self::AlignBottom,
+        Self::DistributeHorizontal,
+        Self::DistributeVertical,
+        Self::Minus,
+        Self::Plus,
+        Self::SmartSnap,
+        Self::GridSnap,
+        Self::Numbering,
+        Self::ResetView,
+        Self::FitView,
+        Self::Minimap,
+        Self::ClearBackground,
+    ];
+
+    /// Maps an editor [`Tool`] to its corresponding vector [`Icon`].
+    #[must_use]
+    pub fn from_tool(tool: Tool) -> Self {
+        let _ = tool;
+        todo!("T235: map Tool to Icon")
+    }
+}
+
+/// Triangles filling a circle centred at `center` with `radius`.
+/// Returns empty when `center` is non-finite or `radius` is non-finite or `<= 0`.
+#[must_use]
+pub fn circle_fill(center: Vec2, radius: f32) -> Vec<Triangle> {
+    let _ = (center, radius);
+    todo!("T235: circle_fill")
+}
+
+/// Triangles for a circular ring centred at `center` with outer `radius` and
+/// stroke thickness `width` extending inward. Returns empty for degenerate or
+/// non-finite inputs.
+#[must_use]
+pub fn circle_ring(center: Vec2, radius: f32, width: f32) -> Vec<Triangle> {
+    let _ = (center, radius, width);
+    todo!("T235: circle_ring")
+}
+
+/// Triangles for a single stroked line segment between `a` and `b` with
+/// thickness `width`. Returns empty for degenerate or non-finite inputs.
+#[must_use]
+pub fn stroke_segment(a: Vec2, b: Vec2, width: f32) -> Vec<Triangle> {
+    let _ = (a, b, width);
+    todo!("T235: stroke_segment")
+}
+
+/// Triangles for a stroked polyline across `points` with thickness `width`,
+/// optionally closing the loop from the last point back to the first.
+/// Returns empty when fewer than two points or any input is non-finite.
+#[must_use]
+pub fn stroke_polyline(points: &[Vec2], width: f32, closed: bool) -> Vec<Triangle> {
+    let _ = (points, width, closed);
+    todo!("T235: stroke_polyline")
+}
+
+/// Triangles for a circular arc centred at `center` with `radius`, starting at
+/// `start_angle` radians and sweeping `sweep` radians with thickness `width`.
+/// Returns empty for degenerate or non-finite inputs.
+#[must_use]
+pub fn arc_stroke(
+    center: Vec2,
+    radius: f32,
+    start_angle: f32,
+    sweep: f32,
+    width: f32,
+) -> Vec<Triangle> {
+    let _ = (center, radius, start_angle, sweep, width);
+    todo!("T235: arc_stroke")
+}
+
+/// Builds pure screen-space triangles for `icon` fitted strictly inside
+/// `bounds` using `stroke_width`. Returns empty for degenerate or non-finite
+/// inputs.
+#[must_use]
+pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triangle> {
+    let _ = (icon, bounds, stroke_width);
+    todo!("T235: icon_triangles")
+}
+
+/// Adds the triangles for `icon` inside `bounds` to `batch`.
+pub fn push_icon<S: MeshSink>(
+    batch: &mut Batch<S>,
+    icon: Icon,
+    bounds: Aabb,
+    stroke_width: f32,
+    color: Color,
+) {
+    let _ = (batch, icon, bounds, stroke_width, color);
+    todo!("T235: push_icon")
+}
+
+/// Draws `icon` fitted inside `bounds` through `ctx`.
+pub fn icon<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    icon: Icon,
+    bounds: Aabb,
+    stroke_width: f32,
+    color: Color,
+) {
+    let _ = (ctx, icon, bounds, stroke_width, color);
+    todo!("T235: icon")
+}
+
+/// Adds a filled circle at `center` with `radius` to `batch`.
+pub fn push_circle<S: MeshSink>(batch: &mut Batch<S>, center: Vec2, radius: f32, color: Color) {
+    let _ = (batch, center, radius, color);
+    todo!("T235: push_circle")
+}
+
+/// Adds a circular ring at `center` with outer `radius` and thickness `width`
+/// to `batch`.
+pub fn push_circle_ring<S: MeshSink>(
+    batch: &mut Batch<S>,
+    center: Vec2,
+    radius: f32,
+    width: f32,
+    color: Color,
+) {
+    let _ = (batch, center, radius, width, color);
+    todo!("T235: push_circle_ring")
+}
+
+/// Draws a filled circle at `center` with `radius` through `ctx`.
+pub fn draw_circle<G: Gpu>(ctx: &mut RenderCtx<G>, center: Vec2, radius: f32, color: Color) {
+    let _ = (ctx, center, radius, color);
+    todo!("T235: draw_circle")
+}
+
+/// Draws a circular ring at `center` with outer `radius` and thickness `width`
+/// through `ctx`.
+pub fn draw_circle_ring<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    center: Vec2,
+    radius: f32,
+    width: f32,
+    color: Color,
+) {
+    let _ = (ctx, center, radius, width, color);
+    todo!("T235: draw_circle_ring")
 }
 
 #[cfg(test)]

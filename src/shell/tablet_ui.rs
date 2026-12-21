@@ -13,6 +13,7 @@ use crate::core::input::{InputEvent, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::ui_shapes::Icon;
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 
@@ -252,6 +253,78 @@ pub struct DockControl {
     pub rect: Aabb,
 }
 
+/// Visual grouping of controls inside the floating dock island, used to place
+/// hairline dividers between distinct functional groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockGroup {
+    /// Drag grip handle.
+    Grip,
+    /// Drawing tools and grouped Shapes button.
+    Tools,
+    /// Colour dots and Style popover button.
+    Style,
+    /// Undo and Redo controls.
+    History,
+    /// Page stepping, Pages drawer, and Zoom controls.
+    Navigation,
+    /// Command palette overflow and dock collapse controls.
+    Menu,
+}
+
+/// Visual chrome style for a dock button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlChrome {
+    /// Transparent hit area with no resting border or fill.
+    Borderless,
+    /// Highlighted active pill (`TOOLBAR_ACTIVE_FILL` + `TOOLBAR_ACTIVE` ring).
+    ActivePill,
+    /// Subtle pill chrome for dynamic text indicators (`Pages`, `Zoom`).
+    SubtlePill,
+    /// Circular colour swatch with optional active outer ring.
+    Swatch,
+}
+
+/// Maps a dock control kind to its visual [`DockGroup`].
+#[must_use]
+pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
+    let _ = kind;
+    todo!("T235: dock_control_group")
+}
+
+/// Returns the visual [`ControlChrome`] for a dock control given its `active`
+/// state.
+#[must_use]
+pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome {
+    let _ = (kind, active);
+    todo!("T235: dock_control_chrome")
+}
+
+/// Maps a dock or dock-popover control kind to its vector [`Icon`], or `None`
+/// for dynamic text pills (`Pages`, `Zoom`, page numbers, smoothing) and
+/// circular colour swatches.
+#[must_use]
+pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool) -> Option<Icon> {
+    let _ = (kind, edge, collapsed);
+    todo!("T235: dock_control_icon")
+}
+
+/// Maps a contextual selection bar or overflow sub-popover control kind to its
+/// vector [`Icon`], or `None` for colour swatches.
+#[must_use]
+pub fn selection_control_icon(kind: SelectionControlKind) -> Option<Icon> {
+    let _ = kind;
+    todo!("T235: selection_control_icon")
+}
+
+/// Maps a stroke width in pixels to one of four visual thickness tiers
+/// (`0..4`) for the Style popover stroke-width bar strip. Non-finite and
+/// non-positive values sanitize to `0`.
+#[must_use]
+pub fn stroke_width_tier(width_px: f32) -> usize {
+    let _ = width_px;
+    todo!("T235: stroke_width_tier")
+}
+
 /// Complete layout of the floating dock island (or collapsed pill).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DockLayout {
@@ -267,6 +340,9 @@ pub struct DockLayout {
     pub collapsed: bool,
     /// Laid-out dock controls (`>= 48 dp` each).
     pub controls: Vec<DockControl>,
+    /// Hairline `1 dp` dividers centered between adjacent controls of different
+    /// [`DockGroup`]s, strictly inside `frame` and disjoint from every control.
+    pub dividers: Vec<Aabb>,
 }
 
 /// Occupancy state of one page tile in the page drawer (M4).
@@ -741,6 +817,7 @@ fn layout_collapsed_dock(size_class: SizeClass, safe: Aabb, state: TabletUiState
             kind: DockControlKind::ToggleCollapse,
             rect: Aabb::from_corners(btn_min, btn_max),
         }],
+        dividers: Vec::new(),
     }
 }
 
@@ -860,6 +937,7 @@ pub fn layout_dock(
         frame,
         collapsed: false,
         controls,
+        dividers: Vec::new(),
     }
 }
 
