@@ -3712,4 +3712,592 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn dock_controls_dispatch_vector_icons_without_ascii_abbreviations() {
+        use crate::shell::ui_shapes::Icon;
+
+        // Arrange
+        let editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
+        let state = TabletUiState::default();
+
+        // Act / Assert: every tool maps to its vector icon.
+        for tool in Tool::ALL {
+            assert_eq!(
+                dock_control_icon(DockControlKind::Tool(tool), DockEdge::Top, false),
+                Some(Icon::from_tool(tool)),
+                "missing vector icon for tool {tool:?}"
+            );
+        }
+
+        // Dock chrome maps to crisp icons.
+        assert_eq!(
+            dock_control_icon(DockControlKind::Grip, DockEdge::Top, false),
+            Some(Icon::Grip)
+        );
+        assert_eq!(
+            dock_control_icon(
+                DockControlKind::OpenPopover(ActivePopover::Shapes),
+                DockEdge::Top,
+                false
+            ),
+            Some(Icon::Shapes)
+        );
+        assert_eq!(
+            dock_control_icon(
+                DockControlKind::OpenPopover(ActivePopover::Style),
+                DockEdge::Top,
+                false
+            ),
+            Some(Icon::Style)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::Undo, DockEdge::Top, false),
+            Some(Icon::Undo)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::Redo, DockEdge::Top, false),
+            Some(Icon::Redo)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::PagePrev, DockEdge::Top, false),
+            Some(Icon::ChevronLeft)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::PageNext, DockEdge::Top, false),
+            Some(Icon::ChevronRight)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::OpenPalette, DockEdge::Top, false),
+            Some(Icon::Overflow)
+        );
+
+        // Collapse chevron adapts to edge and collapsed state.
+        assert_eq!(
+            dock_control_icon(DockControlKind::ToggleCollapse, DockEdge::Top, false),
+            Some(Icon::ChevronUp)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::ToggleCollapse, DockEdge::Top, true),
+            Some(Icon::ChevronDown)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::ToggleCollapse, DockEdge::Left, false),
+            Some(Icon::ChevronLeft)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::ToggleCollapse, DockEdge::Left, true),
+            Some(Icon::ChevronRight)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::ToggleCollapse, DockEdge::Right, false),
+            Some(Icon::ChevronRight)
+        );
+        assert_eq!(
+            dock_control_icon(DockControlKind::ToggleCollapse, DockEdge::Right, true),
+            Some(Icon::ChevronLeft)
+        );
+
+        // Colour swatches and dynamic Pages/Zoom pills do not use static icons.
+        assert_eq!(
+            dock_control_icon(
+                DockControlKind::ColorDot(ColorId::INK),
+                DockEdge::Top,
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            dock_control_icon(
+                DockControlKind::OpenPopover(ActivePopover::Pages),
+                DockEdge::Top,
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            dock_control_icon(
+                DockControlKind::OpenPopover(ActivePopover::Zoom),
+                DockEdge::Top,
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            dock_control_icon(
+                DockControlKind::OpenPopover(ActivePopover::None),
+                DockEdge::Top,
+                false
+            ),
+            None
+        );
+
+        // Every control across Expanded, Medium, and Compact docks is either an
+        // icon, a colour dot, or a Pages/Zoom pill — never an ASCII abbreviation.
+        let insets = SafeInsets::default();
+        for viewport in [
+            Vec2::new(1280.0, 800.0),
+            Vec2::new(800.0, 1280.0),
+            Vec2::new(540.0, 900.0),
+        ] {
+            let dock = layout_dock(viewport, insets, &state, &editor);
+            for ctrl in &dock.controls {
+                let has_icon = dock_control_icon(ctrl.kind, dock.edge, dock.collapsed).is_some();
+                let is_swatch_or_pill = matches!(
+                    ctrl.kind,
+                    DockControlKind::ColorDot(_)
+                        | DockControlKind::OpenPopover(ActivePopover::Pages | ActivePopover::Zoom)
+                );
+                assert!(
+                    has_icon || is_swatch_or_pill,
+                    "dock control {:?} at {viewport:?} has neither vector icon nor swatch/pill",
+                    ctrl.kind
+                );
+                if has_icon {
+                    let mut owned = String::new();
+                    let label = dock_control_label(ctrl.kind, &editor, state, &mut owned);
+                    assert!(
+                        label.is_empty(),
+                        "icon dock control {:?} should not emit ASCII label {label:?}",
+                        ctrl.kind
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn selection_bar_and_overflow_dispatch_vector_icons_for_all_actions() {
+        use crate::shell::ui_shapes::Icon;
+
+        // Arrange
+        let expected = [
+            (SelectionControlKind::Duplicate, Some(Icon::Duplicate)),
+            (SelectionControlKind::Copy, Some(Icon::Copy)),
+            (SelectionControlKind::Cut, Some(Icon::Cut)),
+            (SelectionControlKind::ToggleColor, None),
+            (SelectionControlKind::Lock, Some(Icon::Lock)),
+            (SelectionControlKind::Delete, Some(Icon::Delete)),
+            (SelectionControlKind::ToggleOverflow, Some(Icon::Overflow)),
+            (SelectionControlKind::Color(ColorId::INK), None),
+            (SelectionControlKind::Paste, Some(Icon::Paste)),
+            (SelectionControlKind::SelectAll, Some(Icon::SelectAll)),
+            (SelectionControlKind::Raise, Some(Icon::Raise)),
+            (SelectionControlKind::Lower, Some(Icon::Lower)),
+            (SelectionControlKind::ToTop, Some(Icon::ToTop)),
+            (SelectionControlKind::ToBottom, Some(Icon::ToBottom)),
+            (
+                SelectionControlKind::Align(Side::Left),
+                Some(Icon::AlignLeft),
+            ),
+            (
+                SelectionControlKind::Align(Side::Right),
+                Some(Icon::AlignRight),
+            ),
+            (SelectionControlKind::Align(Side::Top), Some(Icon::AlignTop)),
+            (
+                SelectionControlKind::Align(Side::Bottom),
+                Some(Icon::AlignBottom),
+            ),
+            (
+                SelectionControlKind::Distribute(Axis::Horizontal),
+                Some(Icon::DistributeHorizontal),
+            ),
+            (
+                SelectionControlKind::Distribute(Axis::Vertical),
+                Some(Icon::DistributeVertical),
+            ),
+        ];
+
+        // Act / Assert: every variant maps to its icon or colour swatch.
+        for (kind, icon) in expected {
+            assert_eq!(selection_control_icon(kind), icon, "mismatch for {kind:?}");
+        }
+
+        // Also check a live selection bar + overflow sub-popover layout.
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets::default();
+        let mut editor = editor_with_viewport(viewport);
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(300.0, 260.0),
+            Vec2::new(500.0, 420.0),
+        );
+        let state = TabletUiState {
+            selection_popover: SelectionSubPopover::Overflow,
+            ..TabletUiState::default()
+        };
+        let dock = layout_dock(viewport, insets, &state, &editor);
+        let bar = must(
+            layout_selection_bar(viewport, insets, &dock, &state, &editor),
+            "selection bar",
+        );
+        assert!(!bar.controls.is_empty());
+        assert!(!bar.sub_controls.is_empty());
+        for ctrl in bar.controls.iter().chain(&bar.sub_controls) {
+            let has_icon = selection_control_icon(ctrl.kind).is_some();
+            let is_color = matches!(
+                ctrl.kind,
+                SelectionControlKind::ToggleColor | SelectionControlKind::Color(_)
+            );
+            assert!(
+                has_icon || is_color,
+                "selection control {:?} missing icon or swatch",
+                ctrl.kind
+            );
+        }
+    }
+
+    #[test]
+    fn popover_controls_dispatch_icons_and_stroke_width_tiers() {
+        use crate::core::editor::WIDTH_LADDER_PX;
+        use crate::shell::ui_shapes::Icon;
+
+        // Arrange / Act / Assert: popover action icons.
+        let expected = [
+            (DockControlKind::WidthDown, Some(Icon::Minus)),
+            (DockControlKind::WidthUp, Some(Icon::Plus)),
+            (DockControlKind::SmartSnap, Some(Icon::SmartSnap)),
+            (DockControlKind::GridSnap, Some(Icon::GridSnap)),
+            (DockControlKind::Numbering, Some(Icon::Numbering)),
+            (DockControlKind::ResetView, Some(Icon::ResetView)),
+            (DockControlKind::FitView, Some(Icon::FitView)),
+            (DockControlKind::ToggleMinimap, Some(Icon::Minimap)),
+            (
+                DockControlKind::ClearBackground,
+                Some(Icon::ClearBackground),
+            ),
+            (DockControlKind::PageTile(0), None),
+            (DockControlKind::CycleSmoothing, None),
+        ];
+        for (kind, icon) in expected {
+            assert_eq!(
+                dock_control_icon(kind, DockEdge::Top, false),
+                icon,
+                "popover icon mismatch for {kind:?}"
+            );
+        }
+
+        // Non-finite and non-positive widths sanitize to tier 0.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -4.0] {
+            assert_eq!(stroke_width_tier(bad), 0, "bad width {bad:?}");
+        }
+
+        // Width ladder maps monotonically into 0..4 and covers all four tiers.
+        let tiers: Vec<usize> = WIDTH_LADDER_PX.into_iter().map(stroke_width_tier).collect();
+        assert_eq!(tiers[0], 0);
+        assert_eq!(tiers[tiers.len() - 1], 3);
+        for pair in tiers.windows(2) {
+            assert!(
+                pair[0] <= pair[1] && pair[1] < 4,
+                "non-monotonic or out-of-range tiers: {tiers:?}"
+            );
+        }
+        for tier in 0..4 {
+            assert!(
+                tiers.contains(&tier),
+                "tier {tier} unreachable from WIDTH_LADDER_PX: {tiers:?}"
+            );
+        }
+
+        // Page tiles render clean page numbers ("1", "2") instead of "P1*".
+        let mut editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(200.0, 200.0),
+            Vec2::new(320.0, 300.0),
+        );
+        let state = TabletUiState::default();
+        let mut owned = String::new();
+        assert_eq!(
+            dock_control_label(DockControlKind::PageTile(0), &editor, state, &mut owned),
+            "1"
+        );
+        assert_eq!(
+            dock_control_label(DockControlKind::PageTile(1), &editor, state, &mut owned),
+            "2"
+        );
+    }
+
+    #[test]
+    fn dock_layout_emits_disjoint_group_dividers_between_control_groups() {
+        // Arrange
+        assert_eq!(dock_control_group(DockControlKind::Grip), DockGroup::Grip);
+        assert_eq!(
+            dock_control_group(DockControlKind::Tool(Tool::Pen)),
+            DockGroup::Tools
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::OpenPopover(ActivePopover::Shapes)),
+            DockGroup::Tools
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::ColorDot(ColorId::INK)),
+            DockGroup::Style
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::OpenPopover(ActivePopover::Style)),
+            DockGroup::Style
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::Undo),
+            DockGroup::History
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::Redo),
+            DockGroup::History
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::PagePrev),
+            DockGroup::Navigation
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::PageNext),
+            DockGroup::Navigation
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::OpenPopover(ActivePopover::Pages)),
+            DockGroup::Navigation
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::OpenPopover(ActivePopover::Zoom)),
+            DockGroup::Navigation
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::OpenPalette),
+            DockGroup::Menu
+        );
+        assert_eq!(
+            dock_control_group(DockControlKind::ToggleCollapse),
+            DockGroup::Menu
+        );
+
+        let insets = SafeInsets::default();
+        let cases = [
+            (
+                Vec2::new(1280.0, 800.0),
+                DockEdge::Top,
+                Handedness::RightHanded,
+            ),
+            (
+                Vec2::new(1280.0, 800.0),
+                DockEdge::Top,
+                Handedness::LeftHanded,
+            ),
+            (
+                Vec2::new(800.0, 1280.0),
+                DockEdge::Top,
+                Handedness::RightHanded,
+            ),
+            (
+                Vec2::new(1280.0, 800.0),
+                DockEdge::Left,
+                Handedness::RightHanded,
+            ),
+            (
+                Vec2::new(540.0, 900.0),
+                DockEdge::Top,
+                Handedness::RightHanded,
+            ),
+        ];
+
+        // Act / Assert
+        for (viewport, edge, handedness) in cases {
+            let editor = editor_with_viewport(viewport);
+            let state = TabletUiState {
+                dock_edge: edge,
+                handedness,
+                ..TabletUiState::default()
+            };
+            let dock = layout_dock(viewport, insets, &state, &editor);
+            let expected_boundaries = dock
+                .controls
+                .windows(2)
+                .filter(|pair| dock_control_group(pair[0].kind) != dock_control_group(pair[1].kind))
+                .count();
+            assert!(expected_boundaries > 0);
+            assert_eq!(
+                dock.dividers.len(),
+                expected_boundaries,
+                "divider count mismatch for {viewport:?} {edge:?} {handedness:?}"
+            );
+            for &div in &dock.dividers {
+                assert_inside(div, dock.frame, "dock divider inside frame");
+                if edge == DockEdge::Top {
+                    assert!(approx_eq(div.width(), 1.0, 1e-3), "width: {:?}", div);
+                    assert!(div.height() > 0.0, "height: {:?}", div);
+                } else {
+                    assert!(approx_eq(div.height(), 1.0, 1e-3), "height: {:?}", div);
+                    assert!(div.width() > 0.0, "width: {:?}", div);
+                }
+                for ctrl in &dock.controls {
+                    assert!(
+                        rects_disjoint(div, ctrl.rect),
+                        "divider {div:?} overlaps control {:?}",
+                        ctrl.rect
+                    );
+                }
+            }
+        }
+
+        // Collapsed dock emits no dividers.
+        let mut collapsed_editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
+        collapsed_editor.apply(Command::ToggleToolbar);
+        let collapsed_dock = layout_dock(
+            Vec2::new(1280.0, 800.0),
+            insets,
+            &TabletUiState::default(),
+            &collapsed_editor,
+        );
+        assert!(collapsed_dock.collapsed);
+        assert!(collapsed_dock.dividers.is_empty());
+
+        // Tight viewport where control gap < 3 dp omits dividers.
+        let tight_viewport = Vec2::new(310.0, 600.0);
+        let tight_editor = editor_with_viewport(tight_viewport);
+        let tight_dock = layout_dock(
+            tight_viewport,
+            insets,
+            &TabletUiState::default(),
+            &tight_editor,
+        );
+        assert!(tight_dock.dividers.is_empty());
+    }
+
+    #[test]
+    fn dock_button_chrome_uses_borderless_inactive_icons_and_pill_indicators() {
+        // Arrange / Act / Assert: swatches are always circular Swatch chrome.
+        assert_eq!(
+            dock_control_chrome(DockControlKind::ColorDot(ColorId::INK), false),
+            ControlChrome::Swatch
+        );
+        assert_eq!(
+            dock_control_chrome(DockControlKind::ColorDot(ColorId::INK), true),
+            ControlChrome::Swatch
+        );
+
+        // Pages and Zoom pills use SubtlePill when inactive and ActivePill when open.
+        for pill in [
+            DockControlKind::OpenPopover(ActivePopover::Pages),
+            DockControlKind::OpenPopover(ActivePopover::Zoom),
+        ] {
+            assert_eq!(dock_control_chrome(pill, false), ControlChrome::SubtlePill);
+            assert_eq!(dock_control_chrome(pill, true), ControlChrome::ActivePill);
+        }
+
+        // Icon buttons are Borderless when inactive and ActivePill when active.
+        for icon_ctrl in [
+            DockControlKind::Grip,
+            DockControlKind::Tool(Tool::Pen),
+            DockControlKind::OpenPopover(ActivePopover::Shapes),
+            DockControlKind::OpenPopover(ActivePopover::Style),
+            DockControlKind::Undo,
+            DockControlKind::Redo,
+            DockControlKind::PagePrev,
+            DockControlKind::PageNext,
+            DockControlKind::OpenPalette,
+            DockControlKind::ToggleCollapse,
+        ] {
+            assert_eq!(
+                dock_control_chrome(icon_ctrl, false),
+                ControlChrome::Borderless,
+                "expected Borderless for inactive {icon_ctrl:?}"
+            );
+            assert_eq!(
+                dock_control_chrome(icon_ctrl, true),
+                ControlChrome::ActivePill,
+                "expected ActivePill for active {icon_ctrl:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn t235_dock_dividers_and_style_popover_preserve_48dp_targets_and_safe_insets() {
+        // Arrange
+        let insets = SafeInsets {
+            top: 24.0,
+            bottom: 24.0,
+            left: 12.0,
+            right: 12.0,
+        };
+        let viewports = [
+            Vec2::new(1280.0, 800.0),
+            Vec2::new(1440.0, 900.0),
+            Vec2::new(800.0, 1280.0),
+            Vec2::new(540.0, 900.0),
+        ];
+
+        // Act / Assert
+        for viewport in viewports {
+            let safe = safe_rect(viewport, insets);
+            for edge in [DockEdge::Top, DockEdge::Left, DockEdge::Right] {
+                for handedness in [Handedness::RightHanded, Handedness::LeftHanded] {
+                    let mut editor = editor_with_viewport(viewport);
+                    let mut state = TabletUiState {
+                        dock_edge: edge,
+                        handedness,
+                        popover: ActivePopover::Style,
+                        ..TabletUiState::default()
+                    };
+
+                    let dock = layout_dock(viewport, insets, &state, &editor);
+                    assert_inside(dock.frame, safe, "dock frame");
+                    for (i, ctrl) in dock.controls.iter().enumerate() {
+                        assert!(
+                            ctrl.rect.width() >= MIN_TARGET_DP - 1e-3
+                                && ctrl.rect.height() >= MIN_TARGET_DP - 1e-3,
+                            "dock target < 48 dp: {:?}",
+                            ctrl.rect
+                        );
+                        assert_inside(ctrl.rect, safe, "dock control");
+                        for other in &dock.controls[i + 1..] {
+                            assert!(rects_disjoint(ctrl.rect, other.rect));
+                        }
+                    }
+                    for (i, &div) in dock.dividers.iter().enumerate() {
+                        assert_inside(div, dock.frame, "divider in dock frame");
+                        assert_inside(div, safe, "divider in safe");
+                        for ctrl in &dock.controls {
+                            assert!(rects_disjoint(div, ctrl.rect));
+                        }
+                        for &other in &dock.dividers[i + 1..] {
+                            assert!(rects_disjoint(div, other));
+                        }
+                    }
+
+                    // Style popover under both Pen and Grid tools stays valid.
+                    for tool in [Tool::Pen, Tool::Grid] {
+                        editor.apply(Command::SetTool(tool));
+                        let popover = must(layout_popover(&dock, &state, &editor), "style popover");
+                        assert_inside(popover.frame, safe, "style popover frame");
+                        for (i, ctrl) in popover.controls.iter().enumerate() {
+                            assert!(
+                                ctrl.rect.width() >= MIN_TARGET_DP - 1e-3
+                                    && ctrl.rect.height() >= MIN_TARGET_DP - 1e-3,
+                                "style popover target < 48 dp: {:?}",
+                                ctrl.rect
+                            );
+                            assert_inside(ctrl.rect, safe, "style popover control");
+                            for other in &popover.controls[i + 1..] {
+                                assert!(rects_disjoint(ctrl.rect, other.rect));
+                            }
+                        }
+                    }
+
+                    // Collapsed dock has no dividers and preserves safe insets + 48 dp target.
+                    state.popover = ActivePopover::None;
+                    editor.apply(Command::ToggleToolbar);
+                    let collapsed = layout_dock(viewport, insets, &state, &editor);
+                    assert!(collapsed.dividers.is_empty());
+                    assert_inside(collapsed.frame, safe, "collapsed dock frame");
+                    assert_eq!(collapsed.controls.len(), 1);
+                    let btn = collapsed.controls[0].rect;
+                    assert!(
+                        btn.width() >= MIN_TARGET_DP - 1e-3 && btn.height() >= MIN_TARGET_DP - 1e-3
+                    );
+                    assert_inside(btn, safe, "collapsed dock button");
+                }
+            }
+        }
+    }
 }

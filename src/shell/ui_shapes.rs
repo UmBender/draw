@@ -420,4 +420,191 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn icon_triangles_cover_every_icon_inside_bounds_with_finite_vertices() {
+        use std::collections::HashSet;
+
+        // Arrange
+        let bounds = rect(24.0, 24.0);
+        let stroke = 1.8;
+
+        // Act / Assert: every icon variant is listed once and renders non-empty,
+        // finite triangles inside `bounds`.
+        assert!(
+            Icon::ALL.len() >= 48,
+            "expected at least 48 icons, got {}",
+            Icon::ALL.len()
+        );
+        let unique: HashSet<Icon> = Icon::ALL.iter().copied().collect();
+        assert_eq!(unique.len(), Icon::ALL.len(), "duplicate icon in Icon::ALL");
+
+        for &ic in Icon::ALL {
+            let tris = icon_triangles(ic, bounds, stroke);
+            assert!(!tris.is_empty(), "icon {ic:?} produced no triangles");
+            assert!(total(&tris) > 0.0, "icon {ic:?} has zero area");
+            for t in &tris {
+                for p in t {
+                    assert!(p.is_finite(), "icon {ic:?} emitted non-finite vertex {p:?}");
+                    assert!(
+                        p.x >= bounds.min.x - EPS
+                            && p.x <= bounds.max.x + EPS
+                            && p.y >= bounds.min.y - EPS
+                            && p.y <= bounds.max.y + EPS,
+                        "icon {ic:?} vertex {p:?} outside {bounds:?}"
+                    );
+                }
+            }
+        }
+
+        // Pure vector primitives also produce non-empty finite geometry.
+        let center = Vec2::new(20.0, 20.0);
+        let disk = circle_fill(center, 8.0);
+        assert!(!disk.is_empty() && total(&disk) > 0.0);
+        for t in &disk {
+            for p in t {
+                assert!(p.is_finite());
+                assert!((p.x - center.x).hypot(p.y - center.y) <= 8.0 + EPS);
+            }
+        }
+
+        let ring = circle_ring(center, 8.0, 2.0);
+        assert!(!ring.is_empty() && total(&ring) > 0.0);
+        for t in &ring {
+            for p in t {
+                assert!(p.is_finite());
+                assert!((p.x - center.x).hypot(p.y - center.y) <= 8.0 + EPS);
+            }
+        }
+
+        let seg = stroke_segment(Vec2::new(10.0, 10.0), Vec2::new(30.0, 20.0), 2.0);
+        assert!(!seg.is_empty() && seg.iter().flatten().all(|p| p.is_finite()));
+
+        let poly_open = stroke_polyline(
+            &[
+                Vec2::new(10.0, 10.0),
+                Vec2::new(20.0, 10.0),
+                Vec2::new(20.0, 20.0),
+            ],
+            2.0,
+            false,
+        );
+        let poly_closed = stroke_polyline(
+            &[
+                Vec2::new(10.0, 10.0),
+                Vec2::new(20.0, 10.0),
+                Vec2::new(20.0, 20.0),
+            ],
+            2.0,
+            true,
+        );
+        assert!(!poly_open.is_empty() && poly_open.iter().flatten().all(|p| p.is_finite()));
+        assert!(!poly_closed.is_empty() && poly_closed.iter().flatten().all(|p| p.is_finite()));
+
+        let arc_tris = arc_stroke(center, 8.0, 0.0, PI, 2.0);
+        assert!(!arc_tris.is_empty() && arc_tris.iter().flatten().all(|p| p.is_finite()));
+    }
+
+    #[test]
+    fn icon_triangles_degenerate_or_non_finite_bounds_returns_empty() {
+        // Arrange
+        let valid = rect(24.0, 24.0);
+        let flat_w = Aabb::from_corners(Vec2::new(10.0, 10.0), Vec2::new(10.0, 30.0));
+        let flat_h = Aabb::from_corners(Vec2::new(10.0, 10.0), Vec2::new(30.0, 10.0));
+        let nan_box = Aabb::from_corners(Vec2::new(f32::NAN, 10.0), Vec2::new(30.0, 30.0));
+        let inf_box = Aabb::from_corners(Vec2::new(10.0, 10.0), Vec2::new(f32::INFINITY, 30.0));
+
+        // Act / Assert
+        for &ic in Icon::ALL {
+            assert!(icon_triangles(ic, flat_w, 1.8).is_empty());
+            assert!(icon_triangles(ic, flat_h, 1.8).is_empty());
+            assert!(icon_triangles(ic, nan_box, 1.8).is_empty());
+            assert!(icon_triangles(ic, inf_box, 1.8).is_empty());
+            assert!(icon_triangles(ic, valid, 0.0).is_empty());
+            assert!(icon_triangles(ic, valid, -1.0).is_empty());
+            assert!(icon_triangles(ic, valid, f32::NAN).is_empty());
+            assert!(icon_triangles(ic, valid, f32::INFINITY).is_empty());
+        }
+
+        assert!(circle_fill(Vec2::new(0.0, 0.0), 0.0).is_empty());
+        assert!(circle_fill(Vec2::new(0.0, 0.0), -3.0).is_empty());
+        assert!(circle_fill(Vec2::new(f32::NAN, 0.0), 5.0).is_empty());
+        assert!(circle_fill(Vec2::new(0.0, 0.0), f32::INFINITY).is_empty());
+
+        assert!(circle_ring(Vec2::new(0.0, 0.0), 8.0, 0.0).is_empty());
+        assert!(circle_ring(Vec2::new(0.0, 0.0), 0.0, 2.0).is_empty());
+        assert!(circle_ring(Vec2::new(0.0, 0.0), 8.0, f32::NAN).is_empty());
+
+        assert!(stroke_segment(Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 2.0).is_empty());
+        assert!(stroke_segment(Vec2::new(f32::NAN, 0.0), Vec2::new(5.0, 5.0), 2.0).is_empty());
+        assert!(stroke_segment(Vec2::new(0.0, 0.0), Vec2::new(5.0, 5.0), 0.0).is_empty());
+
+        assert!(stroke_polyline(&[], 2.0, false).is_empty());
+        assert!(stroke_polyline(&[Vec2::new(1.0, 1.0)], 2.0, false).is_empty());
+        assert!(
+            stroke_polyline(&[Vec2::new(0.0, 0.0), Vec2::new(f32::NAN, 1.0)], 2.0, false)
+                .is_empty()
+        );
+
+        assert!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, 0.0, 0.0, 2.0).is_empty());
+        assert!(arc_stroke(Vec2::new(0.0, 0.0), 0.0, 0.0, PI, 2.0).is_empty());
+        assert!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, f32::NAN, PI, 2.0).is_empty());
+        assert!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, 0.0, PI, -1.0).is_empty());
+    }
+
+    #[test]
+    fn icon_from_tool_maps_every_tool_to_distinct_icon() {
+        use crate::core::command::Tool;
+        use std::collections::HashSet;
+
+        // Arrange / Act
+        let mapped: Vec<Icon> = Tool::ALL.into_iter().map(Icon::from_tool).collect();
+        let unique: HashSet<Icon> = mapped.iter().copied().collect();
+
+        // Assert
+        assert_eq!(unique.len(), Tool::ALL.len());
+        assert_eq!(Icon::from_tool(Tool::Pen), Icon::Pen);
+        assert_eq!(Icon::from_tool(Tool::Eraser), Icon::Eraser);
+        assert_eq!(Icon::from_tool(Tool::Line), Icon::Line);
+        assert_eq!(Icon::from_tool(Tool::Arrow), Icon::Arrow);
+        assert_eq!(Icon::from_tool(Tool::Rect), Icon::Rect);
+        assert_eq!(Icon::from_tool(Tool::Ellipse), Icon::Ellipse);
+        assert_eq!(Icon::from_tool(Tool::Grid), Icon::Grid);
+        assert_eq!(Icon::from_tool(Tool::Text), Icon::Text);
+        assert_eq!(Icon::from_tool(Tool::Select), Icon::Select);
+        assert_eq!(Icon::from_tool(Tool::Bucket), Icon::Bucket);
+        assert_eq!(Icon::from_tool(Tool::Hand), Icon::Hand);
+        for ic in mapped {
+            assert!(Icon::ALL.contains(&ic), "{ic:?} missing from Icon::ALL");
+        }
+    }
+
+    #[test]
+    fn push_icon_emits_triangles_for_every_icon_without_macroquad_calls() {
+        // Arrange
+        let bounds = rect(24.0, 24.0);
+        let stroke = 1.8;
+        let color = Color::new(1.0, 1.0, 1.0, 1.0);
+
+        // Act / Assert
+        for &ic in Icon::ALL {
+            let expected = icon_triangles(ic, bounds, stroke).len();
+            let mut batch = Batch::new(Counter::default());
+            push_icon(&mut batch, ic, bounds, stroke, color);
+            let sink = batch.finish();
+            assert!(expected > 0);
+            assert_eq!(sink.triangles, expected, "push_icon mismatch for {ic:?}");
+        }
+
+        let center = Vec2::new(20.0, 20.0);
+        let expected_circle = circle_fill(center, 10.0).len();
+        let mut circle_batch = Batch::new(Counter::default());
+        push_circle(&mut circle_batch, center, 10.0, color);
+        assert_eq!(circle_batch.finish().triangles, expected_circle);
+
+        let expected_ring = circle_ring(center, 10.0, 2.0).len();
+        let mut ring_batch = Batch::new(Counter::default());
+        push_circle_ring(&mut ring_batch, center, 10.0, 2.0, color);
+        assert_eq!(ring_batch.finish().triangles, expected_ring);
+    }
 }

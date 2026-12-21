@@ -1302,4 +1302,74 @@ mod tests {
             assert_eq!(state, snapshot);
         }
     }
+
+    #[test]
+    fn touch_palette_visual_style_uses_pill_chips_and_clean_rows() {
+        use crate::core::command::Tool;
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        // Arrange
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets {
+            top: 24.0,
+            bottom: 24.0,
+            left: 0.0,
+            right: 0.0,
+        };
+        let palette = CommandPalette::new();
+        let state = TouchPaletteState::default();
+
+        // Act
+        let layout = touch_layout(viewport, insets, &palette, &state);
+
+        // Assert: prototype 18 dp panel radius and stadium pill category chips.
+        assert!(approx_eq(TOUCH_PANEL_RADIUS_DP, 18.0, 1e-4));
+        assert!(!layout.chips.is_empty());
+        for chip in &layout.chips {
+            let radius = touch_chip_radius(chip.rect);
+            assert!(
+                approx_eq(radius, chip.rect.height() * 0.5, 1e-3),
+                "chip radius {radius} != half height of {:?}",
+                chip.rect
+            );
+            assert!(radius >= 24.0 - 1e-3);
+        }
+
+        // Degenerate or non-finite rects sanitize to 0 radius.
+        let flat = Aabb::from_corners(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0));
+        let nan_rect = Aabb::from_corners(Vec2::new(f32::NAN, 0.0), Vec2::new(10.0, 48.0));
+        assert!(approx_eq(touch_chip_radius(flat), 0.0, 1e-4));
+        assert!(approx_eq(touch_chip_radius(nan_rect), 0.0, 1e-4));
+
+        // Destructive styling flags ClearPage and ClearAll only.
+        assert!(quick_action_is_destructive(QuickAction::ClearPage));
+        for btn in &layout.quick_actions {
+            let expected = btn.action == QuickAction::ClearPage;
+            assert_eq!(
+                quick_action_is_destructive(btn.action),
+                expected,
+                "unexpected destructive flag for {:?}",
+                btn.action
+            );
+        }
+        assert!(command_is_destructive(Command::ClearAll));
+        for safe_cmd in [
+            Command::SaveFile,
+            Command::Undo,
+            Command::FitView,
+            Command::UnlockAll,
+            Command::SetTool(Tool::Pen),
+        ] {
+            assert!(
+                !command_is_destructive(safe_cmd),
+                "non-destructive command flagged destructive: {safe_cmd:?}"
+            );
+        }
+
+        // Clean borderless rows preserve >= 48 dp touch height.
+        assert!(!layout.rows.is_empty());
+        for row in &layout.rows {
+            assert!(row.rect.height() >= TOUCH_ROW_DP - 1e-3);
+        }
+    }
 }
