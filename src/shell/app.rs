@@ -982,29 +982,17 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut output = Presenter::default();
     output.pace(&mut platform, ctx.gpu());
     loop {
-        let Gathered {
-            metrics,
-            viewport,
-            dpi,
-            mut dirty,
-            redraw_needed,
-            dump_asked,
-            mark_asked,
-            had_input,
-            effects,
-        } = gather_input(
+        let mut gathered = gather_input(
             &mut platform,
             &mut collector,
             &mut editor,
             &mut input,
             &mut laser,
         );
-        if redraw_needed {
-            frame.rerender = true;
-        }
-        dirty |= tick_turn_overlays(
+        frame.rerender |= gathered.redraw_needed;
+        gathered.dirty |= tick_turn_overlays(
             &mut platform,
-            mark_asked,
+            gathered.mark_asked,
             &mut collector,
             &editor,
             &mut recorder,
@@ -1013,13 +1001,13 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input,
             &mut autosaver,
         );
-        export_pending = arm_export(export_pending, &effects, &editor, &mut frame);
-        ctx.sync_window(metrics);
-        output.resize(ctx.gpu_mut(), metrics);
+        export_pending = arm_export(export_pending, &gathered.effects, &editor, &mut frame);
+        ctx.sync_window(gathered.metrics);
+        output.resize(ctx.gpu_mut(), gathered.metrics);
         serve_effects(
             &mut platform,
             &mut ctx,
-            &effects,
+            &gathered.effects,
             &mut editor,
             &mut frame,
             &mut svg_writes,
@@ -1033,15 +1021,15 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut frame,
             &mut export_pending,
             &svg_writes,
-            viewport,
-            dpi,
-            dirty,
+            gathered.viewport,
+            gathered.dpi,
+            gathered.dirty,
             &laser,
             &mut collector,
             &mut recorder,
-            had_input,
+            gathered.had_input,
             &mut autosaver,
-            dump_asked,
+            gathered.dump_asked,
             input.hooks.as_mut(),
             &input.tablet_shell,
         )
@@ -5938,59 +5926,59 @@ mod tests {
         );
     }
 
+    struct PollMutatingPlatform {
+        metrics: WindowMetrics,
+        insets: draw_sys::android::lifecycle::SafeInsets,
+        pending_rotation: Option<(WindowMetrics, draw_sys::android::lifecycle::SafeInsets)>,
+        redraw_needed: bool,
+        debug_log: Option<String>,
+    }
+
+    impl Platform for PollMutatingPlatform {
+        fn poll(&mut self, out: &mut Vec<RawEvent>) {
+            if let Some((metrics, insets)) = self.pending_rotation.take() {
+                self.metrics = metrics;
+                self.insets = insets;
+                self.redraw_needed = true;
+                self.debug_log = Some("android rotation 1200x1920".to_owned());
+                out.push(RawEvent::Resize(metrics));
+            }
+        }
+
+        fn window(&mut self) -> WindowMetrics {
+            self.metrics
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn safe_insets(&self) -> draw_sys::android::lifecycle::SafeInsets {
+            self.insets
+        }
+
+        fn take_redraw_needed(&mut self) -> bool {
+            std::mem::take(&mut self.redraw_needed)
+        }
+
+        fn take_debug_log(&mut self) -> Option<String> {
+            self.debug_log.take()
+        }
+    }
+
     #[test]
     fn gather_input_applies_poll_resize_and_insets_in_same_frame() {
         use draw_sys::android::lifecycle::SafeInsets;
-
-        struct PollMutatingPlatform {
-            metrics: WindowMetrics,
-            insets: SafeInsets,
-            pending_rotation: Option<(WindowMetrics, SafeInsets)>,
-            redraw_needed: bool,
-            debug_log: Option<String>,
-        }
-
-        impl Platform for PollMutatingPlatform {
-            fn poll(&mut self, out: &mut Vec<RawEvent>) {
-                if let Some((metrics, insets)) = self.pending_rotation.take() {
-                    self.metrics = metrics;
-                    self.insets = insets;
-                    self.redraw_needed = true;
-                    self.debug_log = Some("android rotation 1200x1920".to_owned());
-                    out.push(RawEvent::Resize(metrics));
-                }
-            }
-
-            fn window(&mut self) -> WindowMetrics {
-                self.metrics
-            }
-
-            fn clipboard_text(&mut self) -> Option<String> {
-                None
-            }
-
-            fn set_clipboard_text(&mut self, _text: &str) {}
-
-            fn set_clipboard_png(&mut self, _png: &[u8]) {}
-
-            fn schedule_update(&mut self) {}
-
-            fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
-                std::future::ready(())
-            }
-
-            fn safe_insets(&self) -> SafeInsets {
-                self.insets
-            }
-
-            fn take_redraw_needed(&mut self) -> bool {
-                std::mem::take(&mut self.redraw_needed)
-            }
-
-            fn take_debug_log(&mut self) -> Option<String> {
-                self.debug_log.take()
-            }
-        }
 
         // Arrange: start in landscape; arm a rotation that only takes effect during poll().
         let landscape = WindowMetrics {
@@ -6071,90 +6059,97 @@ mod tests {
         assert!(frame3.dirty);
     }
 
+    /// Wrapper whose `present()` returns `GpuError::DeviceLost` without
+    /// setting a separate sticky `take_device_lost()` flag.
+    struct SwapLossGpu {
+        inner: crate::shell::recording::RecordingGpu,
+        fail_next_present: bool,
+    }
+
+    impl draw_gfx::gpu::Gpu for SwapLossGpu {
+        type Buffer = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Buffer;
+        type Texture = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Texture;
+        type Target = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Target;
+        type Pipeline = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Pipeline;
+
+        fn create_buffer(
+            &mut self,
+            vertices: &[draw_gfx::gpu::Vertex],
+            indices: &[u32],
+        ) -> Result<Self::Buffer, draw_gfx::gpu::GpuError> {
+            self.inner.create_buffer(vertices, indices)
+        }
+
+        fn create_texture(
+            &mut self,
+            desc: draw_gfx::gpu::TextureDesc,
+            rgba: &[u8],
+        ) -> Result<Self::Texture, draw_gfx::gpu::GpuError> {
+            self.inner.create_texture(desc, rgba)
+        }
+
+        fn write_texture(
+            &mut self,
+            texture: &Self::Texture,
+            rect: [u32; 4],
+            rgba: &[u8],
+        ) -> Result<(), draw_gfx::gpu::GpuError> {
+            self.inner.write_texture(texture, rect, rgba)
+        }
+
+        fn create_target(
+            &mut self,
+            desc: draw_gfx::gpu::TargetDesc,
+        ) -> Result<Self::Target, draw_gfx::gpu::GpuError> {
+            self.inner.create_target(desc)
+        }
+
+        fn target_texture(&self, target: &Self::Target) -> Self::Texture {
+            self.inner.target_texture(target)
+        }
+
+        fn set_filter(
+            &mut self,
+            texture: &Self::Texture,
+            filter: draw_gfx::gpu::Filter,
+        ) -> Result<(), draw_gfx::gpu::GpuError> {
+            self.inner.set_filter(texture, filter)
+        }
+
+        fn read_texture(
+            &mut self,
+            texture: &Self::Texture,
+        ) -> Result<Vec<u8>, draw_gfx::gpu::GpuError> {
+            self.inner.read_texture(texture)
+        }
+
+        fn pipeline(&mut self, desc: draw_gfx::gpu::PipelineDesc) -> Self::Pipeline {
+            self.inner.pipeline(desc)
+        }
+
+        fn submit(
+            &mut self,
+            list: &draw_gfx::gpu::CommandList<Self>,
+        ) -> Result<(), draw_gfx::gpu::GpuError> {
+            let mut inner_list: draw_gfx::gpu::CommandList<crate::shell::recording::RecordingGpu> =
+                draw_gfx::gpu::CommandList::new();
+            for cmd in list.commands() {
+                inner_list.push(cmd.clone());
+            }
+            self.inner.submit(&inner_list)
+        }
+
+        fn present(&mut self) -> Result<(), draw_gfx::gpu::GpuError> {
+            if std::mem::take(&mut self.fail_next_present) {
+                return Err(draw_gfx::gpu::GpuError::DeviceLost);
+            }
+            self.inner.present()
+        }
+    }
+
     #[test]
     fn presenter_present_records_device_lost_from_swap_failure() {
         use crate::shell::recording::{PlatformCall, RecordingGpu, RecordingPlatform};
-        use draw_gfx::gpu::{
-            CommandList, Filter, Gpu, GpuError, PipelineDesc, TargetDesc, TextureDesc, Vertex,
-        };
-
-        /// Wrapper whose `present()` returns `GpuError::DeviceLost` without
-        /// setting a separate sticky `take_device_lost()` flag.
-        struct SwapLossGpu {
-            inner: RecordingGpu,
-            fail_next_present: bool,
-        }
-
-        impl Gpu for SwapLossGpu {
-            type Buffer = <RecordingGpu as Gpu>::Buffer;
-            type Texture = <RecordingGpu as Gpu>::Texture;
-            type Target = <RecordingGpu as Gpu>::Target;
-            type Pipeline = <RecordingGpu as Gpu>::Pipeline;
-
-            fn create_buffer(
-                &mut self,
-                vertices: &[Vertex],
-                indices: &[u32],
-            ) -> Result<Self::Buffer, GpuError> {
-                self.inner.create_buffer(vertices, indices)
-            }
-
-            fn create_texture(
-                &mut self,
-                desc: TextureDesc,
-                rgba: &[u8],
-            ) -> Result<Self::Texture, GpuError> {
-                self.inner.create_texture(desc, rgba)
-            }
-
-            fn write_texture(
-                &mut self,
-                texture: &Self::Texture,
-                rect: [u32; 4],
-                rgba: &[u8],
-            ) -> Result<(), GpuError> {
-                self.inner.write_texture(texture, rect, rgba)
-            }
-
-            fn create_target(&mut self, desc: TargetDesc) -> Result<Self::Target, GpuError> {
-                self.inner.create_target(desc)
-            }
-
-            fn target_texture(&self, target: &Self::Target) -> Self::Texture {
-                self.inner.target_texture(target)
-            }
-
-            fn set_filter(
-                &mut self,
-                texture: &Self::Texture,
-                filter: Filter,
-            ) -> Result<(), GpuError> {
-                self.inner.set_filter(texture, filter)
-            }
-
-            fn read_texture(&mut self, texture: &Self::Texture) -> Result<Vec<u8>, GpuError> {
-                self.inner.read_texture(texture)
-            }
-
-            fn pipeline(&mut self, desc: PipelineDesc) -> Self::Pipeline {
-                self.inner.pipeline(desc)
-            }
-
-            fn submit(&mut self, list: &CommandList<Self>) -> Result<(), GpuError> {
-                let mut inner_list: CommandList<RecordingGpu> = CommandList::new();
-                for cmd in list.commands() {
-                    inner_list.push(cmd.clone());
-                }
-                self.inner.submit(&inner_list)
-            }
-
-            fn present(&mut self) -> Result<(), GpuError> {
-                if std::mem::take(&mut self.fail_next_present) {
-                    return Err(GpuError::DeviceLost);
-                }
-                self.inner.present()
-            }
-        }
 
         // Arrange: a cached frame with an active document target and a swap that returns DeviceLost.
         let metrics = WindowMetrics {

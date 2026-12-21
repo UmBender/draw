@@ -21,6 +21,16 @@ use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
 use self::storage::{AndroidPaths, SafQueue};
 
+/// Policy for applying the Android 15 edge-to-edge safe-area inset floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum InsetPolicy {
+    /// Report only exact insets computed from `ContentRect`.
+    #[default]
+    Exact,
+    /// Apply [`SafeInsets::with_android_edge_to_edge_floor`] on top of `ContentRect`.
+    EdgeToEdgeFloor,
+}
+
 /// Android implementation of [`crate::platform::Platform`] with a pure,
 /// host-testable command/event harness.
 #[derive(Debug, Default)]
@@ -32,7 +42,7 @@ pub struct AndroidPlatform {
     motion_batches: VecDeque<MotionBatch>,
     flush_autosave: bool,
     redraw_needed: bool,
-    edge_to_edge_insets: bool,
+    inset_policy: InsetPolicy,
     debug_logs: VecDeque<String>,
     clipboard_text: Option<String>,
     clipboard_png: Vec<u8>,
@@ -113,7 +123,11 @@ impl AndroidPlatform {
     /// Enables or disables the Android 15 edge-to-edge safe-area inset floor
     /// (ADR-T234-1).
     pub fn set_edge_to_edge_insets(&mut self, enabled: bool) {
-        self.edge_to_edge_insets = enabled;
+        self.inset_policy = if enabled {
+            InsetPolicy::EdgeToEdgeFloor
+        } else {
+            InsetPolicy::Exact
+        };
     }
 
     /// Reconciles live `ANativeWindow` dimensions against the queried
@@ -198,10 +212,9 @@ impl AndroidPlatform {
     #[must_use]
     pub fn safe_insets(&self) -> SafeInsets {
         let insets = self.lifecycle.safe_insets();
-        if self.edge_to_edge_insets {
-            insets.with_android_edge_to_edge_floor()
-        } else {
-            insets
+        match self.inset_policy {
+            InsetPolicy::EdgeToEdgeFloor => insets.with_android_edge_to_edge_floor(),
+            InsetPolicy::Exact => insets,
         }
     }
 

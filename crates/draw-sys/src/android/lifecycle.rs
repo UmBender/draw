@@ -155,6 +155,10 @@ pub enum AppCmd {
 }
 
 /// Side effects requested by applying one [`AppCmd`] to [`LifecycleState`].
+// Four independent boolean side-effect flags (autosave flush, cache trim,
+// explicit redraw request, and inset change) can fire in any combination on a
+// single lifecycle command and are part of the public ADR-T234-1 contract.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LifecycleEffects {
     /// EGL surface action to execute.
@@ -242,6 +246,56 @@ impl LifecycleState {
         insets_differ(prev, self.insets)
     }
 
+    fn apply_init_window(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        density_dpi: u32,
+        effects: &mut LifecycleEffects,
+    ) {
+        let size_changed = self.width_px != width_px || self.height_px != height_px;
+        self.has_window = true;
+        self.width_px = width_px;
+        self.height_px = height_px;
+        self.scale = dpi_scale(density_dpi);
+        if size_changed {
+            effects.insets_changed = self.clear_stale_insets();
+        } else {
+            let prev = self.insets;
+            self.recompute_insets();
+            effects.insets_changed = insets_differ(prev, self.insets);
+        }
+        effects.surface = SurfaceAction::Create;
+        effects.resize = Some(self.window_metrics());
+    }
+
+    fn apply_config_changed(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        density_dpi: u32,
+        effects: &mut LifecycleEffects,
+    ) {
+        let new_scale = dpi_scale(density_dpi);
+        let scale_changed = (self.scale - new_scale).abs() > f32::EPSILON;
+        let has_valid_size = width_px > 0 && height_px > 0;
+        let size_changed =
+            has_valid_size && (self.width_px != width_px || self.height_px != height_px);
+        if size_changed {
+            self.width_px = width_px;
+            self.height_px = height_px;
+            self.scale = new_scale;
+            effects.insets_changed = self.clear_stale_insets();
+            effects.resize = Some(self.window_metrics());
+        } else if scale_changed {
+            self.scale = new_scale;
+            let prev = self.insets;
+            self.recompute_insets();
+            effects.insets_changed = insets_differ(prev, self.insets);
+            effects.resize = Some(self.window_metrics());
+        }
+    }
+
     /// Applies one [`AppCmd`] transition and returns its side effects.
     pub fn apply(&mut self, cmd: AppCmd) -> LifecycleEffects {
         let mut effects = LifecycleEffects::default();
@@ -271,22 +325,7 @@ impl LifecycleState {
                 width_px,
                 height_px,
                 density_dpi,
-            } => {
-                let size_changed = self.width_px != width_px || self.height_px != height_px;
-                self.has_window = true;
-                self.width_px = width_px;
-                self.height_px = height_px;
-                self.scale = dpi_scale(density_dpi);
-                if size_changed {
-                    effects.insets_changed = self.clear_stale_insets();
-                } else {
-                    let prev = self.insets;
-                    self.recompute_insets();
-                    effects.insets_changed = insets_differ(prev, self.insets);
-                }
-                effects.surface = SurfaceAction::Create;
-                effects.resize = Some(self.window_metrics());
-            }
+            } => self.apply_init_window(width_px, height_px, density_dpi, &mut effects),
             AppCmd::TermWindow => {
                 self.has_window = false;
                 effects.surface = SurfaceAction::Destroy;
@@ -298,8 +337,7 @@ impl LifecycleState {
                 if width_px == 0 || height_px == 0 {
                     return effects;
                 }
-                let changed = self.width_px != width_px || self.height_px != height_px;
-                if changed {
+                if self.width_px != width_px || self.height_px != height_px {
                     self.width_px = width_px;
                     self.height_px = height_px;
                     effects.insets_changed = self.clear_stale_insets();
@@ -310,26 +348,7 @@ impl LifecycleState {
                 width_px,
                 height_px,
                 density_dpi,
-            } => {
-                let new_scale = dpi_scale(density_dpi);
-                let scale_changed = (self.scale - new_scale).abs() > f32::EPSILON;
-                let has_valid_size = width_px > 0 && height_px > 0;
-                let size_changed =
-                    has_valid_size && (self.width_px != width_px || self.height_px != height_px);
-                if size_changed {
-                    self.width_px = width_px;
-                    self.height_px = height_px;
-                    self.scale = new_scale;
-                    effects.insets_changed = self.clear_stale_insets();
-                    effects.resize = Some(self.window_metrics());
-                } else if scale_changed {
-                    self.scale = new_scale;
-                    let prev = self.insets;
-                    self.recompute_insets();
-                    effects.insets_changed = insets_differ(prev, self.insets);
-                    effects.resize = Some(self.window_metrics());
-                }
-            }
+            } => self.apply_config_changed(width_px, height_px, density_dpi, &mut effects),
             AppCmd::ContentRectChanged(rect) => {
                 if is_transposed_content_rect(self.width_px, self.height_px, rect) {
                     return effects;

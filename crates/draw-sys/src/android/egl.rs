@@ -82,7 +82,8 @@ impl SurfaceResizeState {
     pub fn on_surface_recreated(&mut self, queried_size: Option<(u32, u32)>) {
         self.recreate_attempts = self.recreate_attempts.saturating_add(1);
         self.redraw_needed = true;
-        if queried_size.is_some_and(|(w, h)| w > 0 && h > 0) && queried_size == self.pending_target {
+        if queried_size.is_some_and(|(w, h)| w > 0 && h > 0) && queried_size == self.pending_target
+        {
             self.lag_frames = 0;
         }
     }
