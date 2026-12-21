@@ -1995,4 +1995,74 @@ mod tests {
             "{recorded:?}"
         );
     }
+
+    #[test]
+    fn collector_replays_historical_pen_samples_and_tracks_tilt_axes() {
+        // Arrange
+        use draw_sys::android::input::{ToolType, TouchPhase, TouchSample};
+
+        let mut c = Collector::new();
+        c.set_dpi(2.0);
+        let mk = |phase, x, y, pressure, tilt, orientation, historical, time_ms| TouchSample {
+            pointer_id: 1,
+            tool: ToolType::Stylus,
+            phase,
+            x,
+            y,
+            pressure,
+            size: 0.0,
+            touch_major: 0.0,
+            touch_minor: 0.0,
+            tilt,
+            orientation,
+            stylus_primary: false,
+            canceled: false,
+            historical,
+            time_ms,
+        };
+        let samples = [
+            mk(TouchPhase::Down, 20.0, 40.0, 0.3, 0.2, -0.5, false, 10),
+            mk(TouchPhase::Move, 40.0, 60.0, 0.6, 0.4, 0.1, true, 18),
+            mk(TouchPhase::Move, 60.0, 80.0, 0.9, 0.5, 0.25, false, 26),
+        ];
+
+        // Act
+        c.replay_pen_samples(&samples);
+        let events = drain(&mut c);
+        let axes = c.last_pen_axes();
+
+        // Assert
+        assert_eq!(
+            events,
+            [
+                InputEvent::Pressure {
+                    pressure: Some(0.3),
+                },
+                InputEvent::PointerDown {
+                    pos: Vec2::new(10.0, 20.0),
+                    button: PointerButton::Left,
+                    mods: Modifiers::NONE,
+                },
+                InputEvent::Pressure {
+                    pressure: Some(0.6),
+                },
+                InputEvent::PointerMove {
+                    pos: Vec2::new(20.0, 30.0),
+                    mods: Modifiers::NONE,
+                },
+                InputEvent::Pressure {
+                    pressure: Some(0.9),
+                },
+                InputEvent::PointerMove {
+                    pos: Vec2::new(30.0, 40.0),
+                    mods: Modifiers::NONE,
+                },
+            ]
+        );
+        let Some(PenAxes { tilt, orientation }) = axes else {
+            panic!("expected PenAxes to be recorded");
+        };
+        assert!(approx_eq(tilt, 0.5, EPS));
+        assert!(approx_eq(orientation, 0.25, EPS));
+    }
 }

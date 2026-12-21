@@ -389,4 +389,273 @@ mod tests {
         }
         assert_eq!(events, Vec::new());
     }
+
+    fn pointer_sample(id: i32, tool: ToolType, x: f32, y: f32, pressure: f32) -> PointerSample {
+        PointerSample {
+            pointer_id: id,
+            tool,
+            x,
+            y,
+            pressure,
+            size: 0.05,
+            touch_major: 10.0,
+            touch_minor: 10.0,
+            tilt: 0.0,
+            orientation: 0.0,
+        }
+    }
+
+    #[test]
+    fn input_batch_decodes_stylus_primary_button_and_eraser_tool() {
+        // Arrange
+        let barrel_batch = MotionBatch {
+            action: MotionAction::Down,
+            action_index: 0,
+            flags: 0,
+            button_state: AMOTION_EVENT_BUTTON_STYLUS_PRIMARY,
+            time_ms: 10,
+            history: Vec::new(),
+            current: vec![pointer_sample(7, ToolType::Stylus, 100.0, 200.0, 0.7)],
+        };
+        let eraser_batch = MotionBatch {
+            action: MotionAction::Down,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 20,
+            history: Vec::new(),
+            current: vec![pointer_sample(8, ToolType::from_ndk(4), 150.0, 250.0, 0.5)],
+        };
+        let mut samples = Vec::new();
+        let mut raw = Vec::new();
+
+        // Act
+        decode_motion_batch(&barrel_batch, &mut samples);
+        decode_motion_batch(&eraser_batch, &mut samples);
+        emit_pen_raw_events(&samples, &mut raw);
+
+        // Assert
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].tool, ToolType::Stylus);
+        assert_eq!(samples[0].phase, TouchPhase::Down);
+        assert!(samples[0].stylus_primary);
+        assert!(!samples[0].canceled);
+        assert!(approx_eq(samples[0].pressure, 0.7));
+
+        assert_eq!(samples[1].tool, ToolType::Eraser);
+        assert_eq!(samples[1].phase, TouchPhase::Down);
+        assert!(!samples[1].stylus_primary);
+        assert!(approx_eq(samples[1].pressure, 0.5));
+
+        assert_eq!(raw.len(), 4);
+        assert!(matches!(
+            raw[0],
+            RawEvent::Tablet { x, y, pressure }
+                if approx_eq(x, 100.0) && approx_eq(y, 200.0) && approx_eq(pressure, 0.7)
+        ));
+        assert!(matches!(
+            raw[1],
+            RawEvent::Button {
+                button: RawButton::Right,
+                down: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            raw[2],
+            RawEvent::Tablet { x, y, pressure }
+                if approx_eq(x, 150.0) && approx_eq(y, 250.0) && approx_eq(pressure, 0.5)
+        ));
+        assert!(matches!(
+            raw[3],
+            RawEvent::Button {
+                button: RawButton::Right,
+                down: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn input_batch_maps_action_cancel_and_flag_canceled_and_palm_tool() {
+        // Arrange
+        assert_eq!(ToolType::from_ndk(5), ToolType::Palm);
+        assert_eq!(MotionAction::from_ndk(5), MotionAction::PointerDown);
+        assert_eq!(MotionAction::from_ndk(6), MotionAction::PointerUp);
+        assert_eq!(MotionAction::from_ndk(9), MotionAction::HoverEnter);
+        assert_eq!(MotionAction::from_ndk(10), MotionAction::HoverExit);
+
+        let action_cancel = MotionBatch {
+            action: MotionAction::Cancel,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 50,
+            history: Vec::new(),
+            current: vec![
+                pointer_sample(0, ToolType::Finger, 10.0, 20.0, 1.0),
+                pointer_sample(1, ToolType::Finger, 30.0, 40.0, 1.0),
+            ],
+        };
+        let flag_cancel = MotionBatch {
+            action: MotionAction::PointerUp,
+            action_index: 1,
+            flags: AMOTION_EVENT_FLAG_CANCELED,
+            button_state: 0,
+            time_ms: 60,
+            history: Vec::new(),
+            current: vec![
+                pointer_sample(0, ToolType::Finger, 10.0, 20.0, 1.0),
+                pointer_sample(1, ToolType::Palm, 80.0, 90.0, 1.0),
+            ],
+        };
+        let mut cancel_out = Vec::new();
+        let mut flag_out = Vec::new();
+
+        // Act
+        decode_motion_batch(&action_cancel, &mut cancel_out);
+        decode_motion_batch(&flag_cancel, &mut flag_out);
+
+        // Assert
+        assert_eq!(cancel_out.len(), 2);
+        assert!(
+            cancel_out
+                .iter()
+                .all(|s| s.phase == TouchPhase::Cancel && s.canceled)
+        );
+        assert_eq!(flag_out.len(), 2);
+        assert_eq!(flag_out[0].phase, TouchPhase::Move);
+        assert!(!flag_out[0].canceled);
+        assert_eq!(flag_out[1].phase, TouchPhase::Cancel);
+        assert!(flag_out[1].canceled);
+        assert_eq!(flag_out[1].tool, ToolType::Palm);
+    }
+
+    #[test]
+    fn input_batch_unpacks_historical_samples_with_pressure_tilt_and_orientation() {
+        // Arrange
+        let mut h0 = pointer_sample(1, ToolType::Stylus, 10.0, 20.0, 0.2);
+        h0.tilt = 0.3;
+        h0.orientation = 0.5;
+        let mut h1 = pointer_sample(1, ToolType::Stylus, 15.0, 25.0, 0.5);
+        h1.tilt = 0.35;
+        h1.orientation = 0.6;
+        let mut cur = pointer_sample(1, ToolType::Stylus, 20.0, 30.0, 0.8);
+        cur.tilt = 0.4;
+        cur.orientation = 0.7;
+
+        let batch = MotionBatch {
+            action: MotionAction::Move,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 116,
+            history: vec![
+                HistoricalFrame {
+                    time_ms: 100,
+                    pointers: vec![h0],
+                },
+                HistoricalFrame {
+                    time_ms: 108,
+                    pointers: vec![h1],
+                },
+            ],
+            current: vec![cur],
+        };
+        let mut samples = Vec::new();
+        let mut raw = Vec::new();
+
+        // Act
+        decode_motion_batch(&batch, &mut samples);
+        emit_pen_raw_events(&samples, &mut raw);
+
+        // Assert
+        assert_eq!(samples.len(), 3);
+        assert_eq!(
+            samples.iter().map(|s| s.time_ms).collect::<Vec<_>>(),
+            vec![100, 108, 116]
+        );
+        assert!(samples[0].historical);
+        assert!(samples[1].historical);
+        assert!(!samples[2].historical);
+        assert!(approx_eq(samples[0].pressure, 0.2));
+        assert!(approx_eq(samples[0].tilt, 0.3));
+        assert!(approx_eq(samples[0].orientation, 0.5));
+        assert!(approx_eq(samples[1].pressure, 0.5));
+        assert!(approx_eq(samples[1].tilt, 0.35));
+        assert!(approx_eq(samples[1].orientation, 0.6));
+        assert!(approx_eq(samples[2].pressure, 0.8));
+        assert!(approx_eq(samples[2].tilt, 0.4));
+        assert!(approx_eq(samples[2].orientation, 0.7));
+
+        assert_eq!(raw.len(), 6);
+        assert!(matches!(raw[0], RawEvent::Tablet { x, .. } if approx_eq(x, 10.0)));
+        assert!(matches!(raw[1], RawEvent::PointerMove { x, .. } if approx_eq(x, 10.0)));
+        assert!(matches!(raw[2], RawEvent::Tablet { x, .. } if approx_eq(x, 15.0)));
+        assert!(matches!(raw[3], RawEvent::PointerMove { x, .. } if approx_eq(x, 15.0)));
+        assert!(matches!(raw[4], RawEvent::Tablet { x, .. } if approx_eq(x, 20.0)));
+        assert!(matches!(raw[5], RawEvent::PointerMove { x, .. } if approx_eq(x, 20.0)));
+    }
+
+    #[test]
+    fn input_batch_sanitizes_non_finite_coords_and_axes() {
+        // Arrange
+        let nan_x = pointer_sample(0, ToolType::Stylus, f32::NAN, 10.0, 0.5);
+        let inf_y = pointer_sample(1, ToolType::Stylus, 10.0, f32::INFINITY, 0.5);
+        let dirty = PointerSample {
+            pointer_id: 2,
+            tool: ToolType::Stylus,
+            x: 30.0,
+            y: 40.0,
+            pressure: 1.8,
+            size: f32::NAN,
+            touch_major: -5.0,
+            touch_minor: f32::NEG_INFINITY,
+            tilt: 5.0,
+            orientation: f32::NAN,
+        };
+        let nan_pressure = PointerSample {
+            pointer_id: 3,
+            tool: ToolType::Stylus,
+            x: 50.0,
+            y: 60.0,
+            pressure: f32::NAN,
+            size: -0.2,
+            touch_major: f32::INFINITY,
+            touch_minor: -1.0,
+            tilt: -0.5,
+            orientation: f32::INFINITY,
+        };
+        let batch = MotionBatch {
+            action: MotionAction::Move,
+            action_index: 0,
+            flags: 0,
+            button_state: 0,
+            time_ms: 200,
+            history: Vec::new(),
+            current: vec![nan_x, inf_y, dirty, nan_pressure],
+        };
+        let mut samples = Vec::new();
+
+        // Act
+        decode_motion_batch(&batch, &mut samples);
+
+        // Assert
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].pointer_id, 2);
+        assert!(approx_eq(samples[0].pressure, 1.0));
+        assert!(approx_eq(samples[0].size, 0.0));
+        assert!(approx_eq(samples[0].touch_major, 0.0));
+        assert!(approx_eq(samples[0].touch_minor, 0.0));
+        assert!(approx_eq(samples[0].tilt, std::f32::consts::FRAC_PI_2));
+        assert!(approx_eq(samples[0].orientation, 0.0));
+
+        assert_eq!(samples[1].pointer_id, 3);
+        assert!(approx_eq(samples[1].pressure, 0.0));
+        assert!(approx_eq(samples[1].size, 0.0));
+        assert!(approx_eq(samples[1].touch_major, 0.0));
+        assert!(approx_eq(samples[1].touch_minor, 0.0));
+        assert!(approx_eq(samples[1].tilt, 0.0));
+        assert!(approx_eq(samples[1].orientation, 0.0));
+    }
 }
