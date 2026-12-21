@@ -393,6 +393,9 @@ flowchart TD
   T229 --> T232
   T228 --> T233[T233 PDF pages as backgrounds]
   T227 --> T233
+  T229 --> T234[T234 Android rotation and EGL surface resize]
+  T230 --> T234
+  T231 --> T234
 ```
 
 ## Waves (tasks in one wave run in parallel)
@@ -504,7 +507,7 @@ flowchart TD
 | 102 | [[T229 Android platform]] |
 | 103 | [[T230 Touch and pen input on Android]] |
 | 104 | [[T231 Touch interface]] |
-| 105 | [[T232 Stroke times and session mode]] |
+| 105 | [[T232 Stroke times and session mode]] · [[T234 Android rotation and EGL surface resize]] |
 | 106 | [[T233 PDF pages as backgrounds]] |
 
 ## Status
@@ -742,3 +745,4 @@ flowchart TD
 | [[T231 Touch interface]] | done | T230, T226 | `task/T231-touch-interface` |
 | [[T232 Stroke times and session mode]] | todo | T228, T229 | `task/T232-stroke-times-and-session-mode` |
 | [[T233 PDF pages as backgrounds]] | todo | T228, T227 | `task/T233-pdf-pages-as-backgrounds` |
+| [[T234 Android rotation and EGL surface resize]] | ready | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
