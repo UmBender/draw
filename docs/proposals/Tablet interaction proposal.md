@@ -2,7 +2,7 @@
 title: Tablet interaction proposal
 task: "[[T226 Tablet interaction proposal]]"
 date: 2026-12-20
-status: awaiting-verdicts
+status: decided
 tags: [proposal]
 ---
 
@@ -289,25 +289,25 @@ The owner fills *Verdict* with `accepted`, `later` or `rejected`.
 
 | # | Idea | Value | Size | Risk | Cost | Score | Verdict |
 |---|------|-------|------|------|------|-------|---------|
-| 1 | P1 Pen draws, finger pans and zooms | 5 | S | low | 1 | 5.00 | pending |
-| 2 | P2 Stylus barrel button and flipped eraser end | 5 | S | low | 1 | 5.00 | pending |
-| 3 | G1 Two-finger pinch zoom and pan | 5 | S | low | 1 | 5.00 | pending |
-| 4 | G2 Two-finger tap undo and three-finger tap redo | 5 | S | low | 1 | 5.00 | pending |
-| 5 | P4 Pen hover cursor and historical high-rate samples | 4 | S | low | 1 | 4.00 | pending |
-| 6 | G4 Hold-at-end stroke shape recognition | 4 | S | low | 1 | 4.00 | pending |
-| 7 | T2 Screen-edge safe zones and system gesture exclusion | 4 | S | low | 1 | 4.00 | pending |
-| 8 | L1 Adaptive portrait and split-screen toolbar reflow | 4 | S | low | 1 | 4.00 | pending |
-| 9 | L2 Movable dock edge and left/right-handed mirror | 3 | S | low | 1 | 3.00 | pending |
-| 10 | P3 Hardware and software palm rejection | 5 | M | low | 2 | 2.50 | pending |
-| 11 | T1 Density-scaled 48 dp touch targets and enlarged handles | 5 | M | low | 2 | 2.50 | pending |
-| 12 | M1 Compact floating dock toolbar with colour and width popover | 5 | M | low | 2 | 2.50 | pending |
-| 13 | M2 Floating contextual selection bar | 4 | M | low | 2 | 2.00 | pending |
-| 14 | M3 Touch-friendly command palette and document menu | 4 | M | low | 2 | 2.00 | pending |
-| 15 | M4 Page switcher and background layer drawer | 4 | M | low | 2 | 2.00 | pending |
-| 16 | K1 On-screen keyboard integration and TeX formula accessory bar | 4 | M | medium | 3 | 1.33 | pending |
-| 17 | G3 Long press for quick selection and context actions | 3 | M | medium | 3 | 1.00 | pending |
-| 18 | M5 Optional radial quick menu | 2 | M | medium | 3 | 0.67 | pending |
-| 19 | K2 Handwriting-to-TeX conversion button | 2 | L | high | 6 | 0.33 | pending |
+| 1 | P1 Pen draws, finger pans and zooms | 5 | S | low | 1 | 5.00 | accepted |
+| 2 | P2 Stylus barrel button and flipped eraser end | 5 | S | low | 1 | 5.00 | accepted |
+| 3 | G1 Two-finger pinch zoom and pan | 5 | S | low | 1 | 5.00 | accepted |
+| 4 | G2 Two-finger tap undo and three-finger tap redo | 5 | S | low | 1 | 5.00 | accepted |
+| 5 | P4 Pen hover cursor and historical high-rate samples | 4 | S | low | 1 | 4.00 | accepted |
+| 6 | G4 Hold-at-end stroke shape recognition | 4 | S | low | 1 | 4.00 | accepted |
+| 7 | T2 Screen-edge safe zones and system gesture exclusion | 4 | S | low | 1 | 4.00 | accepted |
+| 8 | L1 Adaptive portrait and split-screen toolbar reflow | 4 | S | low | 1 | 4.00 | accepted |
+| 9 | L2 Movable dock edge and left/right-handed mirror | 3 | S | low | 1 | 3.00 | accepted |
+| 10 | P3 Hardware and software palm rejection | 5 | M | low | 2 | 2.50 | accepted |
+| 11 | T1 Density-scaled 48 dp touch targets and enlarged handles | 5 | M | low | 2 | 2.50 | accepted |
+| 12 | M1 Compact floating dock toolbar with colour and width popover | 5 | M | low | 2 | 2.50 | accepted |
+| 13 | M2 Floating contextual selection bar | 4 | M | low | 2 | 2.00 | accepted |
+| 14 | M3 Touch-friendly command palette and document menu | 4 | M | low | 2 | 2.00 | accepted |
+| 15 | M4 Page switcher and background layer drawer | 4 | M | low | 2 | 2.00 | accepted |
+| 16 | K1 On-screen keyboard integration and TeX formula accessory bar | 4 | M | medium | 3 | 1.33 | later |
+| 17 | G3 Long press for quick selection and context actions | 3 | M | medium | 3 | 1.00 | later |
+| 18 | M5 Optional radial quick menu | 2 | M | medium | 3 | 0.67 | later |
+| 19 | K2 Handwriting-to-TeX conversion button | 2 | L | high | 6 | 0.33 | rejected |
 
 ## Recommended short list
 
@@ -356,6 +356,14 @@ them: `P2`, `P4`, `G4` in T230, and `T1`, `T2`, `M2`, `M3`, `M4`, `L1` (plus
    [[ADR-0014 Minimal dependencies and no unsafe]] and
    [[ADR-T82-1 Shipped binary limit of 20 MiB]]. Recommendation: **reject `K2`**
    (consistent with `I3` in [[Feature proposal]]).
+
+**Recorded verdicts (2026-12-20)**
+
+- **Accepted for [[T230 Touch and pen input on Android]]:** `P1`, `P2`, `P3`, `P4`, `G1`, `G2`, `G4`.
+- **Accepted for [[T231 Touch interface]]:** `T1`, `T2`, `M1`, `M2`, `M3`, `M4`, `L1`, `L2`.
+- **Deferred (`later`):** `K1` (on-screen keyboard & TeX accessory bar, follow-up task after T231), `G3` (long-press context), `M5` (optional radial quick menu).
+- **Rejected (`rejected`):** `K2` (handwriting-to-TeX — may be revisited in the distant future, rejected for now per `ADR-0014` and `ADR-T82-1`).
+- **Decisions:** 1-finger pan by default with a "Finger draws" toggle in `⋯`; stylus barrel button acts as a temporary eraser; top horizontal dock default with `L2` allowing left/right docking.
 
 ## Ideas
 
