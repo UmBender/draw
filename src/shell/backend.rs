@@ -21,6 +21,10 @@ pub enum Backend {
     /// The Win32 window with Direct3D 11 (T192); never picked by
     /// `--backend`, which only names the Linux backends.
     Windows,
+    /// The Android `NativeActivity` window with EGL/OpenGL ES 3.0 (T229);
+    /// never picked by `--backend`, which only names the Linux backends.
+    #[cfg(target_os = "android")]
+    Android,
 }
 
 impl Backend {
@@ -40,6 +44,8 @@ impl Backend {
             Self::X11 => "x11",
             Self::Wayland => "wayland",
             Self::Windows => "windows",
+            #[cfg(target_os = "android")]
+            Self::Android => "android",
         }
     }
 }
@@ -55,6 +61,30 @@ pub fn ignored_on_windows(requested: Option<Backend>) -> Option<String> {
             backend.name()
         )
     })
+}
+
+/// The warning `main` prints on Android when `--backend` was given
+/// (`requested`): the flag only picks Linux backends and is ignored.
+/// `None` when no backend was asked for.
+#[must_use]
+pub fn ignored_on_android(requested: Option<Backend>) -> Option<String> {
+    requested.map(|backend| {
+        format!(
+            "--backend {} is ignored on Android: the flag only picks a Linux backend",
+            backend.name()
+        )
+    })
+}
+
+/// Wheel units the Android `AMotionEvent` scroll axes report per wheel notch.
+pub const ANDROID_WHEEL_UNITS_PER_NOTCH: f32 = 1.0;
+
+/// Creates an Android [`draw_sys::android::AndroidPlatform`] instance for the
+/// shell on Android targets.
+#[cfg(target_os = "android")]
+#[must_use]
+pub fn android_platform() -> draw_sys::android::AndroidPlatform {
+    draw_sys::android::AndroidPlatform::new()
 }
 
 /// The backend for `requested` (`--backend`, `None` when not given) in a
@@ -253,6 +283,41 @@ mod tests {
         assert_eq!(Backend::Windows.name(), "windows");
         assert_eq!(Backend::from_name("windows"), None);
         assert_eq!(Backend::from_name(" WINDOWS "), None);
+    }
+
+    #[test]
+    fn wheel_unit_for_android() {
+        // Arrange / Act / Assert: Android AMotionEvent scroll axes report notches.
+        assert!((ANDROID_WHEEL_UNITS_PER_NOTCH - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn android_backend_is_not_a_cli_flag_value() {
+        // Arrange / Act / Assert: `--backend` only selects Linux desktop backends.
+        #[cfg(target_os = "android")]
+        assert_eq!(Backend::Android.name(), "android");
+        assert_eq!(Backend::from_name("android"), None);
+        assert_eq!(Backend::from_name(" ANDROID "), None);
+    }
+
+    #[test]
+    fn backend_flag_is_ignored_on_android() {
+        // Arrange / Act
+        let none = ignored_on_android(None);
+        let x11 = ignored_on_android(Some(Backend::X11));
+        let wayland = ignored_on_android(Some(Backend::Wayland));
+
+        // Assert: no warning when omitted, and a warning naming `--backend` when given.
+        assert_eq!(none, None);
+        assert!(
+            x11.as_deref()
+                .is_some_and(|text| text.contains("--backend") && text.contains("Android"))
+        );
+        assert!(
+            wayland
+                .as_deref()
+                .is_some_and(|text| text.contains("--backend") && text.contains("Android"))
+        );
     }
 
     proptest! {

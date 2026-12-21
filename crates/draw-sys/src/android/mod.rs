@@ -1,0 +1,938 @@
+//! Android `Platform` implementation and host-testable platform primitives
+//! (T229, ADR-T229-1).
+
+#![cfg_attr(target_os = "android", allow(unsafe_code))]
+
+use std::collections::VecDeque;
+use std::future::Future;
+
+use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
+
+pub mod egl;
+#[cfg(target_os = "android")]
+pub mod ffi;
+pub mod input;
+pub mod keymap;
+pub mod lifecycle;
+pub mod storage;
+
+use self::egl::SurfaceState;
+use self::input::{MotionDisposition, MotionSample};
+use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
+use self::storage::{AndroidPaths, SafQueue};
+
+/// Android implementation of [`crate::platform::Platform`] with a pure,
+/// host-testable command/event harness.
+#[derive(Debug, Default)]
+pub struct AndroidPlatform {
+    lifecycle: LifecycleState,
+    surface: SurfaceState,
+    events: VecDeque<RawEvent>,
+    clipboard_text: Option<String>,
+    clipboard_png: Vec<u8>,
+    update_scheduled: bool,
+    paths: Option<AndroidPaths>,
+    saf_queue: SafQueue,
+}
+
+impl AndroidPlatform {
+    /// Creates an inactive Android platform waiting for `Create` and
+    /// `InitWindow` lifecycle commands.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Applies one lifecycle [`AppCmd`], updates surface-loss state, queues
+    /// any resulting [`RawEvent`]s, and returns the [`LifecycleEffects`].
+    pub fn push_cmd(&mut self, cmd: AppCmd) -> LifecycleEffects {
+        let effects = self.lifecycle.apply(cmd);
+        match effects.surface {
+            SurfaceAction::Create => {
+                let _ = self.surface.on_init_window();
+            }
+            SurfaceAction::Destroy => {
+                self.surface.on_term_window();
+            }
+            SurfaceAction::None => {}
+        }
+        if let Some(metrics) = effects.resize {
+            self.events.push_back(RawEvent::Resize(metrics));
+        }
+        if let Some(focused) = effects.focus {
+            self.events.push_back(RawEvent::Focus(focused));
+        }
+        effects
+    }
+
+    /// Decodes a baseline mouse [`MotionSample`] into queued [`RawEvent`]s.
+    pub fn push_motion(&mut self, sample: MotionSample) -> MotionDisposition {
+        let mut decoded = Vec::new();
+        let disposition = input::decode_motion_sample(sample, &mut decoded);
+        self.events.extend(decoded);
+        disposition
+    }
+
+    /// Decodes an Android key event into queued [`RawEvent`]s.
+    pub fn push_key(&mut self, action: i32, keycode: i32, meta_state: i32, repeat_count: i32) {
+        let mut decoded = Vec::new();
+        keymap::decode_key_event(action, keycode, meta_state, repeat_count, &mut decoded);
+        self.events.extend(decoded);
+    }
+
+    /// Current safe-area insets in logical dp (ready for T231).
+    #[must_use]
+    pub fn safe_insets(&self) -> SafeInsets {
+        self.lifecycle.safe_insets()
+    }
+
+    /// Takes and clears the sticky EGL surface/device-loss flag (ADR-T189-2).
+    pub fn take_device_lost(&mut self) -> bool {
+        self.surface.take_device_lost()
+    }
+
+    /// Resolved app-private storage directories, if initialized.
+    #[must_use]
+    pub fn paths(&self) -> Option<&AndroidPaths> {
+        self.paths.as_ref()
+    }
+
+    /// Sets the resolved app-private storage directories.
+    pub fn set_paths(&mut self, paths: AndroidPaths) {
+        self.paths = Some(paths);
+    }
+
+    /// Shared reference to the Storage Access Framework request/result queue.
+    #[must_use]
+    pub fn saf_queue(&self) -> &SafQueue {
+        &self.saf_queue
+    }
+
+    /// Mutable reference to the Storage Access Framework request/result queue.
+    pub fn saf_queue_mut(&mut self) -> &mut SafQueue {
+        &mut self.saf_queue
+    }
+}
+
+impl Platform for AndroidPlatform {
+    fn poll(&mut self, out: &mut Vec<RawEvent>) {
+        out.extend(self.events.drain(..));
+    }
+
+    fn window(&mut self) -> WindowMetrics {
+        self.lifecycle.window_metrics()
+    }
+
+    fn clipboard_text(&mut self) -> Option<String> {
+        self.clipboard_text.clone()
+    }
+
+    fn set_clipboard_text(&mut self, text: &str) {
+        self.clipboard_text = Some(text.to_owned());
+    }
+
+    fn set_clipboard_png(&mut self, png: &[u8]) {
+        self.clipboard_png.clear();
+        self.clipboard_png.extend_from_slice(png);
+    }
+
+    fn schedule_update(&mut self) {
+        self.update_scheduled = true;
+    }
+
+    fn skips_idle_swap(&self) -> bool {
+        true
+    }
+
+    fn paused(&self) -> bool {
+        self.lifecycle.paused()
+    }
+
+    fn close_state(&self) -> CloseState {
+        self.lifecycle.close_state()
+    }
+
+    fn next_frame(&mut self) -> impl Future<Output = ()> {
+        self.update_scheduled = false;
+        std::future::ready(())
+    }
+
+    fn next_idle(&mut self) -> impl Future<Output = ()> {
+        self.update_scheduled = false;
+        std::future::ready(())
+    }
+}
+
+#[cfg(target_os = "android")]
+mod native_entry {
+    use std::collections::VecDeque;
+    use std::ffi::{CStr, OsStr, c_char, c_int, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::PathBuf;
+    use std::ptr::null_mut;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread;
+
+    use super::AndroidPlatform;
+    use super::egl::AndroidEglContext;
+    use super::ffi::{
+        AAssetManager, AInputQueue, ALooper, ANativeActivity, ANativeWindow, ARect, AndroidLib,
+    };
+    use super::lifecycle::{AppCmd, ContentRect};
+    use super::storage::AndroidPaths;
+    use crate::platform::Platform;
+
+    const LOOPER_ID_INPUT: c_int = 1;
+
+    /// Raw NDK pointer synchronized across the Java UI and Rust app threads by
+    /// [`NativeAppBridge`]'s mutex and `Condvar` handshakes.
+    struct SendPtr<T>(*mut T);
+
+    impl<T> Clone for SendPtr<T> {
+        fn clone(&self) -> Self {
+            *self
+        }
+    }
+
+    impl<T> Copy for SendPtr<T> {}
+
+    // TEST: android_platform_pure_harness_implements_platform_trait
+    // SAFETY: NDK pointers are never dereferenced concurrently; callbacks
+    // wait on the bridge `Condvar` before Android destroys any native handle.
+    unsafe impl<T> Send for SendPtr<T> {}
+
+    enum NativeCmd {
+        Lifecycle(AppCmd),
+        RedrawNeeded,
+        InitWindow {
+            window: SendPtr<ANativeWindow>,
+            asset_manager: SendPtr<AAssetManager>,
+        },
+        TermWindow {
+            sync_seq: u64,
+        },
+        WindowResized {
+            window: SendPtr<ANativeWindow>,
+        },
+        ConfigChanged {
+            asset_manager: SendPtr<AAssetManager>,
+        },
+        InputQueueCreated(SendPtr<AInputQueue>),
+        InputQueueDestroyed {
+            queue: SendPtr<AInputQueue>,
+            sync_seq: u64,
+        },
+        Destroy {
+            sync_seq: u64,
+        },
+    }
+
+    struct BridgeState {
+        commands: VecDeque<NativeCmd>,
+        looper: Option<SendPtr<ALooper>>,
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        wake_fn: Option<unsafe extern "C" fn(*mut ALooper)>,
+        next_sync_seq: u64,
+        acked_sync_seq: u64,
+        exited: bool,
+    }
+
+    struct NativeAppBridge {
+        state: Mutex<BridgeState>,
+        condvar: Condvar,
+    }
+
+    impl NativeAppBridge {
+        fn new() -> Self {
+            Self {
+                state: Mutex::new(BridgeState {
+                    commands: VecDeque::new(),
+                    looper: None,
+                    wake_fn: None,
+                    next_sync_seq: 0,
+                    acked_sync_seq: 0,
+                    exited: false,
+                }),
+                condvar: Condvar::new(),
+            }
+        }
+
+        fn push(&self, cmd: NativeCmd) {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.commands.push_back(cmd);
+            Self::wake_locked(&state);
+            self.condvar.notify_all();
+        }
+
+        fn push_sync(&self, make_cmd: impl FnOnce(u64) -> NativeCmd) {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.exited {
+                return;
+            }
+            state.next_sync_seq = state.next_sync_seq.saturating_add(1);
+            let seq = state.next_sync_seq;
+            state.commands.push_back(make_cmd(seq));
+            Self::wake_locked(&state);
+            self.condvar.notify_all();
+
+            while !state.exited && state.acked_sync_seq < seq {
+                state = self
+                    .condvar
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+        }
+
+        fn ack_sync(&self, seq: u64) {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if seq > state.acked_sync_seq {
+                state.acked_sync_seq = seq;
+            }
+            self.condvar.notify_all();
+        }
+
+        fn wake_locked(state: &BridgeState) {
+            if let (Some(SendPtr(looper)), Some(wake)) = (state.looper, state.wake_fn)
+                && !looper.is_null()
+            {
+                // TEST: android_platform_pure_harness_implements_platform_trait
+                // SAFETY: `looper` and `wake` are registered by the app thread while
+                // `AndroidLib` is alive and cleared under `self.state` before thread exit.
+                unsafe { wake(looper) };
+            }
+        }
+    }
+
+    /// Reads an optional NUL-terminated C path pointer into a [`PathBuf`].
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, it must point to a valid NUL-terminated C string.
+    // TEST: storage_paths_prefer_external_files_and_fallback_to_internal
+    unsafe fn c_path_to_buf(ptr: *const c_char) -> Option<PathBuf> {
+        if ptr.is_null() {
+            return None;
+        }
+        // TEST: storage_paths_prefer_external_files_and_fallback_to_internal
+        // SAFETY: caller guarantees `ptr` is a valid NUL-terminated string.
+        let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes();
+        if bytes.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(OsStr::from_bytes(bytes)))
+        }
+    }
+
+    /// Retrieves a borrowed reference to the [`Arc<NativeAppBridge>`] stored in
+    /// `activity.instance`.
+    ///
+    /// # Safety
+    /// `activity` must be a valid `ANativeActivity` pointer whose `instance`
+    /// holds a pointer created by [`ANativeActivity_onCreate`] (or null).
+    // TEST: android_platform_pure_harness_implements_platform_trait
+    unsafe fn bridge_ref<'a>(activity: *mut ANativeActivity) -> Option<&'a Arc<NativeAppBridge>> {
+        if activity.is_null() {
+            return None;
+        }
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: `activity` is non-null and valid for the duration of the callback.
+        let instance = unsafe { (*activity).instance };
+        if instance.is_null() {
+            return None;
+        }
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: `instance` was produced by `Box::into_raw(Box::new(Arc<NativeAppBridge>))`
+        // and stays alive until `on_destroy` reclaims it.
+        Some(unsafe { &*instance.cast::<Arc<NativeAppBridge>>() })
+    }
+
+    fn run_app_thread(bridge: &Arc<NativeAppBridge>, initial_paths: Option<AndroidPaths>) {
+        let Ok(android) = AndroidLib::load() else {
+            let mut state = bridge
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.exited = true;
+            bridge.condvar.notify_all();
+            return;
+        };
+
+        let looper = android.looper_prepare();
+        {
+            let mut state = bridge
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.looper = Some(SendPtr(looper));
+            state.wake_fn = Some(android.looper_wake_fn());
+        }
+
+        let mut platform = AndroidPlatform::new();
+        if let Some(paths) = initial_paths {
+            platform.set_paths(paths);
+        }
+        let _ = platform.push_cmd(AppCmd::Create);
+
+        let mut egl = AndroidEglContext::new().ok();
+        let mut active_window: *mut ANativeWindow = null_mut();
+        let mut active_input_queue: *mut AInputQueue = null_mut();
+        let mut raw_events = Vec::new();
+        let mut running = true;
+
+        while running {
+            let timeout_ms = if platform.paused() { -1 } else { 16 };
+            let ident = android.looper_poll_once(timeout_ms);
+            if ident == LOOPER_ID_INPUT && !active_input_queue.is_null() {
+                raw_events.clear();
+                // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                // SAFETY: `active_input_queue` is attached to this thread's looper and
+                // stays live until `InputQueueDestroyed` finishes its `Condvar` handshake.
+                unsafe { android.drain_input_queue(active_input_queue, &mut raw_events) };
+                platform.events.extend(raw_events.drain(..));
+            }
+
+            let pending: Vec<NativeCmd> = {
+                let mut state = bridge
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.commands.drain(..).collect()
+            };
+
+            for cmd in pending {
+                match cmd {
+                    NativeCmd::Lifecycle(app_cmd) => {
+                        let _ = platform.push_cmd(app_cmd);
+                    }
+                    NativeCmd::RedrawNeeded => {
+                        platform.schedule_update();
+                    }
+                    NativeCmd::InitWindow {
+                        window: SendPtr(window),
+                        asset_manager: SendPtr(asset_manager),
+                    } => {
+                        active_window = window;
+                        if !window.is_null() {
+                            // TEST: lifecycle_create_start_resume_init_window_becomes_active
+                            // SAFETY: `window` and `asset_manager` are live until `TermWindow` / `Destroy`.
+                            let (width_px, height_px) = unsafe { android.window_size(window) };
+                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+                            // SAFETY: `asset_manager` is valid for the activity's lifetime.
+                            let density_dpi = unsafe { android.density_dpi(asset_manager) };
+                            if let Some(ctx) = egl.as_mut() {
+                                // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+                                // SAFETY: `window` stays valid until `detach_window` runs on `TermWindow`.
+                                let _ = unsafe { ctx.attach_window(window, &android) };
+                            }
+                            let _ = platform.push_cmd(AppCmd::InitWindow {
+                                width_px,
+                                height_px,
+                                density_dpi,
+                            });
+                        }
+                    }
+                    NativeCmd::TermWindow { sync_seq } => {
+                        if let Some(ctx) = egl.as_mut() {
+                            ctx.detach_window();
+                        }
+                        active_window = null_mut();
+                        let _ = platform.push_cmd(AppCmd::TermWindow);
+                        bridge.ack_sync(sync_seq);
+                    }
+                    NativeCmd::WindowResized {
+                        window: SendPtr(window),
+                    } => {
+                        if !window.is_null() {
+                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+                            // SAFETY: `window` is live until `TermWindow`.
+                            let (width_px, height_px) = unsafe { android.window_size(window) };
+                            let _ = platform.push_cmd(AppCmd::WindowResized {
+                                width_px,
+                                height_px,
+                            });
+                        }
+                    }
+                    NativeCmd::ConfigChanged {
+                        asset_manager: SendPtr(asset_manager),
+                    } => {
+                        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+                        // SAFETY: `asset_manager` is valid for the activity's lifetime.
+                        let density_dpi = unsafe { android.density_dpi(asset_manager) };
+                        let (width_px, height_px) = if active_window.is_null() {
+                            (0, 0)
+                        } else {
+                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+                            // SAFETY: `active_window` is live until `TermWindow`.
+                            unsafe { android.window_size(active_window) }
+                        };
+                        let _ = platform.push_cmd(AppCmd::ConfigChanged {
+                            width_px,
+                            height_px,
+                            density_dpi,
+                        });
+                    }
+                    NativeCmd::InputQueueCreated(SendPtr(queue)) => {
+                        if !queue.is_null() && !looper.is_null() {
+                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                            // SAFETY: `queue` and `looper` are valid, live NDK handles.
+                            unsafe { android.attach_input_queue(queue, looper, LOOPER_ID_INPUT) };
+                            active_input_queue = queue;
+                        }
+                    }
+                    NativeCmd::InputQueueDestroyed {
+                        queue: SendPtr(queue),
+                        sync_seq,
+                    } => {
+                        if !queue.is_null() {
+                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                            // SAFETY: `queue` is live until this handshake completes.
+                            unsafe { android.detach_input_queue(queue) };
+                        }
+                        if active_input_queue == queue {
+                            active_input_queue = null_mut();
+                        }
+                        bridge.ack_sync(sync_seq);
+                    }
+                    NativeCmd::Destroy { sync_seq } => {
+                        if let Some(ctx) = egl.as_mut() {
+                            ctx.detach_window();
+                        }
+                        if !active_input_queue.is_null() {
+                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                            // SAFETY: `active_input_queue` is detached before exit.
+                            unsafe { android.detach_input_queue(active_input_queue) };
+                            active_input_queue = null_mut();
+                        }
+                        active_window = null_mut();
+                        let _ = platform.push_cmd(AppCmd::Destroy);
+                        bridge.ack_sync(sync_seq);
+                        running = false;
+                    }
+                }
+            }
+        }
+
+        {
+            let mut state = bridge
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.looper = None;
+            state.wake_fn = None;
+            state.exited = true;
+            bridge.condvar.notify_all();
+        }
+    }
+
+    // TEST: android_platform_pure_harness_implements_platform_trait
+    unsafe extern "C" fn on_start(activity: *mut ANativeActivity) {
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::Lifecycle(AppCmd::Start));
+        }
+    }
+
+    // TEST: android_platform_pure_harness_implements_platform_trait
+    unsafe extern "C" fn on_resume(activity: *mut ANativeActivity) {
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::Lifecycle(AppCmd::Resume));
+        }
+    }
+
+    // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
+    unsafe extern "C" fn on_save_instance_state(
+        activity: *mut ANativeActivity,
+        out_len: *mut usize,
+    ) -> *mut c_void {
+        if !out_len.is_null() {
+            // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
+            // SAFETY: `NativeActivity` passes a valid writable `out_len` pointer.
+            unsafe { *out_len = 0 };
+        }
+        // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::Lifecycle(AppCmd::SaveState));
+        }
+        null_mut()
+    }
+
+    // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
+    unsafe extern "C" fn on_pause(activity: *mut ANativeActivity) {
+        // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::Lifecycle(AppCmd::Pause));
+        }
+    }
+
+    // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
+    unsafe extern "C" fn on_stop(activity: *mut ANativeActivity) {
+        // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::Lifecycle(AppCmd::Stop));
+        }
+    }
+
+    // TEST: lifecycle_destroy_sets_session_ending_and_flushes_autosave
+    unsafe extern "C" fn on_destroy(activity: *mut ANativeActivity) {
+        if activity.is_null() {
+            return;
+        }
+        // TEST: lifecycle_destroy_sets_session_ending_and_flushes_autosave
+        // SAFETY: `activity` is valid and `on_destroy` is the final callback.
+        let instance = unsafe { (*activity).instance };
+        if instance.is_null() {
+            return;
+        }
+        // TEST: lifecycle_destroy_sets_session_ending_and_flushes_autosave
+        // SAFETY: `instance` was allocated with `Box::into_raw` in `ANativeActivity_onCreate`
+        // and is reclaimed once here.
+        let bridge = unsafe { Box::from_raw(instance.cast::<Arc<NativeAppBridge>>()) };
+        // TEST: lifecycle_destroy_sets_session_ending_and_flushes_autosave
+        // SAFETY: clearing `instance` prevents any subsequent use after free.
+        unsafe { (*activity).instance = null_mut() };
+        bridge.push_sync(|sync_seq| NativeCmd::Destroy { sync_seq });
+    }
+
+    // TEST: lifecycle_focus_changes_emit_focus_events_without_destroying_surface
+    unsafe extern "C" fn on_window_focus_changed(activity: *mut ANativeActivity, focused: c_int) {
+        // TEST: lifecycle_focus_changes_emit_focus_events_without_destroying_surface
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            let cmd = if focused != 0 {
+                AppCmd::GainedFocus
+            } else {
+                AppCmd::LostFocus
+            };
+            bridge.push(NativeCmd::Lifecycle(cmd));
+        }
+    }
+
+    // TEST: lifecycle_create_start_resume_init_window_becomes_active
+    unsafe extern "C" fn on_native_window_created(
+        activity: *mut ANativeActivity,
+        window: *mut ANativeWindow,
+    ) {
+        // TEST: lifecycle_create_start_resume_init_window_becomes_active
+        // SAFETY: invoked by `NativeActivity` with valid `activity` and `window` pointers.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            // TEST: lifecycle_create_start_resume_init_window_becomes_active
+            // SAFETY: `activity` is non-null and valid.
+            let asset_manager = unsafe { (*activity).asset_manager };
+            bridge.push(NativeCmd::InitWindow {
+                window: SendPtr(window),
+                asset_manager: SendPtr(asset_manager),
+            });
+        }
+    }
+
+    // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+    unsafe extern "C" fn on_native_window_resized(
+        activity: *mut ANativeActivity,
+        window: *mut ANativeWindow,
+    ) {
+        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+        // SAFETY: invoked by `NativeActivity` with valid `activity` and `window` pointers.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::WindowResized {
+                window: SendPtr(window),
+            });
+        }
+    }
+
+    // TEST: lifecycle_create_start_resume_init_window_becomes_active
+    unsafe extern "C" fn on_native_window_redraw_needed(
+        activity: *mut ANativeActivity,
+        _window: *mut ANativeWindow,
+    ) {
+        // TEST: lifecycle_create_start_resume_init_window_becomes_active
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::RedrawNeeded);
+        }
+    }
+
+    // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+    unsafe extern "C" fn on_native_window_destroyed(
+        activity: *mut ANativeActivity,
+        _window: *mut ANativeWindow,
+    ) {
+        // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push_sync(|sync_seq| NativeCmd::TermWindow { sync_seq });
+        }
+    }
+
+    // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+    unsafe extern "C" fn on_input_queue_created(
+        activity: *mut ANativeActivity,
+        queue: *mut AInputQueue,
+    ) {
+        // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+        // SAFETY: invoked by `NativeActivity` with valid `activity` and `queue` pointers.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::InputQueueCreated(SendPtr(queue)));
+        }
+    }
+
+    // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+    unsafe extern "C" fn on_input_queue_destroyed(
+        activity: *mut ANativeActivity,
+        queue: *mut AInputQueue,
+    ) {
+        // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+        // SAFETY: invoked by `NativeActivity` with valid `activity` and `queue` pointers.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push_sync(|sync_seq| NativeCmd::InputQueueDestroyed {
+                queue: SendPtr(queue),
+                sync_seq,
+            });
+        }
+    }
+
+    // TEST: lifecycle_safe_insets_from_content_rect_scales_and_clamps
+    unsafe extern "C" fn on_content_rect_changed(
+        activity: *mut ANativeActivity,
+        rect: *const ARect,
+    ) {
+        if rect.is_null() {
+            return;
+        }
+        // TEST: lifecycle_safe_insets_from_content_rect_scales_and_clamps
+        // SAFETY: `rect` is non-null and valid for the duration of the callback.
+        let r = unsafe { *rect };
+        // TEST: lifecycle_safe_insets_from_content_rect_scales_and_clamps
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::Lifecycle(AppCmd::ContentRectChanged(
+                ContentRect {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
+                },
+            )));
+        }
+    }
+
+    // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+    unsafe extern "C" fn on_configuration_changed(activity: *mut ANativeActivity) {
+        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+            // SAFETY: `activity` is non-null and valid.
+            let asset_manager = unsafe { (*activity).asset_manager };
+            bridge.push(NativeCmd::ConfigChanged {
+                asset_manager: SendPtr(asset_manager),
+            });
+        }
+    }
+
+    // TEST: lifecycle_low_memory_requests_cache_trim_only
+    unsafe extern "C" fn on_low_memory(activity: *mut ANativeActivity) {
+        // TEST: lifecycle_low_memory_requests_cache_trim_only
+        // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
+        if let Some(bridge) = unsafe { bridge_ref(activity) } {
+            bridge.push(NativeCmd::Lifecycle(AppCmd::LowMemory));
+        }
+    }
+
+    /// Entry point invoked by `android.app.NativeActivity` when `libdraw.so` is
+    /// loaded.
+    ///
+    /// # Safety
+    /// Called by Android's `NativeActivity` C glue with a valid, non-null
+    /// `activity` pointer whose `callbacks` field is writable for the lifetime
+    /// of the activity.
+    // TEST: android_platform_pure_harness_implements_platform_trait
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn ANativeActivity_onCreate(
+        activity: *mut ANativeActivity,
+        _saved_state: *mut c_void,
+        _saved_state_size: usize,
+    ) {
+        if activity.is_null() {
+            return;
+        }
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: caller guarantees `activity` is a valid, non-null `ANativeActivity`.
+        let callbacks = unsafe { (*activity).callbacks };
+        if callbacks.is_null() {
+            return;
+        }
+
+        // TEST: storage_paths_prefer_external_files_and_fallback_to_internal
+        // SAFETY: `activity`'s data path pointers are either null or valid NUL-terminated strings.
+        let external = unsafe { c_path_to_buf((*activity).external_data_path) };
+        // TEST: storage_paths_prefer_external_files_and_fallback_to_internal
+        // SAFETY: `activity`'s data path pointers are either null or valid NUL-terminated strings.
+        let internal = unsafe { c_path_to_buf((*activity).internal_data_path) };
+        let initial_paths =
+            AndroidPaths::from_activity_dirs(external.as_deref(), internal.as_deref()).ok();
+
+        let bridge = Arc::new(NativeAppBridge::new());
+        let boxed = Box::new(Arc::clone(&bridge));
+        // TEST: android_platform_pure_harness_implements_platform_trait
+        // SAFETY: `activity` and `callbacks` are valid and writable during `onCreate`.
+        unsafe {
+            (*activity).instance = Box::into_raw(boxed).cast();
+            (*callbacks).on_start = Some(on_start);
+            (*callbacks).on_resume = Some(on_resume);
+            (*callbacks).on_save_instance_state = Some(on_save_instance_state);
+            (*callbacks).on_pause = Some(on_pause);
+            (*callbacks).on_stop = Some(on_stop);
+            (*callbacks).on_destroy = Some(on_destroy);
+            (*callbacks).on_window_focus_changed = Some(on_window_focus_changed);
+            (*callbacks).on_native_window_created = Some(on_native_window_created);
+            (*callbacks).on_native_window_resized = Some(on_native_window_resized);
+            (*callbacks).on_native_window_redraw_needed = Some(on_native_window_redraw_needed);
+            (*callbacks).on_native_window_destroyed = Some(on_native_window_destroyed);
+            (*callbacks).on_input_queue_created = Some(on_input_queue_created);
+            (*callbacks).on_input_queue_destroyed = Some(on_input_queue_destroyed);
+            (*callbacks).on_content_rect_changed = Some(on_content_rect_changed);
+            (*callbacks).on_configuration_changed = Some(on_configuration_changed);
+            (*callbacks).on_low_memory = Some(on_low_memory);
+        }
+
+        let thread_bridge = Arc::clone(&bridge);
+        if thread::Builder::new()
+            .name("draw-android".to_owned())
+            .spawn(move || run_app_thread(&thread_bridge, initial_paths))
+            .is_err()
+        {
+            let mut state = bridge
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.exited = true;
+            bridge.condvar.notify_all();
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use native_entry::ANativeActivity_onCreate;
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::lifecycle::{AppCmd, ContentRect, SafeInsets, SurfaceAction};
+    use super::*;
+    use crate::platform::{CloseState, Platform, RawEvent};
+
+    fn approx_eq(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    fn assert_implements_platform<P: Platform>(_platform: &P) {}
+
+    #[test]
+    fn adr_t229_1_exists_and_records_platform_contract() {
+        // Arrange
+        let adr_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/decisions/ADR-T229-1 Android Platform backend and lifecycle.md");
+
+        // Act
+        let text = fs::read_to_string(&adr_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", adr_path.display()));
+
+        // Assert
+        assert!(text.contains("id: ADR-T229-1"));
+        assert!(text.contains("status: accepted"));
+        assert!(text.contains("NativeActivity"));
+        assert!(text.contains("libandroid.so"));
+        assert!(text.contains("libEGL.so"));
+        assert!(text.contains("GlContext"));
+        assert!(text.contains("take_device_lost"));
+        assert!(text.contains("Storage Access Framework"));
+        assert!(text.contains("// SAFETY:"));
+        assert!(text.contains("// TEST:"));
+    }
+
+    #[test]
+    fn android_platform_pure_harness_implements_platform_trait() {
+        // Arrange
+        let mut platform = AndroidPlatform::new();
+        assert_implements_platform(&platform);
+        assert!(platform.paused());
+        assert_eq!(platform.close_state(), CloseState::Open);
+
+        // Act: bring the activity up with a window, insets, and focus.
+        let _ = platform.push_cmd(AppCmd::Create);
+        let _ = platform.push_cmd(AppCmd::Start);
+        let _ = platform.push_cmd(AppCmd::Resume);
+        let init = platform.push_cmd(AppCmd::InitWindow {
+            width_px: 1920,
+            height_px: 1200,
+            density_dpi: 240,
+        });
+        let _ = platform.push_cmd(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 36,
+            right: 1920,
+            bottom: 1128,
+        }));
+        let _ = platform.push_cmd(AppCmd::GainedFocus);
+
+        let mut events = Vec::new();
+        platform.poll(&mut events);
+
+        // Assert: active, metrics computed, events queued in order, clipboard works.
+        assert_eq!(init.surface, SurfaceAction::Create);
+        assert!(!platform.paused());
+        assert!(!platform.take_device_lost());
+        let metrics = platform.window();
+        assert!(approx_eq(metrics.scale, 1.5));
+        assert!(approx_eq(metrics.width, 1280.0));
+        assert!(approx_eq(metrics.height, 800.0));
+
+        let insets: SafeInsets = platform.safe_insets();
+        assert!(approx_eq(insets.top, 24.0));
+        assert!(approx_eq(insets.bottom, 48.0));
+        assert!(approx_eq(insets.left, 0.0));
+        assert!(approx_eq(insets.right, 0.0));
+
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0], RawEvent::Resize(_)));
+        assert_eq!(events[1], RawEvent::Focus(true));
+
+        platform.set_clipboard_text("x^2 + y^2");
+        assert_eq!(platform.clipboard_text().as_deref(), Some("x^2 + y^2"));
+
+        // Act: pause, destroy window, re-init window, then destroy session.
+        let pause = platform.push_cmd(AppCmd::Pause);
+        let term = platform.push_cmd(AppCmd::TermWindow);
+        let _ = platform.push_cmd(AppCmd::Resume);
+        let _ = platform.push_cmd(AppCmd::InitWindow {
+            width_px: 1920,
+            height_px: 1200,
+            density_dpi: 240,
+        });
+        assert!(pause.flush_autosave);
+        assert_eq!(term.surface, SurfaceAction::Destroy);
+        assert!(platform.take_device_lost());
+        assert!(!platform.take_device_lost());
+
+        let destroy = platform.push_cmd(AppCmd::Destroy);
+        assert!(destroy.flush_autosave);
+        assert!(platform.paused());
+        assert_eq!(platform.close_state(), CloseState::SessionEnding);
+    }
+}
