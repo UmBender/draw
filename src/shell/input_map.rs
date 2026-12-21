@@ -351,16 +351,38 @@ impl Collector {
     /// samples) through this collector and records the latest tilt and
     /// orientation metadata (T230, ADR-T230-1).
     pub fn replay_pen_samples(&mut self, samples: &[draw_sys::android::input::TouchSample]) {
-        let _ = samples;
-        todo!("T230: implement Collector::replay_pen_samples")
+        use draw_sys::android::input::{ToolType, emit_pen_raw_events};
+
+        for sample in samples {
+            if matches!(sample.tool, ToolType::Stylus | ToolType::Eraser)
+                && sample.x.is_finite()
+                && sample.y.is_finite()
+            {
+                let tilt = if sample.tilt.is_finite() {
+                    sample.tilt.clamp(0.0, std::f32::consts::FRAC_PI_2)
+                } else {
+                    0.0
+                };
+                let orientation = if sample.orientation.is_finite() {
+                    sample.orientation
+                } else {
+                    0.0
+                };
+                self.pen_axes = Some(PenAxes { tilt, orientation });
+            }
+        }
+        let mut raw = Vec::with_capacity(samples.len().saturating_mul(2));
+        emit_pen_raw_events(samples, &mut raw);
+        for event in raw {
+            self.handle(event);
+        }
     }
 
     /// Returns the tilt and orientation of the most recently replayed stylus
     /// sample, if any (T230, ADR-T230-1).
     #[must_use]
     pub fn last_pen_axes(&self) -> Option<PenAxes> {
-        let _ = &self.pen_axes;
-        todo!("T230: implement Collector::last_pen_axes")
+        self.pen_axes
     }
 
     /// Sets the pen bounce window (ADR-T42-1); zero turns it off.

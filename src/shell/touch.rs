@@ -3,11 +3,12 @@
 
 use std::collections::HashSet;
 
-use draw_sys::android::input::TouchSample;
+use draw_sys::android::input::{ToolType, TouchPhase, TouchSample};
 
+use crate::core::camera::ZOOM_STEP;
 use crate::core::command::{Command, Tool};
 use crate::core::geom::Vec2;
-use crate::core::input::{InputEvent, PointerButton};
+use crate::core::input::{InputEvent, Modifiers, PointerButton};
 
 /// Default post-pen-lift palm rejection grace window in milliseconds (T230, P3).
 pub const DEFAULT_PALM_GRACE_MS: u64 = 350;
@@ -121,12 +122,10 @@ pub enum TouchAction {
 
 /// Active stylus contact tracked by [`TouchRouter`].
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
 struct ActivePen {
     pointer_id: i32,
     button: PointerButton,
     tool: Tool,
-    start_pos: Vec2,
     last_pos: Vec2,
     travel: f32,
     hold_anchor: Vec2,
@@ -137,7 +136,6 @@ struct ActivePen {
 
 /// Active touch finger tracked by [`TouchRouter`].
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
 struct ActiveFinger {
     pointer_id: i32,
     start_pos: Vec2,
@@ -147,7 +145,6 @@ struct ActiveFinger {
 
 /// Active multi-finger cohort for 2-finger Undo / 3-finger Redo detection (G2).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
 struct TapCohort {
     start_ms: u64,
     max_fingers: usize,
@@ -156,7 +153,6 @@ struct TapCohort {
 
 /// Current finger gesture state inside [`TouchRouter`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[allow(dead_code, reason = "variants populated in T230 behaviour step")]
 enum FingerMode {
     /// No finger gesture active.
     Idle,
@@ -174,7 +170,6 @@ enum FingerMode {
 
 /// Pure, platform-independent touch and pen arbitration state machine (T230, ADR-T230-1).
 #[derive(Debug, Clone)]
-#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
 pub struct TouchRouter {
     config: TouchConfig,
     dpi: f32,
@@ -219,40 +214,61 @@ impl TouchRouter {
     /// Sets the DPI scale factor (physical pixels per logical dp); non-finite or
     /// non-positive values are ignored.
     pub fn set_dpi(&mut self, dpi: f32) {
-        let _ = dpi;
-        todo!("T230: implement TouchRouter::set_dpi")
+        if dpi.is_finite() && dpi > 0.0 {
+            self.dpi = dpi;
+        }
     }
 
     /// Returns whether single-finger drawing mode (`finger_draws`) is enabled (P1).
     #[must_use]
     pub fn finger_draws(&self) -> bool {
-        todo!("T230: implement TouchRouter::finger_draws")
+        self.config.finger_draws
     }
 
     /// Enables or disables single-finger drawing mode (`finger_draws`, P1 / M3).
     pub fn set_finger_draws(&mut self, enabled: bool) {
-        let _ = enabled;
-        todo!("T230: implement TouchRouter::set_finger_draws")
+        self.config.finger_draws = enabled;
     }
 
     /// Returns the active stylus hover cursor, if the pen is hovering (P4).
     #[must_use]
     pub fn hover_cursor(&self) -> Option<HoverCursor> {
-        todo!("T230: implement TouchRouter::hover_cursor")
+        self.hover
     }
 
     /// Processes one sanitized [`TouchSample`] for the currently selected [`Tool`]
     /// and appends any resulting [`TouchAction`]s to `out`.
     pub fn handle_sample(&mut self, sample: TouchSample, tool: Tool, out: &mut Vec<TouchAction>) {
-        let _ = (sample, tool, out);
-        todo!("T230: implement TouchRouter::handle_sample")
+        if !sample.x.is_finite() || !sample.y.is_finite() {
+            return;
+        }
+        let pos = Vec2::new(sample.x / self.dpi, sample.y / self.dpi);
+        if !pos.x.is_finite() || !pos.y.is_finite() {
+            return;
+        }
+
+        match sample.tool {
+            ToolType::Stylus | ToolType::Eraser => self.handle_pen(sample, pos, tool, out),
+            ToolType::Palm => self.handle_palm(sample, out),
+            ToolType::Finger => self.handle_finger(sample, pos, out),
+            ToolType::Mouse | ToolType::Unknown => {}
+        }
     }
 
     /// Returns the timestamp in milliseconds when the current hold-at-end shape
     /// recognition dwell timer will mature, or `None` if no dwell is armed (G4).
     #[must_use]
     pub fn pending_hold_deadline_ms(&self) -> Option<u64> {
-        todo!("T230: implement TouchRouter::pending_hold_deadline_ms")
+        let pen = self.pen?;
+        if pen.tool != Tool::Pen
+            || pen.button != PointerButton::Left
+            || pen.hold_snapped
+            || pen.hold_checked
+            || pen.travel < self.config.hold_min_travel_dp
+        {
+            return None;
+        }
+        Some(pen.hold_since_ms.saturating_add(self.config.hold_dwell_ms))
     }
 
     /// Checks whether the hold-at-end shape recognition dwell timer has matured
@@ -268,8 +284,641 @@ impl TouchRouter {
     where
         F: FnOnce() -> bool,
     {
-        let _ = (now_ms, can_recognize, out);
-        todo!("T230: implement TouchRouter::tick_hold")
+        let Some(deadline) = self.pending_hold_deadline_ms() else {
+            return false;
+        };
+        if now_ms < deadline {
+            return false;
+        }
+        let Some(pen) = &mut self.pen else {
+            return false;
+        };
+        pen.hold_checked = true;
+        if !can_recognize() {
+            return false;
+        }
+        pen.hold_snapped = true;
+        let pos = pen.last_pos;
+        out.push(TouchAction::Input(InputEvent::PointerUp {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        }));
+        out.push(TouchAction::Command(Command::RecognizeShape));
+        out.push(TouchAction::ShapeRecognizedFeedback { pos });
+        true
+    }
+
+    fn handle_pen(
+        &mut self,
+        sample: TouchSample,
+        pos: Vec2,
+        tool: Tool,
+        out: &mut Vec<TouchAction>,
+    ) {
+        let pressure = if sample.pressure.is_finite() {
+            sample.pressure.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let tilt = if sample.tilt.is_finite() {
+            sample.tilt.clamp(0.0, std::f32::consts::FRAC_PI_2)
+        } else {
+            0.0
+        };
+        let orientation = if sample.orientation.is_finite() {
+            sample.orientation
+        } else {
+            0.0
+        };
+        let is_eraser = sample.tool == ToolType::Eraser || sample.stylus_primary;
+        let desired_button = if is_eraser {
+            PointerButton::Right
+        } else {
+            PointerButton::Left
+        };
+
+        let phase = if sample.canceled {
+            TouchPhase::Cancel
+        } else {
+            sample.phase
+        };
+
+        match phase {
+            TouchPhase::HoverEnter | TouchPhase::HoverMove => {
+                self.hover = Some(HoverCursor {
+                    pos,
+                    eraser: is_eraser,
+                    tilt,
+                    orientation,
+                });
+            }
+            TouchPhase::HoverExit => {
+                self.hover = None;
+            }
+            TouchPhase::Down => {
+                self.hover = None;
+                self.abort_fingers_for_pen(out);
+                self.pen = Some(ActivePen {
+                    pointer_id: sample.pointer_id,
+                    button: desired_button,
+                    tool,
+                    last_pos: pos,
+                    travel: 0.0,
+                    hold_anchor: pos,
+                    hold_since_ms: sample.time_ms,
+                    hold_checked: false,
+                    hold_snapped: false,
+                });
+                out.push(TouchAction::Input(InputEvent::Pressure {
+                    pressure: Some(pressure),
+                }));
+                out.push(TouchAction::Input(InputEvent::PointerDown {
+                    pos,
+                    button: desired_button,
+                    mods: Modifiers::NONE,
+                }));
+            }
+            TouchPhase::Move => {
+                let Some(pen) = &mut self.pen else {
+                    return;
+                };
+                if pen.pointer_id != sample.pointer_id || pen.hold_snapped {
+                    return;
+                }
+                if pen.button == PointerButton::Left && desired_button == PointerButton::Right {
+                    pen.button = PointerButton::Right;
+                    pen.last_pos = pos;
+                    out.push(TouchAction::Command(Command::Cancel));
+                    out.push(TouchAction::Input(InputEvent::Pressure {
+                        pressure: Some(pressure),
+                    }));
+                    out.push(TouchAction::Input(InputEvent::PointerDown {
+                        pos,
+                        button: PointerButton::Right,
+                        mods: Modifiers::NONE,
+                    }));
+                    return;
+                }
+                let step = (pos - pen.last_pos).length();
+                if step.is_finite() {
+                    pen.travel += step;
+                }
+                pen.last_pos = pos;
+                if (pos - pen.hold_anchor).length() > self.config.hold_radius_dp {
+                    pen.hold_anchor = pos;
+                    pen.hold_since_ms = sample.time_ms;
+                    pen.hold_checked = false;
+                }
+                out.push(TouchAction::Input(InputEvent::Pressure {
+                    pressure: Some(pressure),
+                }));
+                out.push(TouchAction::Input(InputEvent::PointerMove {
+                    pos,
+                    mods: Modifiers::NONE,
+                }));
+            }
+            TouchPhase::Up => {
+                self.last_pen_up_ms = Some(sample.time_ms);
+                if self
+                    .pen
+                    .is_some_and(|p| p.pointer_id == sample.pointer_id)
+                {
+                    let Some(pen) = self.pen.take() else {
+                        return;
+                    };
+                    if !pen.hold_snapped {
+                        out.push(TouchAction::Input(InputEvent::PointerUp {
+                            pos,
+                            button: pen.button,
+                            mods: Modifiers::NONE,
+                        }));
+                    }
+                }
+            }
+            TouchPhase::Cancel => {
+                self.last_pen_up_ms = Some(sample.time_ms);
+                if self
+                    .pen
+                    .is_some_and(|p| p.pointer_id == sample.pointer_id)
+                {
+                    let Some(pen) = self.pen.take() else {
+                        return;
+                    };
+                    if !pen.hold_snapped {
+                        out.push(TouchAction::Command(Command::Cancel));
+                    }
+                }
+            }
+        }
+    }
+
+    fn abort_fingers_for_pen(&mut self, out: &mut Vec<TouchAction>) {
+        let needs_cancel = matches!(
+            self.finger_mode,
+            FingerMode::Drawing { .. } | FingerMode::Panning { .. } | FingerMode::Pinching { .. }
+        );
+        for finger in self.fingers.drain(..) {
+            self.rejected_pointers.insert(finger.pointer_id);
+        }
+        self.tap_cohort = None;
+        self.finger_mode = FingerMode::Idle;
+        if needs_cancel {
+            out.push(TouchAction::Command(Command::Cancel));
+        }
+    }
+
+    fn handle_palm(&mut self, sample: TouchSample, out: &mut Vec<TouchAction>) {
+        if let Some(cohort) = &mut self.tap_cohort {
+            cohort.disqualified = true;
+        }
+        let was_active = self.fingers.iter().any(|f| f.pointer_id == sample.pointer_id);
+        if was_active {
+            self.cancel_finger_pointer(sample.pointer_id, out);
+        }
+        let phase = if sample.canceled {
+            TouchPhase::Cancel
+        } else {
+            sample.phase
+        };
+        match phase {
+            TouchPhase::Up | TouchPhase::Cancel => {
+                self.rejected_pointers.remove(&sample.pointer_id);
+            }
+            TouchPhase::Down
+            | TouchPhase::Move
+            | TouchPhase::HoverEnter
+            | TouchPhase::HoverMove
+            | TouchPhase::HoverExit => {
+                self.rejected_pointers.insert(sample.pointer_id);
+            }
+        }
+    }
+
+    fn is_palm_contact(&self, sample: &TouchSample) -> bool {
+        let major_dp = if sample.touch_major.is_finite() {
+            sample.touch_major / self.dpi
+        } else {
+            0.0
+        };
+        let size = if sample.size.is_finite() {
+            sample.size
+        } else {
+            0.0
+        };
+        major_dp >= self.config.palm_major_dp || size >= self.config.palm_size_threshold
+    }
+
+    fn in_pen_suppression(&self, time_ms: u64) -> bool {
+        if self.pen.is_some() || self.hover.is_some() {
+            return true;
+        }
+        self.last_pen_up_ms
+            .is_some_and(|up| time_ms.saturating_sub(up) < self.config.palm_grace_ms)
+    }
+
+    fn handle_finger(&mut self, sample: TouchSample, pos: Vec2, out: &mut Vec<TouchAction>) {
+        let phase = if sample.canceled {
+            TouchPhase::Cancel
+        } else {
+            sample.phase
+        };
+
+        if self.rejected_pointers.contains(&sample.pointer_id) {
+            if matches!(phase, TouchPhase::Up | TouchPhase::Cancel) {
+                self.rejected_pointers.remove(&sample.pointer_id);
+                if phase == TouchPhase::Cancel
+                    && let Some(cohort) = &mut self.tap_cohort
+                {
+                    cohort.disqualified = true;
+                }
+            }
+            return;
+        }
+
+        match phase {
+            TouchPhase::Cancel => {
+                self.cancel_finger_pointer(sample.pointer_id, out);
+            }
+            TouchPhase::Down => {
+                if self.in_pen_suppression(sample.time_ms) || self.is_palm_contact(&sample) {
+                    self.rejected_pointers.insert(sample.pointer_id);
+                    if let Some(cohort) = &mut self.tap_cohort {
+                        cohort.disqualified = true;
+                    }
+                    return;
+                }
+                if self.finger_mode == FingerMode::Suppressed {
+                    self.rejected_pointers.insert(sample.pointer_id);
+                    return;
+                }
+                self.on_finger_down(sample.pointer_id, pos, sample.time_ms, out);
+            }
+            TouchPhase::Move => {
+                if self.is_palm_contact(&sample) {
+                    self.rejected_pointers.insert(sample.pointer_id);
+                    if let Some(cohort) = &mut self.tap_cohort {
+                        cohort.disqualified = true;
+                    }
+                    if self.fingers.iter().any(|f| f.pointer_id == sample.pointer_id) {
+                        self.cancel_finger_pointer(sample.pointer_id, out);
+                    }
+                    return;
+                }
+                self.on_finger_move(sample.pointer_id, pos, out);
+            }
+            TouchPhase::Up => {
+                self.on_finger_up(sample.pointer_id, pos, sample.time_ms, out);
+            }
+            TouchPhase::HoverEnter | TouchPhase::HoverMove | TouchPhase::HoverExit => {}
+        }
+    }
+
+    fn cancel_finger_pointer(&mut self, pointer_id: i32, out: &mut Vec<TouchAction>) {
+        self.fingers.retain(|f| f.pointer_id != pointer_id);
+        if let Some(cohort) = &mut self.tap_cohort {
+            cohort.disqualified = true;
+        }
+        let needs_cancel = matches!(
+            self.finger_mode,
+            FingerMode::Drawing { .. } | FingerMode::Panning { .. } | FingerMode::Pinching { .. }
+        );
+        if needs_cancel {
+            out.push(TouchAction::Command(Command::Cancel));
+        }
+        if self.fingers.is_empty() {
+            self.finger_mode = FingerMode::Idle;
+            self.tap_cohort = None;
+        } else {
+            self.finger_mode = FingerMode::Suppressed;
+        }
+    }
+
+    fn on_finger_down(
+        &mut self,
+        pointer_id: i32,
+        pos: Vec2,
+        time_ms: u64,
+        out: &mut Vec<TouchAction>,
+    ) {
+        if let Some(existing) = self.fingers.iter_mut().find(|f| f.pointer_id == pointer_id) {
+            existing.pos = pos;
+            return;
+        }
+        let prev_mode = self.finger_mode;
+        self.fingers.push(ActiveFinger {
+            pointer_id,
+            start_pos: pos,
+            pos,
+            max_travel: 0.0,
+        });
+
+        match &mut self.tap_cohort {
+            Some(cohort) => {
+                cohort.max_fingers = cohort.max_fingers.max(self.fingers.len());
+            }
+            None => {
+                self.tap_cohort = Some(TapCohort {
+                    start_ms: time_ms,
+                    max_fingers: self.fingers.len(),
+                    disqualified: false,
+                });
+            }
+        }
+
+        match prev_mode {
+            FingerMode::Idle => {
+                if self.config.finger_draws && self.fingers.len() == 1 {
+                    self.finger_mode = FingerMode::Drawing { pointer_id };
+                    out.push(TouchAction::Input(InputEvent::Pressure { pressure: None }));
+                    out.push(TouchAction::Input(InputEvent::PointerDown {
+                        pos,
+                        button: PointerButton::Left,
+                        mods: Modifiers::NONE,
+                    }));
+                } else {
+                    self.finger_mode = FingerMode::Pending;
+                }
+            }
+            FingerMode::Drawing { .. } => {
+                out.push(TouchAction::Command(Command::Cancel));
+                if self.fingers.iter().any(|f| f.max_travel > self.config.tap_slop_dp)
+                    && let Some(cohort) = &mut self.tap_cohort
+                {
+                    cohort.disqualified = true;
+                }
+                self.finger_mode = FingerMode::Pending;
+            }
+            FingerMode::Panning {
+                pointer_id: pan_id,
+            } => {
+                let pan_pos = self
+                    .fingers
+                    .iter()
+                    .find(|f| f.pointer_id == pan_id)
+                    .map_or(pos, |f| f.pos);
+                out.push(TouchAction::Input(InputEvent::PointerUp {
+                    pos: pan_pos,
+                    button: PointerButton::Middle,
+                    mods: Modifiers::NONE,
+                }));
+                if let Some(cohort) = &mut self.tap_cohort {
+                    cohort.disqualified = true;
+                }
+                if self.fingers.len() >= 2 {
+                    let mid = (self.fingers[0].pos + self.fingers[1].pos) * 0.5;
+                    let span = (self.fingers[0].pos - self.fingers[1].pos).length();
+                    out.push(TouchAction::Input(InputEvent::PointerDown {
+                        pos: mid,
+                        button: PointerButton::Middle,
+                        mods: Modifiers::NONE,
+                    }));
+                    self.finger_mode = FingerMode::Pinching {
+                        prev_mid: mid,
+                        prev_span: span,
+                    };
+                } else {
+                    self.finger_mode = FingerMode::Pending;
+                }
+            }
+            FingerMode::Pending | FingerMode::Pinching { .. } | FingerMode::Suppressed => {}
+        }
+    }
+
+    fn on_finger_move(&mut self, pointer_id: i32, pos: Vec2, out: &mut Vec<TouchAction>) {
+        let Some(idx) = self.fingers.iter().position(|f| f.pointer_id == pointer_id) else {
+            return;
+        };
+        let finger = &mut self.fingers[idx];
+        finger.pos = pos;
+        let travel = (pos - finger.start_pos).length();
+        if travel.is_finite() {
+            finger.max_travel = finger.max_travel.max(travel);
+        }
+        let max_travel = finger.max_travel;
+        let start_pos = finger.start_pos;
+
+        match self.finger_mode {
+            FingerMode::Idle | FingerMode::Suppressed => {}
+            FingerMode::Drawing {
+                pointer_id: draw_id,
+            } => {
+                if pointer_id == draw_id {
+                    out.push(TouchAction::Input(InputEvent::PointerMove {
+                        pos,
+                        mods: Modifiers::NONE,
+                    }));
+                }
+            }
+            FingerMode::Panning {
+                pointer_id: pan_id,
+            } => {
+                if pointer_id == pan_id {
+                    out.push(TouchAction::Input(InputEvent::PointerMove {
+                        pos,
+                        mods: Modifiers::NONE,
+                    }));
+                }
+            }
+            FingerMode::Pending => {
+                if self.fingers.len() == 1 {
+                    if max_travel >= self.config.pan_slop_dp {
+                        if let Some(cohort) = &mut self.tap_cohort {
+                            cohort.disqualified = true;
+                        }
+                        self.finger_mode = FingerMode::Panning { pointer_id };
+                        out.push(TouchAction::Input(InputEvent::PointerDown {
+                            pos: start_pos,
+                            button: PointerButton::Middle,
+                            mods: Modifiers::NONE,
+                        }));
+                        out.push(TouchAction::Input(InputEvent::PointerMove {
+                            pos,
+                            mods: Modifiers::NONE,
+                        }));
+                    }
+                } else if self.fingers.len() == 2 {
+                    let f0 = self.fingers[0];
+                    let f1 = self.fingers[1];
+                    let base_mid = (f0.start_pos + f1.start_pos) * 0.5;
+                    let base_span = (f0.start_pos - f1.start_pos).length();
+                    let cur_mid = (f0.pos + f1.pos) * 0.5;
+                    let cur_span = (f0.pos - f1.pos).length();
+                    let moved_past_slop = f0.max_travel > self.config.tap_slop_dp
+                        || f1.max_travel > self.config.tap_slop_dp
+                        || (cur_span - base_span).abs() > self.config.tap_slop_dp
+                        || (cur_mid - base_mid).length() > self.config.tap_slop_dp;
+                    if moved_past_slop {
+                        if let Some(cohort) = &mut self.tap_cohort {
+                            cohort.disqualified = true;
+                        }
+                        out.push(TouchAction::Input(InputEvent::PointerDown {
+                            pos: base_mid,
+                            button: PointerButton::Middle,
+                            mods: Modifiers::NONE,
+                        }));
+                        out.push(TouchAction::Input(InputEvent::PointerMove {
+                            pos: cur_mid,
+                            mods: Modifiers::NONE,
+                        }));
+                        if let Some(delta) = self.pinch_scroll_delta(base_span, cur_span) {
+                            out.push(TouchAction::Input(InputEvent::Scroll {
+                                pos: cur_mid,
+                                delta,
+                            }));
+                        }
+                        self.finger_mode = FingerMode::Pinching {
+                            prev_mid: cur_mid,
+                            prev_span: cur_span,
+                        };
+                    }
+                } else if max_travel > self.config.tap_slop_dp
+                    && let Some(cohort) = &mut self.tap_cohort
+                {
+                    cohort.disqualified = true;
+                }
+            }
+            FingerMode::Pinching { prev_span, .. } => {
+                if self.fingers.len() >= 2 {
+                    let cur_mid = (self.fingers[0].pos + self.fingers[1].pos) * 0.5;
+                    let cur_span = (self.fingers[0].pos - self.fingers[1].pos).length();
+                    out.push(TouchAction::Input(InputEvent::PointerMove {
+                        pos: cur_mid,
+                        mods: Modifiers::NONE,
+                    }));
+                    if let Some(delta) = self.pinch_scroll_delta(prev_span, cur_span) {
+                        out.push(TouchAction::Input(InputEvent::Scroll {
+                            pos: cur_mid,
+                            delta,
+                        }));
+                    }
+                    self.finger_mode = FingerMode::Pinching {
+                        prev_mid: cur_mid,
+                        prev_span: cur_span,
+                    };
+                }
+            }
+        }
+    }
+
+    fn on_finger_up(
+        &mut self,
+        pointer_id: i32,
+        pos: Vec2,
+        time_ms: u64,
+        out: &mut Vec<TouchAction>,
+    ) {
+        let Some(idx) = self.fingers.iter().position(|f| f.pointer_id == pointer_id) else {
+            return;
+        };
+        let finger = self.fingers.remove(idx);
+        let travel = (pos - finger.start_pos).length();
+        let max_travel = if travel.is_finite() {
+            finger.max_travel.max(travel)
+        } else {
+            finger.max_travel
+        };
+        if max_travel > self.config.tap_slop_dp
+            && let Some(cohort) = &mut self.tap_cohort
+        {
+            cohort.disqualified = true;
+        }
+
+        match self.finger_mode {
+            FingerMode::Idle => {}
+            FingerMode::Drawing {
+                pointer_id: draw_id,
+            } => {
+                if pointer_id == draw_id {
+                    out.push(TouchAction::Input(InputEvent::PointerUp {
+                        pos,
+                        button: PointerButton::Left,
+                        mods: Modifiers::NONE,
+                    }));
+                }
+                if self.fingers.is_empty() {
+                    self.finger_mode = FingerMode::Idle;
+                    self.tap_cohort = None;
+                } else {
+                    self.finger_mode = FingerMode::Suppressed;
+                }
+            }
+            FingerMode::Panning {
+                pointer_id: pan_id,
+            } => {
+                if pointer_id == pan_id {
+                    out.push(TouchAction::Input(InputEvent::PointerUp {
+                        pos,
+                        button: PointerButton::Middle,
+                        mods: Modifiers::NONE,
+                    }));
+                }
+                if self.fingers.is_empty() {
+                    self.finger_mode = FingerMode::Idle;
+                    self.tap_cohort = None;
+                } else {
+                    self.finger_mode = FingerMode::Suppressed;
+                }
+            }
+            FingerMode::Pinching { prev_mid, .. } => {
+                if self.fingers.len() < 2 {
+                    out.push(TouchAction::Input(InputEvent::PointerUp {
+                        pos: prev_mid,
+                        button: PointerButton::Middle,
+                        mods: Modifiers::NONE,
+                    }));
+                    if self.fingers.is_empty() {
+                        self.finger_mode = FingerMode::Idle;
+                        self.tap_cohort = None;
+                    } else {
+                        self.finger_mode = FingerMode::Suppressed;
+                    }
+                }
+            }
+            FingerMode::Pending => {
+                if self.fingers.is_empty() {
+                    if let Some(cohort) = self.tap_cohort.take() {
+                        let elapsed = time_ms.saturating_sub(cohort.start_ms);
+                        if !cohort.disqualified && elapsed <= self.config.tap_max_ms {
+                            match cohort.max_fingers {
+                                2 => {
+                                    out.push(TouchAction::Command(Command::Undo));
+                                    out.push(TouchAction::Notice(GestureNotice::Undo));
+                                }
+                                3 => {
+                                    out.push(TouchAction::Command(Command::Redo));
+                                    out.push(TouchAction::Notice(GestureNotice::Redo));
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    self.finger_mode = FingerMode::Idle;
+                }
+            }
+            FingerMode::Suppressed => {
+                if self.fingers.is_empty() {
+                    self.finger_mode = FingerMode::Idle;
+                    self.tap_cohort = None;
+                }
+            }
+        }
+    }
+
+    fn pinch_scroll_delta(&self, prev_span: f32, cur_span: f32) -> Option<f32> {
+        if !prev_span.is_finite()
+            || !cur_span.is_finite()
+            || prev_span < self.config.pinch_min_span_dp
+            || cur_span < self.config.pinch_min_span_dp
+        {
+            return None;
+        }
+        let ratio = cur_span / prev_span;
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return None;
+        }
+        let delta = ratio.ln() / ZOOM_STEP.ln();
+        (delta.is_finite() && delta.abs() > 1e-6).then_some(delta)
     }
 }
 

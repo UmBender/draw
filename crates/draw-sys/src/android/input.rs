@@ -377,18 +377,207 @@ pub struct TouchSample {
     pub time_ms: u64,
 }
 
+fn sanitize_pressure(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_non_negative(v: f32) -> f32 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
+fn sanitize_tilt(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, std::f32::consts::FRAC_PI_2)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_finite(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+fn sanitize_pointer(
+    p: &PointerSample,
+    phase: TouchPhase,
+    stylus_primary: bool,
+    canceled: bool,
+    historical: bool,
+    time_ms: u64,
+) -> Option<TouchSample> {
+    if !p.x.is_finite() || !p.y.is_finite() {
+        return None;
+    }
+    Some(TouchSample {
+        pointer_id: p.pointer_id,
+        tool: p.tool,
+        phase,
+        x: p.x,
+        y: p.y,
+        pressure: sanitize_pressure(p.pressure),
+        size: sanitize_non_negative(p.size),
+        touch_major: sanitize_non_negative(p.touch_major),
+        touch_minor: sanitize_non_negative(p.touch_minor),
+        tilt: sanitize_tilt(p.tilt),
+        orientation: sanitize_finite(p.orientation),
+        stylus_primary,
+        canceled,
+        historical,
+        time_ms,
+    })
+}
+
 /// Unpacks a multi-pointer [`MotionBatch`] — historical frames first, then
 /// `current` — into sanitized [`TouchSample`] values (T230, ADR-T230-1).
 pub fn decode_motion_batch(batch: &MotionBatch, out: &mut Vec<TouchSample>) {
-    let _ = (batch, out);
-    todo!("T230: implement decode_motion_batch")
+    match batch.action {
+        MotionAction::Scroll
+        | MotionAction::ButtonPress
+        | MotionAction::ButtonRelease
+        | MotionAction::Other(_) => return,
+        MotionAction::Down
+        | MotionAction::Up
+        | MotionAction::Move
+        | MotionAction::Cancel
+        | MotionAction::PointerDown
+        | MotionAction::PointerUp
+        | MotionAction::HoverEnter
+        | MotionAction::HoverMove
+        | MotionAction::HoverExit => {}
+    }
+
+    let stylus_primary = (batch.button_state & AMOTION_EVENT_BUTTON_STYLUS_PRIMARY) != 0;
+    let flag_canceled = (batch.flags & AMOTION_EVENT_FLAG_CANCELED) != 0;
+    let hist_phase = match batch.action {
+        MotionAction::HoverEnter | MotionAction::HoverMove | MotionAction::HoverExit => {
+            TouchPhase::HoverMove
+        }
+        _ => TouchPhase::Move,
+    };
+
+    for frame in &batch.history {
+        for p in &frame.pointers {
+            if let Some(sample) =
+                sanitize_pointer(p, hist_phase, stylus_primary, false, true, frame.time_ms)
+            {
+                out.push(sample);
+            }
+        }
+    }
+
+    for (idx, p) in batch.current.iter().enumerate() {
+        let (phase, canceled) = match batch.action {
+            MotionAction::Down => {
+                if idx == batch.action_index {
+                    (TouchPhase::Down, false)
+                } else {
+                    (TouchPhase::Move, false)
+                }
+            }
+            MotionAction::Up => {
+                if flag_canceled {
+                    (TouchPhase::Cancel, true)
+                } else {
+                    (TouchPhase::Up, false)
+                }
+            }
+            MotionAction::Move => (TouchPhase::Move, false),
+            MotionAction::Cancel => (TouchPhase::Cancel, true),
+            MotionAction::PointerDown => {
+                if idx == batch.action_index {
+                    (TouchPhase::Down, false)
+                } else {
+                    (TouchPhase::Move, false)
+                }
+            }
+            MotionAction::PointerUp => {
+                if idx == batch.action_index {
+                    if flag_canceled {
+                        (TouchPhase::Cancel, true)
+                    } else {
+                        (TouchPhase::Up, false)
+                    }
+                } else {
+                    (TouchPhase::Move, false)
+                }
+            }
+            MotionAction::HoverEnter => (TouchPhase::HoverEnter, false),
+            MotionAction::HoverMove => (TouchPhase::HoverMove, false),
+            MotionAction::HoverExit => (TouchPhase::HoverExit, false),
+            MotionAction::Scroll
+            | MotionAction::ButtonPress
+            | MotionAction::ButtonRelease
+            | MotionAction::Other(_) => continue,
+        };
+        if let Some(sample) =
+            sanitize_pointer(p, phase, stylus_primary, canceled, false, batch.time_ms)
+        {
+            out.push(sample);
+        }
+    }
 }
 
 /// Emits [`RawEvent::Tablet`] and paired pointer/button [`RawEvent`]s for every
 /// stylus and eraser sample in arrival order (T230, ADR-T162-1, ADR-T230-1).
 pub fn emit_pen_raw_events(samples: &[TouchSample], out: &mut Vec<RawEvent>) {
-    let _ = (samples, out);
-    todo!("T230: implement emit_pen_raw_events")
+    for sample in samples {
+        if !matches!(sample.tool, ToolType::Stylus | ToolType::Eraser) {
+            continue;
+        }
+        if !sample.x.is_finite() || !sample.y.is_finite() {
+            continue;
+        }
+        let pressure = sanitize_pressure(sample.pressure);
+        let button = if sample.tool == ToolType::Eraser || sample.stylus_primary {
+            RawButton::Right
+        } else {
+            RawButton::Left
+        };
+        match sample.phase {
+            TouchPhase::Down => {
+                out.push(RawEvent::Tablet {
+                    x: sample.x,
+                    y: sample.y,
+                    pressure,
+                });
+                out.push(RawEvent::Button {
+                    button,
+                    x: sample.x,
+                    y: sample.y,
+                    down: true,
+                });
+            }
+            TouchPhase::Move => {
+                out.push(RawEvent::Tablet {
+                    x: sample.x,
+                    y: sample.y,
+                    pressure,
+                });
+                out.push(RawEvent::PointerMove {
+                    x: sample.x,
+                    y: sample.y,
+                });
+            }
+            TouchPhase::Up | TouchPhase::Cancel => {
+                out.push(RawEvent::Tablet {
+                    x: sample.x,
+                    y: sample.y,
+                    pressure,
+                });
+                out.push(RawEvent::Button {
+                    button,
+                    x: sample.x,
+                    y: sample.y,
+                    down: false,
+                });
+            }
+            TouchPhase::HoverEnter | TouchPhase::HoverMove | TouchPhase::HoverExit => {}
+        }
+    }
 }
 
 #[cfg(test)]

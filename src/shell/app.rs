@@ -34,11 +34,13 @@ use crate::core::keymap::KeyChord;
 use crate::core::laser::{self, EditorState, Laser, Routed, Segment};
 use crate::core::minimap::{Fit, Minimap};
 use crate::core::palette::{Rgba, palette};
+use crate::core::recognize;
 use crate::core::shape::Shape;
 use crate::core::snapshot::Snapshot;
 use crate::core::snapshot_image::{self, ImagePlan};
 use crate::core::svg::document_to_svg;
 use crate::core::tools::Overlay;
+use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::backend::{self, Backend};
@@ -1677,6 +1679,8 @@ struct CachedFrame<G: Gpu> {
     retained: Option<RetainedScene<G::Buffer>>,
     /// The badge of the last diagnostics mark (ADR-T200-1).
     badge: MarkBadge,
+    /// Touch/pen hover cursor and hold-at-end confirmation pulse (T230, ADR-T230-1).
+    touch_overlay: TouchOverlay,
 }
 
 impl<G: Gpu> CachedFrame<G> {
@@ -1702,6 +1706,7 @@ impl<G: Gpu> CachedFrame<G> {
             overview_key: None,
             retained: None,
             badge: MarkBadge::default(),
+            touch_overlay: TouchOverlay::default(),
         }
     }
 
@@ -1801,6 +1806,7 @@ impl<G: Gpu> CachedFrame<G> {
         let dest = blit_rect(&cached.camera, &camera, self.layer);
         blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
@@ -1902,6 +1908,7 @@ impl<G: Gpu> CachedFrame<G> {
         ctx.clear_window(hex_color(theme::CANVAS));
         draw_scene(ctx, &camera, viewport);
         draw_overlay(ctx, editor, &overlay, viewport, self.preview_aa);
+        draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
         draw_mark_badge(ctx, self.badge.label(), viewport);
         self.draw_minimap(ctx, minimap.as_ref(), overview.as_ref(), &camera, viewport);
@@ -2176,6 +2183,12 @@ fn draw_overlay<G: Gpu>(
 /// Duration of the hold-at-end shape recognition confirmation pulse (T230, G4).
 pub const SHAPE_PULSE_DURATION: Duration = Duration::from_millis(280);
 
+/// Minimum logical radius of the stylus hover cursor ring in logical pixels (T230, P4).
+const HOVER_MIN_RADIUS_PX: f32 = 3.0;
+
+/// Stroke width of the stylus hover cursor ring in logical pixels (T230, P4).
+const HOVER_RING_STROKE_PX: f32 = 1.5;
+
 /// Visual metrics for the stylus hover cursor overlay ring (T230, P4).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverCursorRing {
@@ -2191,7 +2204,6 @@ pub struct HoverCursorRing {
 
 /// Active fading pulse shown after hold-at-end shape recognition snaps (T230, G4).
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
 struct ShapeRecognizedPulse {
     pos: Vec2,
     started_at: Instant,
@@ -2199,7 +2211,6 @@ struct ShapeRecognizedPulse {
 
 /// Transient touch/pen overlay state drawn above the canvas (T230, ADR-T230-1).
 #[derive(Debug, Clone, Default)]
-#[allow(dead_code, reason = "fields populated in T230 behaviour step")]
 pub struct TouchOverlay {
     hover: Option<HoverCursor>,
     pulse: Option<ShapeRecognizedPulse>,
@@ -2209,47 +2220,59 @@ pub struct TouchOverlay {
 impl TouchOverlay {
     /// Updates or clears the active stylus hover cursor (P4).
     pub fn set_hover(&mut self, cursor: Option<HoverCursor>) {
-        let _ = cursor;
-        todo!("T230: implement TouchOverlay::set_hover")
+        self.hover = cursor;
     }
 
     /// Returns the active stylus hover cursor, if any (P4).
     #[must_use]
     pub fn hover(&self) -> Option<HoverCursor> {
-        todo!("T230: implement TouchOverlay::hover")
+        self.hover
     }
 
     /// Starts a fading confirmation pulse at logical `pos` (G4).
     pub fn trigger_pulse(&mut self, pos: Vec2, now: Instant) {
-        let _ = (pos, now);
-        todo!("T230: implement TouchOverlay::trigger_pulse")
+        if pos.x.is_finite() && pos.y.is_finite() {
+            self.pulse = Some(ShapeRecognizedPulse {
+                pos,
+                started_at: now,
+            });
+        }
     }
 
     /// Returns the normalized progress (`0.0..=1.0`) of an active confirmation
     /// pulse at `now`, or `None` once expired (G4).
     #[must_use]
     pub fn pulse_progress(&self, now: Instant) -> Option<f32> {
-        let _ = now;
-        todo!("T230: implement TouchOverlay::pulse_progress")
+        let pulse = self.pulse?;
+        let elapsed = now.saturating_duration_since(pulse.started_at);
+        if elapsed >= SHAPE_PULSE_DURATION {
+            return None;
+        }
+        let total = SHAPE_PULSE_DURATION.as_secs_f32();
+        Some((elapsed.as_secs_f32() / total).clamp(0.0, 1.0))
     }
 
     /// Returns the logical position of the active confirmation pulse, if any (G4).
     #[must_use]
     pub fn pulse_pos(&self) -> Option<Vec2> {
-        todo!("T230: implement TouchOverlay::pulse_pos")
+        self.pulse.map(|p| p.pos)
     }
 
     /// Records a transient multi-finger gesture notice (G2).
     pub fn set_notice(&mut self, notice: GestureNotice, now: Instant) {
-        let _ = (notice, now);
-        todo!("T230: implement TouchOverlay::set_notice")
+        self.notice = Some((notice, now));
+    }
+
+    /// Returns the most recently recorded multi-finger gesture notice, if any (G2).
+    #[must_use]
+    pub fn notice(&self) -> Option<(GestureNotice, Instant)> {
+        self.notice
     }
 
     /// Returns whether the touch overlay has an active animation requiring redraw.
     #[must_use]
     pub fn is_animating(&self, now: Instant) -> bool {
-        let _ = now;
-        todo!("T230: implement TouchOverlay::is_animating")
+        self.pulse_progress(now).is_some()
     }
 }
 
@@ -2257,16 +2280,78 @@ impl TouchOverlay {
 /// editor tool and stroke width (T230, P4).
 #[must_use]
 pub fn hover_cursor_ring_metrics(editor: &Editor, cursor: HoverCursor) -> HoverCursorRing {
-    let _ = (editor, cursor);
-    todo!("T230: implement hover_cursor_ring_metrics")
+    let is_eraser = cursor.eraser || editor.tool() == Tool::Eraser;
+    let radius = if is_eraser {
+        ERASER_TOLERANCE_PX
+    } else {
+        (editor.style().width_px * 0.5).max(HOVER_MIN_RADIUS_PX)
+    };
+    let color = if is_eraser {
+        hex_color_alpha(theme::RED, 0xb8)
+    } else {
+        let base = rgba_color(palette(editor.style().color));
+        Color::rgba(base.r, base.g, base.b, 0.7)
+    };
+    HoverCursorRing {
+        center: cursor.pos,
+        radius,
+        stroke_width: HOVER_RING_STROKE_PX,
+        color,
+    }
+}
+
+/// Draws the touch/pen hover cursor ring and hold-at-end confirmation pulse in
+/// the overlay pass (T230, ADR-T230-1).
+pub fn draw_touch_overlay<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    overlay: &TouchOverlay,
+    now: Instant,
+) {
+    let hover = overlay.hover();
+    let pulse = overlay
+        .pulse_pos()
+        .zip(overlay.pulse_progress(now));
+    if hover.is_none() && pulse.is_none() {
+        return;
+    }
+    let mut batch = Batch::new(CtxSink::new(ctx));
+    if let Some(cursor) = hover {
+        let ring = hover_cursor_ring_metrics(editor, cursor);
+        if ring.center.x.is_finite()
+            && ring.center.y.is_finite()
+            && ring.radius.is_finite()
+            && ring.radius > 0.0
+        {
+            let rect = Aabb::from_corners(
+                ring.center - Vec2::new(ring.radius, ring.radius),
+                ring.center + Vec2::new(ring.radius, ring.radius),
+            );
+            ui_shapes::push_ring(&mut batch, rect, ring.radius, ring.stroke_width, ring.color);
+        }
+    }
+    if let Some((pos, progress)) = pulse
+        && pos.x.is_finite()
+        && pos.y.is_finite()
+    {
+        let radius = 10.0 + progress * 14.0;
+        let alpha = (1.0 - progress).clamp(0.0, 1.0) * 0.85;
+        let base = rgba_color(palette(editor.style().color));
+        let color = Color::rgba(base.r, base.g, base.b, alpha);
+        let rect = Aabb::from_corners(
+            pos - Vec2::new(radius, radius),
+            pos + Vec2::new(radius, radius),
+        );
+        ui_shapes::push_ring(&mut batch, rect, radius, 2.0, color);
+    }
+    batch.finish();
 }
 
 /// Returns whether the editor's active stroke preview currently matches a
 /// geometric shape under `core::recognize::recognize` (T230, G4).
 #[must_use]
 pub fn is_preview_recognizable(editor: &Editor) -> bool {
-    let _ = editor;
-    todo!("T230: implement is_preview_recognizable")
+    editor.preview().as_ref().and_then(recognize::recognize).is_some()
 }
 
 /// Dispatches [`TouchAction`] items produced by [`crate::shell::touch::TouchRouter`]
@@ -2277,8 +2362,22 @@ pub fn dispatch_touch_actions(
     overlay: &mut TouchOverlay,
     now: Instant,
 ) {
-    let _ = (editor, actions, overlay, now);
-    todo!("T230: implement dispatch_touch_actions")
+    for action in actions {
+        match action {
+            TouchAction::Input(ev) => {
+                editor.handle(ev.clone());
+            }
+            TouchAction::Command(cmd) => {
+                editor.apply(*cmd);
+            }
+            TouchAction::Notice(notice) => {
+                overlay.set_notice(*notice, now);
+            }
+            TouchAction::ShapeRecognizedFeedback { pos } => {
+                overlay.trigger_pulse(*pos, now);
+            }
+        }
+    }
 }
 
 /// The laser pointer with its clock and the trail to draw this frame
