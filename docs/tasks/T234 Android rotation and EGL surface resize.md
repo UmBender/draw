@@ -1,7 +1,7 @@
 ---
 id: T234
 title: Android rotation and EGL surface resize
-status: in-progress
+status: review
 wave: 105
 branch: task/T234-android-rotation-and-egl-surface-resize
 depends_on: [T229, T230, T231]
@@ -117,11 +117,11 @@ Tested on physical hardware (Android 15 / ZUI 17, Mali-G52 OpenGL ES 3.2, `1920�
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T234): specify Android rotation and EGL surface resize criteria and ADR`
-- [ ] tests — `test(T234): add failing tests for Android rotation and surface resize`
-- [ ] models — `feat(T234): add Android rotation sync models and signatures`
-- [ ] behaviour — `feat(T234): fix Android rotation, EGL surface resize, and full redraw`
-- [ ] quality — `chore(T234): pass clippy, rustfmt, and Android cross-check`
-- [ ] docs — `docs(T234): finalize task note and mark for review`
+- [x] tests — `test(T234): add failing tests for Android rotation and surface resize`
+- [x] models — `feat(T234): add Android rotation sync models and signatures`
+- [x] behaviour — `feat(T234): fix Android rotation, EGL surface resize, and full redraw`
+- [x] quality — `chore(T234): pass clippy, rustfmt, and Android cross-check`
+- [x] docs — `docs(T234): finalize task note and mark for review`
 
 ## Learning path
 
@@ -132,3 +132,8 @@ None (`feature: ""`, `tutorial: ""`): bug-fix and platform reliability task for 
 - 2026-12-21 — Created task after live testing on Lenovo Tab M11 (TB330FU, Android 15 / Mali-G52) reproduced three distinct rotation/resize rendering failures across repeated portrait ↔ landscape rotations.
 - 2026-12-21 — Spec step: inspected existing WIP commit `1add545` on `task/T234-android-rotation-and-egl-surface-resize` and diagnosed all root causes (poll-after-window 1-frame metric/viewport desync in `gather_input`, `attach_window` marking `device_lost` and skipping `eglSwapBuffers` mid-resize, missing `FBO 0` clear in `CachedFrame::present` on Mali triple-buffered swapchains, stale `ContentRect` retained across orientation changes in `LifecycleState`, and `present_surface` consuming `take_surface_lost` before `Presenter::recover`). Recorded [[ADR-T234-1 Android rotation and EGL surface resize]] and refined AC-1..AC-6 with concrete regression/unit test names and planned API.
 - 2026-12-21 — UNATTENDED CHOICE: Reconcile Mali `eglQuerySurface` lag via swap-to-dequeue first (rendering at the actual dequeued `egl_size` with `schedule_redraw = true` for up to `MAX_SURFACE_LAG_FRAMES = 2` frames) and only then perform a bounded, non-destructive `recreate_window_surface` (preserving `EGLContext` without raising `device_lost`, capped at `MAX_SURFACE_RECREATE_ATTEMPTS = 1` per distinct target size); clear `FBO 0` unconditionally before `blit_layer` in `CachedFrame::present` (matching `present_retained` and optimal for tile-based GPUs).
+- 2026-12-21 — Tests step (`9d4c4fb`): added failing unit and regression tests covering AC-1..AC-5 across `android/{egl,lifecycle,mod}.rs`, `shell/{app,gpu_native,tablet_ui}.rs`.
+- 2026-12-21 — Models step (`d1936d0`): added `SurfaceSyncAction`, `SurfaceResizeState`, `AppCmd::RedrawNeeded`, `LifecycleEffects` redraw/insets fields, Android 15 edge-to-edge inset floor helpers, `Platform::{take_redraw_needed,take_debug_log}`, and `SizedGpu::resize_window` signatures.
+- 2026-12-21 — Behaviour step (`c584fab`): implemented `SurfaceResizeState` reconciliation and non-destructive `AndroidEglContext::recreate_window_surface` / `is_surface_lost`, `LifecycleState` stale `ContentRect` invalidation and transposed rect filtering, poll-before-window ordering in `gather_input`, unconditional `FBO 0` clear in `CachedFrame::present`, stale target invalidation, `Presenter::present` `DeviceLost` preservation, and `--log debug` rotation diagnostics.
+- 2026-12-21 — Quality step (`34c9b08`): ran `rustfmt` and satisfied `clippy -D warnings` (replaced `edge_to_edge_insets` bool with `InsetPolicy` enum, extracted lifecycle helpers and test mocks), verified `scripts/check.sh` and `scripts/android.sh check` green.
+- 2026-12-21 — Docs step: verified AC-1..AC-5 tests, `ADR-T234-1` (`status: accepted`), files owned (including pre-existing WIP `1add545` entries in `src/shell/mod.rs` and `tests/unsafe_levels.rs`), and clean per-step commit history; no feature or tutorial note applies (`feature: ""`, `tutorial: ""`, platform bug-fix task). Re-verified `scripts/check.sh` and `scripts/android.sh check` green and set `status: review`. Manual checks for owner (AC-6): review the `UNATTENDED CHOICE:` entry above, and run `scripts/android.sh build` + `scripts/android.sh install` on Lenovo Tab M11 (TB330FU, Android 15 / Mali-G52) to verify 10+ consecutive portrait ↔ landscape rotations with strokes on the canvas and popovers/selection bar open (zero black bands, zero `x = 1200` seam, zero clipped/duplicated docks, smooth `Expanded` ↔ `Medium` reflow inside safe insets, and clean `--log debug` / `logcat` rotation diagnostics).
