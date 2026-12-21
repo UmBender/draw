@@ -217,24 +217,29 @@ pub const TOUCH_DRAG_THRESHOLD_DP: f32 = 8.0;
 /// category filter chip, or `0.0` for degenerate or non-finite rectangles.
 #[must_use]
 pub fn touch_chip_radius(rect: Aabb) -> f32 {
-    let _ = rect;
-    todo!("T235: touch_chip_radius")
+    if !rect.min.is_finite()
+        || !rect.max.is_finite()
+        || rect.width() <= 0.0
+        || rect.height() <= 0.0
+    {
+        0.0
+    } else {
+        rect.height() * 0.5
+    }
 }
 
 /// Returns whether a touch palette [`QuickAction`] is destructive and should
 /// render with `theme::RED` warning tint.
 #[must_use]
 pub fn quick_action_is_destructive(action: QuickAction) -> bool {
-    let _ = action;
-    todo!("T235: quick_action_is_destructive")
+    action == QuickAction::ClearPage
 }
 
 /// Returns whether a [`Command`] row in the touch palette is destructive and
 /// should render with `theme::RED` warning tint.
 #[must_use]
 pub fn command_is_destructive(command: Command) -> bool {
-    let _ = command;
-    todo!("T235: command_is_destructive")
+    command == Command::ClearAll
 }
 
 /// Category filter chips displayed in the touch command palette (M3, ADR-T231-1).
@@ -729,6 +734,10 @@ fn draw_centered_label<G: Gpu>(
     ctx.draw_menu_label(label, x, y, size_px, color);
 }
 
+/// Corner radius of quick action buttons and the search pill in the touch
+/// command palette, in dp.
+const TOUCH_CONTROL_RADIUS_DP: f32 = 10.0;
+
 /// Draws the quick-action buttons row of the touch command palette.
 fn draw_touch_quick_actions<G: Gpu>(
     ctx: &mut RenderCtx<G>,
@@ -743,6 +752,8 @@ fn draw_touch_quick_actions<G: Gpu>(
     let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
     let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
     let key_fill = hex_color(theme::MENU_KEY_FILL);
+    let danger = hex_color(theme::RED);
+    let danger_ring = hex_color_alpha(theme::RED, theme::MENU_BORDER_ALPHA);
 
     for btn in actions {
         let active = match btn.action {
@@ -755,11 +766,24 @@ fn draw_touch_quick_actions<G: Gpu>(
             | QuickAction::ClearPage
             | QuickAction::UnlockAll => false,
         };
+        let destructive = quick_action_is_destructive(btn.action);
         let fill = if active { active_fill } else { key_fill };
-        let ring_color = if active { accent } else { edge };
-        let label_color = if active { bright } else { text };
-        ui_shapes::fill(ctx, btn.rect, ROW_RADIUS_PX, fill);
-        ui_shapes::ring(ctx, btn.rect, ROW_RADIUS_PX, 1.0, ring_color);
+        let ring_color = if active {
+            accent
+        } else if destructive {
+            danger_ring
+        } else {
+            edge
+        };
+        let label_color = if active {
+            bright
+        } else if destructive {
+            danger
+        } else {
+            text
+        };
+        ui_shapes::fill(ctx, btn.rect, TOUCH_CONTROL_RADIUS_DP, fill);
+        ui_shapes::ring(ctx, btn.rect, TOUCH_CONTROL_RADIUS_DP, 1.0, ring_color);
         let label = match btn.action {
             QuickAction::ToggleHandedness => match handedness {
                 Handedness::RightHanded => "R-Hand",
@@ -777,14 +801,13 @@ fn draw_touch_quick_actions<G: Gpu>(
     }
 }
 
-/// Draws the category filter chips of the touch command palette.
+/// Draws the category filter chips of the touch command palette as stadium pills.
 fn draw_touch_chips<G: Gpu>(
     ctx: &mut RenderCtx<G>,
     chips: &[CategoryChip],
     active_category: PaletteCategory,
 ) {
-    let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
-    let text = hex_color(theme::TOOLBAR_TEXT);
+    let dim = hex_color(theme::MENU_DIM_TEXT);
     let accent = hex_color(theme::TOOLBAR_ACTIVE);
     let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
     let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
@@ -792,33 +815,40 @@ fn draw_touch_chips<G: Gpu>(
 
     for chip in chips {
         let active = chip.category == active_category;
+        let radius = touch_chip_radius(chip.rect);
         ui_shapes::fill(
             ctx,
             chip.rect,
-            ROW_RADIUS_PX,
+            radius,
             if active { active_fill } else { key_fill },
         );
-        ui_shapes::ring(
-            ctx,
-            chip.rect,
-            ROW_RADIUS_PX,
-            1.0,
-            if active { accent } else { edge },
-        );
+        if active {
+            ui_shapes::ring(ctx, chip.rect, radius, 1.2, accent);
+        }
         draw_centered_label(
             ctx,
             chip.category.label(),
             chip.rect,
             TOUCH_CHIP_TEXT_PX,
-            if active { bright } else { text },
+            if active { bright } else { dim },
         );
     }
 }
 
-/// Draws the scrolled command rows clipped vertically to `list_clip`.
-fn draw_touch_rows<G: Gpu>(ctx: &mut RenderCtx<G>, rows: &[TouchPaletteRow], list_clip: Aabb) {
+/// Draws the scrolled borderless command rows clipped vertically to `list_clip`,
+/// separated by subtle hairlines with active-row highlight and destructive tint.
+fn draw_touch_rows<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    rows: &[TouchPaletteRow],
+    list_clip: Aabb,
+    selected_command: Option<Command>,
+) {
     let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
     let text = hex_color(theme::TOOLBAR_TEXT);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
+    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
+    let danger = hex_color(theme::RED);
     if rows.is_empty() {
         draw_row_text(
             ctx,
@@ -829,7 +859,7 @@ fn draw_touch_rows<G: Gpu>(ctx: &mut RenderCtx<G>, rows: &[TouchPaletteRow], lis
         );
         return;
     }
-    for row in rows {
+    for (idx, row) in rows.iter().enumerate() {
         let center_y = row.rect.center().y;
         if center_y < list_clip.min.y || center_y > list_clip.max.y {
             continue;
@@ -838,14 +868,35 @@ fn draw_touch_rows<G: Gpu>(ctx: &mut RenderCtx<G>, rows: &[TouchPaletteRow], lis
             Vec2::new(row.rect.min.x, row.rect.min.y.max(list_clip.min.y)),
             Vec2::new(row.rect.max.x, row.rect.max.y.min(list_clip.max.y)),
         );
-        ui_shapes::ring(ctx, clipped, ROW_RADIUS_PX, 1.0, edge);
+        let selected = selected_command == Some(row.command);
+        let destructive = command_is_destructive(row.command);
+        if selected {
+            ui_shapes::fill(ctx, clipped, TOUCH_CONTROL_RADIUS_DP, active_fill);
+            ui_shapes::ring(ctx, clipped, TOUCH_CONTROL_RADIUS_DP, 1.2, accent);
+        } else if idx > 0 && row.rect.min.y > list_clip.min.y + 1.0 {
+            ui_shapes::rect_xywh(
+                ctx,
+                clipped.min.x + PAD_PX,
+                row.rect.min.y,
+                (clipped.width() - 2.0 * PAD_PX).max(0.0),
+                1.0,
+                edge,
+            );
+        }
+        let label_color = if destructive {
+            danger
+        } else if selected {
+            bright
+        } else {
+            text
+        };
         let size = ui_text::measure(row.description, TEXT_PX);
         ctx.draw_menu_label(
             row.description,
             clipped.min.x + PAD_PX,
             center_y + size.offset_y * 0.5,
             TEXT_PX,
-            text,
+            label_color,
         );
         let chord_y = center_y - ROW_PX * 0.5;
         if chord_y >= list_clip.min.y && chord_y + ROW_PX <= list_clip.max.y {
@@ -883,30 +934,40 @@ pub fn draw_touch<G: Gpu>(
     let layout = touch_layout(viewport, insets, palette, state);
     let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
     let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    let key_fill = hex_color(theme::MENU_KEY_FILL);
 
     ui_shapes::fill(
         ctx,
         layout.panel,
-        PANEL_RADIUS_PX + 4.0,
+        TOUCH_PANEL_RADIUS_DP,
         hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA),
     );
-    ui_shapes::ring(ctx, layout.panel, PANEL_RADIUS_PX + 4.0, 1.0, edge);
+    ui_shapes::ring(ctx, layout.panel, TOUCH_PANEL_RADIUS_DP, 1.5, accent);
 
     let header_x = layout.panel.min.x + TOUCH_PANEL_PAD_DP;
     let header_y = layout.panel.min.y + TOUCH_PANEL_PAD_DP;
-    let query_label = if palette.query().is_empty() {
-        "Commands & Document".to_owned()
+    let header_w = (layout.panel.width() - 2.0 * TOUCH_PANEL_PAD_DP).max(0.0);
+    let search_rect = Aabb::from_corners(
+        Vec2::new(header_x, header_y),
+        Vec2::new(header_x + header_w, header_y + TOUCH_HEADER_DP),
+    );
+    ui_shapes::fill(ctx, search_rect, TOUCH_CONTROL_RADIUS_DP, key_fill);
+    ui_shapes::ring(ctx, search_rect, TOUCH_CONTROL_RADIUS_DP, 1.0, edge);
+
+    let (query_label, query_color) = if palette.query().is_empty() {
+        ("Filter commands...".to_owned(), dim)
     } else {
-        format!("> {}_", palette.query())
+        (format!("> {}_", palette.query()), bright)
     };
-    draw_row_text(ctx, &query_label, header_x, header_y, accent);
-    ui_shapes::rect_xywh(
-        ctx,
-        header_x,
-        header_y + TOUCH_HEADER_DP - 1.0,
-        (layout.panel.width() - 2.0 * TOUCH_PANEL_PAD_DP).max(0.0),
-        1.0,
-        edge,
+    let query_size = ui_text::measure(&query_label, TEXT_PX);
+    ctx.draw_menu_label(
+        &query_label,
+        search_rect.min.x + PAD_PX,
+        search_rect.center().y + query_size.offset_y * 0.5,
+        TEXT_PX,
+        query_color,
     );
 
     draw_touch_quick_actions(
@@ -917,7 +978,8 @@ pub fn draw_touch<G: Gpu>(
         handedness,
     );
     draw_touch_chips(ctx, &layout.chips, state.category);
-    draw_touch_rows(ctx, &layout.rows, layout.list_clip);
+    let selected_command = palette.rows().nth(palette.selected()).map(|(_, cmd, _)| cmd);
+    draw_touch_rows(ctx, &layout.rows, layout.list_clip, selected_command);
 }
 
 #[cfg(test)]
