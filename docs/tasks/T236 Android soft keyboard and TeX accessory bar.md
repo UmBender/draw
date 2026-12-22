@@ -1,7 +1,7 @@
 ---
 id: T236
 title: Android soft keyboard and TeX accessory bar
-status: in-progress
+status: review
 wave: 106
 branch: task/T236-android-soft-keyboard-and-tex-bar
 depends_on: [T229, T231]
@@ -111,7 +111,7 @@ stays above the bar in both orientations.
 - [x] behaviour A, parts (1)-(2) — `feat(T236): implement Android IME bridge`
 - [x] behaviour B, parts (3)-(4) — `feat(T236): implement TeX accessory bar and keyboard sync`
 - [x] quality, with the APK build that compiles the Java — `chore(T236): pass clippy, rustfmt, and Android cross-check`
-- [ ] docs — `docs(T236): finalize task note and mark for review`
+- [x] docs — `docs(T236): finalize task note and mark for review`
 
 ## Learning path
 
@@ -133,3 +133,6 @@ None (`feature: ""`, `tutorial: ""`): extends [[Touch interface]] and [[Text blo
 - 2026-12-22 — Behaviour step in progress, parts (1) and (2) written: `ImeState`, `DrawActivity.java`, the manifest, `android/jni.rs` and the hooks in `native_entry`. UNATTENDED CHOICE: the T227 manifest test in `tests/android.rs` expected `android.app.NativeActivity`; it now expects `.DrawActivity`, as [[ADR-T236-1 Android IME bridge and TeX accessory bar]] requires. Left: parts (3) and (4), then `scripts/android.sh build`.
 - 2026-12-22 — Quality step: rustfmt and clippy fixes only, no behaviour change. Three tests were reworded for clippy and one got a type annotation for the Windows target; what they check is the same. `scripts/check.sh`, `scripts/android.sh check` and `scripts/android.sh build` (debug APK, `DrawActivity.java` compiled) are green. Left: the docs step.
 - 2026-12-22 — A first branch was created with a wrong name, `task/T236-android-soft-keyboard-and-tex-accessory-bar`. It has no commits of its own and is safe for the owner to delete (renaming was refused in the batch run).
+- 2026-12-22 — Ready for review: `scripts/check.sh` is green. [[ADR-T236-1 Android IME bridge and TeX accessory bar]] stays `accepted`. No feature note or tutorial (`feature: ""`, `tutorial: ""`).
+- 2026-12-22 — For the integrator: `tests/android.rs` is outside Files owned; its one-line manifest expectation was changed in the behaviour step (see above). [[Touch interface]] is also outside Files owned and was not edited: its *Limits* section still lists `K1` as deferred, which is no longer true, and it does not describe the keyboard, the TeX bar, or that a finger acts like the pen while the Text tool is active.
+- 2026-12-22 — Manual checks pending on the Lenovo Tab M11, none done yet: the keyboard opens and closes with the Text tool; `ã é ç` and TeX symbols type correctly on Gboard and the ZUI keyboard; the block stays above the bar in both orientations. The bar can be previewed on desktop with `cargo run -- --tablet-ui` while editing a text block.
