@@ -1,0 +1,213 @@
+package io.github.umbender.draw;
+
+import android.app.NativeActivity;
+import android.content.Context;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+
+/**
+ * NativeActivity plus a soft keyboard: a 1x1 view owns the input connection and
+ * forwards every edit to Rust, which registers the native methods
+ * (ADR-T236-1). Stock SDK only.
+ */
+public final class DrawActivity extends NativeActivity {
+    /** Wait before asking once more, when the view was not ready to be served. */
+    private static final long SHOW_RETRY_MS = 100;
+
+    private ImeView imeView;
+    private boolean imeWanted;
+    private int imeBottomPx;
+
+    private static native void nativeImeCommit(String text);
+
+    private static native void nativeImeCompose(String text);
+
+    private static native void nativeImeFinishComposing();
+
+    private static native void nativeImeDelete(int before, int after);
+
+    private static native void nativeImeKey(int action, int keyCode, int metaState);
+
+    private static native void nativeImeInset(int bottomPx);
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        // Loads libdraw.so, which registers the native methods.
+        super.onCreate(savedInstanceState);
+        imeView = new ImeView(this);
+        addContentView(imeView, new ViewGroup.LayoutParams(1, 1));
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+            reportInset(insets);
+            return view.onApplyWindowInsets(insets);
+        });
+    }
+
+    /** Called from Rust on the app thread. */
+    void setImeVisible(boolean visible) {
+        runOnUiThread(() -> {
+            InputMethodManager imm = inputMethodManager();
+            if (visible) {
+                imeView.requestFocus();
+                if (!imeWanted) {
+                    imm.restartInput(imeView);
+                }
+                imeWanted = true;
+                if (!imm.showSoftInput(imeView, 0)) {
+                    imeView.postDelayed(() -> {
+                        if (imeWanted) {
+                            inputMethodManager().showSoftInput(imeView, 0);
+                        }
+                    }, SHOW_RETRY_MS);
+                }
+            } else {
+                imeWanted = false;
+                imm.hideSoftInputFromWindow(imeView.getWindowToken(), 0);
+            }
+        });
+    }
+
+    /** Called from Rust on the app thread, after the text changed by other means. */
+    void restartIme() {
+        runOnUiThread(() -> inputMethodManager().restartInput(imeView));
+    }
+
+    private InputMethodManager inputMethodManager() {
+        return (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+    }
+
+    private void reportInset(WindowInsets insets) {
+        int bottom = imeBottom(insets);
+        if (bottom != imeBottomPx) {
+            imeBottomPx = bottom;
+            nativeImeInset(bottom);
+        }
+    }
+
+    @SuppressWarnings("deprecation") // The only source before API 30.
+    private static int imeBottom(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return insets.getInsets(WindowInsets.Type.ime()).bottom;
+        }
+        return Math.max(0, insets.getSystemWindowInsetBottom() - insets.getStableInsetBottom());
+    }
+
+    /** The invisible focus target of the keyboard. */
+    private static final class ImeView extends View {
+        ImeView(Context context) {
+            super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo info) {
+            info.inputType = InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+            info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    | EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    | EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+            info.initialSelStart = 0;
+            info.initialSelEnd = 0;
+            return new ImeConnection(this);
+        }
+    }
+
+    /**
+     * Forwards edits to Rust. The base class keeps the text typed since the last
+     * restart, so the keyboard can read it back; its caret is always at the end.
+     */
+    private static final class ImeConnection extends BaseInputConnection {
+        ImeConnection(View view) {
+            super(view, true);
+        }
+
+        @Override
+        public boolean commitText(CharSequence text, int newCursorPosition) {
+            nativeImeCommit(text.toString());
+            return super.commitText(text, 1);
+        }
+
+        @Override
+        public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            nativeImeCompose(text.toString());
+            return super.setComposingText(text, 1);
+        }
+
+        @Override
+        public boolean finishComposingText() {
+            nativeImeFinishComposing();
+            return super.finishComposingText();
+        }
+
+        /** Takes text typed earlier back into the composition, when it ends at the caret. */
+        @Override
+        public boolean setComposingRegion(int start, int end) {
+            Editable text = getEditable();
+            int from = Math.max(0, Math.min(start, end));
+            int to = Math.max(start, end);
+            if (text == null || to != text.length() || from >= to) {
+                return false;
+            }
+            String region = text.subSequence(from, to).toString();
+            nativeImeFinishComposing();
+            nativeImeDelete(region.codePointCount(0, region.length()), 0);
+            nativeImeCompose(region);
+            return super.setComposingRegion(from, to);
+        }
+
+        /** The canvas owns the caret, so the keyboard cannot move it. */
+        @Override
+        public boolean setSelection(int start, int end) {
+            return false;
+        }
+
+        @Override
+        public boolean deleteSurroundingText(int before, int after) {
+            nativeImeDelete(Math.max(0, before), Math.max(0, after));
+            return super.deleteSurroundingText(before, after);
+        }
+
+        @Override
+        public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+            nativeImeDelete(Math.max(0, before), Math.max(0, after));
+            return super.deleteSurroundingTextInCodePoints(before, after);
+        }
+
+        @Override
+        public boolean performEditorAction(int action) {
+            return commitText("\n", 1);
+        }
+
+        @Override
+        public boolean sendKeyEvent(KeyEvent event) {
+            nativeImeKey(event.getAction(), event.getKeyCode(), event.getMetaState());
+            Editable text = getEditable();
+            if (event.getAction() == KeyEvent.ACTION_DOWN && text != null && text.length() > 0) {
+                if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                    int last = Character.offsetByCodePoints(text, text.length(), -1);
+                    text.delete(last, text.length());
+                } else {
+                    text.clear();
+                }
+            }
+            return true;
+        }
+    }
+}

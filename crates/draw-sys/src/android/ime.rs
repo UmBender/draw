@@ -1,6 +1,7 @@
 //! Pure soft-keyboard (IME) state and decoding for Android (ADR-T236-1).
 
-use crate::platform::RawEvent;
+use crate::android::keymap::{AKEY_EVENT_ACTION_DOWN, AKEYCODE_DEL, decode_key_event};
+use crate::platform::{RawEvent, RawKey, RawMods};
 
 /// Most characters one [`ImeEvent::Delete`] removes, before and after the
 /// caret together.
@@ -77,7 +78,12 @@ impl ImeState {
     /// Records whether the app wants the keyboard, and forgets the
     /// composition on a change. Returns whether it changed.
     pub fn set_visible(&mut self, visible: bool) -> bool {
-        todo!("T236 behaviour: set_visible({visible}) on {self:?}")
+        let changed = self.visible != visible;
+        if changed {
+            self.visible = visible;
+            self.composing.clear();
+        }
+        changed
     }
 
     /// Whether the app wants the keyboard open.
@@ -94,14 +100,100 @@ impl ImeState {
     /// Decodes one keyboard event into the [`RawEvent`]s that reproduce it.
     /// Only [`ImeEvent::Inset`] has an effect while the keyboard is hidden.
     pub fn apply(&mut self, event: ImeEvent, out: &mut Vec<RawEvent>) {
-        todo!("T236 behaviour: apply {event:?} after {} events", out.len())
+        if let ImeEvent::Inset { bottom_px } = event {
+            self.inset_px = bottom_px.max(0);
+            return;
+        }
+        if !self.visible {
+            return;
+        }
+        match event {
+            ImeEvent::Commit(text) => {
+                self.compose(&text, out);
+                self.composing.clear();
+            }
+            ImeEvent::Compose(text) => self.compose(&text, out),
+            ImeEvent::FinishComposing => self.composing.clear(),
+            ImeEvent::Delete { before, after } => {
+                let before = before.min(MAX_IME_DELETE);
+                let after = after.min(MAX_IME_DELETE - before);
+                for _ in 0..before {
+                    push_stroke(RawKey::Backspace, out);
+                    self.composing.pop();
+                }
+                for _ in 0..after {
+                    push_stroke(RawKey::Delete, out);
+                }
+            }
+            ImeEvent::Key {
+                action,
+                keycode,
+                meta_state,
+            } => {
+                if action == AKEY_EVENT_ACTION_DOWN {
+                    if keycode == AKEYCODE_DEL {
+                        self.composing.pop();
+                    } else {
+                        self.composing.clear();
+                    }
+                }
+                decode_key_event(action, keycode, meta_state, 0, out);
+            }
+            ImeEvent::Inset { .. } => {}
+        }
+    }
+
+    /// Replaces the composition with `text`: Backspaces for the tail that
+    /// changed, then the new characters.
+    fn compose(&mut self, text: &str, out: &mut Vec<RawEvent>) {
+        let text: String = text
+            .chars()
+            .filter(|ch| matches!(ch, '\n' | '\t') || !ch.is_control())
+            .collect();
+        let shared = self
+            .composing
+            .chars()
+            .zip(text.chars())
+            .take_while(|(old, new)| old == new)
+            .count();
+        for _ in self.composing.chars().skip(shared) {
+            push_stroke(RawKey::Backspace, out);
+        }
+        for ch in text.chars().skip(shared) {
+            match ch {
+                '\n' => push_stroke(RawKey::Enter, out),
+                '\t' => push_stroke(RawKey::Tab, out),
+                _ => out.push(RawEvent::Char {
+                    ch,
+                    mods: RawMods::default(),
+                    repeat: false,
+                }),
+            }
+        }
+        self.composing = text;
     }
 
     /// Keyboard height in logical dp; zero for an unusable `dpi_scale`.
     #[must_use]
     pub fn inset_bottom_dp(&self, dpi_scale: f32) -> f32 {
-        todo!("T236 behaviour: {} px at {dpi_scale}", self.inset_px)
+        if !dpi_scale.is_finite() || dpi_scale <= 0.0 {
+            return 0.0;
+        }
+        #[allow(clippy::cast_precision_loss)] // Screen heights are far below 2^24.
+        let px = self.inset_px as f32;
+        let dp = px / dpi_scale;
+        if dp.is_finite() { dp } else { 0.0 }
     }
+}
+
+/// Emits the press and the release of `key` without modifiers.
+fn push_stroke(key: RawKey, out: &mut Vec<RawEvent>) {
+    out.extend([true, false].map(|down| RawEvent::Key {
+        key,
+        mods: RawMods::default(),
+        down,
+        repeat: false,
+    }));
 }
 
 #[cfg(test)]

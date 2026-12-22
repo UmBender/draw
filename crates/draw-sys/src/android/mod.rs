@@ -12,6 +12,8 @@ pub mod egl;
 #[cfg(target_os = "android")]
 pub mod ffi;
 pub mod ime;
+#[cfg(target_os = "android")]
+pub mod jni;
 pub mod input;
 pub mod keymap;
 pub mod lifecycle;
@@ -339,10 +341,18 @@ impl Platform for AndroidPlatform {
 
     fn set_ime_visible(&mut self, visible: bool) {
         let _ = self.ime.set_visible(visible);
+        #[cfg(target_os = "android")]
+        if let Some(java) = self.runtime.as_ref().and_then(|rt| rt.java.as_ref()) {
+            java.set_ime_visible(visible);
+        }
     }
 
     fn restart_ime(&mut self) {
         self.ime.restart();
+        #[cfg(target_os = "android")]
+        if let Some(java) = self.runtime.as_ref().and_then(|rt| rt.java.as_ref()) {
+            java.restart_ime();
+        }
     }
 
     fn ime_inset_bottom_dp(&self) -> f32 {
@@ -358,14 +368,17 @@ mod native_entry {
     use std::os::unix::ffi::OsStrExt;
     use std::path::PathBuf;
     use std::ptr::null_mut;
-    use std::sync::{Arc, Condvar, Mutex};
+    use std::sync::{Arc, Condvar, Mutex, Weak};
     use std::thread;
 
     use super::AndroidPlatform;
     use super::egl::{AndroidEglContext, SharedGl, SurfaceSyncAction};
     use super::ffi::{
         AAssetManager, AInputQueue, ALooper, ANativeActivity, ANativeWindow, ARect, AndroidLib,
+        JNIEnv, JavaVM,
     };
+    use super::ime::ImeEvent;
+    use super::jni::{self, JObject, JavaActivity, NativeMethod};
     use super::lifecycle::{AppCmd, ContentRect};
     use super::storage::AndroidPaths;
     use crate::platform::{CloseState, Platform};
@@ -378,6 +391,8 @@ mod native_entry {
         bridge: Arc<NativeAppBridge>,
         android: AndroidLib,
         looper: *mut ALooper,
+        /// Soft-keyboard calls into `DrawActivity`; gone after `Destroy`.
+        pub(super) java: Option<JavaActivity>,
         pub(super) shared_gl: Option<SharedGl>,
         active_window: *mut ANativeWindow,
         active_input_queue: *mut AInputQueue,
@@ -432,8 +447,101 @@ mod native_entry {
     // wait on the bridge `Condvar` before Android destroys any native handle.
     unsafe impl<T> Send for SendPtr<T> {}
 
+    /// Bridge of the current activity, for the keyboard callbacks: they carry
+    /// no `ANativeActivity`, and may arrive after it is gone.
+    static IME_BRIDGE: Mutex<Option<Weak<NativeAppBridge>>> = Mutex::new(None);
+
+    fn push_ime_event(event: ImeEvent) {
+        let bridge = IME_BRIDGE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(bridge) = bridge {
+            bridge.push(NativeCmd::Ime(event));
+        }
+    }
+
+    // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
+    unsafe extern "C" fn ime_commit(env: *mut JNIEnv, _class: JObject, text: JObject) {
+        // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        push_ime_event(ImeEvent::Commit(unsafe { jni::read_string(env, text) }));
+    }
+
+    // TEST: ime_compose_replaces_only_the_changed_tail
+    unsafe extern "C" fn ime_compose(env: *mut JNIEnv, _class: JObject, text: JObject) {
+        // TEST: ime_compose_replaces_only_the_changed_tail
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        push_ime_event(ImeEvent::Compose(unsafe { jni::read_string(env, text) }));
+    }
+
+    extern "C" fn ime_finish_composing(_env: *mut JNIEnv, _class: JObject) {
+        push_ime_event(ImeEvent::FinishComposing);
+    }
+
+    extern "C" fn ime_delete(_env: *mut JNIEnv, _class: JObject, before: i32, after: i32) {
+        push_ime_event(ImeEvent::Delete {
+            before: u32::try_from(before).unwrap_or(0),
+            after: u32::try_from(after).unwrap_or(0),
+        });
+    }
+
+    extern "C" fn ime_key(
+        _env: *mut JNIEnv,
+        _class: JObject,
+        action: i32,
+        keycode: i32,
+        meta_state: i32,
+    ) {
+        push_ime_event(ImeEvent::Key {
+            action,
+            keycode,
+            meta_state,
+        });
+    }
+
+    extern "C" fn ime_inset(_env: *mut JNIEnv, _class: JObject, bottom_px: i32) {
+        push_ime_event(ImeEvent::Inset { bottom_px });
+    }
+
+    /// Registers the keyboard callbacks of `DrawActivity` and points them at
+    /// `bridge`.
+    ///
+    /// # Safety
+    /// `activity` must be the valid activity of the running `onCreate`.
+    // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+    unsafe fn register_ime(activity: *mut ANativeActivity, bridge: &Arc<NativeAppBridge>) {
+        *IME_BRIDGE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::downgrade(bridge));
+        let row = |name: &'static CStr, signature: &'static CStr, function| NativeMethod {
+            name: name.as_ptr(),
+            signature: signature.as_ptr(),
+            function,
+        };
+        let text = c"(Ljava/lang/String;)V";
+        let methods = [
+            row(c"nativeImeCommit", text, ime_commit as *const c_void),
+            row(c"nativeImeCompose", text, ime_compose as *const c_void),
+            row(
+                c"nativeImeFinishComposing",
+                c"()V",
+                ime_finish_composing as *const c_void,
+            ),
+            row(c"nativeImeDelete", c"(II)V", ime_delete as *const c_void),
+            row(c"nativeImeKey", c"(III)V", ime_key as *const c_void),
+            row(c"nativeImeInset", c"(I)V", ime_inset as *const c_void),
+        ];
+        // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+        // SAFETY: caller guarantees `activity`, whose `env` is this thread's;
+        // each function above matches its Java signature.
+        let _ = unsafe { jni::register_natives((*activity).env, (*activity).clazz, &methods) };
+    }
+
     enum NativeCmd {
         Lifecycle(AppCmd),
+        Ime(ImeEvent),
         RedrawNeeded,
         InitWindow {
             window: SendPtr<ANativeWindow>,
@@ -693,6 +801,10 @@ mod native_entry {
                     NativeCmd::Lifecycle(app_cmd) => {
                         let _ = self.push_cmd(app_cmd);
                     }
+                    NativeCmd::Ime(event) => {
+                        self.push_ime(event);
+                        self.schedule_update();
+                    }
                     NativeCmd::RedrawNeeded => {
                         let _ = self.push_cmd(AppCmd::RedrawNeeded);
                     }
@@ -791,6 +903,8 @@ mod native_entry {
                             rt.active_input_queue = null_mut();
                         }
                         rt.active_window = null_mut();
+                        // The activity reference dies with this handshake.
+                        rt.java = None;
                         let _ = self.push_cmd(AppCmd::Destroy);
                         rt.bridge.ack_sync(sync_seq);
                     }
@@ -806,7 +920,12 @@ mod native_entry {
         fn __draw_android_main(platform: AndroidPlatform);
     }
 
-    fn run_app_thread(bridge: &Arc<NativeAppBridge>, initial_paths: Option<AndroidPaths>) {
+    fn run_app_thread(
+        bridge: &Arc<NativeAppBridge>,
+        initial_paths: Option<AndroidPaths>,
+        vm: SendPtr<JavaVM>,
+        activity: SendPtr<c_void>,
+    ) {
         let Ok(android) = AndroidLib::load() else {
             let mut state = bridge
                 .state
@@ -840,6 +959,10 @@ mod native_entry {
             bridge: Arc::clone(bridge),
             android,
             looper,
+            // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+            // SAFETY: the VM outlives the process's threads, and the activity
+            // reference is valid until the `Destroy` handshake drops this.
+            java: unsafe { JavaActivity::attach(vm.0, activity.0) },
             shared_gl,
             active_window: null_mut(),
             active_input_queue: null_mut(),
@@ -1145,10 +1268,17 @@ mod native_entry {
             (*callbacks).on_low_memory = Some(on_low_memory);
         }
 
+        // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+        // SAFETY: `activity` is valid during `onCreate`.
+        let (vm, clazz) = unsafe {
+            register_ime(activity, &bridge);
+            (SendPtr((*activity).vm), SendPtr((*activity).clazz))
+        };
+
         let thread_bridge = Arc::clone(&bridge);
         if thread::Builder::new()
             .name("draw-android".to_owned())
-            .spawn(move || run_app_thread(&thread_bridge, initial_paths))
+            .spawn(move || run_app_thread(&thread_bridge, initial_paths, vm, clazz))
             .is_err()
         {
             let mut state = bridge
