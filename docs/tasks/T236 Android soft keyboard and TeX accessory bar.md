@@ -106,7 +106,7 @@ stays above the bar in both orientations.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T236): specify Android soft keyboard and TeX bar criteria and ADR`
-- [ ] tests — `test(T236): add failing tests for IME state and TeX accessory bar`
+- [x] tests — `test(T236): add failing tests for IME state and TeX accessory bar`
 - [ ] models — `feat(T236): add IME platform methods and accessory bar models`
 - [ ] behaviour — `feat(T236): implement Android IME bridge and TeX accessory bar`
 - [ ] quality — `chore(T236): pass clippy, rustfmt, and Android cross-check`
@@ -124,4 +124,8 @@ None (`feature: ""`, `tutorial: ""`): extends [[Touch interface]] and [[Text blo
 - 2026-12-22 — UNATTENDED CHOICE: keys that do not fit the bar move into the `αβ` popover instead of scrolling (in 800 dp portrait only `$$` moves).
 - 2026-12-22 — UNATTENDED CHOICE: `$$` puts the caret between the two signs, and the view is not moved back after the edit ends.
 - 2026-12-22 — UNATTENDED CHOICE: Paste uses the app's internal Android clipboard; text from other apps needs a follow-up task.
+- 2026-12-22 — Tests written. Neither crate's tests compile yet, because the T236 items do not exist; the test bodies have therefore not been type-checked or run. Fix a plain test mistake in the models or behaviour step and log it here.
+- 2026-12-22 — UNATTENDED CHOICE: with the Text tool a one-finger press goes to the canvas like the pen, even with *finger draws* off. Today `TouchRouter` drops a one-finger tap, so a finger could never open a text block. Suggested change, in `process_android_motion_batches`: `set_finger_draws(shell.finger_draws || editor.tool() == Tool::Text)`. Two fingers still pan and zoom.
+- 2026-12-22 — UNATTENDED CHOICE: an insert or paste from the bar calls `restart_ime()`, so the keyboard's next composition change does not delete the inserted text.
+- 2026-12-22 — UNATTENDED CHOICE: each IME key is a press plus a release; `Inset` is applied even while the keyboard is hidden; slot constants are named `JNI_EXCEPTION_CLEAR`, …, `JNI_VM_ATTACH_CURRENT_THREAD`. `draw-sys` has no proptest, so the composition property uses a seeded generator.
 - 2026-12-22 — A first branch was created with a wrong name, `task/T236-android-soft-keyboard-and-tex-accessory-bar`. It has no commits of its own and is safe for the owner to delete (renaming was refused in the batch run).

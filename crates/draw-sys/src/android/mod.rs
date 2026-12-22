@@ -11,6 +11,7 @@ use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 pub mod egl;
 #[cfg(target_os = "android")]
 pub mod ffi;
+pub mod ime;
 pub mod input;
 pub mod keymap;
 pub mod lifecycle;
@@ -1246,6 +1247,89 @@ mod tests {
         assert!(destroy.flush_autosave);
         assert!(platform.paused());
         assert_eq!(platform.close_state(), CloseState::SessionEnding);
+    }
+
+    #[test]
+    fn adr_t236_1_exists_and_records_ime_contract() {
+        // Arrange
+        let adr_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/decisions/ADR-T236-1 Android IME bridge and TeX accessory bar.md");
+
+        // Act
+        let text = fs::read_to_string(&adr_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", adr_path.display()));
+
+        // Assert
+        for required in [
+            "id: ADR-T236-1",
+            "status: accepted",
+            "DrawActivity",
+            "BaseInputConnection",
+            "RegisterNatives",
+            "ImeState",
+            "set_ime_visible",
+            "restart_ime",
+            "ime_inset_bottom_dp",
+            "ImeSync",
+        ] {
+            assert!(
+                text.contains(required),
+                "ADR-T236-1 missing required token `{required}`"
+            );
+        }
+    }
+
+    #[test]
+    fn android_platform_ime_events_and_inset_reach_the_platform() {
+        use super::ime::ImeEvent;
+
+        // Arrange: 240 dpi, so 1.5 physical pixels per dp.
+        let mut platform = AndroidPlatform::new();
+        for cmd in [
+            AppCmd::Create,
+            AppCmd::Start,
+            AppCmd::Resume,
+            AppCmd::InitWindow {
+                width_px: 1920,
+                height_px: 1200,
+                density_dpi: 240,
+            },
+        ] {
+            let _ = platform.push_cmd(cmd);
+        }
+        let mut events = Vec::new();
+        platform.poll(&mut events);
+        events.clear();
+        let typed = |events: &[RawEvent]| -> String {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    RawEvent::Char { ch, .. } => Some(*ch),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // Act / Assert: hidden, a late commit types nothing.
+        platform.push_ime(ImeEvent::Commit("x".to_owned()));
+        platform.poll(&mut events);
+        assert_eq!(events, []);
+
+        // Shown, text arrives through poll and the height in dp.
+        platform.set_ime_visible(true);
+        platform.push_ime(ImeEvent::Compose("çã".to_owned()));
+        platform.push_ime(ImeEvent::Inset { bottom_px: 450 });
+        platform.poll(&mut events);
+        assert_eq!(typed(&events), "çã");
+        assert!(approx_eq(platform.ime_inset_bottom_dp(), 300.0));
+        assert!(approx_eq(platform.safe_insets().bottom, 0.0));
+
+        // A restart ends the composition, so the same text is typed again.
+        events.clear();
+        platform.restart_ime();
+        platform.push_ime(ImeEvent::Commit("çã".to_owned()));
+        platform.poll(&mut events);
+        assert_eq!(typed(&events), "çã");
     }
 
     #[test]

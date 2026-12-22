@@ -4656,6 +4656,278 @@ mod tests {
         }
     }
 
+    // T236: TeX accessory bar.
+
+    const NO_INSETS: SafeInsets = SafeInsets {
+        top: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+        right: 0.0,
+    };
+
+    /// Keys in the order they leave a narrow bar; `A−` and `A+` go together.
+    const TEX_OVERFLOW: [&[TexKey]; 10] = [
+        &[TexKey::DoubleDollar],
+        &[TexKey::Paste],
+        &[TexKey::SizeDown, TexKey::SizeUp],
+        &[TexKey::Int],
+        &[TexKey::Sum],
+        &[TexKey::Frac],
+        &[TexKey::Underscore],
+        &[TexKey::Caret],
+        &[TexKey::Braces],
+        &[TexKey::Backslash],
+    ];
+
+    fn editor_with_open_text(viewport: Vec2) -> Editor {
+        let mut editor = editor_with_viewport(viewport);
+        editor.apply(Command::SetTool(Tool::Text));
+        let pos = viewport * 0.5;
+        editor.handle(left_down(pos));
+        editor.handle(left_up(pos));
+        assert!(editor.text_edit().is_some());
+        editor
+    }
+
+    fn tex_state(ime_bottom_dp: u16, tex_symbols_open: bool) -> TabletUiState {
+        TabletUiState {
+            ime_bottom_dp,
+            tex_symbols_open,
+            ..TabletUiState::default()
+        }
+    }
+
+    fn tex_bar(viewport: Vec2, state: &TabletUiState, editor: &Editor) -> TexBarLayout {
+        must(
+            layout_tex_bar(viewport, NO_INSETS, state, editor),
+            "TeX bar",
+        )
+    }
+
+    /// Presses `key`, in the row or the popover, and returns its route.
+    fn press_tex(state: &mut TabletUiState, editor: &Editor, key: TexKey) -> TabletRoute {
+        let viewport = editor.viewport();
+        let bar = tex_bar(viewport, state, editor);
+        let popover = bar.popover.map(|(_, c)| c).unwrap_or_default();
+        let ctrl = must(
+            bar.controls.iter().chain(&popover).find(|c| c.key == key),
+            "TeX key",
+        );
+        let event = left_down(ctrl.rect.center());
+        let metrics = TouchMetrics::for_dpi(1.0);
+        route(viewport, NO_INSETS, metrics, state, editor, event)
+    }
+
+    #[test]
+    fn tex_bar_hidden_without_open_text() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut editor = editor_with_viewport(viewport);
+        let state = tex_state(300, true);
+        assert_eq!(layout_tex_bar(viewport, NO_INSETS, &state, &editor), None);
+
+        editor = editor_with_open_text(viewport);
+        assert!(layout_tex_bar(viewport, NO_INSETS, &state, &editor).is_some());
+
+        editor.handle(InputEvent::KeyDown {
+            key: Key::Escape,
+            mods: Modifiers::NONE,
+        });
+        assert_eq!(layout_tex_bar(viewport, NO_INSETS, &state, &editor), None);
+    }
+
+    #[test]
+    fn tex_bar_sits_above_the_larger_of_safe_and_ime_inset() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let editor = editor_with_open_text(viewport);
+        let insets = SafeInsets {
+            bottom: 24.0,
+            ..NO_INSETS
+        };
+        for (ime, covered) in [(0, 24.0), (10, 24.0), (300, 300.0)] {
+            let bar = must(
+                layout_tex_bar(viewport, insets, &tex_state(ime, false), &editor),
+                "TeX bar",
+            );
+            let gap = viewport.y - covered - bar.frame.max.y;
+            assert!(
+                (-1e-3..=FLOAT_GAP_DP).contains(&gap),
+                "ime {ime}: gap {gap}"
+            );
+        }
+    }
+
+    #[test]
+    fn tex_bar_controls_meet_48dp_and_stay_inside_safe_insets() {
+        let insets = SafeInsets {
+            top: 24.0,
+            bottom: 24.0,
+            left: 12.0,
+            right: 12.0,
+        };
+        for (w, h) in [(1280.0, 800.0), (800.0, 1280.0), (540.0, 900.0)] {
+            let viewport = Vec2::new(w, h);
+            let safe = safe_rect(viewport, insets);
+            let editor = editor_with_open_text(viewport);
+            for ime in [0, 300] {
+                let bar = must(
+                    layout_tex_bar(viewport, insets, &tex_state(ime, true), &editor),
+                    "TeX bar",
+                );
+                let (popover, symbols) = must(bar.popover.clone(), "popover");
+                assert_inside(bar.frame, safe, "bar");
+                assert_inside(popover, safe, "popover");
+                assert!(popover.max.y <= bar.frame.min.y + 1e-3);
+                for (frame, controls) in [(bar.frame, &bar.controls), (popover, &symbols)] {
+                    for (i, ctrl) in controls.iter().enumerate() {
+                        assert_inside(ctrl.rect, frame, "TeX control");
+                        assert!(ctrl.rect.width() >= MIN_TARGET_DP - 1e-3);
+                        assert!(ctrl.rect.height() >= MIN_TARGET_DP - 1e-3);
+                        for other in &controls[i + 1..] {
+                            assert!(rects_disjoint(ctrl.rect, other.rect));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tex_bar_overflow_moves_keys_to_popover_and_keeps_done() {
+        for (width, moved) in [(1280.0, Some(0)), (800.0, Some(1)), (540.0, None)] {
+            let viewport = Vec2::new(width, 900.0);
+            let editor = editor_with_open_text(viewport);
+            let bar = tex_bar(viewport, &tex_state(300, true), &editor);
+            let (_, popover) = must(bar.popover, "popover");
+            let in_row = |key| bar.controls.iter().filter(|c| c.key == key).count();
+            let in_popover = |key| popover.iter().filter(|c| c.key == key).count();
+
+            for key in [
+                TexKey::Dollar,
+                TexKey::Symbols,
+                TexKey::Cancel,
+                TexKey::Done,
+            ] {
+                assert_eq!((in_row(key), in_popover(key)), (1, 0), "{key:?}");
+            }
+            let split = TEX_OVERFLOW
+                .iter()
+                .take_while(|group| in_row(group[0]) == 0)
+                .count();
+            for (i, group) in TEX_OVERFLOW.iter().enumerate() {
+                let expected = if i < split { (0, 1) } else { (1, 0) };
+                for &key in *group {
+                    assert_eq!((in_row(key), in_popover(key)), expected, "{key:?}");
+                }
+            }
+            assert!(moved.is_none_or(|n| n == split), "{width}: {split} moved");
+            assert!(moved.is_some() || split > 1);
+        }
+    }
+
+    #[test]
+    fn tex_bar_keys_route_inserts_with_caret_steps() {
+        let editor = editor_with_open_text(Vec2::new(1280.0, 800.0));
+        for (key, text, back) in [
+            (TexKey::Dollar, "$", 0),
+            (TexKey::DoubleDollar, "$$", 1),
+            (TexKey::Backslash, "\\", 0),
+            (TexKey::Braces, "{}", 1),
+            (TexKey::Caret, "^", 0),
+            (TexKey::Underscore, "_", 0),
+            (TexKey::Frac, "\\frac{}{}", 3),
+            (TexKey::Sum, "\\sum ", 0),
+            (TexKey::Int, "\\int ", 0),
+        ] {
+            assert_eq!(tex_insert(key), Some((text, back)));
+            let routed = press_tex(&mut tex_state(300, false), &editor, key);
+            assert_eq!(routed, TabletRoute::TexInsert { text, back });
+        }
+        assert_eq!(tex_insert(TexKey::Done), None);
+        assert_eq!(tex_insert(TexKey::Symbol(u8::MAX)), None);
+    }
+
+    #[test]
+    fn tex_bar_size_cancel_done_forward_edit_keys() {
+        let editor = editor_with_open_text(Vec2::new(1280.0, 800.0));
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        };
+        for (tex, key, mods) in [
+            (TexKey::SizeDown, Key::BracketLeft, ctrl),
+            (TexKey::SizeUp, Key::BracketRight, ctrl),
+            (TexKey::Cancel, Key::Z, ctrl),
+            (TexKey::Done, Key::Escape, Modifiers::NONE),
+        ] {
+            let routed = press_tex(&mut tex_state(0, false), &editor, tex);
+            assert_eq!(
+                routed,
+                TabletRoute::Forward(InputEvent::KeyDown { key, mods })
+            );
+        }
+        let paste = press_tex(&mut tex_state(0, false), &editor, TexKey::Paste);
+        assert_eq!(paste, TabletRoute::PasteClipboard);
+    }
+
+    #[test]
+    fn tex_bar_symbols_popover_inserts_known_tex_commands() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let editor = editor_with_open_text(viewport);
+        let mut state = tex_state(300, false);
+        assert_eq!(tex_bar(viewport, &state, &editor).popover, None);
+
+        let opened = press_tex(&mut state, &editor, TexKey::Symbols);
+        assert_eq!(opened, TabletRoute::Redraw);
+        assert!(state.tex_symbols_open);
+
+        let (_, symbols) = must(tex_bar(viewport, &state, &editor).popover, "popover");
+        let mut texts = Vec::new();
+        for ctrl in symbols {
+            let (text, back) = must(tex_insert(ctrl.key), "symbol insert");
+            assert!(text.starts_with('\\') && text.ends_with(' '), "{text:?}");
+            let routed = press_tex(&mut state.clone(), &editor, ctrl.key);
+            assert_eq!(routed, TabletRoute::TexInsert { text, back });
+            texts.push(text);
+        }
+        for wanted in ["\\alpha ", "\\beta ", "\\pi "] {
+            assert!(texts.contains(&wanted), "missing {wanted}");
+        }
+
+        assert_eq!(
+            press_tex(&mut state, &editor, TexKey::Symbols),
+            TabletRoute::Redraw
+        );
+        assert!(!state.tex_symbols_open);
+    }
+
+    #[test]
+    fn tex_bar_press_never_reaches_the_canvas() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let editor = editor_with_open_text(viewport);
+        let mut state = tex_state(300, false);
+        let frame = tex_bar(viewport, &state, &editor).frame;
+        let metrics = TouchMetrics::for_dpi(1.0);
+        for i in 1..200_u16 {
+            let x = frame.min.x + frame.width() * f32::from(i) / 200.0;
+            let pos = Vec2::new(x, frame.center().y);
+            assert!(hits_ui(viewport, NO_INSETS, &state, &editor, pos));
+            let event = left_down(pos);
+            let routed = route(viewport, NO_INSETS, metrics, &mut state, &editor, event);
+            assert!(!matches!(
+                routed,
+                TabletRoute::Forward(InputEvent::PointerDown { .. })
+            ));
+            state.tex_symbols_open = false;
+        }
+        assert!(!hits_ui(
+            viewport,
+            NO_INSETS,
+            &state,
+            &editor,
+            viewport * 0.5
+        ));
+    }
+
     #[test]
     fn t235_dock_dividers_and_style_popover_preserve_48dp_targets_and_safe_insets() {
         // Arrange

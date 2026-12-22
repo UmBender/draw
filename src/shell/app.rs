@@ -6059,6 +6059,412 @@ mod tests {
         assert!(frame3.dirty);
     }
 
+    // T236: soft keyboard and TeX accessory bar.
+
+    use draw_sys::platform::RawButton;
+
+    /// A platform with a soft keyboard, a clipboard and queued input.
+    struct ImePlatform {
+        events: Vec<RawEvent>,
+        batches: Vec<MotionBatch>,
+        ime_bottom: f32,
+        clipboard: Option<String>,
+        ime_calls: Vec<bool>,
+        restarts: usize,
+    }
+
+    impl Platform for ImePlatform {
+        fn poll(&mut self, out: &mut Vec<RawEvent>) {
+            out.append(&mut self.events);
+        }
+
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: 1280.0,
+                height: 800.0,
+                scale: 1.0,
+            }
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            self.clipboard.clone()
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn drain_motion_batches(&mut self, out: &mut Vec<MotionBatch>) {
+            out.append(&mut self.batches);
+        }
+
+        fn set_ime_visible(&mut self, visible: bool) {
+            self.ime_calls.push(visible);
+        }
+
+        fn restart_ime(&mut self) {
+            self.restarts += 1;
+        }
+
+        fn ime_inset_bottom_dp(&self) -> f32 {
+            self.ime_bottom
+        }
+    }
+
+    /// The input phase of the loop over an [`ImePlatform`].
+    struct ImeRig {
+        platform: ImePlatform,
+        collector: Collector,
+        editor: Editor,
+        laser: LaserLayer,
+        state: InputState,
+    }
+
+    impl ImeRig {
+        /// Where the tests open a text block: low, but above a closed keyboard.
+        const TEXT_POS: Vec2 = Vec2::new(640.0, 600.0);
+
+        fn new(tablet_ui: bool) -> Self {
+            let mut rig = Self {
+                platform: ImePlatform {
+                    events: Vec::new(),
+                    batches: Vec::new(),
+                    ime_bottom: 0.0,
+                    clipboard: None,
+                    ime_calls: Vec::new(),
+                    restarts: 0,
+                },
+                collector: Collector::new(),
+                editor: Editor::new(),
+                laser: LaserLayer::new(),
+                state: InputState {
+                    tablet_shell: TabletShell::new(tablet_ui),
+                    ..InputState::default()
+                },
+            };
+            rig.frame();
+            rig.editor
+                .apply(crate::core::command::Command::SetTool(Tool::Text));
+            rig
+        }
+
+        fn frame(&mut self) {
+            let _ = gather_input(
+                &mut self.platform,
+                &mut self.collector,
+                &mut self.editor,
+                &mut self.state,
+                &mut self.laser,
+            );
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame();
+            }
+        }
+
+        /// One touch-screen tap: down in one frame, up in the next.
+        fn tap(&mut self, tool: ToolType, pos: Vec2, time_ms: u64) {
+            use draw_sys::android::input::{MotionAction, PointerSample};
+
+            for (action, time_ms) in [
+                (MotionAction::Down, time_ms),
+                (MotionAction::Up, time_ms + 40),
+            ] {
+                self.platform.batches.push(MotionBatch {
+                    action,
+                    action_index: 0,
+                    flags: 0,
+                    button_state: 0,
+                    time_ms,
+                    history: Vec::new(),
+                    current: vec![PointerSample {
+                        pointer_id: 0,
+                        tool,
+                        x: pos.x,
+                        y: pos.y,
+                        pressure: 0.5,
+                        size: 0.01,
+                        touch_major: 8.0,
+                        touch_minor: 8.0,
+                        tilt: 0.0,
+                        orientation: 0.0,
+                    }],
+                });
+                self.frame();
+            }
+        }
+
+        fn click(&mut self, pos: Vec2) {
+            self.drag(RawButton::Left, pos, pos);
+        }
+
+        fn drag(&mut self, button: RawButton, from: Vec2, to: Vec2) {
+            let press = |pos: Vec2, down| RawEvent::Button {
+                button,
+                x: pos.x,
+                y: pos.y,
+                down,
+            };
+            self.platform.events.extend([
+                RawEvent::PointerMove {
+                    x: from.x,
+                    y: from.y,
+                },
+                press(from, true),
+            ]);
+            self.frame();
+            self.platform
+                .events
+                .push(RawEvent::PointerMove { x: to.x, y: to.y });
+            self.frame();
+            self.platform.events.push(press(to, false));
+            self.frame();
+        }
+
+        fn type_char(&mut self, ch: char) {
+            self.platform.events.push(RawEvent::Char {
+                ch,
+                mods: draw_sys::platform::RawMods::default(),
+                repeat: false,
+            });
+            self.frame();
+        }
+
+        fn bar(&self) -> crate::shell::tablet_ui::TexBarLayout {
+            let shell = &self.state.tablet_shell;
+            must(
+                tablet_ui::layout_tex_bar(
+                    self.editor.viewport(),
+                    shell.insets,
+                    &shell.ui,
+                    &self.editor,
+                ),
+                "TeX bar",
+            )
+        }
+
+        fn tex_key_center(&self, key: crate::shell::tablet_ui::TexKey) -> Vec2 {
+            must(self.bar().controls.iter().find(|c| c.key == key), "TeX key")
+                .rect
+                .center()
+        }
+
+        fn text(&self) -> &str {
+            must(self.editor.text_edit(), "open text").text()
+        }
+
+        /// Bottom of the caret on the screen.
+        fn caret_y(&self) -> f32 {
+            let [_, bottom] = must(self.editor.text_caret(), "caret");
+            self.editor.camera().world_to_screen(bottom).y
+        }
+    }
+
+    #[test]
+    fn ime_sync_shows_on_enter_and_hides_on_leave_once() {
+        // Arrange
+        let mut sync = ImeSync::default();
+
+        // Act / Assert
+        for (editing, expected) in [
+            (false, None),
+            (true, Some(true)),
+            (true, None),
+            (false, Some(false)),
+            (false, None),
+            (true, Some(true)),
+        ] {
+            assert_eq!(sync.step(editing, false), expected);
+        }
+    }
+
+    #[test]
+    fn ime_sync_tap_while_editing_shows_again() {
+        // Arrange
+        let mut sync = ImeSync::default();
+
+        // Act / Assert
+        assert_eq!(sync.step(false, true), None);
+        assert_eq!(sync.step(true, true), Some(true));
+        assert_eq!(sync.step(true, false), None);
+        assert_eq!(sync.step(true, true), Some(true));
+        assert_eq!(sync.step(false, true), Some(false));
+        assert_eq!(sync.step(false, true), None);
+    }
+
+    #[test]
+    fn app_text_tool_tap_requests_ime_and_done_hides_it() {
+        use crate::shell::tablet_ui::TexKey;
+
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            // Arrange
+            let mut rig = ImeRig::new(true);
+            assert_eq!(rig.platform.ime_calls, []);
+
+            // Act / Assert: a tap opens a text block and the keyboard.
+            rig.tap(tool, ImeRig::TEXT_POS, 1_000);
+            assert!(rig.editor.text_edit().is_some(), "{tool:?}");
+            assert_eq!(rig.platform.ime_calls, [true], "{tool:?}");
+
+            // A second tap brings back a keyboard the user dismissed.
+            rig.tap(tool, ImeRig::TEXT_POS, 3_000);
+            assert!(rig.editor.text_edit().is_some(), "{tool:?}");
+            assert_eq!(rig.platform.ime_calls, [true, true], "{tool:?}");
+
+            // Done is not a canvas tap: it closes both.
+            let done = rig.tex_key_center(TexKey::Done);
+            rig.tap(ToolType::Finger, done, 5_000);
+            rig.settle();
+            assert!(rig.editor.text_edit().is_none(), "{tool:?}");
+            assert_eq!(rig.platform.ime_calls, [true, true, false], "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn text_lift_clears_the_bar_and_keeps_the_caret_visible() {
+        // Arrange
+        let block = |top: f32, bottom: f32| {
+            Aabb::from_corners(Vec2::new(100.0, top), Vec2::new(300.0, bottom))
+        };
+        let (safe_top, bar_top) = (24.0, 400.0);
+        let lift = |b, caret| text_lift_px(b, caret, safe_top, bar_top);
+
+        // Act / Assert: clear already, then covered with 16 px of clearance.
+        assert!(approx_eq(lift(block(100.0, 200.0), 200.0), 0.0, 1e-3));
+        assert!(approx_eq(lift(block(300.0, 384.0), 384.0), 0.0, 1e-3));
+        assert!(approx_eq(lift(block(380.0, 500.0), 500.0), 116.0, 1e-3));
+
+        // Too tall: the caret wins over the ends of the block.
+        assert!(approx_eq(lift(block(100.0, 900.0), 880.0), 496.0, 1e-3));
+        let caret_on_top = lift(block(100.0, 900.0), 140.0);
+        assert!((0.0..=76.0).contains(&caret_on_top), "{caret_on_top}");
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let ok = block(380.0, 500.0);
+            for px in [
+                text_lift_px(ok, bad, safe_top, bar_top),
+                text_lift_px(ok, 500.0, bad, bar_top),
+                text_lift_px(ok, 500.0, safe_top, bad),
+            ] {
+                assert!(approx_eq(px, 0.0, 1e-6), "{bad} gave {px}");
+            }
+        }
+    }
+
+    #[test]
+    fn app_lift_keeps_text_open_and_respects_manual_pan() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.click(ImeRig::TEXT_POS);
+        rig.type_char('a');
+        let clears_bar = |rig: &ImeRig| rig.caret_y() <= rig.bar().frame.min.y - 16.0 + 0.5;
+
+        // Act: the keyboard covers the block.
+        rig.platform.ime_bottom = 300.0;
+        rig.settle();
+
+        // Assert
+        assert_eq!(rig.state.tablet_shell.ui.ime_bottom_dp, 300);
+        assert_eq!(rig.text(), "a");
+        assert!(clears_bar(&rig), "caret at {}", rig.caret_y());
+
+        // Act: the user pans the block back under the bar.
+        let lifted = rig.caret_y();
+        rig.drag(
+            RawButton::Middle,
+            Vec2::new(640.0, 250.0),
+            Vec2::new(640.0, 400.0),
+        );
+        rig.settle();
+
+        // Assert: the pan stays until the caret moves.
+        assert_eq!(rig.text(), "a");
+        assert!(approx_eq(rig.caret_y(), lifted + 150.0, 1.0));
+        rig.type_char('b');
+        rig.settle();
+        assert_eq!(rig.text(), "ab");
+        assert!(clears_bar(&rig), "caret at {}", rig.caret_y());
+    }
+
+    #[test]
+    fn app_tex_bar_frac_places_caret_in_the_numerator() {
+        use crate::shell::tablet_ui::TexKey;
+
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.click(ImeRig::TEXT_POS);
+        rig.platform.ime_bottom = 300.0;
+        rig.settle();
+        let restarts = rig.platform.restarts;
+
+        // Act
+        let frac = rig.tex_key_center(TexKey::Frac);
+        rig.tap(ToolType::Finger, frac, 1_000);
+
+        // Assert: the keyboard forgets its composition, which the insert split.
+        assert_eq!(rig.text(), "\\frac{}{}");
+        assert!(rig.platform.restarts > restarts);
+        rig.type_char('x');
+        assert_eq!(rig.text(), "\\frac{x}{}");
+    }
+
+    #[test]
+    fn app_tex_bar_paste_reads_the_platform_clipboard() {
+        use crate::shell::tablet_ui::TexKey;
+
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.click(ImeRig::TEXT_POS);
+        rig.settle();
+        let paste = rig.tex_key_center(TexKey::Paste);
+
+        // Act / Assert: an empty clipboard changes nothing.
+        rig.tap(ToolType::Finger, paste, 1_000);
+        assert_eq!(rig.text(), "");
+
+        rig.platform.clipboard = Some("\\sqrt{2}".to_owned());
+        rig.tap(ToolType::Finger, paste, 3_000);
+        assert_eq!(rig.text(), "\\sqrt{2}");
+    }
+
+    #[test]
+    fn app_desktop_mode_shows_no_tex_bar_and_never_lifts() {
+        use crate::shell::tablet_ui::{TabletUiState, TexKey};
+
+        // Arrange
+        let mut rig = ImeRig::new(false);
+        let camera = *rig.editor.camera();
+        rig.click(ImeRig::TEXT_POS);
+        rig.type_char('a');
+
+        // Act
+        rig.platform.ime_bottom = 300.0;
+        rig.settle();
+
+        // Assert: the view and the tablet state are untouched.
+        assert_eq!(rig.text(), "a");
+        assert_eq!(*rig.editor.camera(), camera);
+        assert_eq!(rig.state.tablet_shell.ui, TabletUiState::default());
+
+        // A click where the tablet bar would be goes to the canvas.
+        let frac = rig.tex_key_center(TexKey::Frac);
+        rig.click(frac);
+        assert!(
+            rig.editor
+                .text_edit()
+                .is_none_or(|edit| !edit.text().contains("frac"))
+        );
+        assert_eq!(*rig.editor.camera(), camera);
+    }
+
     /// Wrapper whose `present()` returns `GpuError::DeviceLost` without
     /// setting a separate sticky `take_device_lost()` flag.
     struct SwapLossGpu {
