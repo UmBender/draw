@@ -916,7 +916,18 @@ fn route_tex_bar(bar: &TexBarLayout, state: &mut TabletUiState, pos: Vec2) -> Op
         TexKey::Cancel => (Key::Z, true),
         TexKey::Done => (Key::Escape, false),
         TexKey::Paste => return Some(TabletRoute::PasteClipboard),
-        _ => return Some(TabletRoute::Swallow),
+        // Handled above; a symbol index outside the table inserts nothing.
+        TexKey::Dollar
+        | TexKey::DoubleDollar
+        | TexKey::Backslash
+        | TexKey::Braces
+        | TexKey::Caret
+        | TexKey::Underscore
+        | TexKey::Frac
+        | TexKey::Sum
+        | TexKey::Int
+        | TexKey::Symbols
+        | TexKey::Symbol(_) => return Some(TabletRoute::Swallow),
     };
     let mods = Modifiers {
         ctrl: ctrl_held,
@@ -963,8 +974,8 @@ fn draw_tex_bar<G: Gpu>(ctx: &mut RenderCtx<G>, bar: &TexBarLayout, state: &Tabl
         ui_shapes::fill(ctx, frame, CARD_RADIUS_DP, panel_bg);
         ui_shapes::ring(ctx, frame, CARD_RADIUS_DP, 1.0, border);
         for ctrl in controls {
-            let active = ctrl.key == TexKey::Done
-                || (ctrl.key == TexKey::Symbols && state.tex_symbols_open);
+            let active =
+                ctrl.key == TexKey::Done || (ctrl.key == TexKey::Symbols && state.tex_symbols_open);
             if active {
                 ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
             }
@@ -5083,7 +5094,7 @@ mod tests {
     fn press_tex(state: &mut TabletUiState, editor: &Editor, key: TexKey) -> TabletRoute {
         let viewport = editor.viewport();
         let bar = tex_bar(viewport, state, editor);
-        let popover = bar.popover.map(|(_, c)| c).unwrap_or_default();
+        let popover = bar.popover.map_or_else(Vec::new, |(_, c)| c);
         let ctrl = must(
             bar.controls.iter().chain(&popover).find(|c| c.key == key),
             "TeX key",

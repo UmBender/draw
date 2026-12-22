@@ -1970,6 +1970,10 @@ pub fn tablet_ui_enabled(flag: bool) -> bool {
 /// insets, touch command palette, and finger-draws preference (T231,
 /// ADR-T231-1).
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "two settings and three independent flags of one frame"
+)]
 pub struct TabletShell {
     /// Whether tablet touch UI mode is active (vs. classic desktop toolbar).
     pub enabled: bool,
@@ -6490,7 +6494,7 @@ mod tests {
         for tool in [ToolType::Stylus, ToolType::Finger] {
             // Arrange
             let mut rig = ImeRig::new(true);
-            assert_eq!(rig.platform.ime_calls, []);
+            assert_eq!(rig.platform.ime_calls, [] as [bool; 0]);
 
             // Act / Assert: a tap opens a text block and the keyboard.
             rig.tap(tool, ImeRig::TEXT_POS, 1_000);

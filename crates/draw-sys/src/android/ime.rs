@@ -248,16 +248,15 @@ mod tests {
     /// Replays `events` on `text` with the caret at its end, as the editor does.
     fn replay(text: &mut String, events: &[RawEvent]) {
         for event in events {
-            match event {
-                RawEvent::Char { ch, .. } => text.push(*ch),
-                RawEvent::Key {
-                    key: RawKey::Backspace,
-                    down: true,
-                    ..
-                } => {
-                    assert!(text.pop().is_some(), "Backspace on an empty text");
-                }
-                _ => {}
+            if let RawEvent::Char { ch, .. } = event {
+                text.push(*ch);
+            } else if let RawEvent::Key {
+                key: RawKey::Backspace,
+                down: true,
+                ..
+            } = event
+            {
+                assert!(text.pop().is_some(), "Backspace on an empty text");
             }
         }
     }

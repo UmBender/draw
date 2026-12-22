@@ -224,12 +224,8 @@ impl JavaActivity {
 
     fn method(&self, name: &CStr, signature: &CStr) -> Option<*mut c_void> {
         // TEST: jni_slots_match_the_jni_specification
-        type GetMethodId = unsafe extern "C" fn(
-            *mut JNIEnv,
-            JObject,
-            *const c_char,
-            *const c_char,
-        ) -> *mut c_void;
+        type GetMethodId =
+            unsafe extern "C" fn(*mut JNIEnv, JObject, *const c_char, *const c_char) -> *mut c_void;
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
         // SAFETY: `env` belongs to this attached thread, `activity` is live and
         // both names are NUL-terminated.

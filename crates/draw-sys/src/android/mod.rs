@@ -12,9 +12,9 @@ pub mod egl;
 #[cfg(target_os = "android")]
 pub mod ffi;
 pub mod ime;
+pub mod input;
 #[cfg(target_os = "android")]
 pub mod jni;
-pub mod input;
 pub mod keymap;
 pub mod lifecycle;
 pub mod storage;
@@ -1456,9 +1456,12 @@ mod tests {
         let typed = |events: &[RawEvent]| -> String {
             events
                 .iter()
-                .filter_map(|e| match e {
-                    RawEvent::Char { ch, .. } => Some(*ch),
-                    _ => None,
+                .filter_map(|e| {
+                    if let RawEvent::Char { ch, .. } = e {
+                        Some(*ch)
+                    } else {
+                        None
+                    }
                 })
                 .collect()
         };

@@ -109,8 +109,8 @@ stays above the bar in both orientations.
 - [x] tests — `test(T236): add failing tests for IME state and TeX accessory bar`
 - [x] models — `feat(T236): add IME platform methods and accessory bar models`
 - [x] behaviour A, parts (1)-(2) — `feat(T236): implement Android IME bridge`
-- [ ] behaviour B, parts (3)-(4), and the first `scripts/android.sh build` (Java not compiled yet) — `feat(T236): implement TeX accessory bar and keyboard sync`
-- [ ] quality — `chore(T236): pass clippy, rustfmt, and Android cross-check`
+- [x] behaviour B, parts (3)-(4) — `feat(T236): implement TeX accessory bar and keyboard sync`
+- [x] quality, with the APK build that compiles the Java — `chore(T236): pass clippy, rustfmt, and Android cross-check`
 - [ ] docs — `docs(T236): finalize task note and mark for review`
 
 ## Learning path
@@ -131,4 +131,5 @@ None (`feature: ""`, `tutorial: ""`): extends [[Touch interface]] and [[Text blo
 - 2026-12-22 — UNATTENDED CHOICE: each IME key is a press plus a release; `Inset` is applied even while the keyboard is hidden; slot constants are named `JNI_EXCEPTION_CLEAR`, …, `JNI_VM_ATTACH_CURRENT_THREAD`. `draw-sys` has no proptest, so the composition property uses a seeded generator.
 - 2026-12-22 — Models added; all tests now compile. 29 T236 tests fail (13 in `draw-sys`, 8 in `tablet_ui.rs`, 8 in `app.rs`), and every other test in those modules passes. Left for the behaviour step, in this order: (1) `ImeState` bodies in `android/ime.rs`; (2) `DrawActivity.java`, the manifest and the JNI hooks in `native_entry` / `ffi.rs`; (3) `tex_insert`, `layout_tex_bar`, their routing in `route` / `hits_ui` and drawing in `draw`; (4) `ImeSync`, `text_lift_px`, and in `gather_input` the inset, show/hide, restart, paste, lift and Text-tool finger wiring. Search for `T236 behaviour` to find each `todo!()`.
 - 2026-12-22 — Behaviour step in progress, parts (1) and (2) written: `ImeState`, `DrawActivity.java`, the manifest, `android/jni.rs` and the hooks in `native_entry`. UNATTENDED CHOICE: the T227 manifest test in `tests/android.rs` expected `android.app.NativeActivity`; it now expects `.DrawActivity`, as [[ADR-T236-1 Android IME bridge and TeX accessory bar]] requires. Left: parts (3) and (4), then `scripts/android.sh build`.
+- 2026-12-22 — Quality step: rustfmt and clippy fixes only, no behaviour change. Three tests were reworded for clippy and one got a type annotation for the Windows target; what they check is the same. `scripts/check.sh`, `scripts/android.sh check` and `scripts/android.sh build` (debug APK, `DrawActivity.java` compiled) are green. Left: the docs step.
 - 2026-12-22 — A first branch was created with a wrong name, `task/T236-android-soft-keyboard-and-tex-accessory-bar`. It has no commits of its own and is safe for the owner to delete (renaming was refused in the batch run).
