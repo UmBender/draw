@@ -1,7 +1,7 @@
 ---
 id: T235
 title: Tablet UI icons and prototype visual parity
-status: in-progress
+status: review
 wave: 105
 branch: task/T235-tablet-ui-icons-and-prototype-parity
 depends_on: [T231]
@@ -92,7 +92,7 @@ Builds on [[ADR-0014 Minimal dependencies and no unsafe]] (zero external icon/SV
 - [x] models — `feat(T235): add shared vector icon primitives`
 - [x] behaviour — `feat(T235): render vector icons and prototype-aligned tablet UI`
 - [x] quality — `chore(T235): pass clippy, rustfmt, and Android cross-check`
-- [ ] docs — `docs(T235): finalize task note and mark for review`
+- [x] docs — `docs(T235): finalize task note and mark for review`
 
 ## Learning path
 
@@ -105,3 +105,6 @@ None (`feature: ""`, `tutorial: ""`): visual refinement of [[Touch interface]] (
 - 2026-12-21 — UNATTENDED CHOICE: Style popover keeps `WidthDown`/`WidthUp` as the interactive `48 dp` buttons (since `crates/draw-core` `Command` only exposes `WidthDown`/`WidthUp` and is outside Files owned) and displays a 4-tier visual stroke-thickness bar strip between them synced to `editor.style().width_px`.
 - 2026-12-21 — UNATTENDED CHOICE: Hairline `1 dp` dock group dividers are centered inside the existing `MIN_GAP_DP` (`8 dp`) spacing between adjacent `DockGroup`s (omitted if gap `< 3 dp`) so `Expanded` continues to fit cleanly on `1280×800 dp` (Lenovo Tab M11 landscape) without growing the dock island.
 - 2026-12-22 — Quality: fixed clippy 1.100 lints. In T235's tests the changes are mechanical (`assert_eq!`/`assert_ne!` against empty, inline format args, `Copy` state passed by value, over-long tests split into helpers); no assertion was removed or weakened. `scripts/check.sh` and `scripts/android.sh check` are green.
+- 2026-12-22 — Ready for review: `scripts/check.sh` is green. No new ADR, feature note or tutorial (`feature: ""`, `tutorial: ""`).
+- 2026-12-22 — For the integrator: [[Touch interface]] is outside Files owned and was not edited; its "Tap `...` on the dock" now refers to the `⋯` overflow icon.
+- 2026-12-22 — Manual checks pending: visual inspection with `cargo run -- --tablet-ui` on desktop and on the Lenovo Tab M11, compared with `docs/proposals/tablet-prototype.html`.
