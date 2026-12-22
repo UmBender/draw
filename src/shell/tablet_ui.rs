@@ -191,6 +191,10 @@ pub struct TabletUiState {
     pub minimap_pinned: bool,
     /// Whether the user is currently dragging the dock grip handle to move edges.
     pub dragging_grip: bool,
+    /// Height the soft keyboard covers in logical dp, rounded up (T236).
+    pub ime_bottom_dp: u16,
+    /// Whether the `αβ` popover of the TeX accessory bar is open (T236).
+    pub tex_symbols_open: bool,
 }
 
 /// Semantic action or role of a button on the tablet dock or its popovers.
@@ -613,6 +617,94 @@ pub enum TabletRoute {
     OpenPalette,
     /// Clear the active page's background image (`Editor::set_background(None)`).
     ClearBackground,
+    /// Insert `text` into the open text block, then move the caret `back`
+    /// characters to the left (T236).
+    TexInsert {
+        /// Text to insert at the caret.
+        text: &'static str,
+        /// Characters to step back after the insert.
+        back: u8,
+    },
+    /// Insert the platform clipboard's text into the open text block (T236).
+    PasteClipboard,
+}
+
+/// One key of the TeX accessory bar or its `αβ` popover (T236, ADR-T236-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TexKey {
+    /// Inserts `$`.
+    Dollar,
+    /// Inserts `$$` with the caret between the two signs.
+    DoubleDollar,
+    /// Inserts `\`.
+    Backslash,
+    /// Inserts `{}` with the caret inside.
+    Braces,
+    /// Inserts `^`.
+    Caret,
+    /// Inserts `_`.
+    Underscore,
+    /// Inserts `\frac{}{}` with the caret in the numerator.
+    Frac,
+    /// Inserts `\sum `.
+    Sum,
+    /// Inserts `\int `.
+    Int,
+    /// Opens or closes the `αβ` popover.
+    Symbols,
+    /// Makes the text smaller.
+    SizeDown,
+    /// Makes the text larger.
+    SizeUp,
+    /// Pastes the clipboard's text.
+    Paste,
+    /// Cancels the edit.
+    Cancel,
+    /// Finishes the edit.
+    Done,
+    /// Inserts the popover symbol with this index.
+    Symbol(u8),
+}
+
+/// One laid-out key of the TeX accessory bar or its popover.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TexControl {
+    /// What the key does.
+    pub key: TexKey,
+    /// Hit and visual rectangle in logical dp (`>= 48 dp`).
+    pub rect: Aabb,
+}
+
+/// Laid-out TeX accessory bar above the soft keyboard (T236, ADR-T236-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TexBarLayout {
+    /// Outer bar rectangle in logical dp.
+    pub frame: Aabb,
+    /// Keys in the row, from left to right.
+    pub controls: Vec<TexControl>,
+    /// Rectangle and keys of the open `αβ` popover: the keys that do not fit
+    /// the row, then the symbols.
+    pub popover: Option<(Aabb, Vec<TexControl>)>,
+}
+
+/// Text `key` inserts and how many characters the caret then steps back;
+/// `None` for keys that insert nothing and for unknown symbols.
+#[must_use]
+pub fn tex_insert(key: TexKey) -> Option<(&'static str, u8)> {
+    todo!("T236 behaviour: insert of {key:?}")
+}
+
+/// Lays out the TeX accessory bar above the larger of the safe-area and
+/// soft-keyboard insets; `None` while no text block is open.
+#[must_use]
+pub fn layout_tex_bar(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Option<TexBarLayout> {
+    editor.text_edit()?;
+    todo!("T236 behaviour: TeX bar in {viewport:?}, {insets:?}, {state:?}")
 }
 
 /// Outer margin from the safe-area edge to the floating dock in dp.

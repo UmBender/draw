@@ -2116,7 +2116,33 @@ pub fn dispatch_with_shell(
             )
         }
         TabletRoute::ClearBackground => editor.set_background(None),
+        TabletRoute::TexInsert { .. } | TabletRoute::PasteClipboard => {
+            todo!("T236 behaviour: TeX bar inserts")
+        }
     }
+}
+
+/// Decides when to show or hide the soft keyboard, so the platform is only
+/// asked on a change or a new tap (T236, ADR-T236-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct ImeSync {
+    /// Whether a text block was open in the last step.
+    editing: bool,
+}
+
+impl ImeSync {
+    /// Takes whether a text block is open and whether the canvas was
+    /// `tapped`. Returns the visibility to request, if any.
+    fn step(&mut self, editing: bool, tapped: bool) -> Option<bool> {
+        todo!("T236 behaviour: {self:?} to {editing}, tapped {tapped}")
+    }
+}
+
+/// Screen pixels to move the view up so the text `block` ends 16 px above
+/// `bar_top`. The caret stays below `safe_top` and above the bar when the
+/// block is too tall. Zero when nothing is covered or an input is not finite.
+fn text_lift_px(block: Aabb, caret_bottom: f32, safe_top: f32, bar_top: f32) -> f32 {
+    todo!("T236 behaviour: lift {block:?}, {caret_bottom}, {safe_top}..{bar_top}")
 }
 
 /// Current overlay, camera, pixel size and cache key for one frame.

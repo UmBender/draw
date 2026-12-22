@@ -1,5 +1,109 @@
 //! Pure soft-keyboard (IME) state and decoding for Android (ADR-T236-1).
 
+use crate::platform::RawEvent;
+
+/// Most characters one [`ImeEvent::Delete`] removes, before and after the
+/// caret together.
+pub const MAX_IME_DELETE: u32 = 256;
+
+/// `JNIEnv` slot of `ExceptionClear`.
+pub const JNI_EXCEPTION_CLEAR: usize = 17;
+/// `JNIEnv` slot of `DeleteLocalRef`.
+pub const JNI_DELETE_LOCAL_REF: usize = 23;
+/// `JNIEnv` slot of `GetObjectClass`.
+pub const JNI_GET_OBJECT_CLASS: usize = 31;
+/// `JNIEnv` slot of `GetMethodID`.
+pub const JNI_GET_METHOD_ID: usize = 33;
+/// `JNIEnv` slot of `CallVoidMethodA`.
+pub const JNI_CALL_VOID_METHOD_A: usize = 63;
+/// `JNIEnv` slot of `GetStringLength`.
+pub const JNI_GET_STRING_LENGTH: usize = 164;
+/// `JNIEnv` slot of `RegisterNatives`.
+pub const JNI_REGISTER_NATIVES: usize = 215;
+/// `JNIEnv` slot of `GetStringRegion`.
+pub const JNI_GET_STRING_REGION: usize = 220;
+/// `JNIEnv` slot of `ExceptionCheck`.
+pub const JNI_EXCEPTION_CHECK: usize = 228;
+/// `JavaVM` slot of `AttachCurrentThread`.
+pub const JNI_VM_ATTACH_CURRENT_THREAD: usize = 4;
+/// `JavaVM` slot of `DetachCurrentThread`.
+pub const JNI_VM_DETACH_CURRENT_THREAD: usize = 5;
+
+/// One callback of the soft keyboard, as `DrawActivity` forwards it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImeEvent {
+    /// Final text, which replaces the current composition.
+    Commit(String),
+    /// Text still being composed, which replaces the previous composition.
+    Compose(String),
+    /// The current composition stays as it is and becomes final.
+    FinishComposing,
+    /// Deletes characters around the caret.
+    Delete {
+        /// Characters to delete before the caret.
+        before: u32,
+        /// Characters to delete after the caret.
+        after: u32,
+    },
+    /// A key event the keyboard sent instead of text.
+    Key {
+        /// `AKEY_EVENT_ACTION_*`.
+        action: i32,
+        /// `AKEYCODE_*`.
+        keycode: i32,
+        /// `AMETA_*` flags.
+        meta_state: i32,
+    },
+    /// The height the keyboard covers changed.
+    Inset {
+        /// Covered height at the bottom of the window, in physical pixels.
+        bottom_px: i32,
+    },
+}
+
+/// What the app knows about the soft keyboard: whether it asked for it, the
+/// text being composed and the height it covers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImeState {
+    /// Whether the app wants the keyboard open.
+    visible: bool,
+    /// The composition already typed into the editor.
+    composing: String,
+    /// Last reported keyboard height in physical pixels.
+    inset_px: i32,
+}
+
+impl ImeState {
+    /// Records whether the app wants the keyboard, and forgets the
+    /// composition on a change. Returns whether it changed.
+    pub fn set_visible(&mut self, visible: bool) -> bool {
+        todo!("T236 behaviour: set_visible({visible}) on {self:?}")
+    }
+
+    /// Whether the app wants the keyboard open.
+    #[must_use]
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Forgets the composition, so the next event starts a new one.
+    pub fn restart(&mut self) {
+        self.composing.clear();
+    }
+
+    /// Decodes one keyboard event into the [`RawEvent`]s that reproduce it.
+    /// Only [`ImeEvent::Inset`] has an effect while the keyboard is hidden.
+    pub fn apply(&mut self, event: ImeEvent, out: &mut Vec<RawEvent>) {
+        todo!("T236 behaviour: apply {event:?} after {} events", out.len())
+    }
+
+    /// Keyboard height in logical dp; zero for an unusable `dpi_scale`.
+    #[must_use]
+    pub fn inset_bottom_dp(&self, dpi_scale: f32) -> f32 {
+        todo!("T236 behaviour: {} px at {dpi_scale}", self.inset_px)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

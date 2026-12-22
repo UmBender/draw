@@ -392,6 +392,20 @@ pub trait Platform {
     fn take_debug_log(&mut self) -> Option<String> {
         None
     }
+
+    /// Shows or hides the soft keyboard (Android IME); does nothing on
+    /// desktop platforms (ADR-T236-1).
+    fn set_ime_visible(&mut self, _visible: bool) {}
+
+    /// Makes the soft keyboard forget its current composition, after the text
+    /// changed by other means; does nothing on desktop platforms.
+    fn restart_ime(&mut self) {}
+
+    /// Height in logical dp the soft keyboard covers at the bottom of the
+    /// window; zero while it is closed and on desktop platforms.
+    fn ime_inset_bottom_dp(&self) -> f32 {
+        0.0
+    }
 }
 
 #[cfg(test)]

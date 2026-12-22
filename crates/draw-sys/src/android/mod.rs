@@ -18,6 +18,7 @@ pub mod lifecycle;
 pub mod storage;
 
 use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
+use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
 use self::storage::{AndroidPaths, SafQueue};
@@ -48,6 +49,7 @@ pub struct AndroidPlatform {
     clipboard_text: Option<String>,
     clipboard_png: Vec<u8>,
     update_scheduled: bool,
+    ime: ImeState,
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
     #[cfg(target_os = "android")]
@@ -118,6 +120,14 @@ impl AndroidPlatform {
     pub fn push_key(&mut self, action: i32, keycode: i32, meta_state: i32, repeat_count: i32) {
         let mut decoded = Vec::new();
         keymap::decode_key_event(action, keycode, meta_state, repeat_count, &mut decoded);
+        self.events.extend(decoded);
+    }
+
+    /// Decodes one soft-keyboard event into queued [`RawEvent`]s
+    /// (ADR-T236-1).
+    pub fn push_ime(&mut self, event: ImeEvent) {
+        let mut decoded = Vec::new();
+        self.ime.apply(event, &mut decoded);
         self.events.extend(decoded);
     }
 
@@ -325,6 +335,19 @@ impl Platform for AndroidPlatform {
 
     fn take_debug_log(&mut self) -> Option<String> {
         self.debug_logs.pop_front()
+    }
+
+    fn set_ime_visible(&mut self, visible: bool) {
+        let _ = self.ime.set_visible(visible);
+    }
+
+    fn restart_ime(&mut self) {
+        self.ime.restart();
+    }
+
+    fn ime_inset_bottom_dp(&self) -> f32 {
+        self.ime
+            .inset_bottom_dp(self.lifecycle.window_metrics().scale)
     }
 }
 
