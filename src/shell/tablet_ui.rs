@@ -9,7 +9,7 @@ use crate::core::background::BackgroundImage;
 use crate::core::command::{Axis, Command, Side, Tool};
 use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::{InputEvent, PointerButton};
+use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
@@ -691,7 +691,146 @@ pub struct TexBarLayout {
 /// `None` for keys that insert nothing and for unknown symbols.
 #[must_use]
 pub fn tex_insert(key: TexKey) -> Option<(&'static str, u8)> {
-    todo!("T236 behaviour: insert of {key:?}")
+    Some(match key {
+        TexKey::Dollar => ("$", 0),
+        TexKey::DoubleDollar => ("$$", 1),
+        TexKey::Backslash => ("\\", 0),
+        TexKey::Braces => ("{}", 1),
+        TexKey::Caret => ("^", 0),
+        TexKey::Underscore => ("_", 0),
+        TexKey::Frac => ("\\frac{}{}", 3),
+        TexKey::Sum => ("\\sum ", 0),
+        TexKey::Int => ("\\int ", 0),
+        TexKey::Symbol(index) => (TEX_SYMBOLS.get(usize::from(index))?.1, 0),
+        TexKey::Symbols
+        | TexKey::SizeDown
+        | TexKey::SizeUp
+        | TexKey::Paste
+        | TexKey::Cancel
+        | TexKey::Done => return None,
+    })
+}
+
+/// Label and inserted text of each symbol in the `αβ` popover.
+const TEX_SYMBOLS: [(&str, &str); 26] = [
+    ("α", "\\alpha "),
+    ("β", "\\beta "),
+    ("γ", "\\gamma "),
+    ("δ", "\\delta "),
+    ("ε", "\\epsilon "),
+    ("θ", "\\theta "),
+    ("λ", "\\lambda "),
+    ("μ", "\\mu "),
+    ("π", "\\pi "),
+    ("σ", "\\sigma "),
+    ("φ", "\\phi "),
+    ("ω", "\\omega "),
+    ("Δ", "\\Delta "),
+    ("Θ", "\\Theta "),
+    ("Σ", "\\Sigma "),
+    ("Ω", "\\Omega "),
+    ("≤", "\\leq "),
+    ("≥", "\\geq "),
+    ("≠", "\\neq "),
+    ("≈", "\\approx "),
+    ("×", "\\times "),
+    ("·", "\\cdot "),
+    ("±", "\\pm "),
+    ("→", "\\to "),
+    ("∈", "\\in "),
+    ("∞", "\\infty "),
+];
+
+/// Keys of the TeX bar from left to right, when all of them fit.
+const TEX_ROW: [TexKey; 15] = [
+    TexKey::Dollar,
+    TexKey::DoubleDollar,
+    TexKey::Backslash,
+    TexKey::Braces,
+    TexKey::Caret,
+    TexKey::Underscore,
+    TexKey::Frac,
+    TexKey::Sum,
+    TexKey::Int,
+    TexKey::Symbols,
+    TexKey::SizeDown,
+    TexKey::SizeUp,
+    TexKey::Paste,
+    TexKey::Cancel,
+    TexKey::Done,
+];
+
+/// Keys in the order they leave a narrow bar for the popover.
+const TEX_OVERFLOW_ORDER: [&[TexKey]; 10] = [
+    &[TexKey::DoubleDollar],
+    &[TexKey::Paste],
+    &[TexKey::SizeDown, TexKey::SizeUp],
+    &[TexKey::Int],
+    &[TexKey::Sum],
+    &[TexKey::Frac],
+    &[TexKey::Underscore],
+    &[TexKey::Caret],
+    &[TexKey::Braces],
+    &[TexKey::Backslash],
+];
+
+/// Preferred number of columns of the `αβ` popover.
+const TEX_POPOVER_COLUMNS: usize = 10;
+
+/// Distance between the starts of two neighbouring TeX keys in dp.
+const TEX_STEP_DP: f32 = MIN_TARGET_DP + MIN_GAP_DP;
+
+/// Length of `count` TeX keys with their gaps and `pad` at both ends in dp.
+fn tex_span(count: usize, pad: f32) -> f32 {
+    let count = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
+    (count * TEX_STEP_DP - MIN_GAP_DP).max(0.0) + 2.0 * pad
+}
+
+/// How many TeX keys fit in `length` dp with `pad` at both ends.
+fn tex_fit(length: f32, pad: f32) -> usize {
+    (1..=TEX_ROW.len() + TEX_SYMBOLS.len())
+        .take_while(|&n| tex_span(n, pad) <= length)
+        .count()
+}
+
+/// The `48 dp` key in column `col` and row `row` of a grid at `origin`.
+fn tex_cell(key: TexKey, origin: Vec2, col: usize, row: usize) -> TexControl {
+    let min = origin + Vec2::new(tex_span(col + 1, 0.0), tex_span(row + 1, 0.0))
+        - Vec2::new(MIN_TARGET_DP, MIN_TARGET_DP);
+    TexControl {
+        key,
+        rect: Aabb::from_corners(min, min + Vec2::new(MIN_TARGET_DP, MIN_TARGET_DP)),
+    }
+}
+
+/// Lays out `keys` in a card between the top of `safe` and `bar`. Keys that
+/// do not fit even at full width are left out, the last ones first.
+fn layout_tex_popover(safe: Aabb, bar: Aabb, keys: &[TexKey]) -> Option<(Aabb, Vec<TexControl>)> {
+    let max_cols = tex_fit(safe.width() - 2.0 * DOCK_MARGIN_DP, POPOVER_PAD_DP);
+    let max_rows = tex_fit(bar.min.y - FLOAT_GAP_DP - safe.min.y, POPOVER_PAD_DP);
+    if max_cols == 0 || max_rows == 0 {
+        return None;
+    }
+    let cols = TEX_POPOVER_COLUMNS
+        .max(keys.len().div_ceil(max_rows))
+        .min(max_cols);
+    let rows = keys.len().div_ceil(cols).min(max_rows);
+    let size = Vec2::new(
+        tex_span(cols, POPOVER_PAD_DP),
+        tex_span(rows, POPOVER_PAD_DP),
+    );
+    let origin = Vec2::new(
+        bar.center().x - size.x * 0.5,
+        bar.min.y - FLOAT_GAP_DP - size.y,
+    );
+    let first = origin + Vec2::new(POPOVER_PAD_DP, POPOVER_PAD_DP);
+    let controls = keys
+        .iter()
+        .take(cols * rows)
+        .enumerate()
+        .map(|(i, &key)| tex_cell(key, first, i % cols, i / cols))
+        .collect();
+    Some((Aabb::from_corners(origin, origin + size), controls))
 }
 
 /// Lays out the TeX accessory bar above the larger of the safe-area and
@@ -704,7 +843,135 @@ pub fn layout_tex_bar(
     editor: &Editor,
 ) -> Option<TexBarLayout> {
     editor.text_edit()?;
-    todo!("T236 behaviour: TeX bar in {viewport:?}, {insets:?}, {state:?}")
+    let safe = safe_rect(viewport, insets);
+    let ime_top = sanitize_non_neg(viewport.y) - f32::from(state.ime_bottom_dp);
+    let bottom = safe.max.y.min(ime_top) - DOCK_MARGIN_DP;
+
+    let fits = tex_fit(safe.width() - 2.0 * DOCK_MARGIN_DP, DOCK_PAD_DP);
+    let mut row = TEX_ROW.to_vec();
+    let mut popover_keys = Vec::new();
+    for group in TEX_OVERFLOW_ORDER {
+        if row.len() <= fits {
+            break;
+        }
+        row.retain(|key| !group.contains(key));
+        popover_keys.extend_from_slice(group);
+    }
+
+    let size = Vec2::new(tex_span(row.len(), DOCK_PAD_DP), MIN_TARGET_DP);
+    let origin = clamp_origin_in_safe(
+        Vec2::new(safe.center().x - size.x * 0.5, bottom - size.y),
+        size,
+        safe,
+    );
+    let frame = Aabb::from_corners(origin, origin + size);
+    let first = origin + Vec2::new(DOCK_PAD_DP, 0.0);
+    let controls = row
+        .iter()
+        .enumerate()
+        .map(|(col, &key)| tex_cell(key, first, col, 0))
+        .collect();
+
+    let popover = if state.tex_symbols_open {
+        popover_keys.extend((0_u8..).take(TEX_SYMBOLS.len()).map(TexKey::Symbol));
+        layout_tex_popover(safe, frame, &popover_keys)
+    } else {
+        None
+    };
+    Some(TexBarLayout {
+        frame,
+        controls,
+        popover,
+    })
+}
+
+/// Routes a press at `pos` to the TeX bar or its popover; `None` when it
+/// lands on neither.
+fn route_tex_bar(bar: &TexBarLayout, state: &mut TabletUiState, pos: Vec2) -> Option<TabletRoute> {
+    let (popover_frame, popover) = match &bar.popover {
+        Some((frame, controls)) => (Some(*frame), controls.as_slice()),
+        None => (None, [].as_slice()),
+    };
+    let Some(ctrl) = bar
+        .controls
+        .iter()
+        .chain(popover)
+        .find(|c| c.rect.contains(pos))
+    else {
+        let on_bar = bar.frame.contains(pos) || popover_frame.is_some_and(|f| f.contains(pos));
+        return on_bar.then_some(TabletRoute::Swallow);
+    };
+    if ctrl.key == TexKey::Symbols {
+        state.tex_symbols_open = !state.tex_symbols_open;
+        return Some(TabletRoute::Redraw);
+    }
+    // A pick closes the popover, which would hide the text being edited.
+    state.tex_symbols_open = false;
+    if let Some((text, back)) = tex_insert(ctrl.key) {
+        return Some(TabletRoute::TexInsert { text, back });
+    }
+    let (key, ctrl_held) = match ctrl.key {
+        TexKey::SizeDown => (Key::BracketLeft, true),
+        TexKey::SizeUp => (Key::BracketRight, true),
+        TexKey::Cancel => (Key::Z, true),
+        TexKey::Done => (Key::Escape, false),
+        TexKey::Paste => return Some(TabletRoute::PasteClipboard),
+        _ => return Some(TabletRoute::Swallow),
+    };
+    let mods = Modifiers {
+        ctrl: ctrl_held,
+        ..Modifiers::NONE
+    };
+    Some(TabletRoute::Forward(InputEvent::KeyDown { key, mods }))
+}
+
+/// Label of a TeX bar or popover key.
+fn tex_label(key: TexKey) -> &'static str {
+    match key {
+        TexKey::Dollar => "$",
+        TexKey::DoubleDollar => "$$",
+        TexKey::Backslash => "\\",
+        TexKey::Braces => "{ }",
+        TexKey::Caret => "^",
+        TexKey::Underscore => "_",
+        TexKey::Frac => "\\frac",
+        TexKey::Sum => "\\sum",
+        TexKey::Int => "\\int",
+        TexKey::Symbols => "αβ",
+        TexKey::SizeDown => "A-",
+        TexKey::SizeUp => "A+",
+        TexKey::Paste => "Paste",
+        TexKey::Cancel => "Cancel",
+        TexKey::Done => "Done",
+        TexKey::Symbol(index) => TEX_SYMBOLS
+            .get(usize::from(index))
+            .map_or("", |(label, _)| label),
+    }
+}
+
+/// Draws the TeX accessory bar and its open popover.
+fn draw_tex_bar<G: Gpu>(ctx: &mut RenderCtx<G>, bar: &TexBarLayout, state: &TabletUiState) {
+    let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
+    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
+    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+
+    let row = Some((bar.frame, &bar.controls));
+    let popover = bar.popover.as_ref().map(|(frame, keys)| (*frame, keys));
+    for (frame, controls) in row.into_iter().chain(popover) {
+        ui_shapes::fill(ctx, frame, CARD_RADIUS_DP, panel_bg);
+        ui_shapes::ring(ctx, frame, CARD_RADIUS_DP, 1.0, border);
+        for ctrl in controls {
+            let active = ctrl.key == TexKey::Done
+                || (ctrl.key == TexKey::Symbols && state.tex_symbols_open);
+            if active {
+                ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
+            }
+            let color = if active { bright } else { text };
+            draw_centered_text(ctx, tex_label(ctrl.key), ctrl.rect, color);
+        }
+    }
 }
 
 /// Outer margin from the safe-area edge to the floating dock in dp.
@@ -1940,6 +2207,11 @@ pub fn hits_ui(
     {
         return true;
     }
+    if layout_tex_bar(viewport, insets, state, editor).is_some_and(|bar| {
+        bar.frame.contains(pos) || bar.popover.is_some_and(|(frame, _)| frame.contains(pos))
+    }) {
+        return true;
+    }
     let dock = layout_dock(viewport, insets, state, editor);
     if dock.frame.contains(pos) {
         return true;
@@ -1996,6 +2268,13 @@ pub fn route(
 
     if !pos.is_finite() {
         return TabletRoute::Forward(event);
+    }
+
+    // 0. TeX accessory bar, drawn above everything else (T236).
+    if let Some(bar) = layout_tex_bar(viewport, insets, state, editor)
+        && let Some(routed) = route_tex_bar(&bar, state, pos)
+    {
+        return routed;
     }
 
     // 1. Active dock popover.
@@ -2606,6 +2885,10 @@ pub fn draw<G: Gpu>(
 
     if let Some(bar) = layout_selection_bar(viewport, insets, &dock, state, editor) {
         draw_selection_bar_overlay(ctx, &bar, editor, *state);
+    }
+
+    if let Some(bar) = layout_tex_bar(viewport, insets, state, editor) {
+        draw_tex_bar(ctx, &bar, state);
     }
 }
 
@@ -4990,6 +5273,22 @@ mod tests {
             TabletRoute::Redraw
         );
         assert!(!state.tex_symbols_open);
+    }
+
+    /// Every symbol the bar shows is in the bundled menu font.
+    #[test]
+    fn tex_bar_labels_have_glyphs_in_the_menu_font() {
+        let face = must_ok(
+            ttf_parser::Face::parse(crate::shell::app::TEXT_FONT, 0),
+            "text font",
+        );
+        let labels = TEX_SYMBOLS.iter().map(|(label, _)| *label);
+        let missing: String = labels
+            .chain(TEX_ROW.map(tex_label))
+            .flat_map(str::chars)
+            .filter(|&ch| face.glyph_index(ch).is_none())
+            .collect();
+        assert_eq!(missing, "");
     }
 
     #[test]
