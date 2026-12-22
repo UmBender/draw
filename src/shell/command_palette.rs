@@ -217,10 +217,7 @@ pub const TOUCH_DRAG_THRESHOLD_DP: f32 = 8.0;
 /// category filter chip, or `0.0` for degenerate or non-finite rectangles.
 #[must_use]
 pub fn touch_chip_radius(rect: Aabb) -> f32 {
-    if !rect.min.is_finite()
-        || !rect.max.is_finite()
-        || rect.width() <= 0.0
-        || rect.height() <= 0.0
+    if !rect.min.is_finite() || !rect.max.is_finite() || rect.width() <= 0.0 || rect.height() <= 0.0
     {
         0.0
     } else {
@@ -978,7 +975,10 @@ pub fn draw_touch<G: Gpu>(
         handedness,
     );
     draw_touch_chips(ctx, &layout.chips, state.category);
-    let selected_command = palette.rows().nth(palette.selected()).map(|(_, cmd, _)| cmd);
+    let selected_command = palette
+        .rows()
+        .nth(palette.selected())
+        .map(|(_, cmd, _)| cmd);
     draw_touch_rows(ctx, &layout.rows, layout.list_clip, selected_command);
 }
 
@@ -1414,7 +1414,7 @@ mod tests {
 
         // Assert: prototype 18 dp panel radius and stadium pill category chips.
         assert!(approx_eq(TOUCH_PANEL_RADIUS_DP, 18.0, 1e-4));
-        assert!(!layout.chips.is_empty());
+        assert_ne!(layout.chips, []);
         for chip in &layout.chips {
             let radius = touch_chip_radius(chip.rect);
             assert!(
@@ -1457,7 +1457,7 @@ mod tests {
         }
 
         // Clean borderless rows preserve >= 48 dp touch height.
-        assert!(!layout.rows.is_empty());
+        assert_ne!(layout.rows, []);
         for row in &layout.rows {
             assert!(row.rect.height() >= TOUCH_ROW_DP - 1e-3);
         }

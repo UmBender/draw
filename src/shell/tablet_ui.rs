@@ -1071,41 +1071,7 @@ pub fn layout_dock(
         controls.push(DockControl { kind, rect });
     }
 
-    let mut dividers = Vec::new();
-    if gap >= DIVIDER_MIN_GAP_DP {
-        for pair in controls.windows(2) {
-            if dock_control_group(pair[0].kind) == dock_control_group(pair[1].kind) {
-                continue;
-            }
-            if horizontal {
-                let space = pair[1].rect.min.x - pair[0].rect.max.x;
-                if space >= DIVIDER_MIN_GAP_DP {
-                    let mid_x = (pair[0].rect.max.x + pair[1].rect.min.x) * 0.5;
-                    let y0 = (frame.min.y + DOCK_PAD_DP + DIVIDER_INSET_DP).min(frame.center().y);
-                    let y1 = (frame.max.y - DOCK_PAD_DP - DIVIDER_INSET_DP).max(frame.center().y);
-                    if y1 > y0 {
-                        dividers.push(Aabb::from_corners(
-                            Vec2::new(mid_x - 0.5, y0),
-                            Vec2::new(mid_x + 0.5, y1),
-                        ));
-                    }
-                }
-            } else {
-                let space = pair[1].rect.min.y - pair[0].rect.max.y;
-                if space >= DIVIDER_MIN_GAP_DP {
-                    let mid_y = (pair[0].rect.max.y + pair[1].rect.min.y) * 0.5;
-                    let x0 = (frame.min.x + DOCK_PAD_DP + DIVIDER_INSET_DP).min(frame.center().x);
-                    let x1 = (frame.max.x - DOCK_PAD_DP - DIVIDER_INSET_DP).max(frame.center().x);
-                    if x1 > x0 {
-                        dividers.push(Aabb::from_corners(
-                            Vec2::new(x0, mid_y - 0.5),
-                            Vec2::new(x1, mid_y + 0.5),
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    let dividers = dock_group_dividers(&controls, frame, horizontal, gap);
 
     DockLayout {
         size_class,
@@ -1116,6 +1082,53 @@ pub fn layout_dock(
         controls,
         dividers,
     }
+}
+
+/// Builds `1 dp` hairline group dividers centered in the gap between adjacent
+/// controls of different [`DockGroup`]s.
+fn dock_group_dividers(
+    controls: &[DockControl],
+    frame: Aabb,
+    horizontal: bool,
+    gap: f32,
+) -> Vec<Aabb> {
+    let mut dividers = Vec::new();
+    if gap < DIVIDER_MIN_GAP_DP {
+        return dividers;
+    }
+    for pair in controls.windows(2) {
+        if dock_control_group(pair[0].kind) == dock_control_group(pair[1].kind) {
+            continue;
+        }
+        if horizontal {
+            let space = pair[1].rect.min.x - pair[0].rect.max.x;
+            if space >= DIVIDER_MIN_GAP_DP {
+                let mid_x = f32::midpoint(pair[0].rect.max.x, pair[1].rect.min.x);
+                let y0 = (frame.min.y + DOCK_PAD_DP + DIVIDER_INSET_DP).min(frame.center().y);
+                let y1 = (frame.max.y - DOCK_PAD_DP - DIVIDER_INSET_DP).max(frame.center().y);
+                if y1 > y0 {
+                    dividers.push(Aabb::from_corners(
+                        Vec2::new(mid_x - 0.5, y0),
+                        Vec2::new(mid_x + 0.5, y1),
+                    ));
+                }
+            }
+        } else {
+            let space = pair[1].rect.min.y - pair[0].rect.max.y;
+            if space >= DIVIDER_MIN_GAP_DP {
+                let mid_y = f32::midpoint(pair[0].rect.max.y, pair[1].rect.min.y);
+                let x0 = (frame.min.x + DOCK_PAD_DP + DIVIDER_INSET_DP).min(frame.center().x);
+                let x1 = (frame.max.x - DOCK_PAD_DP - DIVIDER_INSET_DP).max(frame.center().x);
+                if x1 > x0 {
+                    dividers.push(Aabb::from_corners(
+                        Vec2::new(x0, mid_y - 0.5),
+                        Vec2::new(x1, mid_y + 0.5),
+                    ));
+                }
+            }
+        }
+    }
+    dividers
 }
 
 /// Computes the anchored origin for a floating popover of `size` attached to
@@ -2233,11 +2246,7 @@ fn draw_dock_control<G: Gpu>(
 
 /// Draws the 4-tier visual stroke-thickness bar strip between `WidthDown` and
 /// `WidthUp` inside the Style popover.
-fn draw_stroke_width_strip<G: Gpu>(
-    ctx: &mut RenderCtx<G>,
-    popover: &PopoverLayout,
-    width_px: f32,
-) {
+fn draw_stroke_width_strip<G: Gpu>(ctx: &mut RenderCtx<G>, popover: &PopoverLayout, width_px: f32) {
     let down = popover
         .controls
         .iter()
@@ -2283,12 +2292,10 @@ fn draw_stroke_width_strip<G: Gpu>(
 
     for (tier, &thickness) in bar_widths.iter().enumerate() {
         let cx = strip_rect.min.x + (tier as f32 + 0.5) * cell_w;
-        let color = if tier == active_tier {
-            active_color
-        } else if tier < active_tier {
-            filled_color
-        } else {
-            idle_color
+        let color = match tier.cmp(&active_tier) {
+            std::cmp::Ordering::Equal => active_color,
+            std::cmp::Ordering::Less => filled_color,
+            std::cmp::Ordering::Greater => idle_color,
         };
         let bar = Aabb::from_corners(
             Vec2::new(cx - thickness * 0.5, cy - bar_h * 0.5),
@@ -2306,12 +2313,10 @@ fn selection_overflow_label(kind: SelectionControlKind) -> &'static str {
         SelectionControlKind::SelectAll => "All",
         SelectionControlKind::Raise => "Raise",
         SelectionControlKind::Lower => "Lower",
-        SelectionControlKind::ToTop => "Top",
-        SelectionControlKind::ToBottom => "Bot",
+        SelectionControlKind::ToTop | SelectionControlKind::Align(Side::Top) => "Top",
+        SelectionControlKind::ToBottom | SelectionControlKind::Align(Side::Bottom) => "Bot",
         SelectionControlKind::Align(Side::Left) => "Left",
         SelectionControlKind::Align(Side::Right) => "Right",
-        SelectionControlKind::Align(Side::Top) => "Top",
-        SelectionControlKind::Align(Side::Bottom) => "Bot",
         SelectionControlKind::Distribute(Axis::Horizontal) => "Dist H",
         SelectionControlKind::Distribute(Axis::Vertical) => "Dist V",
         SelectionControlKind::Duplicate
@@ -2497,14 +2502,7 @@ pub fn draw<G: Gpu>(
     ui_shapes::fill(ctx, dock.frame, dock_radius, island_bg);
     ui_shapes::ring(ctx, dock.frame, dock_radius, 1.0, border);
     for &div in &dock.dividers {
-        ui_shapes::rect_xywh(
-            ctx,
-            div.min.x,
-            div.min.y,
-            div.width(),
-            div.height(),
-            border,
-        );
+        ui_shapes::rect_xywh(ctx, div.min.x, div.min.y, div.width(), div.height(), border);
     }
     for ctrl in &dock.controls {
         draw_dock_control(ctx, ctrl, editor, *state, dock.edge, dock.collapsed, false);
@@ -4199,6 +4197,14 @@ mod tests {
             Some(Icon::Overflow)
         );
 
+        assert_collapse_chevrons_and_non_icon_controls(state, &editor);
+    }
+
+    /// Second half of the dock icon dispatch test: collapse chevrons, controls
+    /// without a static icon and a sweep over every size class.
+    fn assert_collapse_chevrons_and_non_icon_controls(state: TabletUiState, editor: &Editor) {
+        use crate::shell::ui_shapes::Icon;
+
         // Collapse chevron adapts to edge and collapsed state.
         assert_eq!(
             dock_control_icon(DockControlKind::ToggleCollapse, DockEdge::Top, false),
@@ -4267,7 +4273,7 @@ mod tests {
             Vec2::new(800.0, 1280.0),
             Vec2::new(540.0, 900.0),
         ] {
-            let dock = layout_dock(viewport, insets, &state, &editor);
+            let dock = layout_dock(viewport, insets, &state, editor);
             for ctrl in &dock.controls {
                 let has_icon = dock_control_icon(ctrl.kind, dock.edge, dock.collapsed).is_some();
                 let is_swatch_or_pill = matches!(
@@ -4282,7 +4288,7 @@ mod tests {
                 );
                 if has_icon {
                     let mut owned = String::new();
-                    let label = dock_control_label(ctrl.kind, &editor, state, &mut owned);
+                    let label = dock_control_label(ctrl.kind, editor, state, &mut owned);
                     assert!(
                         label.is_empty(),
                         "icon dock control {:?} should not emit ASCII label {label:?}",
@@ -4359,8 +4365,8 @@ mod tests {
             layout_selection_bar(viewport, insets, &dock, &state, &editor),
             "selection bar",
         );
-        assert!(!bar.controls.is_empty());
-        assert!(!bar.sub_controls.is_empty());
+        assert_ne!(bar.controls, []);
+        assert_ne!(bar.sub_controls, []);
         for ctrl in bar.controls.iter().chain(&bar.sub_controls) {
             let has_icon = selection_control_icon(ctrl.kind).is_some();
             let is_color = matches!(
@@ -4449,6 +4455,14 @@ mod tests {
     #[test]
     fn dock_layout_emits_disjoint_group_dividers_between_control_groups() {
         // Arrange
+        assert_dock_control_groups();
+
+        // Act / Assert
+        assert_dock_dividers_between_groups();
+    }
+
+    /// Every dock control kind belongs to its expected [`DockGroup`].
+    fn assert_dock_control_groups() {
         assert_eq!(dock_control_group(DockControlKind::Grip), DockGroup::Grip);
         assert_eq!(
             dock_control_group(DockControlKind::Tool(Tool::Pen)),
@@ -4498,7 +4512,11 @@ mod tests {
             dock_control_group(DockControlKind::ToggleCollapse),
             DockGroup::Menu
         );
+    }
 
+    /// Dividers sit between groups for every edge, handedness and size class,
+    /// and are omitted when the dock is collapsed or too tight.
+    fn assert_dock_dividers_between_groups() {
         let insets = SafeInsets::default();
         let cases = [
             (
@@ -4551,11 +4569,11 @@ mod tests {
             for &div in &dock.dividers {
                 assert_inside(div, dock.frame, "dock divider inside frame");
                 if edge == DockEdge::Top {
-                    assert!(approx_eq(div.width(), 1.0, 1e-3), "width: {:?}", div);
-                    assert!(div.height() > 0.0, "height: {:?}", div);
+                    assert!(approx_eq(div.width(), 1.0, 1e-3), "width: {div:?}");
+                    assert!(div.height() > 0.0, "height: {div:?}");
                 } else {
-                    assert!(approx_eq(div.height(), 1.0, 1e-3), "height: {:?}", div);
-                    assert!(div.width() > 0.0, "width: {:?}", div);
+                    assert!(approx_eq(div.height(), 1.0, 1e-3), "height: {div:?}");
+                    assert!(div.width() > 0.0, "width: {div:?}");
                 }
                 for ctrl in &dock.controls {
                     assert!(
@@ -4577,7 +4595,7 @@ mod tests {
             &collapsed_editor,
         );
         assert!(collapsed_dock.collapsed);
-        assert!(collapsed_dock.dividers.is_empty());
+        assert_eq!(collapsed_dock.dividers, []);
 
         // Tight viewport where control gap < 3 dp omits dividers.
         let tight_viewport = Vec2::new(310.0, 600.0);
@@ -4588,7 +4606,7 @@ mod tests {
             &TabletUiState::default(),
             &tight_editor,
         );
-        assert!(tight_dock.dividers.is_empty());
+        assert_eq!(tight_dock.dividers, []);
     }
 
     #[test]
@@ -4715,7 +4733,7 @@ mod tests {
                     state.popover = ActivePopover::None;
                     editor.apply(Command::ToggleToolbar);
                     let collapsed = layout_dock(viewport, insets, &state, &editor);
-                    assert!(collapsed.dividers.is_empty());
+                    assert_eq!(collapsed.dividers, []);
                     assert_inside(collapsed.frame, safe, "collapsed dock frame");
                     assert_eq!(collapsed.controls.len(), 1);
                     let btn = collapsed.controls[0].rect;

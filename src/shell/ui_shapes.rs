@@ -556,7 +556,10 @@ impl IconCanvas {
     }
 
     fn pt(self, x: f32, y: f32) -> Vec2 {
-        Vec2::new(self.origin.x + x * self.scale, self.origin.y + y * self.scale)
+        Vec2::new(
+            self.origin.x + x * self.scale,
+            self.origin.y + y * self.scale,
+        )
     }
 
     fn len(self, v: f32) -> f32 {
@@ -564,7 +567,11 @@ impl IconCanvas {
     }
 
     fn seg(self, out: &mut Vec<Triangle>, a: (f32, f32), b: (f32, f32)) {
-        out.extend(stroke_segment(self.pt(a.0, a.1), self.pt(b.0, b.1), self.sw));
+        out.extend(stroke_segment(
+            self.pt(a.0, a.1),
+            self.pt(b.0, b.1),
+            self.sw,
+        ));
     }
 
     fn poly(self, out: &mut Vec<Triangle>, pts: &[(f32, f32)], closed: bool) {
@@ -1381,6 +1388,8 @@ mod tests {
 
     #[test]
     fn icon_triangles_degenerate_or_non_finite_bounds_returns_empty() {
+        const NONE: [Triangle; 0] = [];
+
         // Arrange
         let valid = rect(24.0, 24.0);
         let flat_w = Aabb::from_corners(Vec2::new(10.0, 10.0), Vec2::new(10.0, 30.0));
@@ -1390,40 +1399,52 @@ mod tests {
 
         // Act / Assert
         for &ic in Icon::ALL {
-            assert!(icon_triangles(ic, flat_w, 1.8).is_empty());
-            assert!(icon_triangles(ic, flat_h, 1.8).is_empty());
-            assert!(icon_triangles(ic, nan_box, 1.8).is_empty());
-            assert!(icon_triangles(ic, inf_box, 1.8).is_empty());
-            assert!(icon_triangles(ic, valid, 0.0).is_empty());
-            assert!(icon_triangles(ic, valid, -1.0).is_empty());
-            assert!(icon_triangles(ic, valid, f32::NAN).is_empty());
-            assert!(icon_triangles(ic, valid, f32::INFINITY).is_empty());
+            assert_eq!(icon_triangles(ic, flat_w, 1.8), NONE);
+            assert_eq!(icon_triangles(ic, flat_h, 1.8), NONE);
+            assert_eq!(icon_triangles(ic, nan_box, 1.8), NONE);
+            assert_eq!(icon_triangles(ic, inf_box, 1.8), NONE);
+            assert_eq!(icon_triangles(ic, valid, 0.0), NONE);
+            assert_eq!(icon_triangles(ic, valid, -1.0), NONE);
+            assert_eq!(icon_triangles(ic, valid, f32::NAN), NONE);
+            assert_eq!(icon_triangles(ic, valid, f32::INFINITY), NONE);
         }
 
-        assert!(circle_fill(Vec2::new(0.0, 0.0), 0.0).is_empty());
-        assert!(circle_fill(Vec2::new(0.0, 0.0), -3.0).is_empty());
-        assert!(circle_fill(Vec2::new(f32::NAN, 0.0), 5.0).is_empty());
-        assert!(circle_fill(Vec2::new(0.0, 0.0), f32::INFINITY).is_empty());
+        assert_eq!(circle_fill(Vec2::new(0.0, 0.0), 0.0), NONE);
+        assert_eq!(circle_fill(Vec2::new(0.0, 0.0), -3.0), NONE);
+        assert_eq!(circle_fill(Vec2::new(f32::NAN, 0.0), 5.0), NONE);
+        assert_eq!(circle_fill(Vec2::new(0.0, 0.0), f32::INFINITY), NONE);
 
-        assert!(circle_ring(Vec2::new(0.0, 0.0), 8.0, 0.0).is_empty());
-        assert!(circle_ring(Vec2::new(0.0, 0.0), 0.0, 2.0).is_empty());
-        assert!(circle_ring(Vec2::new(0.0, 0.0), 8.0, f32::NAN).is_empty());
+        assert_eq!(circle_ring(Vec2::new(0.0, 0.0), 8.0, 0.0), NONE);
+        assert_eq!(circle_ring(Vec2::new(0.0, 0.0), 0.0, 2.0), NONE);
+        assert_eq!(circle_ring(Vec2::new(0.0, 0.0), 8.0, f32::NAN), NONE);
 
-        assert!(stroke_segment(Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 2.0).is_empty());
-        assert!(stroke_segment(Vec2::new(f32::NAN, 0.0), Vec2::new(5.0, 5.0), 2.0).is_empty());
-        assert!(stroke_segment(Vec2::new(0.0, 0.0), Vec2::new(5.0, 5.0), 0.0).is_empty());
-
-        assert!(stroke_polyline(&[], 2.0, false).is_empty());
-        assert!(stroke_polyline(&[Vec2::new(1.0, 1.0)], 2.0, false).is_empty());
-        assert!(
-            stroke_polyline(&[Vec2::new(0.0, 0.0), Vec2::new(f32::NAN, 1.0)], 2.0, false)
-                .is_empty()
+        assert_eq!(
+            stroke_segment(Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.0), 2.0),
+            NONE
+        );
+        assert_eq!(
+            stroke_segment(Vec2::new(f32::NAN, 0.0), Vec2::new(5.0, 5.0), 2.0),
+            NONE
+        );
+        assert_eq!(
+            stroke_segment(Vec2::new(0.0, 0.0), Vec2::new(5.0, 5.0), 0.0),
+            NONE
         );
 
-        assert!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, 0.0, 0.0, 2.0).is_empty());
-        assert!(arc_stroke(Vec2::new(0.0, 0.0), 0.0, 0.0, PI, 2.0).is_empty());
-        assert!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, f32::NAN, PI, 2.0).is_empty());
-        assert!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, 0.0, PI, -1.0).is_empty());
+        assert_eq!(stroke_polyline(&[], 2.0, false), NONE);
+        assert_eq!(stroke_polyline(&[Vec2::new(1.0, 1.0)], 2.0, false), NONE);
+        assert_eq!(
+            stroke_polyline(&[Vec2::new(0.0, 0.0), Vec2::new(f32::NAN, 1.0)], 2.0, false),
+            NONE
+        );
+
+        assert_eq!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, 0.0, 0.0, 2.0), NONE);
+        assert_eq!(arc_stroke(Vec2::new(0.0, 0.0), 0.0, 0.0, PI, 2.0), NONE);
+        assert_eq!(
+            arc_stroke(Vec2::new(0.0, 0.0), 8.0, f32::NAN, PI, 2.0),
+            NONE
+        );
+        assert_eq!(arc_stroke(Vec2::new(0.0, 0.0), 8.0, 0.0, PI, -1.0), NONE);
     }
 
     #[test]
