@@ -203,7 +203,7 @@ pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, mess
 - [x] tests — `test(T241): …`
 - [x] models — `feat(T241): …`
 - [x] behaviour — `feat(T241): …`
-- [ ] quality — `chore(T241): …`
+- [x] quality — `chore(T241): …`
 - [ ] docs — `docs(T241): …`
 
 ## Learning path
@@ -218,3 +218,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: every failed write speaks again, also after the message was closed; the first save that works after a failure replaces it with *Saved*.
 - 2026-12-23 — UNATTENDED CHOICE: the gesture notices become the messages *Undone* and *Redone*, shown only when something changed.
 - 2026-12-23 — UNATTENDED CHOICE: *Share* waits for T242, so there is no button that does nothing.
+- 2026-12-23 — UNATTENDED CHOICE: clippy rejects a `Duration` subtraction in the committed tests of `message.rs`; the lint is expected on the test module, and no test body changed.

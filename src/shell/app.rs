@@ -2214,9 +2214,10 @@ fn dispatch_touch_palette(
                     key: Key::Enter,
                     ..
                 }
-            ) && palette.rows().nth(palette.selected()).is_some_and(
-                |(_, command, _)| command == crate::core::command::Command::ClearAll,
-            );
+            ) && palette
+                .rows()
+                .nth(palette.selected())
+                .is_some_and(|(_, command, _)| command == crate::core::command::Command::ClearAll);
             let before = editor.document_revision();
             let dirty = step_editor(editor, event, effects);
             if clears {

@@ -146,11 +146,7 @@ impl Message {
     }
 
     /// How the export of a `format` file went; `again` retries it.
-    fn exported(
-        result: &Result<PathBuf, ExportError>,
-        format: &str,
-        again: MessageAction,
-    ) -> Self {
+    fn exported(result: &Result<PathBuf, ExportError>, format: &str, again: MessageAction) -> Self {
         match result {
             Ok(path) => Self::done(saved_to(path)),
             Err(err) => Self::failure(&format!("Could not export the {format}"), &err.to_string())
@@ -171,7 +167,10 @@ impl Message {
 
 /// Names the folder and the file of `path`, never the whole path.
 fn saved_to(path: &Path) -> String {
-    let file = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    let file = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
     match path.parent().and_then(Path::file_name) {
         Some(folder) => format!("Saved to {}: {file}", folder.to_string_lossy()),
         None => format!("Saved: {file}"),
@@ -200,9 +199,7 @@ pub struct MessageBoard {
 impl MessageBoard {
     /// Shows `message` instead of any other, with its own full time.
     pub fn show(&mut self, message: Message, now: Instant) {
-        self.until = message
-            .lifetime()
-            .and_then(|life| now.checked_add(life));
+        self.until = message.lifetime().and_then(|life| now.checked_add(life));
         self.message = Some(message);
         self.changed = true;
     }
@@ -225,8 +222,7 @@ impl MessageBoard {
     /// Time left until `tick` hides the message; `None` when nothing waits.
     #[must_use]
     pub fn wake_in(&self, now: Instant) -> Option<Duration> {
-        self.until
-            .map(|until| until.saturating_duration_since(now))
+        self.until.map(|until| until.saturating_duration_since(now))
     }
 
     /// `Action` closes the message and answers its action. `Body` closes a
@@ -293,6 +289,10 @@ impl SaveWatch {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unchecked_time_subtraction,
+    reason = "test times are built from constants that cannot underflow"
+)]
 mod tests {
     use super::*;
     use crate::core::command::Command;
