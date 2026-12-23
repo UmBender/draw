@@ -659,6 +659,10 @@ struct InputState {
     hooks: Option<e2e::Hooks>,
     /// Adaptive tablet touch UI state (`--tablet-ui` or Android, T231).
     tablet_shell: TabletShell,
+    /// Whether the soft keyboard follows an open text block (T236).
+    ime_sync: ImeSync,
+    /// World caret and bar top of the last view lift (T236).
+    lift_key: Option<(Vec2, f32)>,
 }
 
 impl Default for InputState {
@@ -675,6 +679,8 @@ impl Default for InputState {
             effects: Vec::new(),
             hooks: None,
             tablet_shell: TabletShell::default(),
+            ime_sync: ImeSync::default(),
+            lift_key: None,
         }
     }
 }
@@ -766,9 +772,10 @@ fn process_android_motion_batches<P: Platform>(
         1.0
     };
     state.touch_router.set_dpi(safe_dpi);
+    // A finger must be able to open a text block to type in (T236).
     state
         .touch_router
-        .set_finger_draws(state.tablet_shell.finger_draws);
+        .set_finger_draws(state.tablet_shell.finger_draws || editor.tool() == Tool::Text);
 
     state.touch_samples.clear();
     for batch in &state.motion_batches {
@@ -872,6 +879,11 @@ fn gather_input<P: Platform>(
     collector.set_dpi(dpi);
     state.tablet_shell.dpi = dpi;
     state.tablet_shell.insets = insets;
+    if state.tablet_shell.enabled {
+        let ime_bottom = ime_bottom_dp(platform.ime_inset_bottom_dp());
+        dirty |= state.tablet_shell.ui.ime_bottom_dp != ime_bottom;
+        state.tablet_shell.ui.ime_bottom_dp = ime_bottom;
+    }
     if !viewport.approx_eq(editor.viewport(), RESIZE_EPS_PX) {
         dirty |= step_editor(
             editor,
@@ -926,6 +938,7 @@ fn gather_input<P: Platform>(
         process_android_motion_batches(platform, editor, state, dpi);
     dirty |= touch_dirty;
     had_input |= touch_had_input;
+    dirty |= sync_ime(platform, editor, state);
     Gathered {
         metrics,
         viewport,
@@ -1957,6 +1970,10 @@ pub fn tablet_ui_enabled(flag: bool) -> bool {
 /// insets, touch command palette, and finger-draws preference (T231,
 /// ADR-T231-1).
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "two settings and three independent flags of one frame"
+)]
 pub struct TabletShell {
     /// Whether tablet touch UI mode is active (vs. classic desktop toolbar).
     pub enabled: bool,
@@ -1970,6 +1987,12 @@ pub struct TabletShell {
     pub palette: TouchPaletteState,
     /// Whether finger touches draw strokes instead of panning (`P2` / `M3`).
     pub finger_draws: bool,
+    /// A left press reached the canvas in this frame (T236).
+    canvas_pressed: bool,
+    /// The TeX bar's Paste was pressed in this frame (T236).
+    paste_asked: bool,
+    /// The bar changed the text under the keyboard's composition (T236).
+    ime_restart: bool,
 }
 
 impl Default for TabletShell {
@@ -1989,6 +2012,9 @@ impl TabletShell {
             ui: TabletUiState::default(),
             palette: TouchPaletteState::default(),
             finger_draws: false,
+            canvas_pressed: false,
+            paste_asked: false,
+            ime_restart: false,
         }
     }
 }
@@ -2096,7 +2122,16 @@ pub fn dispatch_with_shell(
         editor,
         event,
     ) {
-        TabletRoute::Forward(ev) => step_editor(editor, ev, effects),
+        TabletRoute::Forward(ev) => {
+            shell.canvas_pressed |= matches!(
+                ev,
+                InputEvent::PointerDown {
+                    button: PointerButton::Left,
+                    ..
+                }
+            );
+            step_editor(editor, ev, effects)
+        }
         TabletRoute::Apply(cmd) => apply_editor(editor, cmd, effects),
         TabletRoute::Redraw => true,
         TabletRoute::Swallow => false,
@@ -2116,6 +2151,158 @@ pub fn dispatch_with_shell(
             )
         }
         TabletRoute::ClearBackground => editor.set_background(None),
+        TabletRoute::TexInsert { text, back } => {
+            let mut dirty = step_editor(editor, InputEvent::Paste(text.to_owned()), effects);
+            for _ in 0..back {
+                let left = InputEvent::KeyDown {
+                    key: Key::ArrowLeft,
+                    mods: Modifiers::NONE,
+                };
+                dirty |= step_editor(editor, left, effects);
+            }
+            shell.ime_restart = true;
+            dirty
+        }
+        TabletRoute::PasteClipboard => {
+            shell.paste_asked = true;
+            true
+        }
+    }
+}
+
+/// Decides when to show or hide the soft keyboard, so the platform is only
+/// asked on a change or a new tap (T236, ADR-T236-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct ImeSync {
+    /// Whether a text block was open in the last step.
+    editing: bool,
+}
+
+impl ImeSync {
+    /// Takes whether a text block is open and whether the canvas was
+    /// `tapped`. Returns the visibility to request, if any.
+    fn step(&mut self, editing: bool, tapped: bool) -> Option<bool> {
+        let was_editing = std::mem::replace(&mut self.editing, editing);
+        if editing {
+            (!was_editing || tapped).then_some(true)
+        } else {
+            was_editing.then_some(false)
+        }
+    }
+}
+
+/// Space kept between the edited text and the TeX bar, in screen pixels.
+const TEXT_LIFT_CLEARANCE_PX: f32 = 16.0;
+
+/// The keyboard height in whole dp, rounded up; zero for odd values.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a float cast saturates and maps NaN to zero"
+)]
+fn ime_bottom_dp(bottom: f32) -> u16 {
+    if bottom.is_finite() {
+        bottom.ceil() as u16
+    } else {
+        0
+    }
+}
+
+/// Carries out what the frame's input asked of the soft keyboard: the bar's
+/// paste, showing or hiding, forgetting a split composition, and moving the
+/// open text above the bar (ADR-T236-1). Returns whether the view changed.
+fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut InputState) -> bool {
+    if !state.tablet_shell.enabled {
+        return false;
+    }
+    let mut dirty = false;
+    let paste = std::mem::take(&mut state.tablet_shell.paste_asked);
+    if paste && editor.text_edit().is_some() {
+        dirty |= paste_clipboard(platform, editor, paste_event, &mut state.effects);
+        state.tablet_shell.ime_restart = true;
+    }
+    let tapped = std::mem::take(&mut state.tablet_shell.canvas_pressed);
+    let was_editing = state.ime_sync.editing;
+    let editing = editor.text_edit().is_some();
+    if let Some(visible) = state.ime_sync.step(editing, tapped) {
+        platform.set_ime_visible(visible);
+    }
+    // A tap moves the caret away from the text the keyboard composes.
+    let restart = std::mem::take(&mut state.tablet_shell.ime_restart) || (tapped && was_editing);
+    if restart && editing {
+        platform.restart_ime();
+    }
+    if !editing {
+        state.tablet_shell.ui.tex_symbols_open = false;
+    }
+    dirty | lift_open_text(editor, state)
+}
+
+/// Pans the open text above the TeX bar when its caret or the bar moved since
+/// the last call, so a manual pan stays (ADR-T236-1).
+fn lift_open_text(editor: &mut Editor, state: &mut InputState) -> bool {
+    let shell = &state.tablet_shell;
+    let bar = tablet_ui::layout_tex_bar(editor.viewport(), shell.insets, &shell.ui, editor);
+    let (Some(bar), Some(edit), Some([_, caret])) = (bar, editor.text_edit(), editor.text_caret())
+    else {
+        state.lift_key = None;
+        return false;
+    };
+    let bar_top = bar.frame.min.y;
+    if state.lift_key == Some((caret, bar_top)) || editor.active_gesture().is_some() {
+        return false;
+    }
+    state.lift_key = Some((caret, bar_top));
+
+    let camera = editor.camera();
+    let world = edit.bounds();
+    let block = Aabb::from_corners(
+        camera.world_to_screen(world.min),
+        camera.world_to_screen(world.max),
+    );
+    let caret_bottom = camera.world_to_screen(caret).y;
+    let lift = text_lift_px(block, caret_bottom, shell.insets.top, bar_top);
+    if lift <= 0.0 {
+        return false;
+    }
+    let from = editor.viewport() * 0.5;
+    let to = from - Vec2::new(0.0, lift);
+    let (button, mods) = (PointerButton::Middle, Modifiers::NONE);
+    let mut dirty = false;
+    for event in [
+        InputEvent::PointerDown {
+            pos: from,
+            button,
+            mods,
+        },
+        InputEvent::PointerMove { pos: to, mods },
+        InputEvent::PointerUp {
+            pos: to,
+            button,
+            mods,
+        },
+    ] {
+        dirty |= step_editor(editor, event, &mut state.effects);
+    }
+    dirty
+}
+
+/// Screen pixels to move the view up so the text `block` ends 16 px above
+/// `bar_top`. The caret stays below `safe_top` and above the bar when the
+/// block is too tall. Zero when nothing is covered or an input is not finite.
+fn text_lift_px(block: Aabb, caret_bottom: f32, safe_top: f32, bar_top: f32) -> f32 {
+    let limit = bar_top - TEXT_LIFT_CLEARANCE_PX;
+    let fits = block.height() <= limit - safe_top;
+    let bottom = if fits {
+        block.max.y.max(caret_bottom)
+    } else {
+        caret_bottom
+    };
+    let lift = bottom - limit;
+    if lift.is_finite() && safe_top.is_finite() && caret_bottom.is_finite() {
+        lift.max(0.0)
+    } else {
+        0.0
     }
 }
 
@@ -6057,6 +6244,412 @@ mod tests {
             &mut laser,
         );
         assert!(frame3.dirty);
+    }
+
+    // T236: soft keyboard and TeX accessory bar.
+
+    use draw_sys::platform::RawButton;
+
+    /// A platform with a soft keyboard, a clipboard and queued input.
+    struct ImePlatform {
+        events: Vec<RawEvent>,
+        batches: Vec<MotionBatch>,
+        ime_bottom: f32,
+        clipboard: Option<String>,
+        ime_calls: Vec<bool>,
+        restarts: usize,
+    }
+
+    impl Platform for ImePlatform {
+        fn poll(&mut self, out: &mut Vec<RawEvent>) {
+            out.append(&mut self.events);
+        }
+
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: 1280.0,
+                height: 800.0,
+                scale: 1.0,
+            }
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            self.clipboard.clone()
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn drain_motion_batches(&mut self, out: &mut Vec<MotionBatch>) {
+            out.append(&mut self.batches);
+        }
+
+        fn set_ime_visible(&mut self, visible: bool) {
+            self.ime_calls.push(visible);
+        }
+
+        fn restart_ime(&mut self) {
+            self.restarts += 1;
+        }
+
+        fn ime_inset_bottom_dp(&self) -> f32 {
+            self.ime_bottom
+        }
+    }
+
+    /// The input phase of the loop over an [`ImePlatform`].
+    struct ImeRig {
+        platform: ImePlatform,
+        collector: Collector,
+        editor: Editor,
+        laser: LaserLayer,
+        state: InputState,
+    }
+
+    impl ImeRig {
+        /// Where the tests open a text block: low, but above a closed keyboard.
+        const TEXT_POS: Vec2 = Vec2::new(640.0, 600.0);
+
+        fn new(tablet_ui: bool) -> Self {
+            let mut rig = Self {
+                platform: ImePlatform {
+                    events: Vec::new(),
+                    batches: Vec::new(),
+                    ime_bottom: 0.0,
+                    clipboard: None,
+                    ime_calls: Vec::new(),
+                    restarts: 0,
+                },
+                collector: Collector::new(),
+                editor: Editor::new(),
+                laser: LaserLayer::new(),
+                state: InputState {
+                    tablet_shell: TabletShell::new(tablet_ui),
+                    ..InputState::default()
+                },
+            };
+            rig.frame();
+            rig.editor
+                .apply(crate::core::command::Command::SetTool(Tool::Text));
+            rig
+        }
+
+        fn frame(&mut self) {
+            let _ = gather_input(
+                &mut self.platform,
+                &mut self.collector,
+                &mut self.editor,
+                &mut self.state,
+                &mut self.laser,
+            );
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame();
+            }
+        }
+
+        /// One touch-screen tap: down in one frame, up in the next.
+        fn tap(&mut self, tool: ToolType, pos: Vec2, time_ms: u64) {
+            use draw_sys::android::input::{MotionAction, PointerSample};
+
+            for (action, time_ms) in [
+                (MotionAction::Down, time_ms),
+                (MotionAction::Up, time_ms + 40),
+            ] {
+                self.platform.batches.push(MotionBatch {
+                    action,
+                    action_index: 0,
+                    flags: 0,
+                    button_state: 0,
+                    time_ms,
+                    history: Vec::new(),
+                    current: vec![PointerSample {
+                        pointer_id: 0,
+                        tool,
+                        x: pos.x,
+                        y: pos.y,
+                        pressure: 0.5,
+                        size: 0.01,
+                        touch_major: 8.0,
+                        touch_minor: 8.0,
+                        tilt: 0.0,
+                        orientation: 0.0,
+                    }],
+                });
+                self.frame();
+            }
+        }
+
+        fn click(&mut self, pos: Vec2) {
+            self.drag(RawButton::Left, pos, pos);
+        }
+
+        fn drag(&mut self, button: RawButton, from: Vec2, to: Vec2) {
+            let press = |pos: Vec2, down| RawEvent::Button {
+                button,
+                x: pos.x,
+                y: pos.y,
+                down,
+            };
+            self.platform.events.extend([
+                RawEvent::PointerMove {
+                    x: from.x,
+                    y: from.y,
+                },
+                press(from, true),
+            ]);
+            self.frame();
+            self.platform
+                .events
+                .push(RawEvent::PointerMove { x: to.x, y: to.y });
+            self.frame();
+            self.platform.events.push(press(to, false));
+            self.frame();
+        }
+
+        fn type_char(&mut self, ch: char) {
+            self.platform.events.push(RawEvent::Char {
+                ch,
+                mods: draw_sys::platform::RawMods::default(),
+                repeat: false,
+            });
+            self.frame();
+        }
+
+        fn bar(&self) -> crate::shell::tablet_ui::TexBarLayout {
+            let shell = &self.state.tablet_shell;
+            must(
+                tablet_ui::layout_tex_bar(
+                    self.editor.viewport(),
+                    shell.insets,
+                    &shell.ui,
+                    &self.editor,
+                ),
+                "TeX bar",
+            )
+        }
+
+        fn tex_key_center(&self, key: crate::shell::tablet_ui::TexKey) -> Vec2 {
+            must(self.bar().controls.iter().find(|c| c.key == key), "TeX key")
+                .rect
+                .center()
+        }
+
+        fn text(&self) -> &str {
+            must(self.editor.text_edit(), "open text").text()
+        }
+
+        /// Bottom of the caret on the screen.
+        fn caret_y(&self) -> f32 {
+            let [_, bottom] = must(self.editor.text_caret(), "caret");
+            self.editor.camera().world_to_screen(bottom).y
+        }
+    }
+
+    #[test]
+    fn ime_sync_shows_on_enter_and_hides_on_leave_once() {
+        // Arrange
+        let mut sync = ImeSync::default();
+
+        // Act / Assert
+        for (editing, expected) in [
+            (false, None),
+            (true, Some(true)),
+            (true, None),
+            (false, Some(false)),
+            (false, None),
+            (true, Some(true)),
+        ] {
+            assert_eq!(sync.step(editing, false), expected);
+        }
+    }
+
+    #[test]
+    fn ime_sync_tap_while_editing_shows_again() {
+        // Arrange
+        let mut sync = ImeSync::default();
+
+        // Act / Assert
+        assert_eq!(sync.step(false, true), None);
+        assert_eq!(sync.step(true, true), Some(true));
+        assert_eq!(sync.step(true, false), None);
+        assert_eq!(sync.step(true, true), Some(true));
+        assert_eq!(sync.step(false, true), Some(false));
+        assert_eq!(sync.step(false, true), None);
+    }
+
+    #[test]
+    fn app_text_tool_tap_requests_ime_and_done_hides_it() {
+        use crate::shell::tablet_ui::TexKey;
+
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            // Arrange
+            let mut rig = ImeRig::new(true);
+            assert_eq!(rig.platform.ime_calls, [] as [bool; 0]);
+
+            // Act / Assert: a tap opens a text block and the keyboard.
+            rig.tap(tool, ImeRig::TEXT_POS, 1_000);
+            assert!(rig.editor.text_edit().is_some(), "{tool:?}");
+            assert_eq!(rig.platform.ime_calls, [true], "{tool:?}");
+
+            // A second tap brings back a keyboard the user dismissed.
+            rig.tap(tool, ImeRig::TEXT_POS, 3_000);
+            assert!(rig.editor.text_edit().is_some(), "{tool:?}");
+            assert_eq!(rig.platform.ime_calls, [true, true], "{tool:?}");
+
+            // Done is not a canvas tap: it closes both.
+            let done = rig.tex_key_center(TexKey::Done);
+            rig.tap(ToolType::Finger, done, 5_000);
+            rig.settle();
+            assert!(rig.editor.text_edit().is_none(), "{tool:?}");
+            assert_eq!(rig.platform.ime_calls, [true, true, false], "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn text_lift_clears_the_bar_and_keeps_the_caret_visible() {
+        // Arrange
+        let block = |top: f32, bottom: f32| {
+            Aabb::from_corners(Vec2::new(100.0, top), Vec2::new(300.0, bottom))
+        };
+        let (safe_top, bar_top) = (24.0, 400.0);
+        let lift = |b, caret| text_lift_px(b, caret, safe_top, bar_top);
+
+        // Act / Assert: clear already, then covered with 16 px of clearance.
+        assert!(approx_eq(lift(block(100.0, 200.0), 200.0), 0.0, 1e-3));
+        assert!(approx_eq(lift(block(300.0, 384.0), 384.0), 0.0, 1e-3));
+        assert!(approx_eq(lift(block(380.0, 500.0), 500.0), 116.0, 1e-3));
+
+        // Too tall: the caret wins over the ends of the block.
+        assert!(approx_eq(lift(block(100.0, 900.0), 880.0), 496.0, 1e-3));
+        let caret_on_top = lift(block(100.0, 900.0), 140.0);
+        assert!((0.0..=76.0).contains(&caret_on_top), "{caret_on_top}");
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let ok = block(380.0, 500.0);
+            for px in [
+                text_lift_px(ok, bad, safe_top, bar_top),
+                text_lift_px(ok, 500.0, bad, bar_top),
+                text_lift_px(ok, 500.0, safe_top, bad),
+            ] {
+                assert!(approx_eq(px, 0.0, 1e-6), "{bad} gave {px}");
+            }
+        }
+    }
+
+    #[test]
+    fn app_lift_keeps_text_open_and_respects_manual_pan() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.click(ImeRig::TEXT_POS);
+        rig.type_char('a');
+        let clears_bar = |rig: &ImeRig| rig.caret_y() <= rig.bar().frame.min.y - 16.0 + 0.5;
+
+        // Act: the keyboard covers the block.
+        rig.platform.ime_bottom = 300.0;
+        rig.settle();
+
+        // Assert
+        assert_eq!(rig.state.tablet_shell.ui.ime_bottom_dp, 300);
+        assert_eq!(rig.text(), "a");
+        assert!(clears_bar(&rig), "caret at {}", rig.caret_y());
+
+        // Act: the user pans the block back under the bar.
+        let lifted = rig.caret_y();
+        rig.drag(
+            RawButton::Middle,
+            Vec2::new(640.0, 250.0),
+            Vec2::new(640.0, 400.0),
+        );
+        rig.settle();
+
+        // Assert: the pan stays until the caret moves.
+        assert_eq!(rig.text(), "a");
+        assert!(approx_eq(rig.caret_y(), lifted + 150.0, 1.0));
+        rig.type_char('b');
+        rig.settle();
+        assert_eq!(rig.text(), "ab");
+        assert!(clears_bar(&rig), "caret at {}", rig.caret_y());
+    }
+
+    #[test]
+    fn app_tex_bar_frac_places_caret_in_the_numerator() {
+        use crate::shell::tablet_ui::TexKey;
+
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.click(ImeRig::TEXT_POS);
+        rig.platform.ime_bottom = 300.0;
+        rig.settle();
+        let restarts = rig.platform.restarts;
+
+        // Act
+        let frac = rig.tex_key_center(TexKey::Frac);
+        rig.tap(ToolType::Finger, frac, 1_000);
+
+        // Assert: the keyboard forgets its composition, which the insert split.
+        assert_eq!(rig.text(), "\\frac{}{}");
+        assert!(rig.platform.restarts > restarts);
+        rig.type_char('x');
+        assert_eq!(rig.text(), "\\frac{x}{}");
+    }
+
+    #[test]
+    fn app_tex_bar_paste_reads_the_platform_clipboard() {
+        use crate::shell::tablet_ui::TexKey;
+
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.click(ImeRig::TEXT_POS);
+        rig.settle();
+        let paste = rig.tex_key_center(TexKey::Paste);
+
+        // Act / Assert: an empty clipboard changes nothing.
+        rig.tap(ToolType::Finger, paste, 1_000);
+        assert_eq!(rig.text(), "");
+
+        rig.platform.clipboard = Some("\\sqrt{2}".to_owned());
+        rig.tap(ToolType::Finger, paste, 3_000);
+        assert_eq!(rig.text(), "\\sqrt{2}");
+    }
+
+    #[test]
+    fn app_desktop_mode_shows_no_tex_bar_and_never_lifts() {
+        use crate::shell::tablet_ui::{TabletUiState, TexKey};
+
+        // Arrange
+        let mut rig = ImeRig::new(false);
+        let camera = *rig.editor.camera();
+        rig.click(ImeRig::TEXT_POS);
+        rig.type_char('a');
+
+        // Act
+        rig.platform.ime_bottom = 300.0;
+        rig.settle();
+
+        // Assert: the view and the tablet state are untouched.
+        assert_eq!(rig.text(), "a");
+        assert_eq!(*rig.editor.camera(), camera);
+        assert_eq!(rig.state.tablet_shell.ui, TabletUiState::default());
+
+        // A click where the tablet bar would be goes to the canvas.
+        let frac = rig.tex_key_center(TexKey::Frac);
+        rig.click(frac);
+        assert!(
+            rig.editor
+                .text_edit()
+                .is_none_or(|edit| !edit.text().contains("frac"))
+        );
+        assert_eq!(*rig.editor.camera(), camera);
     }
 
     /// Wrapper whose `present()` returns `GpuError::DeviceLost` without

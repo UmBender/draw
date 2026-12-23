@@ -392,6 +392,20 @@ pub trait Platform {
     fn take_debug_log(&mut self) -> Option<String> {
         None
     }
+
+    /// Shows or hides the soft keyboard (Android IME); does nothing on
+    /// desktop platforms (ADR-T236-1).
+    fn set_ime_visible(&mut self, _visible: bool) {}
+
+    /// Makes the soft keyboard forget its current composition, after the text
+    /// changed by other means; does nothing on desktop platforms.
+    fn restart_ime(&mut self) {}
+
+    /// Height in logical dp the soft keyboard covers at the bottom of the
+    /// window; zero while it is closed and on desktop platforms.
+    fn ime_inset_bottom_dp(&self) -> f32 {
+        0.0
+    }
 }
 
 #[cfg(test)]
@@ -464,6 +478,52 @@ mod tests {
         // Act / Assert
         assert!(!pointer_shadowed_by_pen(none));
         assert!(!pointer_shadowed_by_pen(away));
+    }
+
+    /// A platform with only the required methods, as the desktop ones are.
+    struct Bare;
+
+    impl Platform for Bare {
+        fn poll(&mut self, _out: &mut Vec<RawEvent>) {}
+
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: 100.0,
+                height: 100.0,
+                scale: 1.0,
+            }
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl Future<Output = ()> {
+            std::future::ready(())
+        }
+    }
+
+    #[test]
+    fn platform_ime_defaults_are_no_ops() {
+        // Arrange
+        let mut platform = Bare;
+
+        // Act
+        platform.set_ime_visible(true);
+        platform.restart_ime();
+        let mut events = Vec::new();
+        platform.poll(&mut events);
+
+        // Assert
+        assert!(platform.ime_inset_bottom_dp().abs() < f32::EPSILON);
+        assert_eq!(events, []);
+        platform.set_ime_visible(false);
     }
 
     #[test]

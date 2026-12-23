@@ -1,0 +1,284 @@
+//! Minimal JNI calls by function-table slot for the soft keyboard
+//! (ADR-T236-1). Compiled only on `target_os = "android"`.
+
+#![allow(unsafe_code)]
+
+use std::ffi::{CStr, c_char, c_void};
+use std::ptr::null_mut;
+
+use super::ffi::{JNIEnv, JavaVM};
+use super::ime::{
+    JNI_CALL_VOID_METHOD_A, JNI_DELETE_LOCAL_REF, JNI_EXCEPTION_CHECK, JNI_EXCEPTION_CLEAR,
+    JNI_GET_METHOD_ID, JNI_GET_OBJECT_CLASS, JNI_GET_STRING_LENGTH, JNI_GET_STRING_REGION,
+    JNI_REGISTER_NATIVES, JNI_VM_ATTACH_CURRENT_THREAD, JNI_VM_DETACH_CURRENT_THREAD,
+};
+
+/// `JNI_OK`.
+const JNI_OK: i32 = 0;
+
+/// JNI `jobject`, and the `jclass` and `jstring` that extend it.
+pub type JObject = *mut c_void;
+
+/// One row for `RegisterNatives` (`JNINativeMethod`).
+#[repr(C)]
+#[derive(Debug)]
+pub struct NativeMethod {
+    /// Java method name.
+    pub name: *const c_char,
+    /// JNI type signature.
+    pub signature: *const c_char,
+    /// Function with the matching C signature.
+    pub function: *const c_void,
+}
+
+/// JNI `jvalue`: eight bytes, of which a `jboolean` uses the first.
+#[repr(C)]
+union JValue {
+    boolean: u8,
+    long: i64,
+}
+
+/// Reads entry `slot` of the function table `handle` points to.
+///
+/// # Safety
+/// `handle` must be a live `JNIEnv` or `JavaVM` pointer, `slot` an index of
+/// its table, and `F` the function pointer type of that entry.
+// TEST: jni_slots_match_the_jni_specification
+unsafe fn entry<F: Copy, H>(handle: *mut H, slot: usize) -> F {
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: a JNI handle points to a pointer to its function table; the
+    // caller guarantees the slot and its type.
+    unsafe {
+        let table = *handle.cast::<*const *const c_void>();
+        table.add(slot).cast::<F>().read()
+    }
+}
+
+/// Clears a pending Java exception. Returns whether there was one.
+///
+/// # Safety
+/// `env` must be the live `JNIEnv` of the current thread.
+// TEST: jni_slots_match_the_jni_specification
+unsafe fn clear_exception(env: *mut JNIEnv) -> bool {
+    // TEST: jni_slots_match_the_jni_specification
+    type Check = unsafe extern "C" fn(*mut JNIEnv) -> u8;
+    // TEST: jni_slots_match_the_jni_specification
+    type Clear = unsafe extern "C" fn(*mut JNIEnv);
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: caller guarantees `env`; both types match the JNI specification.
+    unsafe {
+        let pending = entry::<Check, _>(env, JNI_EXCEPTION_CHECK)(env) != 0;
+        if pending {
+            entry::<Clear, _>(env, JNI_EXCEPTION_CLEAR)(env);
+        }
+        pending
+    }
+}
+
+/// Runs `f` with the class of `object`, and releases the class afterwards.
+///
+/// # Safety
+/// `env` must be the live `JNIEnv` of the current thread and `object` a valid
+/// reference.
+// TEST: jni_slots_match_the_jni_specification
+unsafe fn with_class<R>(
+    env: *mut JNIEnv,
+    object: JObject,
+    f: impl FnOnce(JObject) -> R,
+) -> Option<R> {
+    // TEST: jni_slots_match_the_jni_specification
+    type GetObjectClass = unsafe extern "C" fn(*mut JNIEnv, JObject) -> JObject;
+    // TEST: jni_slots_match_the_jni_specification
+    type DeleteLocalRef = unsafe extern "C" fn(*mut JNIEnv, JObject);
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: caller guarantees `env` and `object`.
+    let class = unsafe { entry::<GetObjectClass, _>(env, JNI_GET_OBJECT_CLASS)(env, object) };
+    if class.is_null() {
+        return None;
+    }
+    let result = f(class);
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: `class` is a local reference created above and released once.
+    unsafe { entry::<DeleteLocalRef, _>(env, JNI_DELETE_LOCAL_REF)(env, class) };
+    Some(result)
+}
+
+/// Registers `methods` on the class of `object`. Returns whether it worked.
+///
+/// # Safety
+/// `env` must be the live `JNIEnv` of the current thread, `object` a valid
+/// reference, and every row must hold NUL-terminated strings and a function
+/// that matches its signature.
+// TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+pub unsafe fn register_natives(
+    env: *mut JNIEnv,
+    object: JObject,
+    methods: &[NativeMethod],
+) -> bool {
+    // TEST: jni_slots_match_the_jni_specification
+    type RegisterNatives =
+        unsafe extern "C" fn(*mut JNIEnv, JObject, *const NativeMethod, i32) -> i32; // TEST: jni_slots_match_the_jni_specification
+    if env.is_null() || object.is_null() {
+        return false;
+    }
+    let Ok(count) = i32::try_from(methods.len()) else {
+        return false;
+    };
+    // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+    // SAFETY: caller guarantees the handles and rows; `count` is their number.
+    unsafe {
+        let status = with_class(env, object, |class| {
+            entry::<RegisterNatives, _>(env, JNI_REGISTER_NATIVES)(
+                env,
+                class,
+                methods.as_ptr(),
+                count,
+            )
+        });
+        !clear_exception(env) && status == Some(JNI_OK)
+    }
+}
+
+/// Copies a Java string; unpaired surrogates become U+FFFD.
+///
+/// # Safety
+/// `env` must be the live `JNIEnv` of the current thread and `text` a valid
+/// `jstring` or null.
+// TEST: ime_commit_portuguese_accents_emits_chars_without_keys
+pub unsafe fn read_string(env: *mut JNIEnv, text: JObject) -> String {
+    // TEST: jni_slots_match_the_jni_specification
+    type GetStringLength = unsafe extern "C" fn(*mut JNIEnv, JObject) -> i32;
+    // TEST: jni_slots_match_the_jni_specification
+    type GetStringRegion = unsafe extern "C" fn(*mut JNIEnv, JObject, i32, i32, *mut u16);
+    if env.is_null() || text.is_null() {
+        return String::new();
+    }
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: caller guarantees `env` and `text`.
+    let len = unsafe { entry::<GetStringLength, _>(env, JNI_GET_STRING_LENGTH)(env, text) };
+    let mut units = vec![0_u16; usize::try_from(len).unwrap_or(0)];
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: `units` has room for the `len` UTF-16 units of `text`.
+    let failed = unsafe {
+        entry::<GetStringRegion, _>(env, JNI_GET_STRING_REGION)(
+            env,
+            text,
+            0,
+            len,
+            units.as_mut_ptr(),
+        );
+        clear_exception(env)
+    };
+    if failed {
+        return String::new();
+    }
+    String::from_utf16_lossy(&units)
+}
+
+/// Calls from the app thread into `DrawActivity`. The thread stays attached to
+/// the Java VM for the life of this value, which must not leave it.
+#[derive(Debug)]
+pub struct JavaActivity {
+    vm: *mut JavaVM,
+    env: *mut JNIEnv,
+    activity: JObject,
+    set_ime_visible: *mut c_void,
+    restart_ime: *mut c_void,
+}
+
+impl JavaActivity {
+    /// Attaches the current thread and looks up the methods of `activity`.
+    /// `None` when the VM refuses or the activity has no such methods.
+    ///
+    /// # Safety
+    /// `vm` must be the live Java VM and `activity` a global reference that
+    /// outlives the returned value.
+    // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+    pub unsafe fn attach(vm: *mut JavaVM, activity: JObject) -> Option<Self> {
+        // TEST: jni_slots_match_the_jni_specification
+        type Attach = unsafe extern "C" fn(*mut JavaVM, *mut *mut JNIEnv, *mut c_void) -> i32;
+        if vm.is_null() || activity.is_null() {
+            return None;
+        }
+        let mut env = null_mut();
+        // TEST: jni_slots_match_the_jni_specification
+        // SAFETY: caller guarantees `vm`; `env` is a valid out pointer.
+        let status = unsafe {
+            entry::<Attach, _>(vm, JNI_VM_ATTACH_CURRENT_THREAD)(vm, &raw mut env, null_mut())
+        };
+        if status != JNI_OK || env.is_null() {
+            return None;
+        }
+        // From here on, dropping `java` detaches the thread again.
+        let mut java = Self {
+            vm,
+            env,
+            activity,
+            set_ime_visible: null_mut(),
+            restart_ime: null_mut(),
+        };
+        java.set_ime_visible = java.method(c"setImeVisible", c"(Z)V")?;
+        java.restart_ime = java.method(c"restartIme", c"()V")?;
+        Some(java)
+    }
+
+    fn method(&self, name: &CStr, signature: &CStr) -> Option<*mut c_void> {
+        // TEST: jni_slots_match_the_jni_specification
+        type GetMethodId =
+            unsafe extern "C" fn(*mut JNIEnv, JObject, *const c_char, *const c_char) -> *mut c_void;
+        // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+        // SAFETY: `env` belongs to this attached thread, `activity` is live and
+        // both names are NUL-terminated.
+        let id = unsafe {
+            let id = with_class(self.env, self.activity, |class| {
+                entry::<GetMethodId, _>(self.env, JNI_GET_METHOD_ID)(
+                    self.env,
+                    class,
+                    name.as_ptr(),
+                    signature.as_ptr(),
+                )
+            });
+            if clear_exception(self.env) { None } else { id }
+        };
+        id.filter(|id| !id.is_null())
+    }
+
+    fn call(&self, method: *mut c_void, arg: &JValue) {
+        // TEST: jni_slots_match_the_jni_specification
+        type CallVoid = unsafe extern "C" fn(*mut JNIEnv, JObject, *mut c_void, *const JValue);
+        // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
+        // SAFETY: `method` was looked up on this activity's class and takes at
+        // most the one argument `arg` holds.
+        unsafe {
+            entry::<CallVoid, _>(self.env, JNI_CALL_VOID_METHOD_A)(
+                self.env,
+                self.activity,
+                method,
+                arg,
+            );
+            clear_exception(self.env);
+        }
+    }
+
+    /// Asks the activity to show or hide the soft keyboard.
+    pub fn set_ime_visible(&self, visible: bool) {
+        let mut arg = JValue { long: 0 };
+        arg.boolean = u8::from(visible);
+        self.call(self.set_ime_visible, &arg);
+    }
+
+    /// Asks the activity to restart the keyboard's input connection.
+    pub fn restart_ime(&self) {
+        self.call(self.restart_ime, &JValue { long: 0 });
+    }
+}
+
+impl Drop for JavaActivity {
+    fn drop(&mut self) {
+        // TEST: jni_slots_match_the_jni_specification
+        type Detach = unsafe extern "C" fn(*mut JavaVM) -> i32;
+        // TEST: jni_slots_match_the_jni_specification
+        // SAFETY: `vm` is live, and this thread was attached by `attach`.
+        unsafe { entry::<Detach, _>(self.vm, JNI_VM_DETACH_CURRENT_THREAD)(self.vm) };
+    }
+}

@@ -397,7 +397,7 @@ fn android_manifest_is_well_formed_xml_with_activity_and_features() {
     for required in [
         "<?xml",
         "<manifest",
-        "android:name=\"android.app.NativeActivity\"",
+        "android:name=\".DrawActivity\"",
         "android:exported=\"true\"",
         "android:name=\"android.app.lib_name\"",
         "android:value=\"draw\"",
