@@ -966,6 +966,32 @@ mod tests {
     }
 
     #[test]
+    fn failed_writes_are_counted() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("failed-count")?;
+        dirs.block_files()?;
+        let mut ed = Editor::new();
+        let mut store = dirs.store(&ed);
+        assert_eq!(store.failed_writes(), 0);
+        draw_line(&mut ed);
+
+        // Act, Assert: two failures with the same reason are two.
+        store.flush(&ed);
+        assert_eq!(store.failed_writes(), 1);
+        store.flush(&ed);
+        assert_eq!(store.failed_writes(), 2);
+
+        // Act: a write that works does not count, nor take any back.
+        dirs.unblock_files()?;
+        store.flush(&ed);
+
+        // Assert
+        assert_eq!(store.failure(), None);
+        assert_eq!(store.failed_writes(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn no_files_folder_is_a_failure() {
         // Arrange
         let mut ed = Editor::new();

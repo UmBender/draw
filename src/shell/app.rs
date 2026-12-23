@@ -6721,6 +6721,276 @@ mod tests {
         assert_eq!(rig.text(), "\\sqrt{2}");
     }
 
+    // ---- result messages (T241) ---------------------------------------------
+
+    use crate::core::command::Command;
+    use crate::shell::message::{Message, MessageAction};
+
+    const CTRL_BACKSPACE: InputEvent = InputEvent::KeyDown {
+        key: Key::Backspace,
+        mods: Modifiers {
+            shift: false,
+            ctrl: true,
+            alt: false,
+        },
+    };
+
+    fn press_at(pos: Vec2) -> InputEvent {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        }
+    }
+
+    /// Draws one rectangle on the current page and goes back to the Text tool.
+    fn draw_rect(editor: &mut Editor) {
+        let len = editor.document().len();
+        editor.apply(Command::SetTool(Tool::Rect));
+        editor.handle(press_at(Vec2::new(320.0, 320.0)));
+        let pos = Vec2::new(500.0, 460.0);
+        editor.handle(InputEvent::PointerMove {
+            pos,
+            mods: Modifiers::NONE,
+        });
+        editor.handle(InputEvent::PointerUp {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        });
+        editor.apply(Command::SetTool(Tool::Text));
+        assert_eq!(editor.document().len(), len + 1);
+    }
+
+    fn said(rig: &ImeRig) -> Option<&str> {
+        let message = rig.state.tablet_shell.messages.message();
+        message.map(|message| message.text.as_str())
+    }
+
+    /// Sends one event the way the input phase does.
+    fn send(rig: &mut ImeRig, event: InputEvent) -> bool {
+        let state = &mut rig.state;
+        dispatch_with_shell(
+            &mut rig.editor,
+            &mut state.tablet_shell,
+            event,
+            &mut state.effects,
+        )
+    }
+
+    /// Clears the page with the quick action of the open touch palette.
+    fn clear_from_palette(rig: &mut ImeRig) {
+        rig.editor.handle(InputEvent::KeyDown {
+            key: Key::P,
+            mods: Modifiers {
+                shift: true,
+                ctrl: true,
+                alt: false,
+            },
+        });
+        assert!(rig.editor.palette().is_some());
+        let dismiss = InputEvent::KeyDown {
+            key: Key::Escape,
+            mods: Modifiers::NONE,
+        };
+        let state = &mut rig.state;
+        dispatch_touch_quick_action(
+            &mut rig.editor,
+            &mut state.tablet_shell,
+            QuickAction::ClearPage,
+            dismiss,
+            &mut state.effects,
+        );
+        assert!(rig.editor.palette().is_none());
+    }
+
+    /// Centres of the button and of the text of the message on the screen.
+    fn message_spots(rig: &ImeRig) -> (Vec2, Vec2) {
+        let shell = &rig.state.tablet_shell;
+        let message = must(shell.messages.message(), "message");
+        let viewport = rig.editor.viewport();
+        let layout =
+            tablet_ui::layout_message(viewport, shell.insets, &shell.ui, &rig.editor, message);
+        let button = must(layout.button, "message button");
+        (button.center(), layout.text.center())
+    }
+
+    #[test]
+    fn clear_page_offers_undo() {
+        // Arrange: a shape on page 2.
+        let mut rig = ImeRig::new(true);
+        rig.editor.apply(Command::GoToPage(1));
+        draw_rect(&mut rig.editor);
+
+        // Act
+        clear_from_palette(&mut rig);
+
+        // Assert
+        assert_eq!(rig.editor.document().len(), 0);
+        let revision = rig.editor.document_revision();
+        assert_eq!(
+            rig.state.tablet_shell.messages.message(),
+            Some(&Message::page_cleared(1, false, revision))
+        );
+
+        // Act: the button.
+        let (button, _) = message_spots(&rig);
+        assert!(send(&mut rig, press_at(button)));
+
+        // Assert: the shape is back and the message is gone.
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(said(&rig), None);
+
+        // Act, Assert: what is locked stays, and the message says so.
+        rig.editor.apply(Command::SelectAll);
+        rig.editor.apply(Command::LockSelection);
+        draw_rect(&mut rig.editor);
+        clear_from_palette(&mut rig);
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(said(&rig), Some("Page 2 cleared. What is locked stayed"));
+
+        // Act, Assert: a clear that removes nothing says nothing.
+        let mut rig = ImeRig::new(true);
+        clear_from_palette(&mut rig);
+        assert_eq!(said(&rig), None);
+    }
+
+    #[test]
+    fn clear_by_keyboard_offers_undo() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+
+        // Act
+        send(&mut rig, CTRL_BACKSPACE);
+
+        // Assert
+        let undo = MessageAction::Undo {
+            revision: rig.editor.document_revision(),
+            page: 0,
+        };
+        assert_eq!(rig.editor.document().len(), 0);
+        assert_eq!(said(&rig), Some("Page 1 cleared"));
+        let message = must(rig.state.tablet_shell.messages.message(), "message");
+        assert_eq!(message.action, Some(undo));
+    }
+
+    #[test]
+    fn message_taps_never_reach_the_canvas() {
+        let tap = |rig: &mut ImeRig, tool: Option<ToolType>, pos| match tool {
+            Some(tool) => rig.tap(tool, pos, 1_000),
+            None => rig.click(pos),
+        };
+        for tool in [None, Some(ToolType::Finger), Some(ToolType::Stylus)] {
+            for on_button in [true, false] {
+                // Arrange: a cleared page, and the Text tool, which opens a
+                // text block wherever the canvas is tapped.
+                let mut rig = ImeRig::new(true);
+                draw_rect(&mut rig.editor);
+                send(&mut rig, CTRL_BACKSPACE);
+                let (button, body) = message_spots(&rig);
+                let pos = if on_button { button } else { body };
+
+                // Act
+                tap(&mut rig, tool, pos);
+
+                // Assert: Undo ran exactly once, or nothing happened.
+                let label = format!("{tool:?} button {on_button}");
+                assert!(rig.editor.text_edit().is_none(), "{label}");
+                assert_eq!(
+                    rig.editor.document().len(),
+                    usize::from(on_button),
+                    "{label}"
+                );
+                assert_eq!(said(&rig).is_none(), on_button, "{label}");
+
+                // The same tap with no message is one on the canvas.
+                let mut bare = ImeRig::new(true);
+                tap(&mut bare, tool, pos);
+                assert!(bare.editor.text_edit().is_some(), "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn gesture_undo_speaks_only_when_it_changed_something() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        let gesture = |rig: &mut ImeRig, command, notice| {
+            for action in [TouchAction::Command(command), TouchAction::Notice(notice)] {
+                apply_touch_action(&mut rig.editor, &mut rig.state, action);
+            }
+        };
+
+        // Act, Assert: nothing to undo or redo.
+        gesture(&mut rig, Command::Undo, GestureNotice::Undo);
+        assert_eq!(said(&rig), None);
+        gesture(&mut rig, Command::Redo, GestureNotice::Redo);
+        assert_eq!(said(&rig), None);
+
+        // Act, Assert: a shape goes and comes back.
+        draw_rect(&mut rig.editor);
+        gesture(&mut rig, Command::Undo, GestureNotice::Undo);
+        assert_eq!(rig.editor.document().len(), 0);
+        assert_eq!(said(&rig), Some("Undone"));
+        gesture(&mut rig, Command::Redo, GestureNotice::Redo);
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(said(&rig), Some("Redone"));
+    }
+
+    #[test]
+    fn desktop_shows_no_message() {
+        // Arrange
+        let mut rig = ImeRig::new(false);
+        draw_rect(&mut rig.editor);
+
+        // Act
+        let now = Instant::now();
+        rig.state.tablet_shell.say(Message::done("Saved"), now);
+        send(&mut rig, CTRL_BACKSPACE);
+
+        // Assert
+        assert_eq!(rig.editor.document().len(), 0);
+        assert_eq!(said(&rig), None);
+        assert_eq!(rig.state.tablet_shell.messages.wake_in(now), None);
+        assert!(!rig.state.tablet_shell.messages.tick(now));
+    }
+
+    #[test]
+    fn loop_wakes_for_the_earlier_of_save_and_message() {
+        let (one, two) = (Duration::from_secs(1), Duration::from_secs(2));
+        assert_eq!(earliest_wake(None, None), None);
+        assert_eq!(earliest_wake(Some(one), None), Some(one));
+        assert_eq!(earliest_wake(None, Some(two)), Some(two));
+        assert_eq!(earliest_wake(Some(one), Some(two)), Some(one));
+        assert_eq!(earliest_wake(Some(two), Some(one)), Some(one));
+    }
+
+    #[test]
+    fn exports_and_saves_say_how_they_went() {
+        // Arrange: the source above the tests.
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+
+        // Act, Assert
+        for call in [
+            "Message::png_exported",
+            "Message::svg_exported",
+            ".failed_writes()",
+            "save_watch",
+            ".drop_stale(",
+            ".wake_in(",
+            "earliest_wake(",
+            "draw_message(",
+        ] {
+            assert!(code.contains(call), "app.rs does not use {call}");
+        }
+        assert_eq!(code.matches(".wake_within(").count(), 1);
+        for gone in ["pending_notices", "set_notice"] {
+            assert!(!code.contains(gone), "app.rs still has {gone}");
+        }
+    }
+
     #[test]
     fn app_desktop_mode_shows_no_tex_bar_and_never_lifts() {
         use crate::shell::tablet_ui::{TabletUiState, TexKey};

@@ -49,6 +49,9 @@ The screens to follow are in `docs/proposals/tablet-flows-prototype.html`
 | 2 | `m::failure_stays_until_tapped` | no wake for a failure, still shown after an hour, closed by a tap on its body |
 | 2 | `m::undo_goes_when_the_drawing_moves_on` | an *Undo* message goes when the revision or the page is not the one it was made for; other messages stay |
 | 2 | `app::loop_wakes_for_the_earlier_of_save_and_message` | `earliest_wake` |
+| 2 | `m::tap_on_the_text_leaves_a_done_message` | a near miss does not lose *Undo* |
+| 3 | `ui::message_is_centred_or_beside_or_above_the_dock` | the middle of the screen, or above a dock with no free side |
+| 4 | `m::actions_name_their_button_and_command` | the label and command of every action |
 | 3 | `ui::message_text_wraps_without_losing_words` | every line fits, the lines hold the whole text, also for one word longer than a line |
 | 4 | `app::message_taps_never_reach_the_canvas` | mouse, finger and pen, on the button and on the body |
 | 5 | `m::texts_follow_the_outcome` | the exact texts below |
@@ -120,7 +123,7 @@ impl MessageBoard {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SaveWatch { /* count seen, failing */ }
 impl SaveWatch {
-    /// `failed_writes` went up: `save_failed(failure)`. Else, failing before
+    /// `failed_writes` went up and there is a `failure`: `save_failed(failure)`. Else, failing before
     /// and `failure` is None now: `done("Saved")`. Else None.
     pub fn turn(&mut self, failed_writes: u32, failure: Option<&str>) -> Option<Message>;
 }
@@ -163,6 +166,7 @@ pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, mess
 
 - The lower limit is the smallest of `safe.max.y`, `viewport.y - ime_bottom_dp` and the top of the TeX bar's frame; the message ends `FLOAT_GAP_DP` above it.
 - It is centred between the safe edges. When that would touch `layout_dock(..).frame`, it is centred in the wider free side of the dock instead; when that side is under 240 dp, it goes above the dock.
+- At most 480 dp wide, and `FLOAT_GAP_DP` from the safe edges and the dock.
 - Text is `LABEL_TEXT_PX`, measured with `ui_text::measure`, wrapped on spaces; a word longer than a line is broken. At least 56 dp high, higher with more lines. The button is `MIN_TARGET_DP` high and at least as wide.
 - Colours of the prototype: done is the light ink with text `#181616` and button text `#1c4a63`; failed has the background `#f0b9b3`.
 
@@ -196,7 +200,7 @@ pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, mess
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T241): …`
-- [ ] tests — `test(T241): …`
+- [x] tests — `test(T241): …`
 - [ ] models — `feat(T241): …`
 - [ ] behaviour — `feat(T241): …`
 - [ ] quality — `chore(T241): …`

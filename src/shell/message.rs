@@ -1,0 +1,314 @@
+//! Result messages of the tablet interface: what an action did, with at most
+//! one button for the next step (T241).
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::command::Command;
+    use crate::shell::export::ExportError;
+    use std::io;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    const MS: Duration = Duration::from_millis(1);
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// What the system says when the storage is full.
+    const FULL: &str = "/files/a.draw: No space left on device (os error 28)";
+
+    fn shown(board: &MessageBoard) -> Option<&str> {
+        board.message().map(|message| message.text.as_str())
+    }
+
+    fn write_error(code: i32) -> ExportError {
+        ExportError::Write {
+            path: PathBuf::from("/files/a.png"),
+            source: io::Error::from_raw_os_error(code),
+        }
+    }
+
+    // ---- AC-1 one message ---------------------------------------------------
+
+    #[test]
+    fn new_message_replaces_the_old_one() {
+        // Arrange: a message with a button, 7 of its 8 seconds gone.
+        let start = Instant::now();
+        let later = start + Duration::from_secs(7);
+        let mut board = MessageBoard::default();
+        assert_eq!(board.message(), None);
+        board.show(Message::page_cleared(0, false, 3), start);
+        assert!(board.tick(start));
+
+        // Act
+        board.show(Message::done("Saved"), later);
+
+        // Assert: only the new one, with all of its own time.
+        assert_eq!(board.message(), Some(&Message::done("Saved")));
+        assert_eq!(board.wake_in(later), Some(SHOWN));
+        assert!(board.tick(later), "the new message must be drawn");
+        assert!(!board.tick(start + SHOWN_WITH_ACTION));
+        assert_eq!(shown(&board), Some("Saved"));
+
+        // Act: a failure replaces it, and is itself replaced.
+        board.show(Message::failed("Could not save"), later);
+        assert_eq!(shown(&board), Some("Could not save"));
+        assert_eq!(board.wake_in(later), None);
+        board.show(Message::done("Undone"), later);
+
+        // Assert
+        assert_eq!(shown(&board), Some("Undone"));
+        assert_eq!(board.wake_in(later), Some(SHOWN));
+    }
+
+    // ---- AC-2 timing --------------------------------------------------------
+
+    #[test]
+    fn message_expires_once() {
+        assert_eq!(SHOWN, Duration::from_secs(4));
+        assert_eq!(SHOWN_WITH_ACTION, Duration::from_secs(8));
+        for (message, life) in [
+            (Message::done("Saved"), SHOWN),
+            (Message::page_cleared(0, false, 3), SHOWN_WITH_ACTION),
+        ] {
+            // Arrange
+            let start = Instant::now();
+            let mut board = MessageBoard::default();
+            assert!(!board.tick(start), "nothing to draw yet");
+            assert_eq!(board.wake_in(start), None);
+            assert_eq!(message.lifetime(), Some(life));
+
+            // Act
+            board.show(message, start);
+
+            // Assert: drawn once, then the loop sleeps until the end.
+            assert!(board.tick(start));
+            assert!(!board.tick(start));
+            assert_eq!(board.wake_in(start), Some(life));
+            let second = Duration::from_secs(1);
+            assert_eq!(board.wake_in(start + second), Some(life - second));
+            assert!(!board.tick(start + life - MS));
+            assert!(board.message().is_some());
+
+            // Act, Assert: a late turn does not ask for a negative time.
+            assert_eq!(board.wake_in(start + life + MS), Some(Duration::ZERO));
+
+            // Act, Assert: it goes at its end, with one redraw and no wake.
+            assert!(board.tick(start + life));
+            assert_eq!(board.message(), None);
+            assert_eq!(board.wake_in(start + life), None);
+            assert!(!board.tick(start + life + MS));
+        }
+    }
+
+    #[test]
+    fn failure_stays_until_tapped() {
+        // Arrange
+        let start = Instant::now();
+        let mut board = MessageBoard::default();
+        let failure = Message::save_failed("denied");
+        assert_eq!(failure.lifetime(), None);
+
+        // Act
+        board.show(failure.clone(), start);
+
+        // Assert: no wake, and still there after an hour.
+        assert!(board.tick(start));
+        assert_eq!(board.wake_in(start), None);
+        assert!(!board.tick(start + HOUR));
+        assert_eq!(board.message(), Some(&failure));
+
+        // Act: a tap on its text closes it and runs nothing.
+        assert_eq!(board.tap(MessageTap::Body), None);
+
+        // Assert
+        assert_eq!(board.message(), None);
+        assert!(board.tick(start + HOUR));
+        assert!(!board.tick(start + HOUR));
+
+        // Act, Assert: its button closes it too, and answers once.
+        board.show(failure, start);
+        assert_eq!(
+            board.tap(MessageTap::Action),
+            Some(MessageAction::SaveAgain)
+        );
+        assert_eq!(board.message(), None);
+        assert_eq!(board.tap(MessageTap::Action), None);
+    }
+
+    #[test]
+    fn tap_on_the_text_leaves_a_done_message() {
+        // Arrange
+        let start = Instant::now();
+        let mut board = MessageBoard::default();
+        let cleared = Message::page_cleared(0, false, 3);
+        board.show(cleared.clone(), start);
+        assert!(board.tick(start));
+
+        // Act
+        let action = board.tap(MessageTap::Body);
+
+        // Assert: a near miss does not lose Undo.
+        assert_eq!(action, None);
+        assert_eq!(board.message(), Some(&cleared));
+        assert!(!board.tick(start));
+        assert_eq!(board.wake_in(start), Some(SHOWN_WITH_ACTION));
+    }
+
+    #[test]
+    fn undo_goes_when_the_drawing_moves_on() {
+        let start = Instant::now();
+        for (revision, page, stays) in [(7, 1, true), (8, 1, false), (6, 1, false), (7, 0, false)] {
+            // Arrange
+            let mut board = MessageBoard::default();
+            board.show(Message::page_cleared(1, false, 7), start);
+            assert!(board.tick(start));
+
+            // Act
+            board.drop_stale(revision, page);
+
+            // Assert
+            assert_eq!(board.message().is_some(), stays, "{revision} {page}");
+            assert_eq!(board.tick(start), !stays, "{revision} {page}");
+        }
+        for other in [Message::done("Saved"), Message::save_failed("denied")] {
+            // Arrange
+            let mut board = MessageBoard::default();
+            board.show(other.clone(), start);
+            assert!(board.tick(start));
+
+            // Act
+            board.drop_stale(99, 5);
+
+            // Assert
+            assert_eq!(board.message(), Some(&other));
+            assert!(!board.tick(start));
+        }
+    }
+
+    // ---- AC-5 what is said --------------------------------------------------
+
+    #[test]
+    fn texts_follow_the_outcome() {
+        // A cleared page, counted from 1.
+        let undo = MessageAction::Undo {
+            revision: 7,
+            page: 1,
+        };
+        assert_eq!(
+            Message::page_cleared(1, false, 7),
+            Message::done("Page 2 cleared").with_action(undo)
+        );
+        assert_eq!(
+            Message::page_cleared(1, true, 7),
+            Message::done("Page 2 cleared. What is locked stayed").with_action(undo)
+        );
+        assert_eq!(Message::done("a").kind, MessageKind::Done);
+        assert_eq!(Message::done("a").action, None);
+        assert_eq!(Message::failed("a").kind, MessageKind::Failed);
+        assert_eq!(Message::failed("a").action, None);
+
+        // Written files: the folder's name and the file's, never the path.
+        for (path, text) in [
+            ("/home/x/Pictures/a.png", "Saved to Pictures: a.png"),
+            ("a.png", "Saved: a.png"),
+            ("/a.png", "Saved: a.png"),
+        ] {
+            assert_eq!(
+                Message::png_exported(&Ok(PathBuf::from(path))),
+                Message::done(text)
+            );
+            assert_eq!(
+                Message::svg_exported(&Ok(PathBuf::from(path))),
+                Message::done(text)
+            );
+        }
+
+        // Failures: only a full storage is explained.
+        let png = |text: &str| Message::failed(text).with_action(MessageAction::ExportPngAgain);
+        let svg = |text: &str| Message::failed(text).with_action(MessageAction::ExportSvgAgain);
+        let save = |text: &str| Message::failed(text).with_action(MessageAction::SaveAgain);
+        let full = Err(write_error(28));
+        let denied = Err(write_error(13));
+        assert_eq!(
+            Message::png_exported(&full),
+            png("Could not export the PNG: the storage is full")
+        );
+        assert_eq!(
+            Message::svg_exported(&full),
+            svg("Could not export the SVG: the storage is full")
+        );
+        assert_eq!(
+            Message::png_exported(&denied),
+            png("Could not export the PNG")
+        );
+        assert_eq!(
+            Message::svg_exported(&denied),
+            svg("Could not export the SVG")
+        );
+        assert_eq!(
+            Message::png_exported(&Err(ExportError::Pixels)),
+            png("Could not export the PNG")
+        );
+        assert_eq!(
+            Message::save_failed(FULL),
+            save("Could not save: the storage is full")
+        );
+        assert_eq!(
+            Message::save_failed("/files/a.draw: Permission denied (os error 13)"),
+            save("Could not save")
+        );
+    }
+
+    #[test]
+    fn actions_name_their_button_and_command() {
+        let undo = MessageAction::Undo {
+            revision: 1,
+            page: 0,
+        };
+        for (action, label, command) in [
+            (undo, "Undo", Command::Undo),
+            (MessageAction::SaveAgain, "Try again", Command::SaveFile),
+            (
+                MessageAction::ExportPngAgain,
+                "Try again",
+                Command::ExportView,
+            ),
+            (
+                MessageAction::ExportSvgAgain,
+                "Try again",
+                Command::ExportSvg,
+            ),
+        ] {
+            assert_eq!(action.label(), label);
+            assert_eq!(action.command(), command);
+        }
+    }
+
+    #[test]
+    fn save_watch_speaks_once_per_failed_write() {
+        // Arrange
+        let mut watch = SaveWatch::default();
+        let saved = Some(Message::done("Saved"));
+        let failed = Some(Message::save_failed(FULL));
+
+        // Act, Assert: saves that work say nothing.
+        assert_eq!(watch.turn(0, None), None);
+
+        // Each failed write speaks once, also with the reason of the last.
+        assert_eq!(watch.turn(1, Some(FULL)), failed);
+        assert_eq!(watch.turn(1, Some(FULL)), None);
+        assert_eq!(watch.turn(2, Some(FULL)), failed);
+        assert_eq!(watch.turn(2, Some(FULL)), None);
+
+        // The first save that works says so, once.
+        assert_eq!(watch.turn(2, None), saved);
+        assert_eq!(watch.turn(2, None), None);
+
+        // A write that failed and worked again within one turn is no news,
+        // unless the user was told of a failure.
+        assert_eq!(watch.turn(3, None), None);
+        assert_eq!(watch.turn(4, Some(FULL)), failed);
+        assert_eq!(watch.turn(5, None), saved);
+        assert_eq!(watch.turn(5, None), None);
+    }
+}

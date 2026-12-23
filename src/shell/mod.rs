@@ -14,6 +14,7 @@ pub mod glyphs;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod gpu_native;
 pub mod input_map;
+pub mod message;
 pub mod minimap;
 pub mod options;
 pub mod paths;
