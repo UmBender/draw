@@ -1,12 +1,12 @@
 ---
 id: T252
 title: Page images in memory and dark paper
-status: todo
+status: in-progress
 wave: 122
 branch: task/T252-page-images-in-memory-and-dark-paper
 depends_on: [T251]
-adrs: []
-feature: ""
+adrs: ["[[ADR-T252-1 Page images are decoded near the current page]]"]
+feature: "[[Background image layer]]"
 tutorial: ""
 tags: [task, android, ui]
 ---
@@ -30,20 +30,57 @@ The screens to follow are in `docs/proposals/tablet-flows-prototype.html`
 
 ## Spec
 
-The spec step may rename or add tests; it may not drop a criterion.
+Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead" below is the mode with the worker (tablet interface); the desktop decodes on the calling thread.
 
 - **AC-1** — **Memory.** Only the images of the current page and its two neighbours are kept uncompressed, in memory and on the graphics side. 40 pages of 1654×2339 stay under 80 MB of pixels.
-  *Test:* `core::background::tests::only_nearby_pages_are_decoded`
+  - `shell::page_images::tests::only_nearby_pages_are_decoded`: 40 pages with different images (small ones, sizes scaled in the sum); walking all pages, after each step the textures are those of `n-1`, `n`, `n+1` once settled, never more than 4, and textures plus the decode in flight (counted as two images) stay under 80 MB for 1654×2339.
+  - `core::background::tests::nearby_pages_stop_at_the_ends`: order current, next, previous; one page gives itself.
+  - `core::background::tests::background_holds_no_pixels`: `heap_bytes` is the PNG and the source name.
+  - `draw_gfx::background::tests::retain_drops_the_other_textures`.
 - **AC-2** — **Turning pages.** The neighbours are decoded ahead, off the frame. A page that is not ready shows its paper colour and then the image; the frame never waits.
-  *Test:* `shell::page_images::tests::page_turn_never_waits_for_a_decode`
+  - `shell::page_images::tests::page_turn_never_waits_for_a_decode`: with a decoder that blocks on a channel, `step` returns and the page draws paper; once released, a later `step` answers `changed` and the image is drawn.
+  - `shell::page_images::tests::neighbours_are_decoded_after_the_current_page`: current, next, previous, then the page the panel asks for; one at a time; a turn to a decoded neighbour decodes only the new neighbour.
+  - `shell::page_images::tests::late_image_of_a_left_page_is_dropped`, `failed_decode_is_not_repeated`.
+  - `core::background::tests::paper_colour_follows_the_flag`: white, `dark_pixel` of white, `None` with a transparent pixel.
+  - `shell::pages_panel::tests::preview_waits_for_its_image`: ahead, no preview is made of a page whose image is not ready; it is what `wants_image` answers, and is made once ready.
 - **AC-3** — **Saving.** With 40 such pages the frame that starts a save stays inside the redraw budget: the text is built on the save thread from a cheap copy.
-  *Test:* `save_of_many_images_stays_in_budget` (tests/perf.rs)
+  - `perf_save_of_many_images_is_under_2ms` (tests/perf.rs, ignored like the others; the filter needs `perf` in the name): time of `DrawingStore::save_now` with no write running.
+  - `shell::drawing_store::tests::the_writer_builds_the_text`: the mark is `None` while the writer runs and that of the file after `wait`; a flush with no change then writes nothing.
 - **AC-4** — **Damaged image.** A file whose image is damaged is still refused at load, as today, without keeping every image uncompressed.
-  *Test:* `core::background::tests::damaged_image_is_refused_at_load`
+  - `core::background::tests::damaged_image_is_refused_at_load`: image data cut short and a changed byte in it, through `from_png` and through `DocFile::parse` (error with the line).
 - **AC-5** — **Dark paper.** A flag on the background inverts the lightness and keeps the hue, on screen and in PNG and SVG. The original bytes do not change, and switching can be undone.
-  *Test:* `core::background::tests::dark_paper_keeps_the_original_bytes`
+  - `core::background::tests::dark_paper_keeps_the_original_bytes`: same `png_bytes`, other `decode`, another `key`; switching back gives the first pixels and an equal key.
+  - `core::background::tests::dark_pixel_inverts_lightness_and_keeps_hue`: white to about 26, black to about 230 (±1), greys stay grey, dark red stays reddest in red, alpha is kept.
+  - `core::editor::tests::dark_paper_can_be_undone`: also `false` with no background or no change, and a new page stamp.
+  - `core::svg::tests::dark_paper_is_a_filter_in_svg`: same data URI, one filter; without the flag the text is as before.
+  - `shell::page_image::tests::dark_paper_is_in_the_exported_image`, also when ahead with no texture ready.
 - **AC-6** — **File.** The flag and the origin (name of the source file and page number) are optional records of file version 2.
-  *Test:* `core::file::tests::background_flag_and_origin_round_trip`
+  - `core::file::tests::background_flag_and_origin_round_trip`: each alone and both, a name with spaces, quotes and accents; version 2 with them, version 1 without; refused in version 1, without a `background`, twice, or with page 0.
+  - `core::snapshot::tests::background_extras_round_trip_in_the_history`: version 4 also when only an undo or redo entry has them.
+
+### Types and signatures
+
+- `core::background`:
+  - `BackgroundImage` loses `rgba`, `rgba()` and `rgba_arc()`; gains `dark: bool`, `opaque: bool`, `source: Option<PageSource>`. `from_png*` keep their signatures and limits, decode the whole image as now, and drop it.
+  - `pub struct PageSource { pub name: String, pub page: u32 }` (`Debug, Clone, PartialEq, Eq`; page from 1).
+  - `with_dark(self, bool) -> Self`, `is_dark(&self) -> bool`, `with_source(self, Option<PageSource>) -> Self` (page 0 gives none), `source(&self) -> Option<&PageSource>`, `paper(&self) -> Option<[u8; 4]>`.
+  - `pub struct ImageKey` (`Debug, Clone, PartialEq, Eq`): the `Arc` of the PNG, compared by pointer, and the flag. `key(&self) -> ImageKey`.
+  - `pub struct DecodedImage { pub key: ImageKey, pub width: u32, pub height: u32, pub rgba: Vec<u8> }`; `decode(&self) -> Result<DecodedImage, BackgroundError>` applies dark paper.
+  - `pub fn dark_pixel(rgba: [u8; 4]) -> [u8; 4]`; `pub fn nearby_pages(current: usize, count: usize) -> impl Iterator<Item = usize>`.
+- `core::editor`: `set_dark_paper(&mut self, dark: bool) -> bool`, through `set_background`. `file_version` and `snapshot_version` look at the extras.
+- `draw_gfx::background::BackgroundLayer`: keyed by `ImageKey`. `sync` stays: decodes when missing and keeps only that texture. New: `get(&self, &ImageKey) -> Option<&G::Texture>`, `put(&mut self, &mut G, &DecodedImage) -> Result<(), GpuError>`, `retain(&mut self, &[ImageKey])`, `len`, `is_empty`.
+- `shell::render_ctx`: `set_decode_ahead(bool)` (default `false`); `background_ready(&self, Option<&BackgroundImage>) -> bool` (true with none or not ahead); `put_background(&DecodedImage) -> bool`; `retain_backgrounds(&[ImageKey])`; `background_count() -> usize`; `draw_background_now(..)`, like `draw_background` but always with the image, whose texture is not kept if it was not there. `page_image::paint` uses it. Ahead, the two old functions draw the texture or the paper.
+- `shell::page_images` (new): `pub struct PageImages`; `new()`; `with_decoder<D>(decode: D) -> Self where D: Fn(&BackgroundImage) -> Option<DecodedImage> + Send + 'static`; `step<G: Gpu>(&mut self, ctx: &mut RenderCtx<G>, editor: &Editor, extra: Option<usize>) -> ImagesTurn`; `pub struct ImagesTurn { pub changed: bool, pub wake: Option<Duration> }` (`changed`: the image shown arrived; `wake`: while a decode runs).
+- `shell::pages_panel::PagePreviews`: `wants_image<G>(&self, ctx, editor, pages: &[usize]) -> Option<usize>`; `step` skips pages that are not ready.
+- `shell::drawing_store`: private `TextMark { len: usize, hash: u64 }`, `TextMark::of(&str)`; `on_disk: Option<TextMark>`; the writer answers the path and the mark.
+- `shell::app`: `PageImages` only with the tablet interface, stepped before the frame; `changed` sets `CachedFrame::rerender`.
+
+### Edge cases
+
+- The same image on two pages is decoded once. After a lost device, textures are asked for again.
+- An extra texture is used for its preview in the same turn and dropped before the next decode starts.
+- A dropped `PageImages` closes its channel and does not wait for the thread.
+- Old tests that read `rgba()` or `rgba_arc()` use `decode()` and `key()` instead.
 
 ## Out of scope
 
@@ -60,10 +97,11 @@ The spec step may rename or add tests; it may not drop a criterion.
 - `src/shell/app.rs` (wiring)
 - `tests/background.rs`, `tests/perf.rs`
 - `docs/features/Background image layer.md`
+- Added in the spec step: `src/shell/page_image.rs` (exports decode now), `src/shell/pages_panel.rs` (previews wait for their image)
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T252): …`
+- [x] spec — `docs(T252): …`
 - [ ] tests — `test(T252): …`
 - [ ] models — `feat(T252): …`
 - [ ] behaviour — `feat(T252): …`
@@ -72,6 +110,13 @@ The spec step may rename or add tests; it may not drop a criterion.
 
 ## Learning path
 
-Settled in the spec step.
+No tutorial: channels and threads are already in the code. The docs step updates [[Background image layer]].
 
 ## Log
+
+- 2026-12-23 — Spec refined. Branch starts from `task/T251-page-buttons-and-pages-panel` (batch).
+- 2026-12-23 — UNATTENDED CHOICE: the worker runs only with the tablet interface; the desktop decodes when it draws the page, so no desktop frame lacks its image.
+- 2026-12-23 — UNATTENDED CHOICE: the test of AC-1 moved from `core::background` to `shell::page_images`, where the textures are; the perf test got the `perf_` prefix that its filter needs.
+- 2026-12-23 — UNATTENDED CHOICE: no switch for dark paper in the interface here; it is AC-6 of [[T254 Solve a list in PDF]].
+- 2026-12-23 — Not covered: previews of the Drawings screen open the whole file on the frame, as before.
+- 2026-12-23 — To see in the tests step: whether `DocFile`, `DrawingStore` and what `perf_save_of_many_images_is_under_2ms` needs are public to `tests/`.
