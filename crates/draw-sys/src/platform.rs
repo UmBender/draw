@@ -6,6 +6,8 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use crate::android::storage::{FileRequest, FileRequestError, FileRequestId, FileResult};
+
 /// A seat device of a Wayland seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Device {
@@ -423,6 +425,23 @@ pub trait Platform {
     /// window; zero while it is closed and on desktop platforms.
     fn ime_inset_bottom_dp(&self) -> f32 {
         0.0
+    }
+
+    /// Hands a file out of the app: to the gallery, a chosen folder or the
+    /// share screen (ADR-T242-1). The result comes later, from
+    /// [`Platform::poll_file_result`].
+    ///
+    /// # Errors
+    /// The reason the request did not start; always
+    /// [`FileRequestError::Unsupported`] on desktop platforms.
+    fn request_file(&mut self, _request: FileRequest) -> Result<FileRequestId, FileRequestError> {
+        Err(FileRequestError::Unsupported)
+    }
+
+    /// Pops the oldest result of [`Platform::request_file`]; defaults to
+    /// `None` on desktop platforms.
+    fn poll_file_result(&mut self) -> Option<FileResult> {
+        None
     }
 }
 

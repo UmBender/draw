@@ -91,6 +91,13 @@ impl AndroidPaths {
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join("cache")
     }
+
+    /// Directory for the file on its way out of the app
+    /// (`<root>/cache/outbox`, ADR-T242-1).
+    #[must_use]
+    pub fn outbox_dir(&self) -> PathBuf {
+        self.cache_dir().join("outbox")
+    }
 }
 
 /// MIME types requested through Android's Storage Access Framework (SAF).
@@ -267,6 +274,169 @@ impl SafQueue {
     pub fn poll_result(&mut self) -> Option<SafResult> {
         self.results.pop_front()
     }
+}
+
+/// Where a file leaves the app to (ADR-T242-1). The numbers are the ones
+/// `FileBridge.java` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum FileTarget {
+    /// The gallery (`Pictures/draw`) on Android 10 and later; before that,
+    /// the folder picker.
+    Gallery = 0,
+    /// A folder the person chooses in the system picker.
+    Folder = 1,
+    /// The share screen.
+    Share = 2,
+}
+
+/// A file the shell wants to hand out of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRequest {
+    /// Where the file goes.
+    pub target: FileTarget,
+    /// Suggested file name; the platform cleans it with [`clean_file_name`].
+    pub name: String,
+    /// Type of the file.
+    pub mime_type: SafMimeType,
+    /// Contents of the file.
+    pub bytes: Vec<u8>,
+}
+
+/// Identifies one accepted [`FileRequest`], unique in the process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FileRequestId(u64);
+
+impl FileRequestId {
+    /// The number sent over JNI, always `>= 1`.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// How a [`FileRequest`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileOutcome {
+    /// The file is where it should be, or the share screen is open.
+    Done {
+        /// Name of the place, empty when there is none to name.
+        place: String,
+    },
+    /// The person closed the picker.
+    Cancelled,
+    /// The file did not leave the app.
+    Failed {
+        /// Human-readable reason, never empty.
+        reason: String,
+    },
+}
+
+impl FileOutcome {
+    /// Reads the outcome `code` and its `text` as `FileBridge.java` reports
+    /// them: 0 done, 1 cancelled, anything else failed.
+    #[must_use]
+    pub fn from_code(code: i32, text: String) -> Self {
+        todo!("T242 behaviour: outcome {code} {text}")
+    }
+}
+
+/// The outcome of the request `id`, for the shell to handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileResult {
+    /// The request that ended.
+    pub id: FileRequestId,
+    /// How it ended.
+    pub outcome: FileOutcome,
+}
+
+/// Why a [`FileRequest`] did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileRequestError {
+    /// The platform has no way to hand files out.
+    Unsupported,
+    /// Another request is still running.
+    Busy,
+    /// The gallery takes only PNG images.
+    GalleryNeedsPng,
+    /// The file could not be written to the app cache, and why.
+    Write(String),
+    /// Android did not accept the request.
+    Launch,
+}
+
+impl fmt::Display for FileRequestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported => f.write_str("files cannot leave the app on this system"),
+            Self::Busy => f.write_str("another file is still being saved or shared"),
+            Self::GalleryNeedsPng => f.write_str("the gallery takes only PNG images"),
+            Self::Write(reason) => write!(f, "could not write the file: {reason}"),
+            Self::Launch => f.write_str("Android did not accept the file"),
+        }
+    }
+}
+
+impl std::error::Error for FileRequestError {}
+
+/// The one running [`FileRequest`] and the results not yet read
+/// (ADR-T242-1).
+#[derive(Debug, Default)]
+pub struct FileRequests {
+    pending: Option<FileRequestId>,
+    results: VecDeque<FileResult>,
+}
+
+impl FileRequests {
+    /// Creates a value with no request and no results.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts a request and returns its id.
+    ///
+    /// # Errors
+    /// [`FileRequestError::GalleryNeedsPng`] for another type in the gallery,
+    /// which is checked first, and [`FileRequestError::Busy`] while another
+    /// request runs.
+    pub fn begin(
+        &mut self,
+        target: FileTarget,
+        mime_type: SafMimeType,
+    ) -> Result<FileRequestId, FileRequestError> {
+        todo!("T242 behaviour: begin {target:?} {mime_type:?}")
+    }
+
+    /// The running request, if any.
+    #[must_use]
+    pub fn pending(&self) -> Option<FileRequestId> {
+        self.pending
+    }
+
+    /// Forgets the running request `id`, which gives no result.
+    pub fn abort(&mut self, id: FileRequestId) {
+        todo!("T242 behaviour: abort {id:?}")
+    }
+
+    /// Ends the running request `id` with `outcome`. Returns `false`, and
+    /// changes nothing, when that request is not running.
+    pub fn deliver(&mut self, id: u64, outcome: FileOutcome) -> bool {
+        todo!("T242 behaviour: deliver {id} {outcome:?}")
+    }
+
+    /// Pops the oldest result.
+    pub fn poll(&mut self) -> Option<FileResult> {
+        self.results.pop_front()
+    }
+}
+
+/// Turns `raw` into one plain file name: no separators or control characters,
+/// no spaces or dots at the ends, never empty, and at most 120 bytes with a
+/// short extension kept.
+#[must_use]
+pub fn clean_file_name(raw: &str) -> String {
+    todo!("T242 behaviour: clean {raw:?}")
 }
 
 #[cfg(test)]

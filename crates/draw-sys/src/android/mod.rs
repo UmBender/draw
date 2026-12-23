@@ -23,7 +23,10 @@ use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
-use self::storage::{AndroidPaths, SafQueue};
+use self::storage::{
+    AndroidPaths, FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests,
+    FileResult, SafQueue,
+};
 
 /// Policy for applying the Android 15 edge-to-edge safe-area inset floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,6 +85,7 @@ pub struct AndroidPlatform {
     ime: ImeState,
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
+    file_requests: FileRequests,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -285,6 +289,12 @@ impl AndroidPlatform {
     pub fn saf_queue_mut(&mut self) -> &mut SafQueue {
         &mut self.saf_queue
     }
+
+    /// Ends the file request `id` with `outcome`: removes its outbox file and
+    /// wakes the shell. A result for any other id is ignored (ADR-T242-1).
+    pub fn deliver_file_result(&mut self, id: u64, outcome: FileOutcome) {
+        todo!("T242 behaviour: deliver {id} {outcome:?}")
+    }
 }
 
 impl Platform for AndroidPlatform {
@@ -393,6 +403,14 @@ impl Platform for AndroidPlatform {
     fn ime_inset_bottom_dp(&self) -> f32 {
         self.ime
             .inset_bottom_dp(self.lifecycle.window_metrics().scale)
+    }
+
+    fn request_file(&mut self, request: FileRequest) -> Result<FileRequestId, FileRequestError> {
+        todo!("T242 behaviour: request {:?}", request.target)
+    }
+
+    fn poll_file_result(&mut self) -> Option<FileResult> {
+        self.file_requests.poll()
     }
 }
 

@@ -154,7 +154,7 @@ missing `JavaActivity` or an exception in `sendFile` aborts it with `Launch`.
 
 - [x] spec — `docs(T242): …`
 - [x] tests — `test(T242): …`
-- [ ] models — `feat(T242): …`
+- [x] models — `feat(T242): …`
 - [ ] behaviour — `feat(T242): …`
 - [ ] quality — `chore(T242): …`
 - [ ] docs — `docs(T242): …`
@@ -172,3 +172,5 @@ No feature note: nothing is visible until [[T244 Export menu]], which documents 
 - 2026-12-23 — UNATTENDED CHOICE: if Android destroys the activity while the picker is open, the request is lost and the new document may stay empty; it is not deleted, because it may be a file the person chose to overwrite.
 - 2026-12-23 — Tests written, red: `draw-sys` misses the new types, and four of the five source tests miss the Java files. `android_manifest_requests_no_permissions` passes already; it guards AC-6.
 - 2026-12-23 — For the models step, the tests need: `Debug`, `Clone`, `PartialEq` on `FileOutcome`, `FileResult`, `FileRequestId` and `FileRequestError`; `Debug`, `Copy` on `FileTarget` and `FileRequestId`. `clean_file_name` trims again after the cut. A `Busy` request must not empty the outbox.
+- 2026-12-23 — Models written: the types of `storage.rs`, the two `Platform` methods and `JNI_NEW_STRING`. Seven unit tests of `draw-sys` are still red.
+- 2026-12-23 — Left for the behaviour step: the `todo!()` bodies in `storage.rs` and `android/mod.rs`, `send_file` in `jni.rs`, `nativeFileResult` in `mod.rs`, `FileBridge.java`, `ShareProvider.java`, `DrawActivity.java` and the manifest.
