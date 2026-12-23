@@ -4,6 +4,7 @@
 #![cfg_attr(target_os = "android", allow(unsafe_code))]
 
 use std::collections::VecDeque;
+use std::fs;
 use std::future::Future;
 
 use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
@@ -293,7 +294,50 @@ impl AndroidPlatform {
     /// Ends the file request `id` with `outcome`: removes its outbox file and
     /// wakes the shell. A result for any other id is ignored (ADR-T242-1).
     pub fn deliver_file_result(&mut self, id: u64, outcome: FileOutcome) {
-        todo!("T242 behaviour: deliver {id} {outcome:?}")
+        if !self.file_requests.deliver(id, outcome) {
+            return;
+        }
+        if let Some(paths) = self.paths.as_ref() {
+            // A file that stays behind goes with the next request.
+            let _ = fs::remove_file(paths.outbox_dir().join(id.to_string()));
+        }
+        self.schedule_update();
+    }
+
+    /// Writes the bytes of the request `id` to an empty outbox and, on
+    /// Android, hands the file to `DrawActivity`.
+    fn start_file_request(
+        &self,
+        id: FileRequestId,
+        request: &FileRequest,
+    ) -> Result<(), FileRequestError> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Err(FileRequestError::Write("no storage folder".to_owned()));
+        };
+        let outbox = paths.outbox_dir();
+        let file = outbox.join(id.get().to_string());
+        // Usually there is nothing to remove; a real problem shows up below.
+        let _ = fs::remove_dir_all(&outbox);
+        fs::create_dir_all(&outbox)
+            .and_then(|()| fs::write(&file, &request.bytes))
+            .map_err(|err| FileRequestError::Write(err.to_string()))?;
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            let sent = java.zip(file.to_str()).is_some_and(|(java, path)| {
+                java.send_file(
+                    id.get(),
+                    request.target,
+                    path,
+                    &storage::clean_file_name(&request.name),
+                    request.mime_type.as_str(),
+                )
+            });
+            if !sent {
+                return Err(FileRequestError::Launch);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -406,7 +450,14 @@ impl Platform for AndroidPlatform {
     }
 
     fn request_file(&mut self, request: FileRequest) -> Result<FileRequestId, FileRequestError> {
-        todo!("T242 behaviour: request {:?}", request.target)
+        let id = self
+            .file_requests
+            .begin(request.target, request.mime_type)?;
+        if let Err(err) = self.start_file_request(id, &request) {
+            self.file_requests.abort(id);
+            return Err(err);
+        }
+        Ok(id)
     }
 
     fn poll_file_result(&mut self) -> Option<FileResult> {
@@ -433,7 +484,7 @@ mod native_entry {
     use super::ime::ImeEvent;
     use super::jni::{self, JObject, JavaActivity, NativeMethod};
     use super::lifecycle::{AppCmd, ContentRect};
-    use super::storage::AndroidPaths;
+    use super::storage::{AndroidPaths, FileOutcome};
     use crate::platform::{CloseState, Platform};
 
     const LOOPER_ID_INPUT: c_int = 1;
@@ -500,19 +551,42 @@ mod native_entry {
     // wait on the bridge `Condvar` before Android destroys any native handle.
     unsafe impl<T> Send for SendPtr<T> {}
 
-    /// Bridge of the current activity, for the keyboard callbacks: they carry
-    /// no `ANativeActivity`, and may arrive after it is gone.
+    /// Bridge of the current activity, for the keyboard and file callbacks:
+    /// they carry no `ANativeActivity`, and may arrive after it is gone.
     static IME_BRIDGE: Mutex<Option<Weak<NativeAppBridge>>> = Mutex::new(None);
 
     fn push_ime_event(event: ImeEvent) {
+        push_to_current(NativeCmd::Ime(event));
+    }
+
+    /// Queues `cmd` for the current activity, if there is one.
+    fn push_to_current(cmd: NativeCmd) {
         let bridge = IME_BRIDGE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .and_then(Weak::upgrade);
         if let Some(bridge) = bridge {
-            bridge.push(NativeCmd::Ime(event));
+            bridge.push(cmd);
         }
+    }
+
+    // TEST: file_outcome_from_code_maps_every_code
+    unsafe extern "C" fn file_result(
+        env: *mut JNIEnv,
+        _class: JObject,
+        id: i64,
+        outcome: i32,
+        text: JObject,
+    ) {
+        // TEST: file_outcome_from_code_maps_every_code
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let text = unsafe { jni::read_string(env, text) };
+        push_to_current(NativeCmd::FileResult {
+            // No request has the id 0.
+            id: u64::try_from(id).unwrap_or(0),
+            outcome: FileOutcome::from_code(outcome, text),
+        });
     }
 
     // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
@@ -558,8 +632,8 @@ mod native_entry {
         push_ime_event(ImeEvent::Inset { bottom_px });
     }
 
-    /// Registers the keyboard callbacks of `DrawActivity` and points them at
-    /// `bridge`.
+    /// Registers the keyboard and file callbacks of `DrawActivity` and points
+    /// them at `bridge`.
     ///
     /// # Safety
     /// `activity` must be the valid activity of the running `onCreate`.
@@ -585,6 +659,11 @@ mod native_entry {
             row(c"nativeImeDelete", c"(II)V", ime_delete as *const c_void),
             row(c"nativeImeKey", c"(III)V", ime_key as *const c_void),
             row(c"nativeImeInset", c"(I)V", ime_inset as *const c_void),
+            row(
+                c"nativeFileResult",
+                c"(JILjava/lang/String;)V",
+                file_result as *const c_void,
+            ),
         ];
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
         // SAFETY: caller guarantees `activity`, whose `env` is this thread's;
@@ -599,6 +678,11 @@ mod native_entry {
             sync_seq: u64,
         },
         Ime(ImeEvent),
+        /// How a file request ended (ADR-T242-1).
+        FileResult {
+            id: u64,
+            outcome: FileOutcome,
+        },
         RedrawNeeded,
         InitWindow {
             window: SendPtr<ANativeWindow>,
@@ -870,6 +954,9 @@ mod native_entry {
                     NativeCmd::Ime(event) => {
                         self.push_ime(event);
                         self.schedule_update();
+                    }
+                    NativeCmd::FileResult { id, outcome } => {
+                        self.deliver_file_result(id, outcome);
                     }
                     NativeCmd::RedrawNeeded => {
                         let _ = self.push_cmd(AppCmd::RedrawNeeded);

@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Why Android storage path resolution or SAF URI validation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,7 +338,14 @@ impl FileOutcome {
     /// them: 0 done, 1 cancelled, anything else failed.
     #[must_use]
     pub fn from_code(code: i32, text: String) -> Self {
-        todo!("T242 behaviour: outcome {code} {text}")
+        match code {
+            0 => Self::Done { place: text },
+            1 => Self::Cancelled,
+            _ if text.trim().is_empty() => Self::Failed {
+                reason: "Android gave no reason".to_owned(),
+            },
+            _ => Self::Failed { reason: text },
+        }
     }
 }
 
@@ -379,6 +387,10 @@ impl fmt::Display for FileRequestError {
 
 impl std::error::Error for FileRequestError {}
 
+/// The next [`FileRequestId`]. One counter for the process, so a late result
+/// of an earlier activity never matches a new request.
+static NEXT_FILE_REQUEST: AtomicU64 = AtomicU64::new(1);
+
 /// The one running [`FileRequest`] and the results not yet read
 /// (ADR-T242-1).
 #[derive(Debug, Default)]
@@ -405,7 +417,15 @@ impl FileRequests {
         target: FileTarget,
         mime_type: SafMimeType,
     ) -> Result<FileRequestId, FileRequestError> {
-        todo!("T242 behaviour: begin {target:?} {mime_type:?}")
+        if target == FileTarget::Gallery && mime_type != SafMimeType::PngImage {
+            return Err(FileRequestError::GalleryNeedsPng);
+        }
+        if self.pending.is_some() {
+            return Err(FileRequestError::Busy);
+        }
+        let id = FileRequestId(NEXT_FILE_REQUEST.fetch_add(1, Ordering::Relaxed));
+        self.pending = Some(id);
+        Ok(id)
     }
 
     /// The running request, if any.
@@ -416,13 +436,19 @@ impl FileRequests {
 
     /// Forgets the running request `id`, which gives no result.
     pub fn abort(&mut self, id: FileRequestId) {
-        todo!("T242 behaviour: abort {id:?}")
+        if self.pending == Some(id) {
+            self.pending = None;
+        }
     }
 
     /// Ends the running request `id` with `outcome`. Returns `false`, and
     /// changes nothing, when that request is not running.
     pub fn deliver(&mut self, id: u64, outcome: FileOutcome) -> bool {
-        todo!("T242 behaviour: deliver {id} {outcome:?}")
+        let Some(id) = self.pending.take_if(|pending| pending.get() == id) else {
+            return false;
+        };
+        self.results.push_back(FileResult { id, outcome });
+        true
     }
 
     /// Pops the oldest result.
@@ -436,7 +462,48 @@ impl FileRequests {
 /// short extension kept.
 #[must_use]
 pub fn clean_file_name(raw: &str) -> String {
-    todo!("T242 behaviour: clean {raw:?}")
+    let plain: String = raw
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            ch if ch.is_control() => '_',
+            ch => ch,
+        })
+        .collect();
+    let name = plain.trim_matches(is_name_edge);
+    if name.is_empty() {
+        return "draw".to_owned();
+    }
+    if name.len() <= MAX_FILE_NAME {
+        return name.to_owned();
+    }
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if extension.len() <= MAX_EXTENSION => {
+            let stem = cut_name(stem, MAX_FILE_NAME - extension.len() - 1);
+            format!("{stem}.{extension}")
+        }
+        _ => cut_name(name, MAX_FILE_NAME).to_owned(),
+    }
+}
+
+/// Longest file name in bytes.
+const MAX_FILE_NAME: usize = 120;
+/// Longest part after the last dot, in bytes, that a cut keeps.
+const MAX_EXTENSION: usize = 10;
+
+/// Whether a file name may not start or end with `ch`.
+fn is_name_edge(ch: char) -> bool {
+    ch == '.' || ch.is_whitespace()
+}
+
+/// The longest start of `name` in at most `max` bytes that splits no
+/// character and ends well.
+fn cut_name(name: &str, max: usize) -> &str {
+    let end = (0..=max.min(name.len()))
+        .rev()
+        .find(|&at| name.is_char_boundary(at))
+        .unwrap_or(0);
+    name[..end].trim_end_matches(is_name_edge)
 }
 
 #[cfg(test)]

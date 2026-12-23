@@ -155,7 +155,7 @@ missing `JavaActivity` or an exception in `sendFile` aborts it with `Launch`.
 - [x] spec — `docs(T242): …`
 - [x] tests — `test(T242): …`
 - [x] models — `feat(T242): …`
-- [ ] behaviour — `feat(T242): …`
+- [x] behaviour — `feat(T242): …`
 - [ ] quality — `chore(T242): …`
 - [ ] docs — `docs(T242): …`
 
