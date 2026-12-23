@@ -1,7 +1,7 @@
 ---
 id: T238
 title: Tablet flow prototype
-status: todo
+status: review
 wave: 108
 branch: task/T238-tablet-flow-prototype
 depends_on: [T237]
@@ -49,13 +49,22 @@ Rust code, as in [[T226 Tablet interaction proposal]].
 ## Files owned
 
 - `docs/proposals/tablet-flows-prototype.html`
+- `docs/proposals/Tablet flows proposal.md` (corrections found while prototyping)
 
 ## Subtasks (one commit each)
 
-- [ ] prototype — `docs(T238): add the tablet flow prototype`
+- [x] prototype — `docs(T238): add the tablet flow prototype`
 
 ## Learning path
 
 None: a proposal, no user-facing code.
 
 ## Log
+- 2026-12-22 — Built the prototype: 14 flows, three window sizes, the open
+  decisions 1, 3, 6 and 7 as switches, and captures of the current interface.
+  Checked with a script in headless Chromium: every flow in every size (targets,
+  8 dp gaps in the dock, nothing outside the screen), 21 interaction checks, no
+  script error and no network request. Not tried on the tablet.
+- 2026-12-22 — Building it corrected two points of the proposal: five shape
+  buttons do fit in landscape if zoom leaves the dock (decision 6), and portrait
+  has no room for *Redo*.

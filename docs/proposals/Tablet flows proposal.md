@@ -155,6 +155,8 @@ Each menu answers one question, so it is clear where to look:
 
 `⋯` disappears. To make room, the five shape tools become one *Shapes* button
 that shows the last shape used, and the page arrows move into the Pages panel.
+In portrait the *Redo* button also leaves the dock; the three-finger tap and the
+command list still have it.
 
 ## How the ideas are scored
 
@@ -214,8 +216,9 @@ Next: D3 and D2, which make more than one drawing possible, then O1, N2 and N1.
    Android deletes them when draw is uninstalled. In a folder you choose they
    survive, with one more step at first use. Recommendation: **inside the app
    first**, with *Save a copy to a folder* for backup; a chosen folder later.
-6. **One Shapes button in landscape?** It frees room for the name, Insert and
-   Export, and costs one more tap to change shape. Recommendation: **yes**.
+6. **One Shapes button in landscape?** Five buttons still fit, but only just: the
+   zoom button must leave the dock and nothing can be added later. One button
+   costs one more tap to change shape. Recommendation: **one button**.
 7. **What does Back do on the canvas?** Recommendation: **go to the Drawings
    screen**; Back again leaves draw. Until D2 exists, it leaves draw.
 
