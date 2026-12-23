@@ -1001,7 +1001,7 @@ impl Editor {
         let first = self.style.helpers.first_number();
         let outgoing = Page {
             doc: std::mem::take(&mut self.doc),
-            history: std::mem::replace(&mut self.history, History::new()),
+            history: std::mem::take(&mut self.history),
             camera: std::mem::take(&mut self.view.camera),
             selection: std::mem::take(&mut self.view.selection),
             next_number: self.style.helpers.next_number,
@@ -1420,11 +1420,8 @@ impl Editor {
             let committed = self.finish_text();
             return self.apply(command) || committed;
         }
-        let logged = match command {
-            Command::Undo => self.page_log.can_undo(),
-            Command::Redo => self.page_log.can_redo(),
-            _ => false,
-        };
+        let logged = (command == Command::Undo && self.page_log.can_undo())
+            || (command == Command::Redo && self.page_log.can_redo());
         if logged {
             self.step_page_log(command)
         } else if edits_document(command) {

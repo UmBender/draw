@@ -126,7 +126,7 @@ Tests are in `core::editor::tests` unless another place is named.
 - [x] tests — `test(T250): …`
 - [x] models — `feat(T250): …`
 - [x] behaviour — `feat(T250): …`
-- [ ] quality — `chore(T250): …`
+- [x] quality — `chore(T250): …`
 - [ ] docs — `docs(T250): …`
 
 ## Learning path

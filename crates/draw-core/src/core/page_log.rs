@@ -61,10 +61,9 @@ impl PageEdit {
             Self::Insert { page, .. } | Self::Replace { page, .. } => {
                 page.as_deref().map_or(0, Page::heap_bytes)
             }
-            Self::Remove { .. }
-            | Self::Swap { .. }
-            | Self::UndoIn { .. }
-            | Self::RedoIn { .. } => 0,
+            Self::Remove { .. } | Self::Swap { .. } | Self::UndoIn { .. } | Self::RedoIn { .. } => {
+                0
+            }
         }
     }
 }
