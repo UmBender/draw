@@ -1,6 +1,83 @@
 //! Where the pages of a PDF come from: the platform, or a folder of PNG files
 //! that stands in for it on the desktop (ADR-T253-1).
 
+use std::path::{Path, PathBuf};
+
+use draw_sys::android::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest, PdfRequests};
+use draw_sys::platform::Platform;
+
+/// Name of the stand-in folder in the files folder of draw.
+pub const STAND_IN_DIR: &str = "pdf-pages";
+
+/// Gives the pages of a PDF. It asks the platform first; where that has no
+/// PDF, each PNG file of [`STAND_IN_DIR`] is a page.
+#[derive(Debug)]
+pub struct PdfSource {
+    /// The stand-in folder; `None` when there is none.
+    folder: Option<PathBuf>,
+    /// The document of the stand-in; empty while the platform has its own.
+    requests: PdfRequests,
+    /// The PNG file of each page of the stand-in, in order.
+    pages: Vec<PathBuf>,
+}
+
+impl PdfSource {
+    /// Creates a source with its stand-in folder in `files_dir`, or with no
+    /// stand-in for `None`. Reads nothing yet.
+    #[must_use]
+    pub fn new(files_dir: Option<&Path>) -> Self {
+        Self {
+            folder: files_dir.map(|dir| dir.join(STAND_IN_DIR)),
+            requests: PdfRequests::new(),
+            pages: Vec::new(),
+        }
+    }
+
+    /// Opens a PDF of the platform, or the stand-in folder where the platform
+    /// has none. How it ends comes from [`PdfSource::poll`].
+    ///
+    /// # Errors
+    /// The reason the opening did not start: [`PdfError::Busy`] while a
+    /// document is open, [`PdfError::Unsupported`] with no stand-in either.
+    pub fn open<P: Platform>(&mut self, platform: &mut P) -> Result<PdfId, PdfError> {
+        let _ = platform;
+        todo!("T253 behaviour: open {:?}", self.folder)
+    }
+
+    /// Asks for one page of the open document.
+    ///
+    /// # Errors
+    /// The reason the page cannot be asked for, as in
+    /// [`Platform::request_pdf_page`].
+    pub fn request_page<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        request: PdfPageRequest,
+    ) -> Result<(), PdfError> {
+        let _ = platform;
+        todo!("T253 behaviour: request {request:?} of {:?}", self.requests)
+    }
+
+    /// Gives the next event. The stand-in does the work of one page here.
+    pub fn poll<P: Platform>(&mut self, platform: &mut P) -> Option<PdfEvent> {
+        let _ = platform;
+        todo!("T253 behaviour: poll {:?}", self.pages)
+    }
+
+    /// Closes the document; the files of the stand-in folder stay.
+    pub fn close<P: Platform>(&mut self, platform: &mut P, doc: PdfId) {
+        let _ = platform;
+        todo!("T253 behaviour: close {doc:?}")
+    }
+
+    /// Whether the stand-in wants another [`PdfSource::poll`]. A platform
+    /// wakes the shell on its own.
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        self.requests.is_working()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

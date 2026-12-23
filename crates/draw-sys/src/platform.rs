@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use crate::android::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest};
 use crate::android::storage::{FileRequest, FileRequestError, FileRequestId, FileResult};
 
 /// A seat device of a Wayland seat.
@@ -452,6 +453,37 @@ pub trait Platform {
     fn poll_file_result(&mut self) -> Option<FileResult> {
         None
     }
+
+    /// Lets the person choose a PDF and opens it (ADR-T253-1). How it ends
+    /// comes later, from [`Platform::poll_pdf`]. One document is open at a
+    /// time, until [`Platform::close_pdf`].
+    ///
+    /// # Errors
+    /// The reason the opening did not start; always
+    /// [`PdfError::Unsupported`] on desktop platforms.
+    fn open_pdf(&mut self) -> Result<PdfId, PdfError> {
+        Err(PdfError::Unsupported)
+    }
+
+    /// Asks for one page of the open document as a PNG file. The page comes
+    /// later, from [`Platform::poll_pdf`].
+    ///
+    /// # Errors
+    /// The reason the page cannot be asked for; always
+    /// [`PdfError::Unsupported`] on desktop platforms.
+    fn request_pdf_page(&mut self, _request: PdfPageRequest) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported)
+    }
+
+    /// Pops the oldest event of a PDF; defaults to `None` on desktop
+    /// platforms.
+    fn poll_pdf(&mut self) -> Option<PdfEvent> {
+        None
+    }
+
+    /// Closes a PDF, open or opening: drops the pages that wait and removes
+    /// its files. Does nothing for another document and on desktop platforms.
+    fn close_pdf(&mut self, _doc: PdfId) {}
 }
 
 #[cfg(test)]

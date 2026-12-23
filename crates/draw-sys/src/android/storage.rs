@@ -99,6 +99,13 @@ impl AndroidPaths {
     pub fn outbox_dir(&self) -> PathBuf {
         self.cache_dir().join("outbox")
     }
+
+    /// Directory with one folder for each open PDF (`<root>/cache/pdf`,
+    /// ADR-T253-1).
+    #[must_use]
+    pub fn pdf_dir(&self) -> PathBuf {
+        self.cache_dir().join("pdf")
+    }
 }
 
 /// MIME types requested through Android's Storage Access Framework (SAF).

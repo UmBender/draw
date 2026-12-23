@@ -1,4 +1,343 @@
 //! The pages of a PDF, asked for one at a time (ADR-T253-1).
+//!
+//! Everything here is plain state, compiled on every system: which document
+//! is open, which pages wait and what the shell has not read yet. The Java
+//! side, `PdfBridge.java`, only draws the page it is told to.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+
+/// Width in pixels of a [`PdfScale::Preview`].
+pub const PREVIEW_WIDTH: u32 = 240;
+
+/// Dots per inch of a [`PdfScale::Page`].
+pub const PAGE_DPI: f32 = 200.0;
+
+/// Longest side in pixels of a page at any scale.
+pub const MAX_PAGE_SIDE: u32 = 4096;
+
+/// Identifies one opening of a PDF and the document it gives, unique in the
+/// process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PdfId(u64);
+
+impl PdfId {
+    /// The number sent over JNI, always `>= 1`.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// How large a page is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PdfScale {
+    /// [`PREVIEW_WIDTH`] pixels wide, to choose pages from.
+    Preview,
+    /// [`PAGE_DPI`] dots per inch, to write on.
+    Page,
+}
+
+/// One page of an open document, at one scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PdfPageRequest {
+    /// The document.
+    pub doc: PdfId,
+    /// The page, counted from 0.
+    pub page: usize,
+    /// How large the page is drawn.
+    pub scale: PdfScale,
+}
+
+impl PdfPageRequest {
+    /// Name of the file of the page in the folder of its document:
+    /// `<page>-preview.png` or `<page>-page.png`.
+    #[must_use]
+    pub fn file_name(self) -> String {
+        todo!("T253 behaviour: name {self:?}")
+    }
+}
+
+/// Size of a page in points, 72 to the inch. A page that cannot be read is
+/// 0 × 0.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PdfPageSize {
+    /// Width in points.
+    pub width: f32,
+    /// Height in points.
+    pub height: f32,
+}
+
+impl PdfPageSize {
+    /// Width and height in pixels at `scale`, each from 1 to
+    /// [`MAX_PAGE_SIDE`]. A page over the limit shrinks on both sides alike.
+    /// `None` for a page with no size.
+    #[must_use]
+    pub fn pixels(self, scale: PdfScale) -> Option<(u32, u32)> {
+        todo!("T253 behaviour: pixels of {self:?} as {scale:?}")
+    }
+}
+
+/// What an opening tells about its document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfInfo {
+    /// File name of the document, never empty.
+    pub name: String,
+    /// The size of each page, in order.
+    pub pages: Vec<PdfPageSize>,
+}
+
+impl PdfInfo {
+    /// Reads the text of `PdfBridge.java`: the name, then a line
+    /// `<width> <height>` for each page. An empty name becomes `document.pdf`
+    /// and a line that is no size a page of 0 × 0. `None` without pages.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        todo!("T253 behaviour: parse {text:?}")
+    }
+}
+
+/// Why a document did not open or a page was not drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PdfFailure {
+    /// The document asks for a password.
+    Password,
+    /// The document, or the page, cannot be read.
+    Damaged,
+    /// Anything else, with the reason Android gave.
+    Other(String),
+}
+
+impl PdfFailure {
+    /// Reads the failure `code` and its `text` as `PdfBridge.java` reports
+    /// them: 3 password, 4 damaged, anything else other.
+    #[must_use]
+    pub fn from_code(code: i32, text: &str) -> Self {
+        todo!("T253 behaviour: failure {code} {text:?}")
+    }
+}
+
+impl fmt::Display for PdfFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Password => f.write_str("the PDF is protected with a password"),
+            Self::Damaged => f.write_str("the PDF is damaged"),
+            Self::Other(reason) if reason.trim().is_empty() => {
+                f.write_str("Android gave no reason")
+            }
+            Self::Other(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// How the opening of a document ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PdfOpen {
+    /// The document is open.
+    Done(PdfInfo),
+    /// The person closed the picker.
+    Cancelled,
+    /// The document did not open.
+    Failed(PdfFailure),
+}
+
+impl PdfOpen {
+    /// Reads the outcome `code` and its `text` as `PdfBridge.java` reports
+    /// them: 0 done, 1 cancelled, anything else a [`PdfFailure`]. A document
+    /// with no pages is damaged.
+    #[must_use]
+    pub fn from_code(code: i32, text: &str) -> Self {
+        todo!("T253 behaviour: opening {code} {text:?}")
+    }
+}
+
+/// What happened to a document, for the shell to handle.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PdfEvent {
+    /// The document is open and its pages can be asked for.
+    Opened {
+        /// The document.
+        doc: PdfId,
+        /// Its name and pages.
+        info: PdfInfo,
+    },
+    /// The person closed the picker; no document is open.
+    OpenCancelled {
+        /// The opening that ended.
+        doc: PdfId,
+    },
+    /// The document did not open.
+    OpenFailed {
+        /// The opening that ended.
+        doc: PdfId,
+        /// Why.
+        failure: PdfFailure,
+    },
+    /// A page is drawn.
+    PageReady {
+        /// The page.
+        request: PdfPageRequest,
+        /// Its PNG file, which goes away when the document is closed.
+        path: PathBuf,
+    },
+    /// A page was not drawn; the others still can be.
+    PageFailed {
+        /// The page.
+        request: PdfPageRequest,
+        /// Why.
+        failure: PdfFailure,
+    },
+}
+
+/// Why a PDF request did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PdfError {
+    /// The platform cannot read PDF files.
+    Unsupported,
+    /// Another document is open or opening.
+    Busy,
+    /// The document is not open.
+    Closed,
+    /// The document has no such page.
+    NoSuchPage,
+    /// The folder of the document could not be made, and why.
+    Write(String),
+    /// Android did not accept the request.
+    Launch,
+}
+
+impl fmt::Display for PdfError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported => f.write_str("PDF files cannot be opened on this system"),
+            Self::Busy => f.write_str("another PDF is still open"),
+            Self::Closed => f.write_str("the PDF is closed"),
+            Self::NoSuchPage => f.write_str("the PDF has no such page"),
+            Self::Write(reason) => write!(f, "could not make room for the PDF: {reason}"),
+            Self::Launch => f.write_str("Android did not open the PDF"),
+        }
+    }
+}
+
+impl std::error::Error for PdfError {}
+
+/// A page to draw now, with its size in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PdfJob {
+    /// The page.
+    pub request: PdfPageRequest,
+    /// Width of the image in pixels.
+    pub width: u32,
+    /// Height of the image in pixels.
+    pub height: u32,
+}
+
+/// The next [`PdfId`]. One counter for the process, so a late result of an
+/// earlier activity never matches a newer document.
+static NEXT_PDF: AtomicU64 = AtomicU64::new(1);
+
+/// The one document of a [`PdfRequests`].
+#[derive(Debug)]
+struct Document {
+    id: PdfId,
+    /// The size of each page; `None` while the document is opening.
+    pages: Option<Vec<PdfPageSize>>,
+}
+
+/// The document that is open or opening, the pages it still has to draw and
+/// the events not yet read (ADR-T253-1).
+#[derive(Debug, Default)]
+pub struct PdfRequests {
+    document: Option<Document>,
+    /// Pages that wait, in the order they were asked for.
+    queue: VecDeque<PdfPageRequest>,
+    in_progress: Option<PdfPageRequest>,
+    events: VecDeque<PdfEvent>,
+}
+
+impl PdfRequests {
+    /// Creates a value with no document and no events.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts to open a document and returns its id.
+    ///
+    /// # Errors
+    /// [`PdfError::Busy`] while another document is open or opening.
+    pub fn begin_open(&mut self) -> Result<PdfId, PdfError> {
+        todo!("T253 behaviour: open after {NEXT_PDF:?}")
+    }
+
+    /// Forgets the opening `doc`, which gives no event.
+    pub fn abort(&mut self, doc: PdfId) {
+        todo!("T253 behaviour: abort {doc:?}")
+    }
+
+    /// Whether `doc` is the document that is opening.
+    #[must_use]
+    pub fn is_opening(&self, doc: u64) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|document| document.id.get() == doc && document.pages.is_none())
+    }
+
+    /// Ends the opening `doc`. Returns `false`, and changes nothing, when that
+    /// document is not opening. A document with no pages is damaged.
+    pub fn deliver_open(&mut self, doc: u64, open: PdfOpen) -> bool {
+        todo!("T253 behaviour: opening {doc} ended with {open:?}")
+    }
+
+    /// Asks for a page. A page that already waits or is in progress is not
+    /// asked for again.
+    ///
+    /// # Errors
+    /// [`PdfError::Closed`] when the document is not open and
+    /// [`PdfError::NoSuchPage`] after its last page.
+    pub fn request_page(&mut self, request: PdfPageRequest) -> Result<(), PdfError> {
+        todo!("T253 behaviour: request {request:?}")
+    }
+
+    /// Takes the next page to draw and marks it as in progress: the oldest
+    /// [`PdfScale::Page`], else the oldest preview. `None` while a page is in
+    /// progress. A page with no size fails here, without a job.
+    pub fn next_page(&mut self) -> Option<PdfJob> {
+        todo!("T253 behaviour: next of {:?}", self.queue)
+    }
+
+    /// The page being drawn, if any.
+    #[must_use]
+    pub fn in_progress(&self) -> Option<PdfPageRequest> {
+        self.in_progress
+    }
+
+    /// Whether there is something to wait for: an opening, a page or an event
+    /// not yet read.
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        todo!("T253 behaviour: is {self:?} working")
+    }
+
+    /// Ends the page in progress with its file or a failure. Returns `false`,
+    /// and changes nothing, when `doc` has no page in progress.
+    pub fn deliver_page(&mut self, doc: u64, page: Result<PathBuf, PdfFailure>) -> bool {
+        todo!("T253 behaviour: page of {doc} ended with {page:?}")
+    }
+
+    /// Closes `doc`, open or opening, and drops its pages and events. Returns
+    /// `false`, and changes nothing, when it is not the current document.
+    pub fn close(&mut self, doc: PdfId) -> bool {
+        todo!("T253 behaviour: close {doc:?}")
+    }
+
+    /// Pops the oldest event.
+    pub fn poll(&mut self) -> Option<PdfEvent> {
+        self.events.pop_front()
+    }
+}
 
 #[cfg(test)]
 mod tests {

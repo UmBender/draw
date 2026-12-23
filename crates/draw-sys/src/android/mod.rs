@@ -25,6 +25,7 @@ use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
+use self::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest, PdfRequests};
 use self::storage::{
     AndroidPaths, FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests,
     FileResult, SafQueue,
@@ -89,6 +90,7 @@ pub struct AndroidPlatform {
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
     file_requests: FileRequests,
+    pdf_requests: PdfRequests,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -309,6 +311,14 @@ impl AndroidPlatform {
         self.schedule_update();
     }
 
+    /// Takes a result of `PdfBridge.java`: it ends the opening of `doc` or
+    /// its page in progress, sends the next page and wakes the shell. A
+    /// document that is no longer open only has its folder removed
+    /// (ADR-T253-1).
+    pub fn deliver_pdf_result(&mut self, doc: u64, code: i32, text: &str) {
+        todo!("T253 behaviour: deliver {doc} {code} {text:?}")
+    }
+
     /// Writes the bytes of the request `id` to an empty outbox and, on
     /// Android, hands the file to `DrawActivity`.
     fn start_file_request(
@@ -478,6 +488,22 @@ impl Platform for AndroidPlatform {
 
     fn poll_file_result(&mut self) -> Option<FileResult> {
         self.file_requests.poll()
+    }
+
+    fn open_pdf(&mut self) -> Result<PdfId, PdfError> {
+        todo!("T253 behaviour: open a PDF")
+    }
+
+    fn request_pdf_page(&mut self, request: PdfPageRequest) -> Result<(), PdfError> {
+        todo!("T253 behaviour: request {request:?}")
+    }
+
+    fn poll_pdf(&mut self) -> Option<PdfEvent> {
+        self.pdf_requests.poll()
+    }
+
+    fn close_pdf(&mut self, doc: PdfId) {
+        todo!("T253 behaviour: close {doc:?}")
     }
 }
 
