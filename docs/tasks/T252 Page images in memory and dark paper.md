@@ -105,7 +105,7 @@ Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead"
 - [x] tests of `draw-core` and `draw-gfx` — `test(T252): …`
 - [x] tests of the shell and `tests/` — `test(T252): …`
 - [x] models — `feat(T252): …`
-- [ ] behaviour — `feat(T252): …`
+- [x] behaviour — `feat(T252): …`
 - [ ] quality — `chore(T252): …`
 - [ ] docs — `docs(T252): …`
 
@@ -125,3 +125,5 @@ No tutorial: channels and threads are already in the code. The docs step updates
 - 2026-12-23 — Tests of the shell and `tests/` written, all that they need is public. They do not compile until the models step: `cargo check` names only the types and methods that are missing, and `cargo fmt` is clean. Clippy and the borrow checker have not seen them: the models step may fix what those refuse, without weakening a test. `src/shell/page_images.rs` has only its tests yet.
 - 2026-12-23 — Models done: every test compiles. Run and green: `background` in `draw-gfx`, `drawing_store` in `draw`; the others not run. Left for behaviour: each `todo!()`; paper in the two old draw functions when ahead; `page_image::paint`; `PagePreviews::step`; the file, snapshot and SVG records; the wiring in `app.rs`; `DrawingStore::start`, which still builds the text on the frame (AC-3).
 - 2026-12-23 — Behaviour is two commits, for its size. First: `draw-core` (dark paper, records, SVG), `PageImages`, `RenderCtx`, `PagePreviews`, `page_image::paint`. Left for the second: `DrawingStore::start` builds the text on the writer thread (AC-3); the wiring in `app.rs` (`set_decode_ahead`, `PageImages::step` before the frame with `wants_image` as `extra`, `changed` sets `CachedFrame::rerender`, `wake`; a new `PageImages` after a lost device, because a failed upload is not tried again); then every test, `perf_save_of_many_images_is_under_2ms` and `tests/background.rs` too.
+- 2026-12-23 — Behaviour done, second commit: the writer thread builds the text; `app.rs` steps the images before `tick_store`, which has the only `wake_within` of the loop, and not while the window is paused. Added `page_images_are_decoded_ahead_with_the_tablet_interface_only` for that wiring. Every test of the workspace is green. The start of a save with 40 images of 2.4 MB takes 44 µs (median, release; budget 2 ms). Left: `scripts/check.sh` (clippy and docs not run yet), then the docs step.
+- 2026-12-23 — Known limit: a page in view in the pages panel whose image cannot be uploaded keeps the pages after it, which are not near the current one, without a preview. The load already refuses a damaged image, so only the graphics side can cause it.

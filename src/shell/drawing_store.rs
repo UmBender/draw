@@ -294,16 +294,18 @@ impl DrawingStore {
         self.on_disk = None;
     }
 
-    /// Writes the drawing on a thread of its own.
+    /// Writes the drawing on a thread of its own, which builds the text too:
+    /// with many images that takes longer than a frame (ADR-T252-1).
     fn start(&mut self, editor: &Editor) {
-        let text = editor.file().to_text();
+        let drawing = editor.file();
         self.taken(editor);
         let path = self.path.clone();
         let files_dir = self.files_dir.clone();
         let state_dir = self.state_dir.clone();
-        let spawned = Builder::new()
-            .name("draw-store".to_owned())
-            .spawn(move || write_drawing(path, files_dir.as_deref(), state_dir.as_deref(), &text));
+        let spawned = Builder::new().name("draw-store".to_owned()).spawn(move || {
+            let text = drawing.to_text();
+            write_drawing(path, files_dir.as_deref(), state_dir.as_deref(), &text)
+        });
         match spawned {
             Ok(writer) => self.writer = Some(writer),
             Err(err) => self.finish(Err(format!("no thread: {err}"))),
