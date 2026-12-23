@@ -9,6 +9,158 @@ pub const EGL_BAD_SURFACE: i32 = 0x300D;
 /// EGL error code `EGL_CONTEXT_LOST` (`0x300E`).
 pub const EGL_CONTEXT_LOST: i32 = 0x300E;
 
+/// Maximum frames to wait for `eglQuerySurface` to catch up with `ANativeWindow`
+/// via `eglSwapBuffers` before recreating the `EGLSurface` (ADR-T234-1).
+pub const MAX_SURFACE_LAG_FRAMES: u8 = 2;
+
+/// Maximum in-place `EGLSurface` recreation attempts per distinct target size
+/// before stopping retries (ADR-T234-1).
+pub const MAX_SURFACE_RECREATE_ATTEMPTS: u8 = 1;
+
+/// Action returned by [`SurfaceResizeState::reconcile`] when synchronizing
+/// `ANativeWindow` dimensions with the currently dequeued `EGLSurface`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceSyncAction {
+    /// Window and `EGLSurface` dimensions match and no redraw is pending.
+    Steady,
+    /// Present using the currently dequeued `EGLSurface` dimensions.
+    Present {
+        /// Physical `(width, height)` of the active backbuffer to render into.
+        size: (u32, u32),
+        /// Whether the settled surface size changed or an explicit redraw was requested.
+        size_changed: bool,
+        /// Whether a follow-up frame must be scheduled immediately to dequeue a resized buffer.
+        schedule_redraw: bool,
+    },
+    /// Recreate the `EGLSurface` in-place (preserving `EGLContext`) for `target_size`.
+    RecreateSurface {
+        /// Physical `(width, height)` reported by `ANativeWindow`.
+        target_size: (u32, u32),
+    },
+}
+
+/// Pure, host-testable state machine reconciling `ANativeWindow` dimensions
+/// against `eglQuerySurface` backbuffer lag on Mali-G52 and similar GPUs
+/// (ADR-T234-1).
+#[derive(Debug, Clone, Default)]
+pub struct SurfaceResizeState {
+    settled_size: Option<(u32, u32)>,
+    pending_target: Option<(u32, u32)>,
+    lag_frames: u8,
+    recreate_attempts: u8,
+    redraw_needed: bool,
+}
+
+impl SurfaceResizeState {
+    /// Creates an empty surface resize reconciliation state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Last settled physical `(width, height)` where window and EGL agreed.
+    #[must_use]
+    pub fn settled_size(&self) -> Option<(u32, u32)> {
+        self.settled_size
+    }
+
+    /// Records an explicit redraw request (`onNativeWindowRedrawNeeded`).
+    pub fn mark_redraw_needed(&mut self) {
+        self.redraw_needed = true;
+    }
+
+    /// Clears settled and pending tracking when the `EGLSurface` is detached.
+    pub fn on_surface_detached(&mut self) {
+        self.settled_size = None;
+        self.pending_target = None;
+        self.lag_frames = 0;
+        self.recreate_attempts = 0;
+        self.redraw_needed = false;
+    }
+
+    /// Records the result of an in-place `EGLSurface` recreation.
+    pub fn on_surface_recreated(&mut self, queried_size: Option<(u32, u32)>) {
+        self.recreate_attempts = self.recreate_attempts.saturating_add(1);
+        self.redraw_needed = true;
+        if queried_size.is_some_and(|(w, h)| w > 0 && h > 0) && queried_size == self.pending_target
+        {
+            self.lag_frames = 0;
+        }
+    }
+
+    /// Reconciles live `ANativeWindow` and `eglQuerySurface` sizes into a
+    /// [`SurfaceSyncAction`].
+    pub fn reconcile(
+        &mut self,
+        window_size: Option<(u32, u32)>,
+        egl_size: Option<(u32, u32)>,
+    ) -> SurfaceSyncAction {
+        let has_zero = |size: Option<(u32, u32)>| size.is_some_and(|(w, h)| w == 0 || h == 0);
+        if has_zero(window_size) || has_zero(egl_size) {
+            return SurfaceSyncAction::Steady;
+        }
+        let (win, egl) = match (window_size, egl_size) {
+            (Some(win), Some(egl)) => (win, egl),
+            (Some(win), None) => (win, win),
+            (None, Some(egl)) => (egl, egl),
+            (None, None) => return SurfaceSyncAction::Steady,
+        };
+
+        if win == egl {
+            self.pending_target = None;
+            self.lag_frames = 0;
+            self.recreate_attempts = 0;
+            let forced = std::mem::take(&mut self.redraw_needed);
+            let size_changed = self.settled_size != Some(win) || forced;
+            self.settled_size = Some(win);
+            return if size_changed {
+                SurfaceSyncAction::Present {
+                    size: win,
+                    size_changed: true,
+                    schedule_redraw: false,
+                }
+            } else {
+                SurfaceSyncAction::Steady
+            };
+        }
+
+        if self.pending_target != Some(win) {
+            self.pending_target = Some(win);
+            self.lag_frames = 0;
+            self.recreate_attempts = 0;
+        }
+
+        if self.lag_frames < MAX_SURFACE_LAG_FRAMES {
+            self.lag_frames = self.lag_frames.saturating_add(1);
+            let forced = std::mem::take(&mut self.redraw_needed);
+            let size_changed = self.settled_size != Some(egl) || forced;
+            self.settled_size = Some(egl);
+            return SurfaceSyncAction::Present {
+                size: egl,
+                size_changed,
+                schedule_redraw: true,
+            };
+        }
+
+        if self.recreate_attempts < MAX_SURFACE_RECREATE_ATTEMPTS {
+            return SurfaceSyncAction::RecreateSurface { target_size: win };
+        }
+
+        let forced = std::mem::take(&mut self.redraw_needed);
+        let size_changed = self.settled_size != Some(egl) || forced;
+        self.settled_size = Some(egl);
+        if size_changed {
+            SurfaceSyncAction::Present {
+                size: egl,
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        } else {
+            SurfaceSyncAction::Steady
+        }
+    }
+}
+
 /// Why the Android EGL surface or context was marked as lost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceLossReason {
@@ -85,6 +237,12 @@ impl SurfaceState {
             }
             _ => false,
         }
+    }
+
+    /// Non-destructively peeks the sticky device-loss flag (ADR-T234-1).
+    #[must_use]
+    pub fn is_device_lost(&self) -> bool {
+        self.device_lost
     }
 
     /// Takes and clears the sticky device-loss flag (ADR-T189-2).
@@ -168,6 +326,8 @@ mod native {
     const EGL_CONTEXT_MAJOR_VERSION: EglInt = 0x3098;
     const EGL_CONTEXT_MINOR_VERSION: EglInt = 0x30FB;
     const EGL_OPENGL_ES_API: u32 = 0x30A0;
+    const EGL_WIDTH: EglInt = 0x3057;
+    const EGL_HEIGHT: EglInt = 0x3058;
 
     /// Loaded `libEGL.so` function table for Android window surfaces.
     #[derive(Debug)]
@@ -182,6 +342,7 @@ mod native {
         choose_config:
             unsafe extern "C" fn(EglPtr, *const EglInt, *mut EglPtr, EglInt, *mut EglInt) -> u32,
         get_config_attrib: unsafe extern "C" fn(EglPtr, EglPtr, EglInt, *mut EglInt) -> u32,
+        query_surface: unsafe extern "C" fn(EglPtr, EglPtr, EglInt, *mut EglInt) -> u32,
         create_context: unsafe extern "C" fn(EglPtr, EglPtr, EglPtr, *const EglInt) -> EglPtr,
         destroy_context: unsafe extern "C" fn(EglPtr, EglPtr) -> u32,
         // TEST: egl_surface_term_and_reinit_marks_device_lost_once
@@ -210,6 +371,7 @@ mod native {
                     bind_api: *lib.symbol("eglBindAPI")?,
                     choose_config: *lib.symbol("eglChooseConfig")?,
                     get_config_attrib: *lib.symbol("eglGetConfigAttrib")?,
+                    query_surface: *lib.symbol("eglQuerySurface")?,
                     create_context: *lib.symbol("eglCreateContext")?,
                     destroy_context: *lib.symbol("eglDestroyContext")?,
                     create_window_surface: *lib.symbol("eglCreateWindowSurface")?,
@@ -458,6 +620,104 @@ mod native {
             !self.surface.is_null() && self.state.borrow().has_surface()
         }
 
+        /// Queries the live physical `(width, height)` of the attached
+        /// `EGLSurface` via `eglQuerySurface`.
+        #[must_use]
+        pub fn query_surface_size(&self) -> Option<(u32, u32)> {
+            if self.surface.is_null() {
+                return None;
+            }
+            let mut width: EglInt = 0;
+            let mut height: EglInt = 0;
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `display` and `surface` are live EGL handles owned by `self`, and out pointers are valid.
+            let ok_w = unsafe {
+                (self.api.query_surface)(self.display, self.surface, EGL_WIDTH, &raw mut width)
+            };
+            // TEST: egl_surface_init_creates_first_generation_without_device_loss
+            // SAFETY: `display` and `surface` are live EGL handles owned by `self`, and out pointers are valid.
+            let ok_h = unsafe {
+                (self.api.query_surface)(self.display, self.surface, EGL_HEIGHT, &raw mut height)
+            };
+            if ok_w != 0 && ok_h != 0 && width > 0 && height > 0 {
+                Some((width as u32, height as u32))
+            } else {
+                None
+            }
+        }
+
+        /// Recreates only the `EGLSurface` for an in-place resize without
+        /// destroying `EGLContext` or raising `device_lost` (ADR-T234-1).
+        ///
+        /// # Errors
+        /// Returns [`ContextError`] if surface creation or `eglMakeCurrent`
+        /// fails.
+        ///
+        /// # Safety
+        /// `window` must be a live, non-null `ANativeWindow` pointer that
+        /// remains valid until [`Self::detach_window`] is called.
+        // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+        pub unsafe fn recreate_window_surface(
+            &mut self,
+            window: *mut ANativeWindow,
+            android: &AndroidLib,
+        ) -> Result<Option<(u32, u32)>, ContextError> {
+            if window.is_null() {
+                return Err(ContextError::NoDisplay);
+            }
+            // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+            // SAFETY: unbinding the current thread's EGL context with null handles is valid on a live display.
+            let _ = unsafe {
+                (self.api.make_current)(self.display, null_mut(), null_mut(), null_mut())
+            };
+            if !self.surface.is_null() {
+                // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+                // SAFETY: `self.surface` belongs to `self.display` and was just unbound.
+                let _ = unsafe { (self.api.destroy_surface)(self.display, self.surface) };
+                self.surface = null_mut();
+            }
+
+            // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+            // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+            let _ =
+                unsafe { android.window_set_buffers_geometry(window, 0, 0, self.native_visual_id) };
+
+            // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+            // SAFETY: `self.display` and `self.config` are valid EGL handles and `window` is a valid `ANativeWindow*`.
+            let surface = unsafe {
+                (self.api.create_window_surface)(self.display, self.config, window.cast(), null())
+            };
+            if surface.is_null() {
+                let code = self.api.last_error();
+                let mut state = self.state.borrow_mut();
+                let _ = state.on_egl_error(code);
+                state.on_term_window();
+                return Err(ContextError::Call {
+                    call: "eglCreateWindowSurface",
+                    code,
+                });
+            }
+
+            self.surface = surface;
+            if let Err(err) = self.make_current() {
+                // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+                // SAFETY: `self.surface` was created above and failed to bind.
+                let _ = unsafe { (self.api.destroy_surface)(self.display, self.surface) };
+                self.surface = null_mut();
+                self.state.borrow_mut().on_term_window();
+                return Err(err);
+            }
+
+            Ok(self.query_surface_size())
+        }
+
+        /// Non-destructively checks whether the sticky surface/device-loss flag
+        /// is currently set (ADR-T234-1).
+        #[must_use]
+        pub fn is_surface_lost(&self) -> bool {
+            self.state.borrow().is_device_lost()
+        }
+
         /// Takes and clears the sticky surface/device-loss flag (ADR-T189-2).
         pub fn take_surface_lost(&self) -> bool {
             self.state.borrow_mut().take_device_lost()
@@ -537,10 +797,139 @@ mod native {
             }
         }
     }
+
+    /// Cloneable handle to the active [`AndroidEglContext`] and its current
+    /// physical pixel size, shared between [`crate::android::AndroidPlatform`]
+    /// and the shell's `GlGpu`.
+    #[derive(Clone)]
+    pub struct SharedGl {
+        ctx: std::rc::Rc<RefCell<AndroidEglContext>>,
+        size: std::rc::Rc<std::cell::Cell<(u32, u32)>>,
+    }
+
+    impl std::fmt::Debug for SharedGl {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("SharedGl")
+                .field("size", &self.size.get())
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl SharedGl {
+        /// Wraps an initialized [`AndroidEglContext`] and its initial physical
+        /// window size.
+        #[must_use]
+        pub fn new(ctx: AndroidEglContext, size: (u32, u32)) -> Self {
+            Self {
+                ctx: std::rc::Rc::new(RefCell::new(ctx)),
+                size: std::rc::Rc::new(std::cell::Cell::new(size)),
+            }
+        }
+
+        /// Updates the tracked physical window size in pixels.
+        pub fn set_window_size(&self, size: (u32, u32)) {
+            self.size.set(size);
+        }
+
+        /// Current physical window size in pixels.
+        #[must_use]
+        pub fn window_size(&self) -> (u32, u32) {
+            self.size.get()
+        }
+
+        /// Attaches a new `ANativeWindow` surface to the shared EGL context.
+        ///
+        /// # Errors
+        /// Propagates [`ContextError`] from [`AndroidEglContext::attach_window`].
+        ///
+        /// # Safety
+        /// `window` must be a valid, live `ANativeWindow` pointer until
+        /// [`Self::detach_window`] is called.
+        // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+        pub unsafe fn attach_window(
+            &self,
+            window: *mut ANativeWindow,
+            android: &AndroidLib,
+        ) -> Result<(), ContextError> {
+            // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+            // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+            unsafe { self.ctx.borrow_mut().attach_window(window, android) }
+        }
+
+        /// Detaches the current `EGLSurface`.
+        pub fn detach_window(&self) {
+            self.ctx.borrow_mut().detach_window();
+        }
+
+        /// Whether an `EGLSurface` is currently attached.
+        #[must_use]
+        pub fn has_surface(&self) -> bool {
+            self.ctx.borrow().has_surface()
+        }
+
+        /// Queries the live physical `(width, height)` of the attached
+        /// `EGLSurface` via `eglQuerySurface`.
+        #[must_use]
+        pub fn query_surface_size(&self) -> Option<(u32, u32)> {
+            self.ctx.borrow().query_surface_size()
+        }
+
+        /// Recreates only the `EGLSurface` in-place without marking
+        /// `device_lost` (ADR-T234-1).
+        ///
+        /// # Errors
+        /// Propagates [`ContextError`] from
+        /// [`AndroidEglContext::recreate_window_surface`].
+        ///
+        /// # Safety
+        /// `window` must be a valid, live `ANativeWindow` pointer until
+        /// [`Self::detach_window`] is called.
+        // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+        pub unsafe fn recreate_window_surface(
+            &self,
+            window: *mut ANativeWindow,
+            android: &AndroidLib,
+        ) -> Result<Option<(u32, u32)>, ContextError> {
+            // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+            // SAFETY: caller guarantees `window` is a valid, live `ANativeWindow` pointer.
+            unsafe {
+                self.ctx
+                    .borrow_mut()
+                    .recreate_window_surface(window, android)
+            }
+        }
+
+        /// Non-destructively checks whether the sticky surface/device-loss flag
+        /// is currently set.
+        #[must_use]
+        pub fn is_surface_lost(&self) -> bool {
+            self.ctx.borrow().is_surface_lost()
+        }
+
+        /// Takes and clears the sticky surface/device-loss flag.
+        #[must_use]
+        pub fn take_surface_lost(&self) -> bool {
+            self.ctx.borrow().take_surface_lost()
+        }
+    }
+
+    impl GlContext for SharedGl {
+        fn make_current(&self) -> Result<(), ContextError> {
+            self.ctx.borrow().make_current()
+        }
+
+        fn swap_buffers(&self) -> Result<(), ContextError> {
+            self.ctx.borrow().swap_buffers()
+        }
+
+        fn proc_address(&self, name: &str) -> Option<*const c_void> {
+            self.ctx.borrow().proc_address(name)
+        }
+    }
 }
 
 #[cfg(target_os = "android")]
-pub use native::AndroidEglContext;
+pub use native::{AndroidEglContext, SharedGl};
 
 #[cfg(test)]
 mod tests {
@@ -634,5 +1023,241 @@ mod tests {
         assert_eq!(plans[2].alpha_bits, 8);
         assert!(plans[2].es3_bit);
         assert!(plans[2].window_bit);
+    }
+
+    #[test]
+    fn regression_t234_stuck_portrait_viewport_after_landscape_portrait_landscape() {
+        // Arrange: Mali-G52 bug #1 — L -> P -> L where EGL lags portrait by one
+        // frame after rotating back to landscape.
+        let mut resize = SurfaceResizeState::new();
+
+        // Act / Assert: initial landscape settles cleanly.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(resize.settled_size(), Some((1920, 1200)));
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Steady
+        );
+
+        // Rotate to portrait (1200x1920) and settle.
+        assert_eq!(
+            resize.reconcile(Some((1200, 1920)), Some((1200, 1920))),
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(resize.settled_size(), Some((1200, 1920)));
+
+        // Rotate back to landscape while EGL still reports portrait for one frame:
+        // must draw at actual backbuffer size (1200x1920) and wake a follow-up frame.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1200, 1920))),
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: false,
+                schedule_redraw: true,
+            }
+        );
+
+        // Next swap dequeues the 1920x1200 landscape buffer: settles immediately.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(resize.settled_size(), Some((1920, 1200)));
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Steady
+        );
+    }
+
+    #[test]
+    fn regression_t234_egl_query_lag_schedules_followup_and_settles_on_swap() {
+        // Arrange: Mali-G52 bug #2 — eglQuerySurface lags behind ANativeWindow
+        // until eglSwapBuffers dequeues the resized buffer.
+        let mut resize = SurfaceResizeState::new();
+        let _ = resize.reconcile(Some((1920, 1200)), Some((1920, 1200)));
+
+        // Act: rotate L -> P with 1-frame EGL lag, then swap dequeues portrait.
+        let lag = resize.reconcile(Some((1200, 1920)), Some((1920, 1200)));
+        let settled = resize.reconcile(Some((1200, 1920)), Some((1200, 1920)));
+        let steady = resize.reconcile(Some((1200, 1920)), Some((1200, 1920)));
+
+        // Assert: lag frame schedules redraw at real EGL size; next frame settles.
+        assert_eq!(
+            lag,
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: false,
+                schedule_redraw: true,
+            }
+        );
+        assert_eq!(
+            settled,
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(steady, SurfaceSyncAction::Steady);
+        assert_eq!(resize.settled_size(), Some((1200, 1920)));
+
+        // Act: if EGL stays stuck past MAX_SURFACE_LAG_FRAMES, escalate to RecreateSurface.
+        for _ in 0..MAX_SURFACE_LAG_FRAMES {
+            assert_eq!(
+                resize.reconcile(Some((1920, 1200)), Some((1200, 1920))),
+                SurfaceSyncAction::Present {
+                    size: (1200, 1920),
+                    size_changed: false,
+                    schedule_redraw: true,
+                }
+            );
+        }
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1200, 1920))),
+            SurfaceSyncAction::RecreateSurface {
+                target_size: (1920, 1200),
+            }
+        );
+    }
+
+    #[test]
+    fn regression_t234_repeated_rotations_recreate_surface_bounded_without_seam() {
+        // Arrange: Mali-G52 bug #3 — 12 consecutive rotations where EGL requires
+        // bounded surface recreation on every orientation change.
+        let mut resize = SurfaceResizeState::new();
+        let mut current = (1920_u32, 1200_u32);
+        let _ = resize.reconcile(Some(current), Some(current));
+
+        // Act / Assert: 12 consecutive rotations each reset their retry budget and
+        // never issue a mismatched viewport onto the old backbuffer.
+        for step in 0..12_u32 {
+            let next = if step % 2 == 0 {
+                (1200, 1920)
+            } else {
+                (1920, 1200)
+            };
+            for _ in 0..MAX_SURFACE_LAG_FRAMES {
+                let action = resize.reconcile(Some(next), Some(current));
+                assert_eq!(
+                    action,
+                    SurfaceSyncAction::Present {
+                        size: current,
+                        size_changed: false,
+                        schedule_redraw: true,
+                    }
+                );
+            }
+            assert_eq!(
+                resize.reconcile(Some(next), Some(current)),
+                SurfaceSyncAction::RecreateSurface { target_size: next }
+            );
+            resize.on_surface_recreated(Some(next));
+            assert_eq!(
+                resize.reconcile(Some(next), Some(next)),
+                SurfaceSyncAction::Present {
+                    size: next,
+                    size_changed: true,
+                    schedule_redraw: false,
+                }
+            );
+            assert_eq!(resize.settled_size(), Some(next));
+            current = next;
+        }
+
+        // Assert: recreation attempts are bounded per target size so a permanently
+        // mismatched driver never loops forever on RecreateSurface.
+        let stuck_target = (1200, 1920);
+        for _ in 0..MAX_SURFACE_LAG_FRAMES {
+            let _ = resize.reconcile(Some(stuck_target), Some(current));
+        }
+        assert_eq!(
+            resize.reconcile(Some(stuck_target), Some(current)),
+            SurfaceSyncAction::RecreateSurface {
+                target_size: stuck_target,
+            }
+        );
+        for _ in 0..MAX_SURFACE_RECREATE_ATTEMPTS {
+            resize.on_surface_recreated(Some(current));
+        }
+        let after_cap = resize.reconcile(Some(stuck_target), Some(current));
+        assert!(
+            !matches!(after_cap, SurfaceSyncAction::RecreateSurface { .. }),
+            "expected bounded recreation, got {after_cap:?}"
+        );
+    }
+
+    #[test]
+    fn surface_resize_ignores_zero_dimensions_and_honors_redraw_needed() {
+        // Arrange
+        let mut resize = SurfaceResizeState::new();
+
+        // Act / Assert: zero and missing sizes are ignored as transitional.
+        assert_eq!(resize.reconcile(None, None), SurfaceSyncAction::Steady);
+        assert_eq!(
+            resize.reconcile(Some((0, 1200)), Some((0, 0))),
+            SurfaceSyncAction::Steady
+        );
+        assert_eq!(
+            resize.reconcile(Some((1920, 0)), None),
+            SurfaceSyncAction::Steady
+        );
+        assert_eq!(resize.settled_size(), None);
+
+        // Settle at landscape, then feed zero dimensions: settled size preserved.
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(
+            resize.reconcile(Some((0, 0)), Some((0, 1200))),
+            SurfaceSyncAction::Steady
+        );
+        assert_eq!(resize.settled_size(), Some((1920, 1200)));
+
+        // Explicit redraw_needed forces one Present with size_changed = true.
+        resize.mark_redraw_needed();
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Steady
+        );
+
+        // Detaching clears settled size so the next attach presents cleanly.
+        resize.on_surface_detached();
+        assert_eq!(resize.settled_size(), None);
+        assert_eq!(
+            resize.reconcile(Some((1920, 1200)), Some((1920, 1200))),
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
     }
 }

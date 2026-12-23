@@ -10,7 +10,7 @@
 use std::fmt;
 
 pub mod d3d11;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod gl;
 
 /// A colour with channels in `0..=1`.

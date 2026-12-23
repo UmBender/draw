@@ -363,6 +363,35 @@ pub trait Platform {
     fn next_idle(&mut self) -> impl Future<Output = ()> {
         self.next_frame()
     }
+
+    /// Current screen-edge safe-area insets in logical dp (non-zero on Android
+    /// edge-to-edge displays; zero on desktop platforms).
+    fn safe_insets(&self) -> crate::android::lifecycle::SafeInsets {
+        crate::android::lifecycle::SafeInsets::default()
+    }
+
+    /// Drains queued multi-pointer touch/pen motion batches since the last poll
+    /// (Android touch/stylus path; empty on desktop platforms).
+    fn drain_motion_batches(&mut self, _out: &mut Vec<crate::android::input::MotionBatch>) {}
+
+    /// Returns `true` once when the platform requested an immediate autosave
+    /// flush (e.g. Android `onPause`/`onStop`/`onSaveInstanceState`).
+    fn take_flush_autosave(&mut self) -> bool {
+        false
+    }
+
+    /// Returns `true` once when the platform requested an explicit redraw
+    /// (e.g. Android `onNativeWindowRedrawNeeded` or lagging `EGLSurface`
+    /// dequeue); defaults to `false` on desktop platforms.
+    fn take_redraw_needed(&mut self) -> bool {
+        false
+    }
+
+    /// Pops the next platform diagnostic debug line, if any; defaults to
+    /// `None` on desktop platforms.
+    fn take_debug_log(&mut self) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]

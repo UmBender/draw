@@ -10,7 +10,7 @@ pub mod diag;
 pub mod export;
 pub mod file;
 pub mod glyphs;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod gpu_native;
 pub mod input_map;
 pub mod minimap;

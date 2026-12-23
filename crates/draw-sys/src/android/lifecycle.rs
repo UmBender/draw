@@ -6,6 +6,14 @@ use crate::platform::{CloseState, WindowMetrics};
 /// Android baseline density (`160 dpi` = `1.0` logical scale).
 pub const BASELINE_DPI: f32 = 160.0;
 
+/// Minimum top safe-area clearance (status bar) in logical dp on Android 15
+/// edge-to-edge displays (ADR-T234-1).
+pub const ANDROID_MIN_TOP_INSET_DP: f32 = 28.0;
+
+/// Minimum bottom safe-area clearance (gesture/navigation bar) in logical dp
+/// on Android 15 edge-to-edge displays (ADR-T234-1).
+pub const ANDROID_MIN_BOTTOM_INSET_DP: f32 = 16.0;
+
 /// Content rectangle reported by `onContentRectChanged`, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ContentRect {
@@ -63,6 +71,19 @@ impl SafeInsets {
             right: to_dp(right_px),
         }
     }
+
+    /// Sanitizes non-finite/negative insets and enforces the Android 15
+    /// edge-to-edge status/navigation bar minimum floor (ADR-T234-1).
+    #[must_use]
+    pub fn with_android_edge_to_edge_floor(self) -> Self {
+        let clean = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+        Self {
+            top: clean(self.top).max(ANDROID_MIN_TOP_INSET_DP),
+            bottom: clean(self.bottom).max(ANDROID_MIN_BOTTOM_INSET_DP),
+            left: clean(self.left),
+            right: clean(self.right),
+        }
+    }
 }
 
 /// EGL window surface action triggered by a lifecycle command.
@@ -110,6 +131,8 @@ pub enum AppCmd {
         /// Surface height in physical pixels.
         height_px: u32,
     },
+    /// `onNativeWindowRedrawNeeded`.
+    RedrawNeeded,
     /// `onContentRectChanged` with the visible content rectangle.
     ContentRectChanged(ContentRect),
     /// `onWindowFocusChanged(true)`.
@@ -132,6 +155,10 @@ pub enum AppCmd {
 }
 
 /// Side effects requested by applying one [`AppCmd`] to [`LifecycleState`].
+// Four independent boolean side-effect flags (autosave flush, cache trim,
+// explicit redraw request, and inset change) can fire in any combination on a
+// single lifecycle command and are part of the public ADR-T234-1 contract.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LifecycleEffects {
     /// EGL surface action to execute.
@@ -144,6 +171,10 @@ pub struct LifecycleEffects {
     pub flush_autosave: bool,
     /// Whether the shell should trim non-essential caches (`onLowMemory`).
     pub trim_caches: bool,
+    /// Whether the native window requested an explicit redraw (`RedrawNeeded`).
+    pub redraw_needed: bool,
+    /// Whether safe-area insets changed during this transition.
+    pub insets_changed: bool,
 }
 
 /// Converts an Android DPI value into a logical scale factor (`dpi / 160.0`),
@@ -206,6 +237,65 @@ impl LifecycleState {
         }
     }
 
+    /// Clears a cached content rectangle from a previous window size so stale
+    /// coordinates are never recomputed against rotated dimensions (ADR-T234-1).
+    fn clear_stale_insets(&mut self) -> bool {
+        self.content_rect = None;
+        let prev = self.insets;
+        self.insets = SafeInsets::default();
+        insets_differ(prev, self.insets)
+    }
+
+    fn apply_init_window(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        density_dpi: u32,
+        effects: &mut LifecycleEffects,
+    ) {
+        let size_changed = self.width_px != width_px || self.height_px != height_px;
+        self.has_window = true;
+        self.width_px = width_px;
+        self.height_px = height_px;
+        self.scale = dpi_scale(density_dpi);
+        if size_changed {
+            effects.insets_changed = self.clear_stale_insets();
+        } else {
+            let prev = self.insets;
+            self.recompute_insets();
+            effects.insets_changed = insets_differ(prev, self.insets);
+        }
+        effects.surface = SurfaceAction::Create;
+        effects.resize = Some(self.window_metrics());
+    }
+
+    fn apply_config_changed(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        density_dpi: u32,
+        effects: &mut LifecycleEffects,
+    ) {
+        let new_scale = dpi_scale(density_dpi);
+        let scale_changed = (self.scale - new_scale).abs() > f32::EPSILON;
+        let has_valid_size = width_px > 0 && height_px > 0;
+        let size_changed =
+            has_valid_size && (self.width_px != width_px || self.height_px != height_px);
+        if size_changed {
+            self.width_px = width_px;
+            self.height_px = height_px;
+            self.scale = new_scale;
+            effects.insets_changed = self.clear_stale_insets();
+            effects.resize = Some(self.window_metrics());
+        } else if scale_changed {
+            self.scale = new_scale;
+            let prev = self.insets;
+            self.recompute_insets();
+            effects.insets_changed = insets_differ(prev, self.insets);
+            effects.resize = Some(self.window_metrics());
+        }
+    }
+
     /// Applies one [`AppCmd`] transition and returns its side effects.
     pub fn apply(&mut self, cmd: AppCmd) -> LifecycleEffects {
         let mut effects = LifecycleEffects::default();
@@ -235,15 +325,7 @@ impl LifecycleState {
                 width_px,
                 height_px,
                 density_dpi,
-            } => {
-                self.has_window = true;
-                self.width_px = width_px;
-                self.height_px = height_px;
-                self.scale = dpi_scale(density_dpi);
-                self.recompute_insets();
-                effects.surface = SurfaceAction::Create;
-                effects.resize = Some(self.window_metrics());
-            }
+            } => self.apply_init_window(width_px, height_px, density_dpi, &mut effects),
             AppCmd::TermWindow => {
                 self.has_window = false;
                 effects.surface = SurfaceAction::Destroy;
@@ -252,11 +334,13 @@ impl LifecycleState {
                 width_px,
                 height_px,
             } => {
-                let changed = self.width_px != width_px || self.height_px != height_px;
-                self.width_px = width_px;
-                self.height_px = height_px;
-                self.recompute_insets();
-                if changed {
+                if width_px == 0 || height_px == 0 {
+                    return effects;
+                }
+                if self.width_px != width_px || self.height_px != height_px {
+                    self.width_px = width_px;
+                    self.height_px = height_px;
+                    effects.insets_changed = self.clear_stale_insets();
                     effects.resize = Some(self.window_metrics());
                 }
             }
@@ -264,22 +348,15 @@ impl LifecycleState {
                 width_px,
                 height_px,
                 density_dpi,
-            } => {
-                let new_scale = dpi_scale(density_dpi);
-                let changed = self.width_px != width_px
-                    || self.height_px != height_px
-                    || (self.scale - new_scale).abs() > f32::EPSILON;
-                self.width_px = width_px;
-                self.height_px = height_px;
-                self.scale = new_scale;
-                self.recompute_insets();
-                if changed {
-                    effects.resize = Some(self.window_metrics());
-                }
-            }
+            } => self.apply_config_changed(width_px, height_px, density_dpi, &mut effects),
             AppCmd::ContentRectChanged(rect) => {
+                if is_transposed_content_rect(self.width_px, self.height_px, rect) {
+                    return effects;
+                }
                 self.content_rect = Some(rect);
+                let prev = self.insets;
                 self.recompute_insets();
+                effects.insets_changed = insets_differ(prev, self.insets);
             }
             AppCmd::GainedFocus => {
                 self.focused = true;
@@ -291,6 +368,9 @@ impl LifecycleState {
             }
             AppCmd::LowMemory => {
                 effects.trim_caches = true;
+            }
+            AppCmd::RedrawNeeded => {
+                effects.redraw_needed = true;
             }
         }
         effects
@@ -342,11 +422,39 @@ impl LifecycleState {
         }
     }
 
+    /// Current physical window dimensions `(width_px, height_px)`.
+    #[must_use]
+    pub fn physical_size(&self) -> (u32, u32) {
+        (self.width_px, self.height_px)
+    }
+
     /// Current safe-area insets in logical dp.
     #[must_use]
     pub fn safe_insets(&self) -> SafeInsets {
         self.insets
     }
+}
+
+/// Returns whether two [`SafeInsets`] differ meaningfully along any edge.
+fn insets_differ(prev: SafeInsets, next: SafeInsets) -> bool {
+    (prev.top - next.top).abs() > f32::EPSILON
+        || (prev.bottom - next.bottom).abs() > f32::EPSILON
+        || (prev.left - next.left).abs() > f32::EPSILON
+        || (prev.right - next.right).abs() > f32::EPSILON
+}
+
+/// Detects an out-of-order `ContentRect` from the previous orientation: one
+/// axis overflows the current window while the orthogonal axis falls short
+/// (ADR-T234-1).
+fn is_transposed_content_rect(width_px: u32, height_px: u32, rect: ContentRect) -> bool {
+    if width_px == 0 || height_px == 0 || width_px == height_px {
+        return false;
+    }
+    let w = i64::from(width_px);
+    let h = i64::from(height_px);
+    let right = i64::from(rect.right);
+    let bottom = i64::from(rect.bottom);
+    (right > w && bottom < h) || (bottom > h && right < w)
 }
 
 #[cfg(test)]
@@ -586,5 +694,300 @@ mod tests {
         assert!(destroy.flush_autosave);
         assert!(state.paused());
         assert_eq!(state.close_state(), CloseState::SessionEnding);
+    }
+
+    #[test]
+    fn lifecycle_config_changed_with_zero_size_preserves_window_dimensions() {
+        // Arrange: active 1920x1200 window at 240 dpi (scale 1.5).
+        let mut state = active_state();
+        assert_eq!(state.physical_size(), (1920, 1200));
+
+        // Act: ConfigChanged with (0, 0) and unchanged DPI preserves size and emits no resize.
+        let same_dpi = state.apply(AppCmd::ConfigChanged {
+            width_px: 0,
+            height_px: 0,
+            density_dpi: 240,
+        });
+
+        // Assert
+        assert_eq!(state.physical_size(), (1920, 1200));
+        assert_eq!(same_dpi.resize, None);
+
+        // Act: ConfigChanged with (0, 0) and new DPI preserves physical pixels and rescales metrics.
+        let new_dpi = state.apply(AppCmd::ConfigChanged {
+            width_px: 0,
+            height_px: 0,
+            density_dpi: 320,
+        });
+
+        // Assert
+        assert_eq!(state.physical_size(), (1920, 1200));
+        let Some(metrics) = new_dpi.resize else {
+            panic!("expected resize metrics when density changes");
+        };
+        assert!(approx_eq(metrics.scale, 2.0));
+        assert!(approx_eq(metrics.width, 960.0));
+        assert!(approx_eq(metrics.height, 600.0));
+
+        // Act: WindowResized with a zero axis is ignored.
+        let zero_resize = state.apply(AppCmd::WindowResized {
+            width_px: 0,
+            height_px: 1920,
+        });
+        assert_eq!(zero_resize.resize, None);
+        assert_eq!(state.physical_size(), (1920, 1200));
+    }
+
+    #[test]
+    fn lifecycle_redraw_needed_sets_redraw_flag_without_touching_surface() {
+        // Arrange
+        let mut state = active_state();
+
+        // Act
+        let effects = state.apply(AppCmd::RedrawNeeded);
+
+        // Assert
+        assert!(effects.redraw_needed);
+        assert_eq!(effects.surface, SurfaceAction::None);
+        assert_eq!(effects.resize, None);
+        assert_eq!(effects.focus, None);
+        assert!(!effects.flush_autosave);
+        assert!(!effects.trim_caches);
+        assert!(!effects.insets_changed);
+        assert!(state.has_window());
+        assert!(!state.paused());
+    }
+
+    #[test]
+    fn lifecycle_rapid_rotations_and_out_of_order_events_settle_cleanly() {
+        // Arrange
+        let mut state = active_state();
+
+        // Act: rapid L -> P -> L -> P -> L with transient zeroes, RedrawNeeded,
+        // and late out-of-order ContentRectChanged callbacks.
+        let _ = state.apply(AppCmd::ConfigChanged {
+            width_px: 0,
+            height_px: 0,
+            density_dpi: 240,
+        });
+        let to_portrait = state.apply(AppCmd::WindowResized {
+            width_px: 1200,
+            height_px: 1920,
+        });
+        let redraw = state.apply(AppCmd::RedrawNeeded);
+        // Late landscape rect arrives after rotation to portrait: must be ignored.
+        let stale_landscape = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 42,
+            right: 1920,
+            bottom: 1176,
+        }));
+        let valid_portrait = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 42,
+            right: 1200,
+            bottom: 1896,
+        }));
+        let back_landscape = state.apply(AppCmd::WindowResized {
+            width_px: 1920,
+            height_px: 1200,
+        });
+        let dup_config = state.apply(AppCmd::ConfigChanged {
+            width_px: 1920,
+            height_px: 1200,
+            density_dpi: 240,
+        });
+        let _ = state.apply(AppCmd::WindowResized {
+            width_px: 1200,
+            height_px: 1920,
+        });
+        let final_landscape = state.apply(AppCmd::WindowResized {
+            width_px: 1920,
+            height_px: 1200,
+        });
+        let final_rect = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 42,
+            right: 1920,
+            bottom: 1176,
+        }));
+
+        // Assert
+        assert!(to_portrait.resize.is_some());
+        assert!(redraw.redraw_needed);
+        assert!(!stale_landscape.insets_changed);
+        assert!(valid_portrait.insets_changed);
+        assert!(back_landscape.resize.is_some());
+        assert_eq!(dup_config.resize, None);
+        assert!(final_landscape.resize.is_some());
+        assert!(final_rect.insets_changed);
+
+        assert_eq!(state.physical_size(), (1920, 1200));
+        let metrics = state.window_metrics();
+        assert!(approx_eq(metrics.width, 1280.0));
+        assert!(approx_eq(metrics.height, 800.0));
+        assert!(approx_eq(metrics.scale, 1.5));
+
+        let insets = state.safe_insets();
+        assert!(approx_eq(insets.top, 28.0));
+        assert!(approx_eq(insets.bottom, 16.0));
+        assert!(approx_eq(insets.left, 0.0));
+        assert!(approx_eq(insets.right, 0.0));
+    }
+
+    #[test]
+    fn lifecycle_rotation_clears_stale_content_rect_from_previous_orientation() {
+        // Arrange: landscape 1920x1200 @ 240 dpi with landscape system bar rect.
+        let mut state = active_state();
+        let rect_fx = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 36,
+            right: 1920,
+            bottom: 1152,
+        }));
+        assert!(rect_fx.insets_changed);
+        assert!(approx_eq(state.safe_insets().top, 24.0));
+        assert!(approx_eq(state.safe_insets().bottom, 32.0));
+
+        // Act: rotate to portrait via WindowResized; old landscape ContentRect
+        // must be cleared rather than recomputed into a huge 512 dp bottom inset.
+        let to_portrait = state.apply(AppCmd::WindowResized {
+            width_px: 1200,
+            height_px: 1920,
+        });
+
+        // Assert
+        assert!(to_portrait.insets_changed);
+        let portrait_insets = state.safe_insets();
+        assert!(approx_eq(portrait_insets.top, 0.0));
+        assert!(approx_eq(portrait_insets.bottom, 0.0));
+        assert!(approx_eq(portrait_insets.left, 0.0));
+        assert!(approx_eq(portrait_insets.right, 0.0));
+
+        // Act: apply portrait ContentRect, then rotate back via ConfigChanged;
+        // old portrait ContentRect must be cleared rather than creating a 480 dp right inset.
+        let _ = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 36,
+            right: 1200,
+            bottom: 1872,
+        }));
+        let to_landscape = state.apply(AppCmd::ConfigChanged {
+            width_px: 1920,
+            height_px: 1200,
+            density_dpi: 240,
+        });
+
+        // Assert
+        assert!(to_landscape.insets_changed);
+        let landscape_insets = state.safe_insets();
+        assert!(approx_eq(landscape_insets.top, 0.0));
+        assert!(approx_eq(landscape_insets.bottom, 0.0));
+        assert!(approx_eq(landscape_insets.left, 0.0));
+        assert!(approx_eq(landscape_insets.right, 0.0));
+    }
+
+    #[test]
+    fn lifecycle_stale_transposed_content_rect_is_ignored() {
+        // Arrange: portrait 1200x1920 @ 240 dpi with valid portrait insets.
+        let mut state = active_state();
+        let _ = state.apply(AppCmd::WindowResized {
+            width_px: 1200,
+            height_px: 1920,
+        });
+        let _ = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 42,
+            right: 1200,
+            bottom: 1896,
+        }));
+
+        // Act: stale landscape ContentRect arrives out of order.
+        let stale_landscape = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 42,
+            right: 1920,
+            bottom: 1176,
+        }));
+
+        // Assert: ignored, preserving valid portrait insets.
+        assert!(!stale_landscape.insets_changed);
+        assert!(approx_eq(state.safe_insets().top, 28.0));
+        assert!(approx_eq(state.safe_insets().bottom, 16.0));
+        assert!(approx_eq(state.safe_insets().left, 0.0));
+        assert!(approx_eq(state.safe_insets().right, 0.0));
+
+        // Arrange: rotate back to landscape 1920x1200 with valid landscape insets.
+        let _ = state.apply(AppCmd::WindowResized {
+            width_px: 1920,
+            height_px: 1200,
+        });
+        let _ = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 42,
+            right: 1920,
+            bottom: 1176,
+        }));
+
+        // Act: stale portrait ContentRect arrives out of order.
+        let stale_portrait = state.apply(AppCmd::ContentRectChanged(ContentRect {
+            left: 0,
+            top: 42,
+            right: 1200,
+            bottom: 1896,
+        }));
+
+        // Assert: ignored, preserving valid landscape insets.
+        assert!(!stale_portrait.insets_changed);
+        assert!(approx_eq(state.safe_insets().top, 28.0));
+        assert!(approx_eq(state.safe_insets().bottom, 16.0));
+        assert!(approx_eq(state.safe_insets().left, 0.0));
+        assert!(approx_eq(state.safe_insets().right, 0.0));
+    }
+
+    #[test]
+    fn safe_insets_android_edge_to_edge_floor_enforces_status_and_nav_clearance() {
+        // Arrange
+        let zero = SafeInsets::default();
+        let larger = SafeInsets {
+            top: 40.0,
+            bottom: 32.0,
+            left: 12.0,
+            right: 8.0,
+        };
+        let invalid = SafeInsets {
+            top: f32::NAN,
+            bottom: -5.0,
+            left: f32::INFINITY,
+            right: -1.0,
+        };
+
+        // Act
+        let floored_zero = zero.with_android_edge_to_edge_floor();
+        let floored_larger = larger.with_android_edge_to_edge_floor();
+        let floored_invalid = invalid.with_android_edge_to_edge_floor();
+
+        // Assert
+        assert!(approx_eq(floored_zero.top, ANDROID_MIN_TOP_INSET_DP));
+        assert!(approx_eq(floored_zero.bottom, ANDROID_MIN_BOTTOM_INSET_DP));
+        assert!(approx_eq(floored_zero.left, 0.0));
+        assert!(approx_eq(floored_zero.right, 0.0));
+
+        assert!(approx_eq(floored_larger.top, 40.0));
+        assert!(approx_eq(floored_larger.bottom, 32.0));
+        assert!(approx_eq(floored_larger.left, 12.0));
+        assert!(approx_eq(floored_larger.right, 8.0));
+
+        assert!(floored_invalid.top.is_finite());
+        assert!(floored_invalid.bottom.is_finite());
+        assert!(floored_invalid.left.is_finite());
+        assert!(floored_invalid.right.is_finite());
+        assert!(approx_eq(floored_invalid.top, ANDROID_MIN_TOP_INSET_DP));
+        assert!(approx_eq(
+            floored_invalid.bottom,
+            ANDROID_MIN_BOTTOM_INSET_DP
+        ));
+        assert!(approx_eq(floored_invalid.left, 0.0));
+        assert!(approx_eq(floored_invalid.right, 0.0));
     }
 }

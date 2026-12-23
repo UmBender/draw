@@ -16,10 +16,20 @@ pub mod keymap;
 pub mod lifecycle;
 pub mod storage;
 
-use self::egl::SurfaceState;
-use self::input::{MotionDisposition, MotionSample};
+use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
+use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
 use self::storage::{AndroidPaths, SafQueue};
+
+/// Policy for applying the Android 15 edge-to-edge safe-area inset floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum InsetPolicy {
+    /// Report only exact insets computed from `ContentRect`.
+    #[default]
+    Exact,
+    /// Apply [`SafeInsets::with_android_edge_to_edge_floor`] on top of `ContentRect`.
+    EdgeToEdgeFloor,
+}
 
 /// Android implementation of [`crate::platform::Platform`] with a pure,
 /// host-testable command/event harness.
@@ -27,12 +37,20 @@ use self::storage::{AndroidPaths, SafQueue};
 pub struct AndroidPlatform {
     lifecycle: LifecycleState,
     surface: SurfaceState,
+    resize: SurfaceResizeState,
     events: VecDeque<RawEvent>,
+    motion_batches: VecDeque<MotionBatch>,
+    flush_autosave: bool,
+    redraw_needed: bool,
+    inset_policy: InsetPolicy,
+    debug_logs: VecDeque<String>,
     clipboard_text: Option<String>,
     clipboard_png: Vec<u8>,
     update_scheduled: bool,
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
+    #[cfg(target_os = "android")]
+    runtime: Option<Box<native_entry::NativeRuntime>>,
 }
 
 impl AndroidPlatform {
@@ -50,9 +68,11 @@ impl AndroidPlatform {
         match effects.surface {
             SurfaceAction::Create => {
                 let _ = self.surface.on_init_window();
+                self.resize.mark_redraw_needed();
             }
             SurfaceAction::Destroy => {
                 self.surface.on_term_window();
+                self.resize.on_surface_detached();
             }
             SurfaceAction::None => {}
         }
@@ -62,7 +82,27 @@ impl AndroidPlatform {
         if let Some(focused) = effects.focus {
             self.events.push_back(RawEvent::Focus(focused));
         }
+        if effects.flush_autosave {
+            self.flush_autosave = true;
+        }
+        if effects.redraw_needed {
+            self.redraw_needed = true;
+            self.resize.mark_redraw_needed();
+            self.schedule_update();
+        }
+        if effects.insets_changed {
+            self.redraw_needed = true;
+            self.schedule_update();
+        }
         effects
+    }
+
+    /// Returns the shared EGL context handle when running inside an Android
+    /// `NativeActivity`.
+    #[cfg(target_os = "android")]
+    #[must_use]
+    pub fn shared_gl(&self) -> Option<egl::SharedGl> {
+        self.runtime.as_ref().and_then(|rt| rt.shared_gl.clone())
     }
 
     /// Decodes a baseline mouse [`MotionSample`] into queued [`RawEvent`]s.
@@ -80,10 +120,102 @@ impl AndroidPlatform {
         self.events.extend(decoded);
     }
 
+    /// Enables or disables the Android 15 edge-to-edge safe-area inset floor
+    /// (ADR-T234-1).
+    pub fn set_edge_to_edge_insets(&mut self, enabled: bool) {
+        self.inset_policy = if enabled {
+            InsetPolicy::EdgeToEdgeFloor
+        } else {
+            InsetPolicy::Exact
+        };
+    }
+
+    /// Reconciles live `ANativeWindow` dimensions against the queried
+    /// `EGLSurface` backbuffer size, updating metrics, redraw scheduling, and
+    /// diagnostic logs (ADR-T234-1).
+    pub fn reconcile_surface(
+        &mut self,
+        window_size: Option<(u32, u32)>,
+        egl_size: Option<(u32, u32)>,
+    ) -> SurfaceSyncAction {
+        let action = self.resize.reconcile(window_size, egl_size);
+        match action {
+            SurfaceSyncAction::Steady => {}
+            SurfaceSyncAction::Present {
+                size: (width_px, height_px),
+                size_changed,
+                schedule_redraw,
+            } => {
+                let effects = self.push_cmd(AppCmd::WindowResized {
+                    width_px,
+                    height_px,
+                });
+                if size_changed || schedule_redraw || effects.resize.is_some() {
+                    self.redraw_needed = true;
+                    self.schedule_update();
+                }
+                if size_changed || schedule_redraw {
+                    self.push_surface_debug_log(window_size, egl_size, action);
+                }
+            }
+            SurfaceSyncAction::RecreateSurface { .. } => {
+                self.redraw_needed = true;
+                self.schedule_update();
+                self.push_surface_debug_log(window_size, egl_size, action);
+            }
+        }
+        action
+    }
+
+    fn fmt_opt_size(size: Option<(u32, u32)>) -> String {
+        match size {
+            Some((w, h)) => format!("{w}x{h}"),
+            None => "none".to_owned(),
+        }
+    }
+
+    fn push_surface_debug_log(
+        &mut self,
+        window_size: Option<(u32, u32)>,
+        egl_size: Option<(u32, u32)>,
+        action: SurfaceSyncAction,
+    ) {
+        let metrics = self.lifecycle.window_metrics();
+        let insets = self.safe_insets();
+        let size_class = if metrics.width >= 840.0 {
+            "Expanded"
+        } else if metrics.width >= 600.0 {
+            "Medium"
+        } else {
+            "Compact"
+        };
+        if self.debug_logs.len() >= 64 {
+            let _ = self.debug_logs.pop_front();
+        }
+        self.debug_logs.push_back(format!(
+            "android surface sync: win={} egl={} logical={:.0}x{:.0} dpi={:.2} insets=({:.0},{:.0},{:.0},{:.0}) class={} action={:?}",
+            Self::fmt_opt_size(window_size),
+            Self::fmt_opt_size(egl_size),
+            metrics.width,
+            metrics.height,
+            metrics.scale,
+            insets.top,
+            insets.bottom,
+            insets.left,
+            insets.right,
+            size_class,
+            action,
+        ));
+    }
+
     /// Current safe-area insets in logical dp (ready for T231).
     #[must_use]
     pub fn safe_insets(&self) -> SafeInsets {
-        self.lifecycle.safe_insets()
+        let insets = self.lifecycle.safe_insets();
+        match self.inset_policy {
+            InsetPolicy::EdgeToEdgeFloor => insets.with_android_edge_to_edge_floor(),
+            InsetPolicy::Exact => insets,
+        }
     }
 
     /// Takes and clears the sticky EGL surface/device-loss flag (ADR-T189-2).
@@ -116,6 +248,11 @@ impl AndroidPlatform {
 
 impl Platform for AndroidPlatform {
     fn poll(&mut self, out: &mut Vec<RawEvent>) {
+        #[cfg(target_os = "android")]
+        {
+            self.pump_native(0);
+            self.sync_live_window_size();
+        }
         out.extend(self.events.drain(..));
     }
 
@@ -154,12 +291,39 @@ impl Platform for AndroidPlatform {
 
     fn next_frame(&mut self) -> impl Future<Output = ()> {
         self.update_scheduled = false;
+        #[cfg(target_os = "android")]
+        self.pump_native(0);
         std::future::ready(())
     }
 
     fn next_idle(&mut self) -> impl Future<Output = ()> {
+        #[cfg(target_os = "android")]
+        {
+            let timeout_ms = if self.update_scheduled { 0 } else { -1 };
+            self.pump_native(timeout_ms);
+        }
         self.update_scheduled = false;
         std::future::ready(())
+    }
+
+    fn safe_insets(&self) -> SafeInsets {
+        Self::safe_insets(self)
+    }
+
+    fn drain_motion_batches(&mut self, out: &mut Vec<MotionBatch>) {
+        out.extend(self.motion_batches.drain(..));
+    }
+
+    fn take_flush_autosave(&mut self) -> bool {
+        std::mem::take(&mut self.flush_autosave)
+    }
+
+    fn take_redraw_needed(&mut self) -> bool {
+        std::mem::take(&mut self.redraw_needed)
+    }
+
+    fn take_debug_log(&mut self) -> Option<String> {
+        self.debug_logs.pop_front()
     }
 }
 
@@ -174,15 +338,58 @@ mod native_entry {
     use std::thread;
 
     use super::AndroidPlatform;
-    use super::egl::AndroidEglContext;
+    use super::egl::{AndroidEglContext, SharedGl, SurfaceSyncAction};
     use super::ffi::{
         AAssetManager, AInputQueue, ALooper, ANativeActivity, ANativeWindow, ARect, AndroidLib,
     };
     use super::lifecycle::{AppCmd, ContentRect};
     use super::storage::AndroidPaths;
-    use crate::platform::Platform;
+    use crate::platform::{CloseState, Platform};
 
     const LOOPER_ID_INPUT: c_int = 1;
+
+    /// Live NDK runtime attached to [`AndroidPlatform`] when launched from
+    /// [`ANativeActivity_onCreate`].
+    pub(super) struct NativeRuntime {
+        bridge: Arc<NativeAppBridge>,
+        android: AndroidLib,
+        looper: *mut ALooper,
+        pub(super) shared_gl: Option<SharedGl>,
+        active_window: *mut ANativeWindow,
+        active_input_queue: *mut AInputQueue,
+    }
+
+    impl std::fmt::Debug for NativeRuntime {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("NativeRuntime")
+                .field("has_gl", &self.shared_gl.is_some())
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl Drop for NativeRuntime {
+        fn drop(&mut self) {
+            if let Some(gl) = self.shared_gl.as_ref() {
+                gl.detach_window();
+            }
+            if !self.active_input_queue.is_null() {
+                // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                // SAFETY: `active_input_queue` is detached before exit.
+                unsafe { self.android.detach_input_queue(self.active_input_queue) };
+                self.active_input_queue = null_mut();
+            }
+            self.active_window = null_mut();
+            let mut state = self
+                .bridge
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.looper = None;
+            state.wake_fn = None;
+            state.exited = true;
+            self.bridge.condvar.notify_all();
+        }
+    }
 
     /// Raw NDK pointer synchronized across the Java UI and Rust app threads by
     /// [`NativeAppBridge`]'s mutex and `Condvar` handshakes.
@@ -354,6 +561,227 @@ mod native_entry {
         Some(unsafe { &*instance.cast::<Arc<NativeAppBridge>>() })
     }
 
+    impl AndroidPlatform {
+        /// Queries live `ANativeWindow` and `eglQuerySurface` pixel dimensions
+        /// and reconciles them via [`Self::reconcile_surface`] (ADR-T234-1).
+        ///
+        /// Runs once per frame inside [`Platform::poll`] after NDK events are
+        /// drained so `SharedGl::window_size()`, `WindowMetrics`, and
+        /// `SafeInsets` always match the dequeued backbuffer.
+        pub(super) fn sync_live_window_size(&mut self) {
+            let (win_size, egl_size, has_window, has_gl) = {
+                let Some(rt) = self.runtime.as_ref() else {
+                    return;
+                };
+                let win_size = if rt.active_window.is_null() {
+                    None
+                } else {
+                    // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+                    // SAFETY: `active_window` is live until `TermWindow`.
+                    let size = unsafe { rt.android.window_size(rt.active_window) };
+                    (size.0 > 0 && size.1 > 0).then_some(size)
+                };
+                let egl_size = rt.shared_gl.as_ref().and_then(SharedGl::query_surface_size);
+                (
+                    win_size,
+                    egl_size,
+                    !rt.active_window.is_null(),
+                    rt.shared_gl.is_some(),
+                )
+            };
+
+            match self.reconcile_surface(win_size, egl_size) {
+                SurfaceSyncAction::Steady => {}
+                SurfaceSyncAction::Present { size, .. } => {
+                    if let Some(gl) = self.runtime.as_ref().and_then(|rt| rt.shared_gl.as_ref()) {
+                        gl.set_window_size(size);
+                    }
+                }
+                SurfaceSyncAction::RecreateSurface { target_size } => {
+                    if !has_window || !has_gl {
+                        return;
+                    }
+                    let queried = {
+                        let Some(rt) = self.runtime.as_ref() else {
+                            return;
+                        };
+                        let Some(gl) = rt.shared_gl.as_ref() else {
+                            return;
+                        };
+                        // TEST: regression_t234_repeated_rotations_recreate_surface_bounded_without_seam
+                        // SAFETY: `active_window` is live until `TermWindow`.
+                        unsafe { gl.recreate_window_surface(rt.active_window, &rt.android) }
+                            .ok()
+                            .flatten()
+                    };
+                    self.resize.on_surface_recreated(queried);
+                    let follow_up = self.reconcile_surface(Some(target_size), queried);
+                    let active = match follow_up {
+                        SurfaceSyncAction::Present { size, .. } => Some(size),
+                        SurfaceSyncAction::Steady | SurfaceSyncAction::RecreateSurface { .. } => {
+                            queried
+                        }
+                    };
+                    if let Some(size) = active
+                        && let Some(gl) = self.runtime.as_ref().and_then(|rt| rt.shared_gl.as_ref())
+                    {
+                        gl.set_window_size(size);
+                    }
+                }
+            }
+        }
+
+        /// Polls the NDK `ALooper`, drains `AInputQueue`, and applies any
+        /// queued `NativeActivity` lifecycle commands.
+        pub(super) fn pump_native(&mut self, timeout_ms: i32) {
+            let Some(mut rt) = self.runtime.take() else {
+                return;
+            };
+            let ident = rt.android.looper_poll_once(timeout_ms);
+            if ident == LOOPER_ID_INPUT && !rt.active_input_queue.is_null() {
+                let mut raw_events = Vec::new();
+                let mut batches = Vec::new();
+                // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                // SAFETY: `active_input_queue` is attached to this thread's looper and
+                // stays live until `InputQueueDestroyed` finishes its `Condvar` handshake.
+                unsafe {
+                    rt.android.drain_input_queue(
+                        rt.active_input_queue,
+                        &mut raw_events,
+                        &mut batches,
+                    );
+                }
+                self.events.extend(raw_events);
+                self.motion_batches.extend(batches);
+            }
+
+            let pending: Vec<NativeCmd> = {
+                let mut state = rt
+                    .bridge
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.commands.drain(..).collect()
+            };
+
+            for cmd in pending {
+                match cmd {
+                    NativeCmd::Lifecycle(app_cmd) => {
+                        let _ = self.push_cmd(app_cmd);
+                    }
+                    NativeCmd::RedrawNeeded => {
+                        let _ = self.push_cmd(AppCmd::RedrawNeeded);
+                    }
+                    NativeCmd::InitWindow {
+                        window: SendPtr(window),
+                        asset_manager: SendPtr(asset_manager),
+                    } => {
+                        rt.active_window = window;
+                        if !window.is_null() {
+                            // TEST: lifecycle_create_start_resume_init_window_becomes_active
+                            // SAFETY: `window` and `asset_manager` are live until `TermWindow` / `Destroy`.
+                            let (width_px, height_px) = unsafe { rt.android.window_size(window) };
+                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+                            // SAFETY: `asset_manager` is valid for the activity's lifetime.
+                            let density_dpi = unsafe { rt.android.density_dpi(asset_manager) };
+                            let mut active_size = (width_px, height_px);
+                            if let Some(gl) = rt.shared_gl.as_ref() {
+                                // TEST: egl_surface_term_and_reinit_marks_device_lost_once
+                                // SAFETY: `window` stays valid until `detach_window` runs on `TermWindow`.
+                                if unsafe { gl.attach_window(window, &rt.android) }.is_ok()
+                                    && let Some(egl_sz) = gl.query_surface_size()
+                                {
+                                    active_size = egl_sz;
+                                }
+                                gl.set_window_size(active_size);
+                            }
+                            let _ = self.push_cmd(AppCmd::InitWindow {
+                                width_px: active_size.0,
+                                height_px: active_size.1,
+                                density_dpi,
+                            });
+                        }
+                    }
+                    NativeCmd::TermWindow { sync_seq } => {
+                        if let Some(gl) = rt.shared_gl.as_ref() {
+                            gl.detach_window();
+                        }
+                        rt.active_window = null_mut();
+                        let _ = self.push_cmd(AppCmd::TermWindow);
+                        rt.bridge.ack_sync(sync_seq);
+                    }
+                    NativeCmd::WindowResized {
+                        window: SendPtr(window),
+                    } => {
+                        if !window.is_null() {
+                            rt.active_window = window;
+                            self.schedule_update();
+                        }
+                    }
+                    NativeCmd::ConfigChanged {
+                        asset_manager: SendPtr(asset_manager),
+                    } => {
+                        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
+                        // SAFETY: `asset_manager` is valid for the activity's lifetime.
+                        let density_dpi = unsafe { rt.android.density_dpi(asset_manager) };
+                        let _ = self.push_cmd(AppCmd::ConfigChanged {
+                            width_px: 0,
+                            height_px: 0,
+                            density_dpi,
+                        });
+                        self.schedule_update();
+                    }
+                    NativeCmd::InputQueueCreated(SendPtr(queue)) => {
+                        if !queue.is_null() && !rt.looper.is_null() {
+                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                            // SAFETY: `queue` and `looper` are valid, live NDK handles.
+                            unsafe {
+                                rt.android
+                                    .attach_input_queue(queue, rt.looper, LOOPER_ID_INPUT);
+                            }
+                            rt.active_input_queue = queue;
+                        }
+                    }
+                    NativeCmd::InputQueueDestroyed {
+                        queue: SendPtr(queue),
+                        sync_seq,
+                    } => {
+                        if !queue.is_null() {
+                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                            // SAFETY: `queue` is live until this handshake completes.
+                            unsafe { rt.android.detach_input_queue(queue) };
+                        }
+                        if rt.active_input_queue == queue {
+                            rt.active_input_queue = null_mut();
+                        }
+                        rt.bridge.ack_sync(sync_seq);
+                    }
+                    NativeCmd::Destroy { sync_seq } => {
+                        if let Some(gl) = rt.shared_gl.as_ref() {
+                            gl.detach_window();
+                        }
+                        if !rt.active_input_queue.is_null() {
+                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
+                            // SAFETY: `active_input_queue` is detached before exit.
+                            unsafe { rt.android.detach_input_queue(rt.active_input_queue) };
+                            rt.active_input_queue = null_mut();
+                        }
+                        rt.active_window = null_mut();
+                        let _ = self.push_cmd(AppCmd::Destroy);
+                        rt.bridge.ack_sync(sync_seq);
+                    }
+                }
+            }
+            self.runtime = Some(rt);
+        }
+    }
+
+    #[cfg(not(test))]
+    // TEST: android_platform_pure_harness_implements_platform_trait
+    unsafe extern "Rust" {
+        fn __draw_android_main(platform: AndroidPlatform);
+    }
+
     fn run_app_thread(bridge: &Arc<NativeAppBridge>, initial_paths: Option<AndroidPaths>) {
         let Ok(android) = AndroidLib::load() else {
             let mut state = bridge
@@ -375,160 +803,44 @@ mod native_entry {
             state.wake_fn = Some(android.looper_wake_fn());
         }
 
+        let shared_gl = AndroidEglContext::new()
+            .ok()
+            .map(|ctx| SharedGl::new(ctx, (0, 0)));
+
         let mut platform = AndroidPlatform::new();
+        platform.set_edge_to_edge_insets(true);
         if let Some(paths) = initial_paths {
             platform.set_paths(paths);
         }
+        platform.runtime = Some(Box::new(NativeRuntime {
+            bridge: Arc::clone(bridge),
+            android,
+            looper,
+            shared_gl,
+            active_window: null_mut(),
+            active_input_queue: null_mut(),
+        }));
         let _ = platform.push_cmd(AppCmd::Create);
 
-        let mut egl = AndroidEglContext::new().ok();
-        let mut active_window: *mut ANativeWindow = null_mut();
-        let mut active_input_queue: *mut AInputQueue = null_mut();
-        let mut raw_events = Vec::new();
-        let mut running = true;
-
-        while running {
-            let timeout_ms = if platform.paused() { -1 } else { 16 };
-            let ident = android.looper_poll_once(timeout_ms);
-            if ident == LOOPER_ID_INPUT && !active_input_queue.is_null() {
-                raw_events.clear();
-                // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
-                // SAFETY: `active_input_queue` is attached to this thread's looper and
-                // stays live until `InputQueueDestroyed` finishes its `Condvar` handshake.
-                unsafe { android.drain_input_queue(active_input_queue, &mut raw_events) };
-                platform.events.extend(raw_events.drain(..));
+        // Wait for the first `ANativeWindow` surface before initializing GlGpu.
+        while platform.close_state() == CloseState::Open {
+            let ready = platform
+                .shared_gl()
+                .is_some_and(|gl| gl.has_surface() && gl.window_size().0 > 0);
+            if ready && !platform.paused() {
+                break;
             }
-
-            let pending: Vec<NativeCmd> = {
-                let mut state = bridge
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.commands.drain(..).collect()
-            };
-
-            for cmd in pending {
-                match cmd {
-                    NativeCmd::Lifecycle(app_cmd) => {
-                        let _ = platform.push_cmd(app_cmd);
-                    }
-                    NativeCmd::RedrawNeeded => {
-                        platform.schedule_update();
-                    }
-                    NativeCmd::InitWindow {
-                        window: SendPtr(window),
-                        asset_manager: SendPtr(asset_manager),
-                    } => {
-                        active_window = window;
-                        if !window.is_null() {
-                            // TEST: lifecycle_create_start_resume_init_window_becomes_active
-                            // SAFETY: `window` and `asset_manager` are live until `TermWindow` / `Destroy`.
-                            let (width_px, height_px) = unsafe { android.window_size(window) };
-                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
-                            // SAFETY: `asset_manager` is valid for the activity's lifetime.
-                            let density_dpi = unsafe { android.density_dpi(asset_manager) };
-                            if let Some(ctx) = egl.as_mut() {
-                                // TEST: egl_surface_term_and_reinit_marks_device_lost_once
-                                // SAFETY: `window` stays valid until `detach_window` runs on `TermWindow`.
-                                let _ = unsafe { ctx.attach_window(window, &android) };
-                            }
-                            let _ = platform.push_cmd(AppCmd::InitWindow {
-                                width_px,
-                                height_px,
-                                density_dpi,
-                            });
-                        }
-                    }
-                    NativeCmd::TermWindow { sync_seq } => {
-                        if let Some(ctx) = egl.as_mut() {
-                            ctx.detach_window();
-                        }
-                        active_window = null_mut();
-                        let _ = platform.push_cmd(AppCmd::TermWindow);
-                        bridge.ack_sync(sync_seq);
-                    }
-                    NativeCmd::WindowResized {
-                        window: SendPtr(window),
-                    } => {
-                        if !window.is_null() {
-                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
-                            // SAFETY: `window` is live until `TermWindow`.
-                            let (width_px, height_px) = unsafe { android.window_size(window) };
-                            let _ = platform.push_cmd(AppCmd::WindowResized {
-                                width_px,
-                                height_px,
-                            });
-                        }
-                    }
-                    NativeCmd::ConfigChanged {
-                        asset_manager: SendPtr(asset_manager),
-                    } => {
-                        // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
-                        // SAFETY: `asset_manager` is valid for the activity's lifetime.
-                        let density_dpi = unsafe { android.density_dpi(asset_manager) };
-                        let (width_px, height_px) = if active_window.is_null() {
-                            (0, 0)
-                        } else {
-                            // TEST: lifecycle_config_change_and_resize_emit_resize_with_dpi_scale
-                            // SAFETY: `active_window` is live until `TermWindow`.
-                            unsafe { android.window_size(active_window) }
-                        };
-                        let _ = platform.push_cmd(AppCmd::ConfigChanged {
-                            width_px,
-                            height_px,
-                            density_dpi,
-                        });
-                    }
-                    NativeCmd::InputQueueCreated(SendPtr(queue)) => {
-                        if !queue.is_null() && !looper.is_null() {
-                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
-                            // SAFETY: `queue` and `looper` are valid, live NDK handles.
-                            unsafe { android.attach_input_queue(queue, looper, LOOPER_ID_INPUT) };
-                            active_input_queue = queue;
-                        }
-                    }
-                    NativeCmd::InputQueueDestroyed {
-                        queue: SendPtr(queue),
-                        sync_seq,
-                    } => {
-                        if !queue.is_null() {
-                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
-                            // SAFETY: `queue` is live until this handshake completes.
-                            unsafe { android.detach_input_queue(queue) };
-                        }
-                        if active_input_queue == queue {
-                            active_input_queue = null_mut();
-                        }
-                        bridge.ack_sync(sync_seq);
-                    }
-                    NativeCmd::Destroy { sync_seq } => {
-                        if let Some(ctx) = egl.as_mut() {
-                            ctx.detach_window();
-                        }
-                        if !active_input_queue.is_null() {
-                            // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
-                            // SAFETY: `active_input_queue` is detached before exit.
-                            unsafe { android.detach_input_queue(active_input_queue) };
-                            active_input_queue = null_mut();
-                        }
-                        active_window = null_mut();
-                        let _ = platform.push_cmd(AppCmd::Destroy);
-                        bridge.ack_sync(sync_seq);
-                        running = false;
-                    }
-                }
-            }
+            platform.pump_native(-1);
         }
 
-        {
-            let mut state = bridge
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.looper = None;
-            state.wake_fn = None;
-            state.exited = true;
-            bridge.condvar.notify_all();
+        if platform.close_state() == CloseState::Open {
+            #[cfg(not(test))]
+            // TEST: android_platform_pure_harness_implements_platform_trait
+            // SAFETY: `__draw_android_main` is defined in the `draw` cdylib crate
+            // linked into `libdraw.so` alongside `draw-sys`.
+            unsafe {
+                __draw_android_main(platform);
+            }
         }
     }
 
@@ -934,5 +1246,131 @@ mod tests {
         assert!(destroy.flush_autosave);
         assert!(platform.paused());
         assert_eq!(platform.close_state(), CloseState::SessionEnding);
+    }
+
+    #[test]
+    fn adr_t234_1_exists_and_records_rotation_and_resize_contract() {
+        // Arrange
+        let adr_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/decisions/ADR-T234-1 Android rotation and EGL surface resize.md");
+
+        // Act
+        let text = fs::read_to_string(&adr_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", adr_path.display()));
+
+        // Assert
+        for required in [
+            "id: ADR-T234-1",
+            "status: accepted",
+            "SurfaceResizeState",
+            "SurfaceSyncAction",
+            "recreate_window_surface",
+            "is_surface_lost",
+            "with_android_edge_to_edge_floor",
+            "clear_window",
+            "take_redraw_needed",
+            "take_debug_log",
+            "__draw_android_main",
+        ] {
+            assert!(
+                text.contains(required),
+                "ADR-T234-1 missing required token `{required}`"
+            );
+        }
+    }
+
+    #[test]
+    fn android_platform_reconcile_surface_updates_metrics_redraw_and_debug_log() {
+        use self::egl::SurfaceSyncAction;
+        use self::lifecycle::{ANDROID_MIN_BOTTOM_INSET_DP, ANDROID_MIN_TOP_INSET_DP};
+
+        // Arrange: active landscape AndroidPlatform with edge-to-edge floor on.
+        let mut platform = AndroidPlatform::new();
+        platform.set_edge_to_edge_insets(true);
+        let _ = platform.push_cmd(AppCmd::Create);
+        let _ = platform.push_cmd(AppCmd::Start);
+        let _ = platform.push_cmd(AppCmd::Resume);
+        let _ = platform.push_cmd(AppCmd::InitWindow {
+            width_px: 1920,
+            height_px: 1200,
+            density_dpi: 240,
+        });
+        let mut drained = Vec::new();
+        platform.poll(&mut drained);
+        let _ = platform.take_redraw_needed();
+        while platform.take_debug_log().is_some() {}
+
+        // Act 1: initial settle at landscape.
+        let settled_land = platform.reconcile_surface(Some((1920, 1200)), Some((1920, 1200)));
+        assert_eq!(
+            settled_land,
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        let _ = platform.take_redraw_needed();
+        while platform.take_debug_log().is_some() {}
+
+        // Act 2: rotate to portrait with 1-frame EGL lag.
+        let lag = platform.reconcile_surface(Some((1200, 1920)), Some((1920, 1200)));
+
+        // Assert 2: renders at actual EGL size, flags redraw_needed, logs diagnostics.
+        assert_eq!(
+            lag,
+            SurfaceSyncAction::Present {
+                size: (1920, 1200),
+                size_changed: false,
+                schedule_redraw: true,
+            }
+        );
+        assert!(platform.take_redraw_needed());
+        assert!(!platform.take_redraw_needed());
+        let lag_log = platform.take_debug_log();
+        assert!(
+            lag_log
+                .as_deref()
+                .is_some_and(|line| line.contains("1200x1920") && line.contains("1920x1200")),
+            "expected rotation diagnostic line, got {lag_log:?}"
+        );
+
+        // Act 3: EGL dequeues the portrait backbuffer.
+        drained.clear();
+        let settled_port = platform.reconcile_surface(Some((1200, 1920)), Some((1200, 1920)));
+        platform.poll(&mut drained);
+
+        // Assert 3: metrics updated to portrait, Resize event queued, insets floored, log emitted.
+        assert_eq!(
+            settled_port,
+            SurfaceSyncAction::Present {
+                size: (1200, 1920),
+                size_changed: true,
+                schedule_redraw: false,
+            }
+        );
+        assert!(platform.take_redraw_needed());
+        let metrics = platform.window();
+        assert!(approx_eq(metrics.scale, 1.5));
+        assert!(approx_eq(metrics.width, 800.0));
+        assert!(approx_eq(metrics.height, 1280.0));
+        assert!(
+            drained.iter().any(|ev| matches!(
+                ev,
+                RawEvent::Resize(m) if approx_eq(m.width, 800.0) && approx_eq(m.height, 1280.0)
+            )),
+            "expected portrait Resize event, got {drained:?}"
+        );
+        let insets = Platform::safe_insets(&platform);
+        assert!(insets.top >= ANDROID_MIN_TOP_INSET_DP - 1e-4);
+        assert!(insets.bottom >= ANDROID_MIN_BOTTOM_INSET_DP - 1e-4);
+        assert!(approx_eq(insets.left, 0.0));
+        assert!(approx_eq(insets.right, 0.0));
+        assert!(platform.take_debug_log().is_some());
+
+        // Act 4: RedrawNeeded lifecycle command sets take_redraw_needed once.
+        let _ = platform.push_cmd(AppCmd::RedrawNeeded);
+        assert!(platform.take_redraw_needed());
+        assert!(!platform.take_redraw_needed());
     }
 }

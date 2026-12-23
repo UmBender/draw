@@ -10,7 +10,10 @@
 //! camera settles (ADR-T26-1). The embedded font is loaded at start-up
 //! (ADR-T29-1); an open text block's caret is part of the overlay.
 
-use draw_gfx::gpu::{Color, Filter, Gpu, GpuError, TargetDesc, View};
+use draw_gfx::gpu::{Color, Command, Filter, Geometry, Gpu, GpuError, TargetDesc, View};
+use draw_sys::android::input::{
+    MotionBatch, ToolType, TouchPhase, TouchSample, decode_motion_batch,
+};
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 #[cfg(target_os = "linux")]
@@ -30,7 +33,7 @@ use crate::core::command::Tool;
 use crate::core::document::ShapeId;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::{InputEvent, Key, Modifiers};
+use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::keymap::KeyChord;
 use crate::core::laser::{self, EditorState, Laser, Routed, Segment};
 use crate::core::minimap::{Fit, Minimap};
@@ -67,7 +70,7 @@ use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::tablet_ui::{self, Handedness, TabletRoute, TabletUiState, TouchMetrics};
 use crate::shell::toolbar::{self, Route};
-use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction};
+use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 
@@ -618,6 +621,8 @@ struct Gathered {
     dpi: f32,
     /// The editor changed.
     dirty: bool,
+    /// The platform explicitly asked for a full redraw (ADR-T234-1).
+    redraw_needed: bool,
     /// The dump chord was pressed.
     dump_asked: bool,
     /// The mark chord was pressed.
@@ -629,10 +634,24 @@ struct Gathered {
 }
 
 /// What the input phase keeps between frames.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct InputState {
     /// The events of the frame, reused so a frame does not allocate.
     raw: Vec<RawEvent>,
+    /// Multi-pointer touch/pen batches drained from Android `AInputQueue`.
+    motion_batches: Vec<MotionBatch>,
+    /// Decoded per-pointer touch/pen samples reused across frames.
+    touch_samples: Vec<TouchSample>,
+    /// Actions produced by [`TouchRouter`] reused across frames.
+    touch_actions: Vec<TouchAction>,
+    /// Touch/pen arbitration state machine (`P1`–`P4`, `G1`, `G2`, `G4`).
+    touch_router: TouchRouter,
+    /// Finger pointer id currently captured by the tablet touch UI.
+    ui_finger_id: Option<i32>,
+    /// Pending transient gesture notices to mirror into `TouchOverlay`.
+    pending_notices: Vec<GestureNotice>,
+    /// Pending hold-at-end shape recognition pulse positions.
+    pending_pulses: Vec<Vec2>,
     /// Effects accumulated while stepping the automaton during `gather_input`.
     effects: Vec<Effect>,
     /// The end-to-end hooks; inert unless the suite gives its files
@@ -640,6 +659,180 @@ struct InputState {
     hooks: Option<e2e::Hooks>,
     /// Adaptive tablet touch UI state (`--tablet-ui` or Android, T231).
     tablet_shell: TabletShell,
+}
+
+impl Default for InputState {
+    fn default() -> Self {
+        Self {
+            raw: Vec::new(),
+            motion_batches: Vec::new(),
+            touch_samples: Vec::new(),
+            touch_actions: Vec::new(),
+            touch_router: TouchRouter::new(TouchConfig::default()),
+            ui_finger_id: None,
+            pending_notices: Vec::new(),
+            pending_pulses: Vec::new(),
+            effects: Vec::new(),
+            hooks: None,
+            tablet_shell: TabletShell::default(),
+        }
+    }
+}
+
+/// Routes a single-finger [`TouchSample`] directly to the adaptive tablet UI
+/// when it lands on (or is already captured by) a UI surface. Returns
+/// `Some(dirty)` when the sample was consumed by the UI.
+fn try_route_finger_to_tablet_ui(
+    editor: &mut Editor,
+    state: &mut InputState,
+    sample: TouchSample,
+    safe_dpi: f32,
+) -> Option<bool> {
+    if !state.tablet_shell.enabled || sample.tool != ToolType::Finger {
+        return None;
+    }
+    let pos = Vec2::new(sample.x / safe_dpi, sample.y / safe_dpi);
+    let captured = match sample.phase {
+        TouchPhase::Down => {
+            let on_ui = editor.palette().is_some()
+                || tablet_ui::hits_ui(
+                    editor.viewport(),
+                    state.tablet_shell.insets,
+                    &state.tablet_shell.ui,
+                    editor,
+                    pos,
+                );
+            if on_ui && state.ui_finger_id.is_none() {
+                state.ui_finger_id = Some(sample.pointer_id);
+                true
+            } else {
+                false
+            }
+        }
+        TouchPhase::Move | TouchPhase::Up | TouchPhase::Cancel => {
+            state.ui_finger_id == Some(sample.pointer_id)
+        }
+        TouchPhase::HoverEnter | TouchPhase::HoverMove | TouchPhase::HoverExit => false,
+    };
+    if !captured {
+        return None;
+    }
+    let ui_event = match sample.phase {
+        TouchPhase::Down => Some(InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        }),
+        TouchPhase::Move => Some(InputEvent::PointerMove {
+            pos,
+            mods: Modifiers::NONE,
+        }),
+        TouchPhase::Up | TouchPhase::Cancel => {
+            state.ui_finger_id = None;
+            Some(InputEvent::PointerUp {
+                pos,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            })
+        }
+        TouchPhase::HoverEnter | TouchPhase::HoverMove | TouchPhase::HoverExit => None,
+    };
+    let dirty = ui_event.is_some_and(|ev| {
+        dispatch_with_shell(editor, &mut state.tablet_shell, ev, &mut state.effects)
+    });
+    Some(dirty)
+}
+
+/// Routes Android multi-pointer touch and pen [`MotionBatch`]es through the
+/// tablet touch UI (for finger taps on chrome) and [`TouchRouter`] (for canvas
+/// drawing, pan/zoom, palm rejection, and gestures).
+fn process_android_motion_batches<P: Platform>(
+    platform: &mut P,
+    editor: &mut Editor,
+    state: &mut InputState,
+    dpi: f32,
+) -> (bool, bool) {
+    let mut dirty = false;
+    let mut had_input = false;
+    state.motion_batches.clear();
+    platform.drain_motion_batches(&mut state.motion_batches);
+    if state.motion_batches.is_empty() && state.touch_router.pending_hold_deadline_ms().is_none() {
+        return (false, false);
+    }
+
+    let safe_dpi = if dpi.is_finite() && dpi > 0.0 {
+        dpi
+    } else {
+        1.0
+    };
+    state.touch_router.set_dpi(safe_dpi);
+    state
+        .touch_router
+        .set_finger_draws(state.tablet_shell.finger_draws);
+
+    state.touch_samples.clear();
+    for batch in &state.motion_batches {
+        decode_motion_batch(batch, &mut state.touch_samples);
+    }
+
+    let mut latest_time_ms: Option<u64> = None;
+    let samples = std::mem::take(&mut state.touch_samples);
+    for sample in samples {
+        latest_time_ms = Some(sample.time_ms);
+        had_input = true;
+
+        if let Some(ui_dirty) = try_route_finger_to_tablet_ui(editor, state, sample, safe_dpi) {
+            dirty |= ui_dirty;
+            continue;
+        }
+
+        state.touch_actions.clear();
+        state
+            .touch_router
+            .handle_sample(sample, editor.tool(), &mut state.touch_actions);
+        let actions = std::mem::take(&mut state.touch_actions);
+        for action in actions {
+            dirty |= apply_touch_action(editor, state, action);
+        }
+    }
+
+    if let Some(now_ms) = latest_time_ms {
+        state.touch_actions.clear();
+        state.touch_router.tick_hold(
+            now_ms,
+            || is_preview_recognizable(editor),
+            &mut state.touch_actions,
+        );
+        let actions = std::mem::take(&mut state.touch_actions);
+        for action in actions {
+            dirty |= apply_touch_action(editor, state, action);
+        }
+    }
+
+    if state.touch_router.pending_hold_deadline_ms().is_some() {
+        platform.schedule_update();
+    }
+
+    (dirty, had_input)
+}
+
+/// Applies one [`TouchAction`] through the tablet shell / editor and records
+/// overlay feedback notices or pulses.
+fn apply_touch_action(editor: &mut Editor, state: &mut InputState, action: TouchAction) -> bool {
+    match action {
+        TouchAction::Input(ev) => {
+            dispatch_with_shell(editor, &mut state.tablet_shell, ev, &mut state.effects)
+        }
+        TouchAction::Command(cmd) => apply_editor(editor, cmd, &mut state.effects),
+        TouchAction::Notice(notice) => {
+            state.pending_notices.push(notice);
+            true
+        }
+        TouchAction::ShapeRecognizedFeedback { pos } => {
+            state.pending_pulses.push(pos);
+            true
+        }
+    }
 }
 
 /// The input phase of a frame: the window metrics, the events of
@@ -652,11 +845,33 @@ fn gather_input<P: Platform>(
     state: &mut InputState,
     laser: &mut LaserLayer,
 ) -> Gathered {
+    let mut dirty = false;
+    state.effects.clear();
+    state.raw.clear();
+    // Poll platform events before reading `window()` and `safe_insets()` so
+    // any rotation or resize drained during `poll()` takes effect in this very
+    // frame (ADR-T234-1).
+    platform.poll(&mut state.raw);
+    while let Some(line) = platform.take_debug_log() {
+        diag::log(Level::Debug, &line);
+    }
+    let redraw_needed = platform.take_redraw_needed();
+    dirty |= redraw_needed;
     let metrics = platform.window();
     let viewport = Vec2::new(metrics.width, metrics.height);
     let dpi = metrics.scale;
-    let mut dirty = false;
-    state.effects.clear();
+    let prev_insets = state.tablet_shell.insets;
+    let insets = platform.safe_insets();
+    if (prev_insets.top - insets.top).abs() > f32::EPSILON
+        || (prev_insets.bottom - insets.bottom).abs() > f32::EPSILON
+        || (prev_insets.left - insets.left).abs() > f32::EPSILON
+        || (prev_insets.right - insets.right).abs() > f32::EPSILON
+    {
+        dirty = true;
+    }
+    collector.set_dpi(dpi);
+    state.tablet_shell.dpi = dpi;
+    state.tablet_shell.insets = insets;
     if !viewport.approx_eq(editor.viewport(), RESIZE_EPS_PX) {
         dirty |= step_editor(
             editor,
@@ -664,11 +879,7 @@ fn gather_input<P: Platform>(
             &mut state.effects,
         );
     }
-    collector.set_dpi(dpi);
-    state.tablet_shell.dpi = dpi;
     collector.set_now(Instant::now());
-    state.raw.clear();
-    platform.poll(&mut state.raw);
     for event in state.raw.drain(..) {
         collector.handle(event);
     }
@@ -711,11 +922,16 @@ fn gather_input<P: Platform>(
                 dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
     }
+    let (touch_dirty, touch_had_input) =
+        process_android_motion_batches(platform, editor, state, dpi);
+    dirty |= touch_dirty;
+    had_input |= touch_had_input;
     Gathered {
         metrics,
         viewport,
         dpi,
         dirty,
+        redraw_needed,
         dump_asked,
         mark_asked,
         had_input,
@@ -756,10 +972,9 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = InputState {
-        raw: Vec::new(),
-        effects: Vec::new(),
         hooks: e2e::Hooks::from_files(&e2e_files),
         tablet_shell: TabletShell::new(tablet_ui_enabled(tablet_ui)),
+        ..InputState::default()
     };
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
@@ -767,38 +982,32 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut output = Presenter::default();
     output.pace(&mut platform, ctx.gpu());
     loop {
-        let Gathered {
-            metrics,
-            viewport,
-            dpi,
-            mut dirty,
-            dump_asked,
-            mark_asked,
-            had_input,
-            effects,
-        } = gather_input(
+        let mut gathered = gather_input(
             &mut platform,
             &mut collector,
             &mut editor,
             &mut input,
             &mut laser,
         );
-        dirty |= tick_turn_overlays(
+        frame.rerender |= gathered.redraw_needed;
+        gathered.dirty |= tick_turn_overlays(
             &mut platform,
-            mark_asked,
+            gathered.mark_asked,
             &mut collector,
             &editor,
             &mut recorder,
             &mut frame,
             &mut laser,
+            &mut input,
+            &mut autosaver,
         );
-        export_pending = arm_export(export_pending, &effects, &editor, &mut frame);
-        ctx.sync_window(metrics);
-        output.resize(ctx.gpu_mut(), metrics);
+        export_pending = arm_export(export_pending, &gathered.effects, &editor, &mut frame);
+        ctx.sync_window(gathered.metrics);
+        output.resize(ctx.gpu_mut(), gathered.metrics);
         serve_effects(
             &mut platform,
             &mut ctx,
-            &effects,
+            &gathered.effects,
             &mut editor,
             &mut frame,
             &mut svg_writes,
@@ -812,15 +1021,15 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut frame,
             &mut export_pending,
             &svg_writes,
-            viewport,
-            dpi,
-            dirty,
+            gathered.viewport,
+            gathered.dpi,
+            gathered.dirty,
             &laser,
             &mut collector,
             &mut recorder,
-            had_input,
+            gathered.had_input,
             &mut autosaver,
-            dump_asked,
+            gathered.dump_asked,
             input.hooks.as_mut(),
             &input.tablet_shell,
         )
@@ -829,6 +1038,68 @@ pub async fn run<P: Platform, G: Gpu>(
             return;
         }
         ctx = output.recover(&mut platform, ctx, &mut frame);
+    }
+}
+
+/// Mirrors touch/pen hover cursor, gesture notices, and hold-at-end pulses
+/// into `frame.touch_overlay`, and flushes autosave if the platform paused.
+fn sync_touch_overlay<P: Platform, G: Gpu>(
+    platform: &mut P,
+    input: &mut InputState,
+    frame: &mut CachedFrame<G>,
+    autosaver: &mut Autosaver,
+    editor: &Editor,
+) -> bool {
+    if platform.take_flush_autosave() {
+        autosaver.flush(editor);
+    }
+    let now = Instant::now();
+    let mut dirty = false;
+    let next_hover = input.touch_router.hover_cursor();
+    if frame.touch_overlay.hover() != next_hover {
+        frame.touch_overlay.set_hover(next_hover);
+        dirty = true;
+    }
+    for notice in input.pending_notices.drain(..) {
+        frame.touch_overlay.set_notice(notice, now);
+        dirty = true;
+    }
+    for pos in input.pending_pulses.drain(..) {
+        frame.touch_overlay.trigger_pulse(pos, now);
+        dirty = true;
+    }
+    if frame.touch_overlay.is_animating(now) {
+        platform.schedule_update();
+        dirty = true;
+    }
+    dirty
+}
+
+/// Entry point called by `draw-sys`'s `ANativeActivity_onCreate` thread once
+/// the first `ANativeWindow` EGL surface is active (T229–T231).
+#[cfg(target_os = "android")]
+pub fn run_android(platform: draw_sys::android::AndroidPlatform) {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let Some(shared_gl) = platform.shared_gl() else {
+        return;
+    };
+    let Ok(gpu) = crate::shell::gpu_native::AndroidGpu::new(shared_gl) else {
+        return;
+    };
+
+    let mut options = Options::default();
+    options.tablet_ui = true;
+    let choice = tablet::choose(crate::shell::options::TabletMode::On, None);
+
+    let mut future = std::pin::pin!(run(platform, gpu, options, Backend::Android, choice));
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(()) = future.as_mut().poll(&mut cx) {
+            return;
+        }
+        std::thread::yield_now();
     }
 }
 
@@ -848,6 +1119,7 @@ fn init_cached_frame<G: Gpu>(
 
 /// Advances per-turn mark badge and laser trail timers, scheduling a wake
 /// while the laser is still fading.
+#[allow(clippy::too_many_arguments)]
 fn tick_turn_overlays<P: Platform, G: Gpu>(
     platform: &mut P,
     mark_asked: bool,
@@ -856,8 +1128,10 @@ fn tick_turn_overlays<P: Platform, G: Gpu>(
     recorder: &mut FrameRecorder,
     frame: &mut CachedFrame<G>,
     laser: &mut LaserLayer,
+    input: &mut InputState,
+    autosaver: &mut Autosaver,
 ) -> bool {
-    let mut dirty = false;
+    let mut dirty = sync_touch_overlay(platform, input, frame, autosaver, editor);
     if mark_asked && let Some(number) = recorder.mark(collector, editor) {
         frame.badge.show(number, Instant::now());
         dirty = true;
@@ -977,6 +1251,9 @@ impl Presenter {
             return;
         }
         let result = gpu.resize_window((width, height));
+        if matches!(result, Err(GpuError::DeviceLost)) {
+            self.lost = true;
+        }
         went_well(result, &mut self.resize_failure, "window resize");
     }
 
@@ -986,9 +1263,15 @@ impl Presenter {
     fn present<P: Platform, G: Gpu>(&mut self, platform: &mut P, gpu: &mut G, drawn: bool) {
         // What was drawn went with a lost device; the new one has no image.
         self.lost |= gpu.take_device_lost();
-        let presented = drawn
-            && !self.lost
-            && went_well(gpu.present(), &mut self.present_failure, "window present");
+        let presented = if drawn && !self.lost {
+            let result = gpu.present();
+            if matches!(result, Err(GpuError::DeviceLost)) {
+                self.lost = true;
+            }
+            went_well(result, &mut self.present_failure, "window present")
+        } else {
+            false
+        };
         if presented && !self.shown {
             self.shown = true;
             diag::log(Level::Info, "first frame presented");
@@ -2023,11 +2306,21 @@ impl<G: Gpu> CachedFrame<G> {
         if redraw == Redraw::Moved {
             // The moved layer may not cover the window; wake again until the
             // camera settles (ADR-T26-1).
-            ctx.clear_window(hex_color(theme::CANVAS));
             self.wake = true;
         }
         let dest = blit_rect(&cached.camera, &camera, self.layer);
-        blit_layer(ctx, document, &mut self.filter, blit_filter(redraw), dest);
+        // Always clear FBO 0 and blit the cached layer in a single pass so
+        // stale triple-buffered swapchain pixels never bleed through on
+        // resize/rotation while preserving the 2-submit frame budget
+        // (ADR-T234-1).
+        blit_layer(
+            ctx,
+            document,
+            &mut self.filter,
+            blit_filter(redraw),
+            dest,
+            hex_color(theme::CANVAS),
+        );
         draw_overlay(
             ctx,
             editor,
@@ -2078,6 +2371,7 @@ impl<G: Gpu> CachedFrame<G> {
     ) {
         let margin = layer_margin(size);
         if self.key.as_ref().is_none_or(|cached| cached.size != size) {
+            self.document = None;
             self.document = self.new_target(ctx, layer_size(size, margin));
             self.filter = FRAME_FILTER;
         }
@@ -2159,6 +2453,9 @@ impl<G: Gpu> CachedFrame<G> {
                 scene.draw_revision(ctx, revision, &shapes, &overlay.hidden, cam, port);
             }
         };
+        if self.key.as_ref().is_some_and(|cached| cached.size != size) {
+            self.document = None;
+        }
         if forced {
             let margin = layer_margin(size);
             if self.key.as_ref().is_none_or(|cached| cached.size != size) || self.document.is_none()
@@ -2296,14 +2593,16 @@ impl<G: Gpu> CachedFrame<G> {
     }
 }
 
-/// Blits the layer `document` over `dest` (if any), after switching its
-/// texture from the filter `current` to `wanted`.
+/// Clears `FBO 0` to `clear` and blits the layer `document` over `dest` (if
+/// any) in a single pass, after switching its texture from `current` to
+/// `wanted` (ADR-T234-1).
 fn blit_layer<G: Gpu>(
     ctx: &mut RenderCtx<G>,
     document: &G::Target,
     current: &mut Filter,
     wanted: Filter,
     dest: Option<Aabb>,
+    clear: Color,
 ) {
     let texture = ctx.gpu_mut().target_texture(document);
     if wanted != *current {
@@ -2312,16 +2611,22 @@ fn blit_layer<G: Gpu>(
             *current = wanted;
         }
     }
-    if let Some(dest) = dest {
-        blit(ctx, &texture, dest);
-    }
-}
-
-/// Draws a resolved layer `texture` stretched over `dest`, in window
-/// pixels.
-fn blit<G: Gpu>(ctx: &mut RenderCtx<G>, texture: &G::Texture, dest: Aabb) {
-    // GL textures start at the bottom row.
-    ctx.draw_texture_quad(texture, dest, true);
+    let draws = if let Some(dest) = dest {
+        // GL textures start at the bottom row.
+        let (vertices, indices) = render::texture_quad(dest, true, [255; 4]);
+        vec![Command::Draw {
+            pipeline: ctx.alpha_pipeline(),
+            texture: Some(texture),
+            geometry: Geometry::Inline {
+                vertices: vertices.to_vec(),
+                indices: indices.to_vec(),
+            },
+        }]
+    } else {
+        Vec::new()
+    };
+    let list = render::wrap_pass::<G>(None, ctx.window(), Some(clear), draws);
+    ctx.submit(&list);
 }
 
 /// Framebuffer size in physical pixels for a logical `viewport`, at least 1×1.
@@ -5502,5 +5807,392 @@ mod tests {
                 "ADR-T231-1 missing required contract token `{required}`"
             );
         }
+    }
+
+    #[test]
+    fn cached_frame_rotation_clears_window_and_rebuilds_document_layer() {
+        use crate::shell::recording::{GpuCall, RecordingGpu};
+        use draw_gfx::gpu::{Command, View};
+
+        // Arrange: tablet shell starting in landscape 1280x800 @ 1.5x (1920x1200 px).
+        let mut ctx = RenderCtx::new(RecordingGpu::new());
+        let mut editor = Editor::new();
+        let mut frame = CachedFrame::new(1, false);
+        let shell = TabletShell::new(true);
+        let canvas_clear = hex_color(theme::CANVAS);
+
+        let has_window_clear = |calls: &[GpuCall], expected_view: View| {
+            calls.iter().any(|call| match call {
+                GpuCall::Submit { commands } => commands.iter().any(|cmd| {
+                    matches!(
+                        cmd,
+                        Command::BeginPass {
+                            target: None,
+                            view,
+                            clear: Some(color),
+                        } if approx_eq(view.width, expected_view.width, 1e-3)
+                            && approx_eq(view.height, expected_view.height, 1e-3)
+                            && approx_eq(color.r, canvas_clear.r, 1e-4)
+                            && approx_eq(color.g, canvas_clear.g, 1e-4)
+                            && approx_eq(color.b, canvas_clear.b, 1e-4)
+                            && approx_eq(color.a, canvas_clear.a, 1e-4)
+                    )
+                }),
+                GpuCall::CreateBuffer { .. }
+                | GpuCall::CreateTexture { .. }
+                | GpuCall::WriteTexture { .. }
+                | GpuCall::CreateTarget { .. }
+                | GpuCall::Pipeline { .. }
+                | GpuCall::SetFilter { .. }
+                | GpuCall::ReadTexture { .. } => false,
+            })
+        };
+
+        let target_sizes = |calls: &[GpuCall]| -> Vec<(u32, u32)> {
+            calls
+                .iter()
+                .filter_map(|call| match call {
+                    GpuCall::CreateTarget { desc, .. } => Some((desc.width, desc.height)),
+                    GpuCall::CreateBuffer { .. }
+                    | GpuCall::CreateTexture { .. }
+                    | GpuCall::WriteTexture { .. }
+                    | GpuCall::Pipeline { .. }
+                    | GpuCall::SetFilter { .. }
+                    | GpuCall::ReadTexture { .. }
+                    | GpuCall::Submit { .. } => None,
+                })
+                .collect()
+        };
+
+        // Act 1: initial landscape frame.
+        let land_vp = Vec2::new(1280.0, 800.0);
+        let land_view = View {
+            width: land_vp.x,
+            height: land_vp.y,
+        };
+        ctx.set_window(land_view, 1.5);
+        editor.handle(InputEvent::Resize { size: land_vp });
+        let _ = frame.present(&mut ctx, &editor, land_vp, 1.5, true, &[], &shell);
+        let land_calls = ctx.gpu_mut().take_calls();
+
+        // Assert 1: document layer is landscape and FBO 0 is cleared to theme::CANVAS.
+        let land_targets = target_sizes(&land_calls);
+        assert!(
+            land_targets.iter().any(|&(w, h)| w > h),
+            "expected landscape document target, got {land_targets:?}"
+        );
+        assert!(
+            has_window_clear(&land_calls, land_view),
+            "expected FBO 0 clear on initial landscape frame"
+        );
+
+        // Act 2: rotate to portrait 800x1280 @ 1.5x (1200x1920 px).
+        let port_vp = Vec2::new(800.0, 1280.0);
+        let port_view = View {
+            width: port_vp.x,
+            height: port_vp.y,
+        };
+        ctx.set_window(port_view, 1.5);
+        editor.handle(InputEvent::Resize { size: port_vp });
+        let _ = frame.present(&mut ctx, &editor, port_vp, 1.5, false, &[], &shell);
+        let port_calls = ctx.gpu_mut().take_calls();
+
+        // Assert 2: document layer rebuilt for portrait and FBO 0 cleared across portrait viewport.
+        let port_targets = target_sizes(&port_calls);
+        assert!(
+            port_targets.iter().any(|&(w, h)| h > w),
+            "expected rebuilt portrait document target, got {port_targets:?}"
+        );
+        assert!(
+            has_window_clear(&port_calls, port_view),
+            "expected FBO 0 clear on portrait rotation frame"
+        );
+
+        // Act 3: rotate back to landscape 1280x800 @ 1.5x.
+        ctx.set_window(land_view, 1.5);
+        editor.handle(InputEvent::Resize { size: land_vp });
+        let _ = frame.present(&mut ctx, &editor, land_vp, 1.5, false, &[], &shell);
+        let back_calls = ctx.gpu_mut().take_calls();
+
+        // Assert 3: document layer rebuilt for landscape again and FBO 0 cleared.
+        let back_targets = target_sizes(&back_calls);
+        assert!(
+            back_targets.iter().any(|&(w, h)| w > h),
+            "expected rebuilt landscape document target, got {back_targets:?}"
+        );
+        assert!(
+            has_window_clear(&back_calls, land_view),
+            "expected FBO 0 clear after rotating back to landscape"
+        );
+    }
+
+    struct PollMutatingPlatform {
+        metrics: WindowMetrics,
+        insets: draw_sys::android::lifecycle::SafeInsets,
+        pending_rotation: Option<(WindowMetrics, draw_sys::android::lifecycle::SafeInsets)>,
+        redraw_needed: bool,
+        debug_log: Option<String>,
+    }
+
+    impl Platform for PollMutatingPlatform {
+        fn poll(&mut self, out: &mut Vec<RawEvent>) {
+            if let Some((metrics, insets)) = self.pending_rotation.take() {
+                self.metrics = metrics;
+                self.insets = insets;
+                self.redraw_needed = true;
+                self.debug_log = Some("android rotation 1200x1920".to_owned());
+                out.push(RawEvent::Resize(metrics));
+            }
+        }
+
+        fn window(&mut self) -> WindowMetrics {
+            self.metrics
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn safe_insets(&self) -> draw_sys::android::lifecycle::SafeInsets {
+            self.insets
+        }
+
+        fn take_redraw_needed(&mut self) -> bool {
+            std::mem::take(&mut self.redraw_needed)
+        }
+
+        fn take_debug_log(&mut self) -> Option<String> {
+            self.debug_log.take()
+        }
+    }
+
+    #[test]
+    fn gather_input_applies_poll_resize_and_insets_in_same_frame() {
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        // Arrange: start in landscape; arm a rotation that only takes effect during poll().
+        let landscape = WindowMetrics {
+            width: 1280.0,
+            height: 800.0,
+            scale: 1.5,
+        };
+        let portrait = WindowMetrics {
+            width: 800.0,
+            height: 1280.0,
+            scale: 1.5,
+        };
+        let mut platform = PollMutatingPlatform {
+            metrics: landscape,
+            insets: SafeInsets {
+                top: 28.0,
+                bottom: 16.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            pending_rotation: None,
+            redraw_needed: false,
+            debug_log: None,
+        };
+        let mut editor = Editor::new();
+        let mut collector = Collector::new();
+        let mut laser = LaserLayer::new();
+        let mut state = InputState::default();
+
+        // Frame 1: settles landscape.
+        let frame1 = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+        assert!(frame1.viewport.approx_eq(Vec2::new(1280.0, 800.0), 1e-3));
+
+        // Act: arm portrait rotation + new insets delivered during Frame 2's poll().
+        platform.pending_rotation = Some((
+            portrait,
+            SafeInsets {
+                top: 32.0,
+                bottom: 20.0,
+                left: 0.0,
+                right: 0.0,
+            },
+        ));
+        let frame2 = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+
+        // Assert: metrics, viewport, editor, insets, and debug log all reflect portrait
+        // in the very same frame (no 1-frame lag).
+        assert!(approx_eq(frame2.metrics.width, 800.0, 1e-3));
+        assert!(approx_eq(frame2.metrics.height, 1280.0, 1e-3));
+        assert!(frame2.viewport.approx_eq(Vec2::new(800.0, 1280.0), 1e-3));
+        assert!(editor.viewport().approx_eq(Vec2::new(800.0, 1280.0), 1e-3));
+        assert!(approx_eq(state.tablet_shell.insets.top, 32.0, 1e-3));
+        assert!(approx_eq(state.tablet_shell.insets.bottom, 20.0, 1e-3));
+        assert!(frame2.dirty);
+        assert!(platform.debug_log.is_none());
+
+        // Act: redraw_needed alone (without resize) also marks the frame dirty.
+        platform.redraw_needed = true;
+        let frame3 = gather_input(
+            &mut platform,
+            &mut collector,
+            &mut editor,
+            &mut state,
+            &mut laser,
+        );
+        assert!(frame3.dirty);
+    }
+
+    /// Wrapper whose `present()` returns `GpuError::DeviceLost` without
+    /// setting a separate sticky `take_device_lost()` flag.
+    struct SwapLossGpu {
+        inner: crate::shell::recording::RecordingGpu,
+        fail_next_present: bool,
+    }
+
+    impl draw_gfx::gpu::Gpu for SwapLossGpu {
+        type Buffer = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Buffer;
+        type Texture = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Texture;
+        type Target = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Target;
+        type Pipeline = <crate::shell::recording::RecordingGpu as draw_gfx::gpu::Gpu>::Pipeline;
+
+        fn create_buffer(
+            &mut self,
+            vertices: &[draw_gfx::gpu::Vertex],
+            indices: &[u32],
+        ) -> Result<Self::Buffer, draw_gfx::gpu::GpuError> {
+            self.inner.create_buffer(vertices, indices)
+        }
+
+        fn create_texture(
+            &mut self,
+            desc: draw_gfx::gpu::TextureDesc,
+            rgba: &[u8],
+        ) -> Result<Self::Texture, draw_gfx::gpu::GpuError> {
+            self.inner.create_texture(desc, rgba)
+        }
+
+        fn write_texture(
+            &mut self,
+            texture: &Self::Texture,
+            rect: [u32; 4],
+            rgba: &[u8],
+        ) -> Result<(), draw_gfx::gpu::GpuError> {
+            self.inner.write_texture(texture, rect, rgba)
+        }
+
+        fn create_target(
+            &mut self,
+            desc: draw_gfx::gpu::TargetDesc,
+        ) -> Result<Self::Target, draw_gfx::gpu::GpuError> {
+            self.inner.create_target(desc)
+        }
+
+        fn target_texture(&self, target: &Self::Target) -> Self::Texture {
+            self.inner.target_texture(target)
+        }
+
+        fn set_filter(
+            &mut self,
+            texture: &Self::Texture,
+            filter: draw_gfx::gpu::Filter,
+        ) -> Result<(), draw_gfx::gpu::GpuError> {
+            self.inner.set_filter(texture, filter)
+        }
+
+        fn read_texture(
+            &mut self,
+            texture: &Self::Texture,
+        ) -> Result<Vec<u8>, draw_gfx::gpu::GpuError> {
+            self.inner.read_texture(texture)
+        }
+
+        fn pipeline(&mut self, desc: draw_gfx::gpu::PipelineDesc) -> Self::Pipeline {
+            self.inner.pipeline(desc)
+        }
+
+        fn submit(
+            &mut self,
+            list: &draw_gfx::gpu::CommandList<Self>,
+        ) -> Result<(), draw_gfx::gpu::GpuError> {
+            let mut inner_list: draw_gfx::gpu::CommandList<crate::shell::recording::RecordingGpu> =
+                draw_gfx::gpu::CommandList::new();
+            for cmd in list.commands() {
+                inner_list.push(cmd.clone());
+            }
+            self.inner.submit(&inner_list)
+        }
+
+        fn present(&mut self) -> Result<(), draw_gfx::gpu::GpuError> {
+            if std::mem::take(&mut self.fail_next_present) {
+                return Err(draw_gfx::gpu::GpuError::DeviceLost);
+            }
+            self.inner.present()
+        }
+    }
+
+    #[test]
+    fn presenter_present_records_device_lost_from_swap_failure() {
+        use crate::shell::recording::{PlatformCall, RecordingGpu, RecordingPlatform};
+
+        // Arrange: a cached frame with an active document target and a swap that returns DeviceLost.
+        let metrics = WindowMetrics {
+            width: 800.0,
+            height: 600.0,
+            scale: 1.0,
+        };
+        let mut platform = RecordingPlatform::new(metrics);
+        let mut ctx = RenderCtx::new(SwapLossGpu {
+            inner: RecordingGpu::new(),
+            fail_next_present: true,
+        });
+        let mut editor = Editor::new();
+        let mut frame = CachedFrame::new(1, false);
+        let shell = TabletShell::new(true);
+        ctx.sync_window(metrics);
+        editor.handle(InputEvent::Resize {
+            size: Vec2::new(metrics.width, metrics.height),
+        });
+        let _ = frame.present(
+            &mut ctx,
+            &editor,
+            Vec2::new(metrics.width, metrics.height),
+            1.0,
+            true,
+            &[],
+            &shell,
+        );
+        assert!(frame.document.is_some());
+        assert!(frame.key.is_some());
+
+        let mut presenter = Presenter::default();
+
+        // Act: present fails with DeviceLost, then recover runs.
+        presenter.present(&mut platform, ctx.gpu_mut(), true);
+        let lost_recorded = presenter.lost;
+        let _ctx = presenter.recover(&mut platform, ctx, &mut frame);
+
+        // Assert: Presenter recorded DeviceLost from gpu.present(), rebuilt caches, and scheduled a redraw.
+        assert!(lost_recorded);
+        assert!(!presenter.lost);
+        assert!(frame.document.is_none());
+        assert!(frame.key.is_none());
+        assert!(platform.calls().contains(&PlatformCall::ScheduleUpdate));
     }
 }

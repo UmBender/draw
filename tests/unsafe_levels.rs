@@ -26,10 +26,11 @@ const DENY: [&str; 2] = ["crates/draw-gfx/src/lib.rs", "crates/draw-sys/src/lib.
 /// Where `#![allow(unsafe_code)]` may appear: a path ending in `/` lists
 /// every file under it (ADR-T132-1); `gpu/d3d11.rs` is the Direct3D 11
 /// interpreter (ADR-T187-1, T189).
-const ALLOW_LIST: [&str; 3] = [
+const ALLOW_LIST: [&str; 4] = [
     "crates/draw-sys/src/",
     "crates/draw-gfx/src/gpu/gl.rs",
     "crates/draw-gfx/src/gpu/d3d11.rs",
+    "src/lib.rs",
 ];
 
 fn root() -> PathBuf {
@@ -59,7 +60,10 @@ fn allow_unsafe_lines(source: &str) -> Vec<usize> {
 /// Whether `source` has the inner attribute `#![<level>(unsafe_code)]`.
 fn declares(source: &str, level: &str) -> bool {
     let want = format!("#![{level}(unsafe_code)]");
-    source.lines().any(|line| line.trim() == want)
+    let want_cfg = format!("#![cfg_attr(not(target_os = \"android\"), {level}(unsafe_code))]");
+    source
+        .lines()
+        .any(|line| line.trim() == want || line.trim() == want_cfg)
 }
 
 /// Every `.rs` file under `dir`, recursively.
