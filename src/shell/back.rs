@@ -1,6 +1,84 @@
 //! What the Back key and gesture of Android close (T245): the topmost layer,
 //! and on the bare canvas draw itself. No GPU here.
 
+use draw_core::machine::Effect;
+use draw_sys::platform::Platform;
+
+use crate::core::editor::Editor;
+use crate::shell::app::TabletShell;
+use crate::shell::drawing_store::DrawingStore;
+
+/// What is on top, the thing one Back acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackLayer {
+    /// A stroke, a drag or a finger on the interface is in progress.
+    Gesture,
+    /// A text is being edited.
+    Text,
+    /// A sub-menu of the selection.
+    SubMenu,
+    /// A menu, a popover, the palette or the shortcut sheet.
+    Menu,
+    /// A message that offers a choice.
+    Message,
+    /// Selected shapes.
+    Selection,
+    /// Nothing but the canvas.
+    Canvas,
+}
+
+/// What one Back did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackOutcome {
+    /// Nothing changed.
+    Ignored,
+    /// The topmost layer was closed.
+    Closed,
+    /// There was no layer: the app has to go to the background.
+    Leave,
+}
+
+/// What the Backs of one turn of the loop did together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BackTurn {
+    /// A layer was closed, so the screen has to be drawn again.
+    pub dirty: bool,
+    /// The app has to go to the background.
+    pub leave: bool,
+}
+
+/// What one Back would act on. `touching`: a finger is down on the interface.
+pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLayer {
+    todo!()
+}
+
+/// Serves one Back.
+pub fn back(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    touching: bool,
+    effects: &mut Vec<Effect>,
+) -> BackOutcome {
+    todo!()
+}
+
+/// Serves every Back that waits; after [`BackOutcome::Leave`] the rest are
+/// taken and dropped.
+pub fn serve<P: Platform>(
+    platform: &mut P,
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    touching: bool,
+    effects: &mut Vec<Effect>,
+) -> BackTurn {
+    todo!()
+}
+
+/// Flushes the drawing, then [`Platform::leave`].
+pub fn leave<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, editor: &Editor) {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

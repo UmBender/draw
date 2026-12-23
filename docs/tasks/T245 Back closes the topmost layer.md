@@ -150,7 +150,7 @@ pub fn leave<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, ed
 
 - [x] spec — `docs(T245): …`
 - [x] tests — `test(T245): …`
-- [ ] models — `feat(T245): …`
+- [x] models — `feat(T245): …`
 - [ ] behaviour — `feat(T245): …`
 - [ ] quality — `chore(T245): …`
 - [ ] docs — `docs(T245): …`

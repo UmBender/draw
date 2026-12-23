@@ -95,6 +95,29 @@ pub const AKEYCODE_MOVE_HOME: i32 = 122;
 pub const AKEYCODE_MOVE_END: i32 = 123;
 /// Numpad Enter (`AKEYCODE_NUMPAD_ENTER`).
 pub const AKEYCODE_NUMPAD_ENTER: i32 = 160;
+/// Back key and gesture (`AKEYCODE_BACK`).
+pub const AKEYCODE_BACK: i32 = 4;
+/// Flag of a key event that must not be acted on (`AKEY_EVENT_FLAG_CANCELED`).
+pub const AKEY_EVENT_FLAG_CANCELED: i32 = 0x20;
+
+/// Turns the Back key into requests (T245).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BackKey {
+    held: bool,
+    requests: u32,
+}
+
+impl BackKey {
+    /// Takes a key event. True when it is Back, which must not be decoded.
+    pub fn apply(&mut self, action: i32, keycode: i32, flags: i32) -> bool {
+        todo!()
+    }
+
+    /// True once for each request, oldest first.
+    pub fn take(&mut self) -> bool {
+        todo!()
+    }
+}
 
 /// Maps an Android `AKEYCODE_*` value to a [`RawKey`].
 #[must_use]
