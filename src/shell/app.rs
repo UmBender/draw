@@ -1117,11 +1117,7 @@ pub async fn run<P: Platform, G: Gpu>(
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
         gathered.dirty |= serve_drawings(&mut input.tablet_shell, &mut store, &mut editor);
-        let image_wake = if platform.paused() {
-            None
-        } else {
-            step_page_images(&mut ctx, &mut frame, &input.tablet_shell, &editor)
-        };
+        let image_wake = turn_page_images(&platform, &mut ctx, &mut frame, &input, &editor);
         gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input, image_wake);
         if gathered.leave {
             back::leave(&mut platform, &mut store, &editor);
@@ -1387,6 +1383,20 @@ fn panel_pages(shell: &TabletShell, editor: &Editor) -> Vec<usize> {
 fn decode_ahead<G: Gpu>(ctx: &mut RenderCtx<G>, frame: &mut CachedFrame<G>, on: bool) {
     ctx.set_decode_ahead(on);
     frame.images = on.then(PageImages::new);
+}
+
+/// [`step_page_images`], but not while the window is paused.
+fn turn_page_images<P: Platform, G: Gpu>(
+    platform: &P,
+    ctx: &mut RenderCtx<G>,
+    frame: &mut CachedFrame<G>,
+    input: &InputState,
+    editor: &Editor,
+) -> Option<Duration> {
+    if platform.paused() {
+        return None;
+    }
+    step_page_images(ctx, frame, &input.tablet_shell, editor)
 }
 
 /// One turn of the page images, before the previews and the frame that use

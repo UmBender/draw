@@ -817,7 +817,7 @@ mod tests {
     #[test]
     fn background_holds_no_pixels() {
         // Arrange: many pixels in a small PNG.
-        let png = encode_png(300, 200, png::ColorType::Rgba, &[255; 300 * 200 * 4]);
+        let png = encode_png(300, 200, png::ColorType::Rgba, &vec![255; 300 * 200 * 4]);
         let size = png.len();
         assert!(size < 300 * 200);
 

@@ -431,7 +431,9 @@ impl<G: Gpu> RenderCtx<G> {
             return;
         };
         if let Some((mut vertices, indices)) = draw_gfx::background::screen_quad(bg, camera) {
-            vertices.iter_mut().for_each(|vertex| vertex.color = color);
+            for vertex in &mut vertices {
+                vertex.color = color;
+            }
             self.draw_inline(&vertices, &indices, texture);
         }
     }
@@ -451,7 +453,9 @@ impl<G: Gpu> RenderCtx<G> {
         let Some((mut vertices, indices)) = draw_gfx::background::world_quad(bg) else {
             return;
         };
-        vertices.iter_mut().for_each(|vertex| vertex.color = color);
+        for vertex in &mut vertices {
+            vertex.color = color;
+        }
         let pipeline = self.alpha_pipeline();
         let gfx = GfxCamera {
             origin: [camera.offset().x, camera.offset().y],
@@ -459,14 +463,7 @@ impl<G: Gpu> RenderCtx<G> {
         };
         let draws = vec![
             Command::SetCamera(gfx),
-            Command::Draw {
-                pipeline,
-                texture,
-                geometry: Geometry::Inline {
-                    vertices: vertices.to_vec(),
-                    indices: indices.to_vec(),
-                },
-            },
+            draw_gfx::background::draw_command::<G>(pipeline, texture, vertices, indices),
             Command::SetCamera(GfxCamera::IDENTITY),
         ];
         if let Some(open) = self.scope.as_mut() {

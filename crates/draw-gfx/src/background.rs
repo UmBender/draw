@@ -181,18 +181,18 @@ pub fn world_quad(bg: &BackgroundImage) -> Option<([Vertex; 4], [u32; 6])> {
     quad(bg.bounds())
 }
 
-/// Builds a single inline textured [`crate::gpu::Command::Draw`] command for a
-/// background quad.
+/// Builds a single inline [`crate::gpu::Command::Draw`] command for a
+/// background quad; without a texture it has the colour of its vertices.
 #[must_use]
 pub fn draw_command<G: Gpu>(
     pipeline: G::Pipeline,
-    texture: G::Texture,
+    texture: Option<G::Texture>,
     vertices: [Vertex; 4],
     indices: [u32; 6],
 ) -> CommandOf<G> {
     Command::Draw {
         pipeline,
-        texture: Some(texture),
+        texture,
         geometry: Geometry::Inline {
             vertices: vertices.to_vec(),
             indices: indices.to_vec(),
@@ -568,7 +568,7 @@ mod tests {
         let Some((verts, indices)) = world_quad(&bg2) else {
             panic!("world_quad");
         };
-        let cmd = draw_command::<CountingGpu>(7, tex2, verts, indices);
+        let cmd = draw_command::<CountingGpu>(7, Some(tex2), verts, indices);
         assert!(matches!(
             cmd,
             Command::Draw {

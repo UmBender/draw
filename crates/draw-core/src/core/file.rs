@@ -282,11 +282,11 @@ mod tests {
         BackgroundImage::from_png(png, Vec2::ZERO, 1.0).unwrap_or_else(|err| panic!("{err}"))
     }
 
-    fn page_source(name: &str, page: u32) -> Option<PageSource> {
-        Some(PageSource {
+    fn page_source(name: &str, page: u32) -> PageSource {
+        PageSource {
             name: name.to_owned(),
             page,
-        })
+        }
     }
 
     #[test]
@@ -296,13 +296,13 @@ mod tests {
         for (image, version) in [
             (plain.clone(), 1),
             (plain.clone().with_dark(true), 2),
-            (plain.clone().with_source(page_source("a.pdf", 1)), 2),
-            (plain.clone().with_source(page_source("", 7)), 2),
+            (plain.clone().with_source(Some(page_source("a.pdf", 1))), 2),
+            (plain.clone().with_source(Some(page_source("", 7))), 2),
             (
                 plain
                     .clone()
                     .with_dark(true)
-                    .with_source(page_source(odd, u32::MAX)),
+                    .with_source(Some(page_source(odd, u32::MAX))),
                 2,
             ),
         ] {

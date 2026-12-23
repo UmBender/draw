@@ -1298,7 +1298,9 @@ pub(crate) fn has_background_extras(edit: &Edit) -> bool {
             .into_iter()
             .flatten()
             .any(BackgroundImage::has_extras),
-        _ => false,
+        Edit::Insert { .. } | Edit::Remove { .. } | Edit::Replace { .. } | Edit::Lock { .. } => {
+            false
+        }
     }
 }
 
@@ -2553,7 +2555,11 @@ mod tests {
 
         let mut loaded = round_trip(&ed);
         assert!(loaded.apply(Command::Redo));
-        assert!(loaded.background().is_some_and(|image| image.is_dark()));
+        assert!(
+            loaded
+                .background()
+                .is_some_and(crate::core::background::BackgroundImage::is_dark)
+        );
 
         let mut ed = Editor::new();
         assert!(ed.set_background(Some(image.with_source(Some(source.clone())))));
