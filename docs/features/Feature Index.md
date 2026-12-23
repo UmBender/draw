@@ -41,4 +41,4 @@ One note per user-visible feature, created by the task that implements it
 | [[Documentation site]] | [[T208 Documentation site]], [[T209 Shrink the README to point at the site]] | — | done |
 | [[Markdown conversion]] | [[T222 Full Markdown in the converter]], [[T225 Markdown containers, links, images and tables in the converter]] | — | done |
 | [[Background image layer]] | [[T228 Background image layer]] | [[Background image layer]] | done |
-| [[Touch interface]] | [[T227 Android build and CI]], [[T229 Android platform]], [[T230 Touch and pen input on Android]], [[T231 Touch interface]] | [[Touch interface]] | done |
+| [[Touch interface]] | [[T227 Android build and CI]], [[T229 Android platform]], [[T230 Touch and pen input on Android]], [[T231 Touch interface]], [[T234 Android rotation and EGL surface resize]], [[T235 Tablet UI icons and prototype visual parity]], [[T236 Android soft keyboard and TeX accessory bar]] | [[Touch interface]] | done |

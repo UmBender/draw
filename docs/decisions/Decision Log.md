@@ -222,3 +222,5 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 211 | [[ADR-T229-1 Android Platform backend and lifecycle]] | accepted | decision | 0003, 0014, T108-1, T132-1, T140-1, T142-1, T145-1, T162-1, T187-4, T189-2, T227-1 | — |
 | 212 | [[ADR-T230-1 Android touch and pen input arbitration]] | accepted | decision | 0003, 0013, 0014, T12-1, T24-5, T26-1, T35-2, T109-1, T117-1, T140-1, T162-1, T229-1 | — |
 | 213 | [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]] | accepted | decision | 0003, 0012, 0014, T12-1, T24-2, T24-5, T51-1, T91-1, T110-1, T111-1, T124-1, T125-1, T126-1, T140-1, T154-1, T228-1, T229-1, T230-1 | — |
+| 214 | [[ADR-T234-1 Android rotation and EGL surface resize]] | accepted | decision | 0003, 0014, T24-1, T24-2, T24-5, T26-1, T132-1, T140-1, T145-1, T189-2, T218-1, T227-1, T229-1, T230-1, T231-1 | amends T132-1, T229-1 |
+| 215 | [[ADR-T236-1 Android IME bridge and TeX accessory bar]] | accepted | decision | 0003, 0014, T29-2, T29-3, T31-1, T83-1, T227-1, T229-1, T230-1, T231-1, T234-1 | amends T227-1, T229-1, T231-1 |

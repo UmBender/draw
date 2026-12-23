@@ -748,6 +748,6 @@ flowchart TD
 | [[T231 Touch interface]] | done | T230, T226 | `task/T231-touch-interface` |
 | [[T232 Stroke times and session mode]] | todo | T228, T229 | `task/T232-stroke-times-and-session-mode` |
 | [[T233 PDF pages as backgrounds]] | todo | T228, T227 | `task/T233-pdf-pages-as-backgrounds` |
-| [[T234 Android rotation and EGL surface resize]] | ready | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
-| [[T235 Tablet UI icons and prototype visual parity]] | ready | T231 | `task/T235-tablet-ui-icons-and-prototype-parity` |
-| [[T236 Android soft keyboard and TeX accessory bar]] | ready | T229, T231 | `task/T236-android-soft-keyboard-and-tex-bar` |
+| [[T234 Android rotation and EGL surface resize]] | done | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
+| [[T235 Tablet UI icons and prototype visual parity]] | done | T231 | `task/T235-tablet-ui-icons-and-prototype-parity` |
+| [[T236 Android soft keyboard and TeX accessory bar]] | done | T229, T231 | `task/T236-android-soft-keyboard-and-tex-bar` |

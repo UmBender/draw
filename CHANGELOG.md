@@ -82,6 +82,11 @@ All notable changes to draw are listed here. The format follows
   exclusion rects, movable floating dock (`Top`/`Left`/`Right` and
   handedness mirroring) with Style/Shapes/Zoom/Pages popovers, contextual
   selection bar, and a touch-friendly scrollable command palette.
+- The tablet interface draws vector icons instead of text abbreviations,
+  with group dividers, round colour swatches and a highlighted active tool.
+- On Android the Text tool opens the soft keyboard, and a TeX bar above it
+  (`$`, `\frac`, `\sum`, Greek letters, text size, Paste, Cancel, Done)
+  helps to type formulas; the view moves so the text stays visible.
 
 ### Changed
 
@@ -108,6 +113,8 @@ All notable changes to draw are listed here. The format follows
 - X11 EGL fallback terminates its `EGLDisplay` before closing the X11
   connection, and `libXi` calls are serialized across threads, fixing
   crashes in the X11 test suite.
+- Rotating an Android tablet redraws the whole canvas and dock at the new
+  size, without black bands, a seam or a clipped dock.
 
 ## [2.0.2] - 2026-11-27
 

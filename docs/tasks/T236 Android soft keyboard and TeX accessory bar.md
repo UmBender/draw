@@ -1,7 +1,7 @@
 ---
 id: T236
 title: Android soft keyboard and TeX accessory bar
-status: review
+status: done
 wave: 106
 branch: task/T236-android-soft-keyboard-and-tex-bar
 depends_on: [T229, T231]

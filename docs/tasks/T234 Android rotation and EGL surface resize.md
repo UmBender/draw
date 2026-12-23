@@ -1,7 +1,7 @@
 ---
 id: T234
 title: Android rotation and EGL surface resize
-status: review
+status: done
 wave: 105
 branch: task/T234-android-rotation-and-egl-surface-resize
 depends_on: [T229, T230, T231]

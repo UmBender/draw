@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -29,10 +29,12 @@ desktop UI unchanged when tablet mode is off.
 | Undo / redo | Tap **Undo** / **Redo** on the dock (in addition to T230 two/three-finger tap gestures) |
 | Switch pages or inspect the page background | Tap `<` / `>` on the page pill or tap the page pill to open the **Pages** drawer (6 page tiles showing Current/Used/Empty state, background dimensions/lock state, dot-grid toggle, and **Clear** background) |
 | Reset zoom, fit view, or pin the minimap | Tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`) |
-| Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `...` overflow for Paste, Select All, Z-order, Align, and Distribute) |
+| Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode) |
-| Open the command palette & document menu | Tap `...` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
-| Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `...` menu |
+| Open the command palette & document menu | Tap `⋯` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
+| Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `⋯` menu |
+| Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
+| Insert TeX symbols while typing | Use the bar above the keyboard: `$`, `$$`, `\`, `{ }`, `^`, `_`, `\frac`, `\sum`, `\int`, `αβ` (more symbols, and the keys that do not fit), `A−` / `A+`, Paste, **Cancel** and **Done** |
 | Collapse the dock out of the way | Tap the collapse toggle on the dock to shrink it to a floating corner pill inside the safe area |
 
 ## How it works
@@ -81,14 +83,29 @@ desktop UI unchanged when tablet mode is off.
   `src/shell/command_palette.rs`):** All tablet chrome renders in the single
   overlay pass through `ui_shapes`, `ui_text`, and `RenderCtx` with Kanagawa
   Dragon theme tokens (no macroquad draw calls, no new crate dependencies).
+- **Icons (`src/shell/ui_shapes.rs`):** `icon_triangles` builds every dock,
+  popover and selection bar glyph as triangles, with no icon font or SVG
+  dependency.
+- **Rotation (`crates/draw-sys/src/android/egl.rs`):** `SurfaceResizeState`
+  reconciles the window and EGL surface sizes, and each frame clears the whole
+  window before drawing the cached document.
+- **Soft keyboard and TeX bar (`DrawActivity.java`,
+  `crates/draw-sys/src/android/ime.rs`, `src/shell/tablet_ui.rs`):** a thin
+  Java activity forwards keyboard text to `ImeState`, which turns it into
+  ordinary input events. `ImeSync` shows and hides the keyboard with text-edit
+  mode, `layout_tex_bar` docks the bar above it, and the view pans when the bar
+  would cover the text. With `--tablet-ui` the bar also shows on desktop.
 
-See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]].
+See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
+[[ADR-T234-1 Android rotation and EGL surface resize]] and
+[[ADR-T236-1 Android IME bridge and TeX accessory bar]].
 
 ## Limits
 
-- On-screen soft keyboard and TeX accessory bar (`K1`), radial quick menu
-  (`M5`), and handwriting-to-TeX (`K2`) are out of scope (`K1`/`M5` deferred,
-  `K2` rejected in [[T226 Tablet interaction proposal]]).
+- The radial quick menu (`M5`) is deferred and handwriting-to-TeX (`K2`) was
+  rejected in [[T226 Tablet interaction proposal]].
+- On Android, Paste uses the app's own clipboard: text copied in other apps is
+  not available yet.
 - Live Android JNI forwarding of `View.setSystemGestureExclusionRects` and
   window `SafeInsets` into `run()` and ergonomic testing on the physical
   Lenovo Tab M11 (TB330FU) are verified on-device after merging the Android

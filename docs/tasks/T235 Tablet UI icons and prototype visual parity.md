@@ -1,7 +1,7 @@
 ---
 id: T235
 title: Tablet UI icons and prototype visual parity
-status: review
+status: done
 wave: 105
 branch: task/T235-tablet-ui-icons-and-prototype-parity
 depends_on: [T231]
