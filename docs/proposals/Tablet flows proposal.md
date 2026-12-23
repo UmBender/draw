@@ -2,7 +2,7 @@
 title: Tablet flows proposal
 task: "[[T237 Tablet flow survey]]"
 date: 2026-12-22
-status: awaiting-verdicts
+status: decided
 tags: [proposal]
 ---
 
@@ -27,9 +27,9 @@ to fix whatever the verdicts on the menus are ([D1](#d1-storage-and-autosave-tha
 **Where it stands (2026-12-22):** the owner accepted the sixteen ideas of the
 first round and all the recommendations, and asked for more on images and PDF:
 the tablet is mainly for **solving exercise lists and writing on images**. That
-is the [second round](#images-and-pdf): four ideas marked `pending`, and
-decisions 8 to 11. [[T239 Plan the tablet flow tasks]] turns the result into
-tasks.
+is the [second round](#images-and-pdf), accepted the same day. All ideas are
+accepted except L3, which is `later`. [[T239 Plan the tablet flow tasks]] turned
+them into the [tasks](#tasks).
 
 ## Limits every idea is measured against
 
@@ -188,15 +188,15 @@ and `I` are the second round.
 | 9 | O3 Tool options on a second tap | 4 | M | low | 2 | 2.00 | accepted |
 | 10 | O4 Gesture guide | 2 | S | low | 1 | 2.00 | accepted |
 | 11 | X2 Gallery, folder and share | 5 | M | medium | 3 | 1.67 | accepted |
-| 12 | L1 Open a PDF and write on it | 5 | M | medium | 3 | 1.67 | pending |
+| 12 | L1 Open a PDF and write on it | 5 | M | medium | 3 | 1.67 | accepted |
 | 13 | P1 Pages panel with previews and actions | 3 | M | low | 2 | 1.50 | accepted |
 | 14 | N1 Insert menu | 4 | M | medium | 3 | 1.33 | accepted |
-| 15 | I2 Any photo, and the camera | 4 | M | medium | 3 | 1.33 | pending |
+| 15 | I2 Any photo, and the camera | 4 | M | medium | 3 | 1.33 | accepted |
 | 16 | D2 Drawings screen | 5 | L | medium | 5 | 1.00 | accepted |
 | 17 | D4 Open and receive files from other apps | 3 | M | medium | 3 | 1.00 | accepted |
 | 18 | N3 Canvas menu on a long press | 3 | M | medium | 3 | 1.00 | accepted |
-| 19 | L2 As many pages as the list has | 5 | L | medium | 5 | 1.00 | pending |
-| 20 | I1 Images you can move, resize and crop | 5 | L | medium | 5 | 1.00 | pending |
+| 19 | L2 As many pages as the list has | 5 | L | medium | 5 | 1.00 | accepted |
+| 20 | I1 Images you can move, resize and crop | 5 | L | medium | 5 | 1.00 | accepted |
 | 21 | L3 Export the annotated PDF | 3 | L | medium | 5 | 0.60 | later |
 
 ## Recommended short list
@@ -214,11 +214,11 @@ L2 (a list has more than six pages), L1, I1, I2. O1, N2 and the rest follow.
 
 ## Decisions for the owner
 
-**Decided on 2026-12-22:** decisions 1 to 7, all as recommended. The PDF goes in
+**Decided on 2026-12-22:** decisions 1 to 11, all as recommended. The PDF goes in
 but does not need to come out annotated for now (L3 is `later`; the owner may
 still change this).
 
-**Open:**
+**Second round:**
 
 8. **A photo on an empty page: locked or movable?** Locked, it fills the page and
    the pen writes on it at once. Movable, you place it first. Recommendation:
@@ -616,6 +616,42 @@ What the tasks from this proposal should do so as not to get in its way:
 - [[T232 Stroke times and session mode]] records the times of the strokes, which
   is what measuring time per question needs. It should come before lists are used
   a lot: strokes made without times stay without them.
+
+## Tasks
+
+In the order of the build. Each one starts from the one before it, because almost
+all of them touch the same interface files. The first batch goes up to images and
+PDF; the second waits until the owner has tried the first on the tablet.
+
+| Id | Task | Idea | Batch |
+|----|------|------|-------|
+| T240 | [[T240 Storage and autosave on Android]] | D1 | first |
+| T241 | [[T241 Result messages]] | X3 | first |
+| T242 | [[T242 Files out of the app on Android]] | X2 | first |
+| T243 | [[T243 Whole-page image]] | X1 | first |
+| T244 | [[T244 Export menu]] | X1 | first |
+| T245 | [[T245 Back closes the topmost layer]] | H1 | first |
+| T246 | [[T246 Drawings on disk]] | D2 | first |
+| T247 | [[T247 Drawings screen]] | D2 | first |
+| T248 | [[T248 Drawing menu on the name]] | D3 | first |
+| T249 | [[T249 Any number of pages in a drawing]] | L2 | first |
+| T250 | [[T250 Page operations]] | L2, P1 | first |
+| T251 | [[T251 Page buttons and Pages panel]] | P1, L2 | first |
+| T252 | [[T252 Page images in memory and dark paper]] | L1 | first |
+| T253 | [[T253 PDF pages from Android]] | L1 | first |
+| T254 | [[T254 Solve a list in PDF]] | L1 | first |
+| T255 | [[T255 Images as shapes]] | I1 | first |
+| T256 | [[T256 Draw and export images]] | I1 | first |
+| T257 | [[T257 Resize and crop images]] | I1 | first |
+| T258 | [[T258 Photos and the camera]] | I2 | first |
+| T259 | [[T259 Insert menu]] | N1 | first |
+| T260 | [[T260 Settings that are remembered]] | O1 | second |
+| T261 | [[T261 System clipboard on Android]] | N2 | second |
+| T262 | [[T262 Tool options on a second tap]] | O3 | second |
+| T263 | [[T263 Canvas menu on a long press]] | N3 | second |
+| T264 | [[T264 Open and receive files from other apps]] | D4 | second |
+| T265 | [[T265 Command list for touch]] | O2 | second |
+| T266 | [[T266 Gesture guide]] | O4 | second |
 
 ## Left out
 

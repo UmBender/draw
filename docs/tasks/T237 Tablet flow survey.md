@@ -1,7 +1,7 @@
 ---
 id: T237
 title: Tablet flow survey
-status: review
+status: done
 wave: 107
 branch: task/T237-tablet-flow-survey
 depends_on: [T231, T235, T236]

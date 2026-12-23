@@ -1,7 +1,7 @@
 ---
 id: T239
 title: Plan the tablet flow tasks
-status: todo
+status: done
 wave: 109
 branch: task/T239-plan-the-tablet-flow-tasks
 depends_on: [T237, T238]
@@ -25,8 +25,8 @@ the verdicts in [[Tablet flows proposal]].
 
 - **AC-1** — The verdicts and the answers to *Decisions for the owner* are
   recorded in the proposal, and its status becomes `decided`.
-- **AC-2** — Every accepted idea is covered by exactly one new task; `later` and
-  `rejected` ideas get none.
+- **AC-2** — Every accepted idea is covered by a new task, or by several when it is
+  too big for one; `later` and `rejected` ideas get none.
 - **AC-3** — Each task note follows `docs/templates/Task.md`: goal, acceptance
   criteria that name their tests, files owned, dependencies. Two tasks of the
   same wave never own the same file ([[Parallel Execution]]).
@@ -45,11 +45,20 @@ the verdicts in [[Tablet flows proposal]].
 
 ## Subtasks (one commit each)
 
-- [ ] verdicts — `docs(T239): record the tablet flow verdicts`
-- [ ] tasks — `docs(T239): plan the tablet flow tasks`
+- [x] verdicts — `docs(T239): record the tablet flow verdicts`
+- [x] tasks — `docs(T239): plan the tablet flow tasks`
 
 ## Learning path
 
 None: planning only.
 
 ## Log
+- 2026-12-22 — The owner accepted the second round as recommended. 20 ideas became
+  27 tasks, T240 to T266: a task must fit a few small sessions, so D2, X1, L1, L2
+  and I1 are split (AC-2 reworded). They form one chain, because almost all touch
+  `app.rs` and `tablet_ui.rs`; that also satisfies AC-3.
+- 2026-12-22 — PDF pages use the background layer, so lists do not have to wait
+  for images as shapes. File version 2 is written only for drawings that version 1
+  cannot hold.
+- 2026-12-22 — [[T233 PDF pages as backgrounds]] is reduced to the desktop.
+  [[T232 Stroke times and session mode]] does not overlap and stays as it is.

@@ -365,7 +365,7 @@ function chrome(){const f=F.find(x=>x[0]===st.flow);
  $('#nav').innerHTML=F.map(x=>`<button data-f="${x[0]}" aria-current="${x[0]===st.flow}">${x[1]}<small>${x[2]}</small></button>`).join('');
  seg('#mode',[['new','Proposed'],['today','Today']],st.mode,k=>{st.mode=k;chrome();all()});
  seg('#size',Object.entries(SIZE).map(([k,v])=>[k,v[2]]),st.size,k=>{st.size=k;view();chrome();all()});
- $('#dec').innerHTML='<div><h2>Try the open decisions</h2><p class="muted">Decisions 1 to 7 are settled and already built in. These are still open.</p></div>'+DEC.map(([k,l,o])=>`<div><p>${l}</p><div class="seg">${o.map(([v,t])=>`<button data-d="${k}" data-v="${v}" aria-pressed="${String(st.dec[k]===true?1:st.dec[k]||'')===v}">${t}</button>`).join('')}</div></div>`).join('');
+ $('#dec').innerHTML='<div><h2>Compare the decisions</h2><p class="muted">Settled as shown first; the switches stay to compare.</p></div>'+DEC.map(([k,l,o])=>`<div><p>${l}</p><div class="seg">${o.map(([v,t])=>`<button data-d="${k}" data-v="${v}" aria-pressed="${String(st.dec[k]===true?1:st.dec[k]||'')===v}">${t}</button>`).join('')}</div></div>`).join('');
  const sh=$('#shot');sh.hidden=st.mode==='new';sh.firstElementChild.src=SHOTS[f[3]]||'';
  $('#info').innerHTML=`<div><h2>Today</h2><p class="muted">${f[4]}</p></div><div><h2>Proposed</h2><p>${f[5]}</p></div>`+(f[7].length?`<div class="wide"><h2>Try</h2><div class="try">${f[7].map((t,i)=>`<button data-t="${i}">${t[0]}</button>`).join('')}</div></div>`:'')+(st.mode==='today'?'<p class="wide muted">Captured from draw running with its tablet interface in a 1280 × 800 window.</p>':'');
  fit()}

@@ -1,7 +1,7 @@
 ---
 id: T238
 title: Tablet flow prototype
-status: review
+status: done
 wave: 108
 branch: task/T238-tablet-flow-prototype
 depends_on: [T237]
