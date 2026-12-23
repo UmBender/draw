@@ -21,7 +21,7 @@ const TRIMMED: [char; 2] = [' ', '.'];
 pub const TRASH_DIR: &str = ".trash";
 
 /// How long a deleted drawing is kept.
-pub const TRASH_KEEP: Duration = Duration::from_secs(30 * 86_400);
+pub const TRASH_KEEP: Duration = Duration::from_hours(30 * 24);
 
 /// The most characters of a drawing's name.
 pub const MAX_NAME_CHARS: usize = 80;
@@ -135,8 +135,7 @@ fn read_head(path: &Path) -> std::io::Result<String> {
 #[must_use]
 pub fn name_of(path: &Path) -> String {
     path.file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|stem| stem.to_string_lossy().into_owned())
 }
 
 /// `typed` as a name that a file can have, `None` when nothing is left.
@@ -335,6 +334,7 @@ pub fn restore(trashed: &Trashed) -> Result<PathBuf, DrawingError> {
 
 /// Removes the drawings that were deleted more than [`TRASH_KEEP`] before
 /// `unix_secs` and answers how many.
+#[must_use]
 pub fn empty_trash(files_dir: &Path, unix_secs: u64) -> usize {
     let Ok(trash) = fs::read_dir(files_dir.join(TRASH_DIR)) else {
         return 0;

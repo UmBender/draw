@@ -54,7 +54,7 @@ impl DrawingStore {
     ) -> Self {
         // Made once, at the start: the time to drop old deleted drawings.
         if let Some(files_dir) = &files_dir {
-            drawings::empty_trash(files_dir, unix_now());
+            let _removed = drawings::empty_trash(files_dir, unix_now());
         }
         Self {
             files_dir,
@@ -327,9 +327,8 @@ fn point_to(state_dir: Option<&Path>, path: &Path) {
         return;
     };
     // The drawing is safe; only the next start would miss it.
-    let pointed = std::fs::create_dir_all(state_dir).and_then(|()| {
-        file::write_atomic(&state_dir.join(LAST_FILE), &path.display().to_string())
-    });
+    let pointed = std::fs::create_dir_all(state_dir)
+        .and_then(|()| file::write_atomic(&state_dir.join(LAST_FILE), &path.display().to_string()));
     if let Err(err) = pointed {
         diag::log(Level::Warn, &format!("last drawing not remembered: {err}"));
     }
@@ -1411,7 +1410,7 @@ mod tests {
         for to in [Some(other.as_path()), None] {
             let refused = store.switch(&mut ed, to);
             let why = store.failure().unwrap_or_default().to_owned();
-            assert!(!why.is_empty());
+            assert_ne!(why, "");
             assert_eq!(refused, Err(DrawingError::NotSaved(why)));
             assert_eq!(text(&ed), a_text);
             assert!(ed.can_undo());
