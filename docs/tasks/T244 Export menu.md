@@ -201,7 +201,7 @@ pub fn write_named(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Expo
 - [x] spec — `docs(T244): …`
 - [x] tests — `test(T244): …`
 - [x] models — `feat(T244): …`
-- [ ] behaviour — `feat(T244): …`
+- [x] behaviour — `feat(T244): …`
 - [ ] quality — `chore(T244): …`
 - [ ] docs — `docs(T244): …`
 
@@ -220,3 +220,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — Tests written. They do not compile yet: `cargo check --tests` reports only the items this note names and errors that follow from them, so the tests were never run. The module line of `export_menu` is in `mod.rs`. A format tap changes only `format`; `what` and `transparent` come back with PNG. `SentExport` needs no derive for the tests. Two tests were added to those of the spec: `app::loop_sends_and_polls_exports` and `m::saved_to_names_the_folder_and_the_file`.
 - 2026-12-23 — UNATTENDED CHOICE: a share says *Sent to the share screen*, because Android does not report whether the file was sent.
 - 2026-12-23 — Models added; tests compile. Left for the behaviour step: every `todo!()` (`grep -rn 'todo!' src/shell`), the dock layouts and labels, `route` (`last_shape`, `Shape`, `Export`), and the `app.rs` wiring of AC-5.
+- 2026-12-23 — Behaviour done; all tests pass. Left: quality (clippy, fmt, `scripts/check.sh`), then docs (`docs/features/Touch interface.md`, status `review`).

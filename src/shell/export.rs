@@ -218,7 +218,17 @@ pub fn write_new(home: &Path, unix_secs: u64, bytes: &[u8]) -> Result<PathBuf, E
 ///
 /// [`ExportError::Write`] if no file could be created or written.
 pub fn write_named(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ExportError> {
-    todo!()
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, format!(".{extension}")),
+        None => (name, String::new()),
+    };
+    write_first_free(
+        |attempt| match attempt {
+            0 => dir.join(name),
+            _ => dir.join(format!("{stem}-{attempt}{extension}")),
+        },
+        bytes,
+    )
 }
 
 /// [`write_new`] for files with the extension `extension`.
@@ -228,8 +238,20 @@ fn write_new_as(
     extension: &str,
     bytes: &[u8],
 ) -> Result<PathBuf, ExportError> {
+    write_first_free(
+        |attempt| stamped_path(home, unix_secs, attempt, extension),
+        bytes,
+    )
+}
+
+/// Writes `bytes` to the first of `path_of(0)`, `path_of(1)`, … that does not
+/// exist. A write that fails half-way removes its partial file.
+fn write_first_free(
+    path_of: impl Fn(u32) -> PathBuf,
+    bytes: &[u8],
+) -> Result<PathBuf, ExportError> {
     for attempt in 0..MAX_ATTEMPTS {
-        let path = stamped_path(home, unix_secs, attempt, extension);
+        let path = path_of(attempt);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 return match file.write_all(bytes) {
@@ -246,7 +268,7 @@ fn write_new_as(
         }
     }
     Err(ExportError::Write {
-        path: stamped_path(home, unix_secs, MAX_ATTEMPTS, extension),
+        path: path_of(MAX_ATTEMPTS),
         source: ErrorKind::AlreadyExists.into(),
     })
 }

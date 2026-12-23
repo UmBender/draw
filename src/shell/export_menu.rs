@@ -1,9 +1,9 @@
 //! Export menu of the tablet interface: what is exported, in which format and
 //! where it goes, without GPU or platform calls (T244).
 
-use draw_sys::android::storage::{FileOutcome, FileTarget, SafMimeType};
+use draw_sys::android::storage::{FileOutcome, FileTarget, SafMimeType, clean_file_name};
 
-use crate::shell::message::Message;
+use crate::shell::message::{Message, MessageAction};
 
 /// What part of the drawing is exported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -33,13 +33,21 @@ impl ExportFormat {
     /// The file extension, without the dot.
     #[must_use]
     pub const fn extension(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Png => "png",
+            Self::Svg => "svg",
+            Self::Draw => "draw",
+        }
     }
 
     /// The type given to the platform.
     #[must_use]
     pub const fn mime(self) -> SafMimeType {
-        todo!()
+        match self {
+            Self::Png => SafMimeType::PngImage,
+            Self::Svg => SafMimeType::SvgImage,
+            Self::Draw => SafMimeType::DrawDocument,
+        }
     }
 }
 
@@ -58,7 +66,11 @@ impl ExportDestination {
     /// The platform target of this destination.
     #[must_use]
     pub const fn target(self) -> FileTarget {
-        todo!()
+        match self {
+            Self::Gallery => FileTarget::Gallery,
+            Self::Folder => FileTarget::Folder,
+            Self::Share => FileTarget::Share,
+        }
     }
 }
 
@@ -90,45 +102,89 @@ impl ExportMenu {
     /// The menu as the panel opens: `what` is Page, the rest is kept.
     #[must_use]
     pub const fn opened(self) -> Self {
-        todo!()
+        Self {
+            what: ExportWhat::Page,
+            ..self
+        }
     }
 
     /// `what` as it can be now: Page for SVG and .draw, and for a selection
     /// that is gone.
     #[must_use]
     pub fn what_now(self, has_selection: bool) -> ExportWhat {
-        todo!()
+        if self.is_enabled(ExportControl::What(self.what), has_selection) {
+            self.what
+        } else {
+            ExportWhat::Page
+        }
     }
 
     /// Page, Screen, Selection for PNG; Page for SVG; empty for .draw.
     #[must_use]
     pub fn whats(self) -> &'static [ExportWhat] {
-        todo!()
+        match self.format {
+            ExportFormat::Png => &[ExportWhat::Page, ExportWhat::Screen, ExportWhat::Selection],
+            ExportFormat::Svg => &[ExportWhat::Page],
+            ExportFormat::Draw => &[],
+        }
     }
 
     /// Whether `control` can be tapped.
     #[must_use]
     pub fn is_enabled(self, control: ExportControl, has_selection: bool) -> bool {
-        todo!()
+        match control {
+            ExportControl::What(what) => {
+                self.whats().contains(&what) && (what != ExportWhat::Selection || has_selection)
+            }
+            ExportControl::Format(_) => true,
+            ExportControl::Transparent => {
+                self.format == ExportFormat::Png
+                    && self.what_now(has_selection) != ExportWhat::Screen
+            }
+            ExportControl::To(to) => {
+                to != ExportDestination::Gallery || self.format == ExportFormat::Png
+            }
+        }
     }
 
     /// Whether `control` is drawn highlighted.
     #[must_use]
     pub fn is_active(self, control: ExportControl, has_selection: bool) -> bool {
-        todo!()
+        match control {
+            ExportControl::What(what) => what == self.what_now(has_selection),
+            ExportControl::Format(format) => format == self.format,
+            ExportControl::Transparent => {
+                self.transparent && self.is_enabled(control, has_selection)
+            }
+            ExportControl::To(to) => to == self.main_destination(),
+        }
     }
 
     /// Gallery for PNG, else Folder: drawn as the main button.
     #[must_use]
     pub const fn main_destination(self) -> ExportDestination {
-        todo!()
+        match self.format {
+            ExportFormat::Png => ExportDestination::Gallery,
+            ExportFormat::Svg | ExportFormat::Draw => ExportDestination::Folder,
+        }
     }
 
     /// The menu after a tap; unchanged when the control is disabled or a
     /// destination.
     #[must_use]
     pub fn chosen(self, control: ExportControl, has_selection: bool) -> Self {
-        todo!()
+        if !self.is_enabled(control, has_selection) {
+            return self;
+        }
+        match control {
+            ExportControl::What(what) => Self { what, ..self },
+            ExportControl::Format(format) => Self { format, ..self },
+            ExportControl::Transparent => Self {
+                transparent: !self.transparent,
+                ..self
+            },
+            ExportControl::To(_) => self,
+        }
     }
 
     /// What a destination asks for; `None` when it is disabled.
@@ -139,7 +195,14 @@ impl ExportMenu {
         page: usize,
         has_selection: bool,
     ) -> Option<ExportRequest> {
-        todo!()
+        self.is_enabled(ExportControl::To(to), has_selection)
+            .then(|| ExportRequest {
+                what: self.what_now(has_selection),
+                format: self.format,
+                transparent: self.is_active(ExportControl::Transparent, has_selection),
+                to,
+                page,
+            })
     }
 }
 
@@ -163,7 +226,14 @@ pub struct ExportRequest {
 /// cleaned with `clean_file_name`.
 #[must_use]
 pub fn file_name(drawing: &str, request: ExportRequest) -> String {
-    todo!()
+    let extension = request.format.extension();
+    let page = request.page + 1;
+    let name = match (request.format, request.what) {
+        (ExportFormat::Draw, _) => format!("{drawing}.{extension}"),
+        (_, ExportWhat::Selection) => format!("{drawing}-p{page}-selection.{extension}"),
+        (_, ExportWhat::Page | ExportWhat::Screen) => format!("{drawing}-p{page}.{extension}"),
+    };
+    clean_file_name(&name)
 }
 
 /// What to say when the export of `name` ends with `outcome`; `None` says
@@ -174,13 +244,53 @@ pub fn result_message(
     name: &str,
     outcome: &FileOutcome,
 ) -> Option<Message> {
-    todo!()
+    match outcome {
+        FileOutcome::Done { place } => Some(Message::done(
+            if request.to == ExportDestination::Share {
+                format!("Sent to the share screen: {name}")
+            } else if place.contains('/') {
+                format!("Saved to {place}: {name}")
+            } else if place.is_empty() {
+                format!("Saved: {name}")
+            } else {
+                format!("Saved: {place}")
+            },
+        )),
+        FileOutcome::Cancelled => None,
+        FileOutcome::Failed { reason } => {
+            let reason = if reason.contains("(os error 28)") {
+                "the storage is full"
+            } else {
+                reason
+            };
+            Some(
+                Message::failed(format!("Could not export: {reason}"))
+                    .with_action(MessageAction::ExportAgain(request)),
+            )
+        }
+    }
 }
 
 /// The text of `control`, short when `narrow`.
 #[must_use]
 pub const fn control_label(control: ExportControl, narrow: bool) -> &'static str {
-    todo!()
+    match control {
+        ExportControl::What(ExportWhat::Page) => "This page",
+        ExportControl::What(ExportWhat::Screen) => "On screen",
+        ExportControl::What(ExportWhat::Selection) => "Selection",
+        ExportControl::Format(ExportFormat::Png) if narrow => "PNG",
+        ExportControl::Format(ExportFormat::Png) => "PNG image",
+        ExportControl::Format(ExportFormat::Svg) if narrow => "SVG",
+        ExportControl::Format(ExportFormat::Svg) => "SVG vector",
+        ExportControl::Format(ExportFormat::Draw) if narrow => ".draw",
+        ExportControl::Format(ExportFormat::Draw) => ".draw file",
+        ExportControl::Transparent => "Transparent background",
+        ExportControl::To(ExportDestination::Gallery) if narrow => "Gallery",
+        ExportControl::To(ExportDestination::Gallery) => "Save to gallery",
+        ExportControl::To(ExportDestination::Folder) if narrow => "Folder…",
+        ExportControl::To(ExportDestination::Folder) => "Save to folder…",
+        ExportControl::To(ExportDestination::Share) => "Share…",
+    }
 }
 
 #[cfg(test)]

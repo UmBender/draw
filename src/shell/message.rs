@@ -137,7 +137,7 @@ impl Message {
     /// A file was written at `path`: names its folder and the file.
     #[must_use]
     pub fn saved_to(path: &Path) -> Self {
-        todo!()
+        Self::done(saved_to(path))
     }
 
     /// How a PNG export went.
