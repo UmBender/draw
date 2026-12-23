@@ -2429,6 +2429,64 @@ mod tests {
         }
     }
 
+    /// T252 AC-6.
+    #[test]
+    fn background_extras_round_trip_in_the_history() {
+        // Arrange: a white 1 × 1 image.
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&[255; 3]))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let image = crate::core::background::BackgroundImage::from_png(png, Vec2::ZERO, 1.0)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let source = crate::core::background::PageSource {
+            name: "lista \"ção\".pdf".to_owned(),
+            page: 4,
+        };
+        let check = |ed: &Editor, version: u32, what: &str| {
+            let text = ed.snapshot().to_text();
+            assert_eq!(ed.snapshot_version(), version, "{what}");
+            assert!(text.starts_with(&format!("{HEADER} {version}\n")), "{what}");
+            assert_eq!(round_trip(ed).snapshot().to_text(), text, "{what}");
+            assert_eq!(round_trip(ed), *ed, "{what}");
+        };
+
+        // Act / Assert
+        let mut ed = Editor::new();
+        assert!(ed.set_background(Some(image.clone())));
+        check(&ed, 3, "a plain image");
+        assert!(ed.set_dark_paper(true));
+        check(&ed, 4, "dark now");
+        assert!(ed.set_dark_paper(false));
+        check(&ed, 4, "dark in an undo entry");
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.background().is_some_and(|image| !image.is_dark()));
+        check(&ed, 4, "dark in a redo entry");
+
+        let mut loaded = round_trip(&ed);
+        assert!(loaded.apply(Command::Redo));
+        assert!(loaded.background().is_some_and(|image| image.is_dark()));
+
+        let mut ed = Editor::new();
+        assert!(ed.set_background(Some(image.with_source(Some(source.clone())))));
+        check(&ed, 4, "a source");
+        assert!(ed.set_background(None));
+        check(&ed, 4, "a source in an undo entry");
+        let mut loaded = round_trip(&ed);
+        assert!(loaded.apply(Command::Undo));
+        let found = loaded.background().and_then(|image| image.source());
+        assert_eq!(found, Some(&source));
+
+        // The other page counts too.
+        ed.apply(Command::GoToPage(1));
+        check(&ed, 4, "on another page");
+    }
+
     /// T249 AC-5.
     #[test]
     fn bad_page_totals_are_refused() {

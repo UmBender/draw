@@ -1206,6 +1206,46 @@ mod tests {
         assert!(rect_pos < image_pos && image_pos < line_pos, "{svg}");
     }
 
+    /// T252 AC-5.
+    #[test]
+    fn dark_paper_is_a_filter_in_svg() {
+        // Arrange
+        let light = sample_background();
+        let canvas = Rgba::from_hex(theme::CANVAS);
+        let uri = format!(
+            "data:image/png;base64,{}",
+            crate::core::background::encode_base64(light.png_bytes())
+        );
+
+        // Act
+        let before = to_svg_with_background(&[], canvas, Some(&light), &Squares);
+        let dark = to_svg_with_background(&[], canvas, Some(&light.with_dark(true)), &Squares);
+
+        // Assert: the same PNG, one filter, used by the image alone.
+        assert!(is_well_formed(&dark), "{dark}");
+        assert_eq!(dark.matches(&uri).count(), 1, "{dark}");
+        assert_eq!(dark.matches("<filter ").count(), 1, "{dark}");
+        assert_eq!(dark.matches("filter=\"url(#").count(), 1, "{dark}");
+        let image = dark
+            .split_once("<image ")
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .map(|(image, _)| image);
+        assert!(
+            image.is_some_and(|image| image.contains("filter=\"url(#")),
+            "{dark}"
+        );
+        assert!(dark.contains("hueRotate"), "{dark}");
+        // The two steps are of the sRGB values, as in the decoded pixels.
+        assert!(
+            dark.contains("color-interpolation-filters=\"sRGB\""),
+            "{dark}"
+        );
+
+        // Assert: without the flag there is no filter.
+        assert!(!before.contains("filter"), "{before}");
+        assert_eq!(before.matches(&uri).count(), 1, "{before}");
+    }
+
     #[test]
     fn to_svg_with_background_only_frames_background_and_is_well_formed() {
         // Arrange

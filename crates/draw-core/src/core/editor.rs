@@ -11711,6 +11711,38 @@ mod tests {
         assert_eq!(fresh.document_base_revision(), fresh.document_revision());
     }
 
+    /// T252 AC-5.
+    #[test]
+    fn dark_paper_can_be_undone() {
+        // Arrange
+        let mut ed = Editor::new();
+        assert!(!ed.set_dark_paper(true), "no image");
+        assert!(!ed.can_undo());
+        let light = background_image(4, 4, Vec2::ZERO, 1.0, [255; 4]);
+        ed.load_background(light.clone());
+        assert!(!ed.set_dark_paper(false), "no change");
+        assert!(!ed.can_undo());
+        let stamp = ed.page_stamp(0);
+
+        // Act
+        assert!(ed.set_dark_paper(true));
+
+        // Assert: one undo entry, and the page looks different.
+        assert_eq!(ed.background(), Some(&light.clone().with_dark(true)));
+        assert_ne!(ed.page_stamp(0), stamp);
+        assert!(!ed.set_dark_paper(true), "no change");
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed.background(), Some(&light));
+        assert!(!ed.can_undo());
+        assert!(ed.apply(Command::Redo));
+        assert!(
+            ed.background()
+                .is_some_and(crate::core::background::BackgroundImage::is_dark)
+        );
+        assert!(ed.set_dark_paper(false));
+        assert_eq!(ed.background(), Some(&light));
+    }
+
     #[test]
     fn editor_background_is_ignored_by_select_erase_fill_and_clear() {
         // Arrange

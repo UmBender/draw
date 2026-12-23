@@ -102,7 +102,8 @@ Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead"
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T252): …`
-- [ ] tests — `test(T252): …`
+- [x] tests of `draw-core` and `draw-gfx` — `test(T252): …`
+- [ ] tests of the shell and `tests/` — `test(T252): …`
 - [ ] models — `feat(T252): …`
 - [ ] behaviour — `feat(T252): …`
 - [ ] quality — `chore(T252): …`
@@ -119,4 +120,6 @@ No tutorial: channels and threads are already in the code. The docs step updates
 - 2026-12-23 — UNATTENDED CHOICE: the test of AC-1 moved from `core::background` to `shell::page_images`, where the textures are; the perf test got the `perf_` prefix that its filter needs.
 - 2026-12-23 — UNATTENDED CHOICE: no switch for dark paper in the interface here; it is AC-6 of [[T254 Solve a list in PDF]].
 - 2026-12-23 — Not covered: previews of the Drawings screen open the whole file on the frame, as before.
+- 2026-12-23 — The tests step is two commits, for its size. Written: every test of `core::` and `draw_gfx::` above, plus `page_source_needs_a_page_from_one`, `image_key_is_that_of_the_png_in_memory` and `bad_background_extras_are_refused`. `damaged_image_is_refused_at_load` passed on the old code: it guards what is there. The others do not compile until the models step.
+- 2026-12-23 — Left for the second commit, before the models step: the tests of `shell::page_images` (new file and its line in `src/shell/mod.rs`), `shell::page_image`, `shell::pages_panel`, `shell::drawing_store`, and `perf_save_of_many_images_is_under_2ms`; `tests/background.rs:441` to `444` read `rgba()` and need `decode()`.
 - 2026-12-23 — To see in the tests step: whether `DocFile`, `DrawingStore` and what `perf_save_of_many_images_is_under_2ms` needs are public to `tests/`.

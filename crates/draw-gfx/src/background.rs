@@ -561,4 +561,63 @@ mod tests {
         layer.clear();
         assert_eq!(gpu.live_textures(), 0);
     }
+
+    // ---- T252 textures of the pages nearby -----------------------------------
+
+    #[test]
+    fn retain_drops_the_other_textures() {
+        // Arrange: four images put in, two of them twice.
+        let mut gpu = CountingGpu::new();
+        let mut layer = BackgroundLayer::<CountingGpu>::new();
+        assert!(layer.is_empty());
+        let images: Vec<BackgroundImage> = (0u8..4)
+            .map(|i| sample_bg(2, 2, Vec2::ZERO, 1.0, [i, 0, 0, 255]))
+            .collect();
+        for image in images.iter().chain(&images[..2]) {
+            let decoded = image.decode().unwrap_or_else(|err| panic!("{err}"));
+            layer
+                .put(&mut gpu, &decoded)
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        assert_eq!((layer.len(), gpu.live_textures()), (4, 4));
+        let kept = layer.get(&images[2].key()).map(MockTex::id);
+        assert!(kept.is_some());
+
+        // Act: keep the third and one that is not there.
+        let other = sample_bg(2, 2, Vec2::ZERO, 1.0, [9, 0, 0, 255]);
+        layer.retain(&[images[2].key(), other.key()]);
+
+        // Assert
+        assert_eq!((layer.len(), gpu.live_textures()), (1, 1));
+        assert_eq!(layer.get(&images[2].key()).map(MockTex::id), kept);
+        assert!(layer.get(&images[0].key()).is_none());
+        assert!(layer.get(&other.key()).is_none());
+
+        // The flag of dark paper makes another texture.
+        assert!(
+            layer
+                .get(&images[2].clone().with_dark(true).key())
+                .is_none()
+        );
+
+        // `sync` takes a texture that was put, and keeps only its own.
+        let uploads = layer.uploads();
+        layer
+            .put(
+                &mut gpu,
+                &images[0].decode().unwrap_or_else(|err| panic!("{err}")),
+            )
+            .unwrap_or_else(|err| panic!("{err}"));
+        let id = layer
+            .sync(&mut gpu, Some(&images[2]))
+            .unwrap_or_else(|err| panic!("{err}"))
+            .map(MockTex::id);
+        assert_eq!(id, kept);
+        assert_eq!(layer.uploads(), uploads + 1);
+        assert_eq!((layer.len(), gpu.live_textures()), (1, 1));
+
+        layer.retain(&[]);
+        assert!(layer.is_empty());
+        assert_eq!(gpu.live_textures(), 0);
+    }
 }
