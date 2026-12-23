@@ -152,7 +152,7 @@ pub fn leave<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, ed
 - [x] tests — `test(T245): …`
 - [x] models — `feat(T245): …`
 - [x] behaviour — `feat(T245): …`
-- [ ] quality — `chore(T245): …`
+- [x] quality — `chore(T245): …`
 - [ ] docs — `docs(T245): …`
 
 ## Learning path

@@ -873,6 +873,24 @@ fn apply_touch_action(editor: &mut Editor, state: &mut InputState, action: Touch
     }
 }
 
+/// Takes the safe insets and the keyboard's height into `shell`. True when
+/// one of them changed.
+fn sync_insets<P: Platform>(platform: &mut P, shell: &mut TabletShell) -> bool {
+    let prev = shell.insets;
+    let insets = platform.safe_insets();
+    let mut changed = (prev.top - insets.top).abs() > f32::EPSILON
+        || (prev.bottom - insets.bottom).abs() > f32::EPSILON
+        || (prev.left - insets.left).abs() > f32::EPSILON
+        || (prev.right - insets.right).abs() > f32::EPSILON;
+    shell.insets = insets;
+    if shell.enabled {
+        let ime_bottom = ime_bottom_dp(platform.ime_inset_bottom_dp());
+        changed |= shell.ui.ime_bottom_dp != ime_bottom;
+        shell.ui.ime_bottom_dp = ime_bottom;
+    }
+    changed
+}
+
 /// The input phase of a frame: the window metrics, the events of
 /// `platform` through the collector and the editor (ADR-T12-1,
 /// ADR-T162-1).
@@ -898,23 +916,9 @@ fn gather_input<P: Platform>(
     let metrics = platform.window();
     let viewport = Vec2::new(metrics.width, metrics.height);
     let dpi = metrics.scale;
-    let prev_insets = state.tablet_shell.insets;
-    let insets = platform.safe_insets();
-    if (prev_insets.top - insets.top).abs() > f32::EPSILON
-        || (prev_insets.bottom - insets.bottom).abs() > f32::EPSILON
-        || (prev_insets.left - insets.left).abs() > f32::EPSILON
-        || (prev_insets.right - insets.right).abs() > f32::EPSILON
-    {
-        dirty = true;
-    }
     collector.set_dpi(dpi);
     state.tablet_shell.dpi = dpi;
-    state.tablet_shell.insets = insets;
-    if state.tablet_shell.enabled {
-        let ime_bottom = ime_bottom_dp(platform.ime_inset_bottom_dp());
-        dirty |= state.tablet_shell.ui.ime_bottom_dp != ime_bottom;
-        state.tablet_shell.ui.ime_bottom_dp = ime_bottom;
-    }
+    dirty |= sync_insets(platform, &mut state.tablet_shell);
     if !viewport.approx_eq(editor.viewport(), RESIZE_EPS_PX) {
         dirty |= step_editor(
             editor,
