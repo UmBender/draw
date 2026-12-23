@@ -1,7 +1,7 @@
 ---
 id: T251
 title: Page buttons and Pages panel
-status: in-progress
+status: review
 wave: 121
 branch: task/T251-page-buttons-and-pages-panel
 depends_on: [T250]
@@ -117,7 +117,7 @@ The panel is built like `shell::drawings_screen` (press, drag past `TAP_SLOP_DP`
 - [x] models — `feat(T251): …`
 - [x] behaviour — `feat(T251): …`
 - [x] quality — `chore(T251): …`
-- [ ] docs — `docs(T251): …`
+- [x] docs — `docs(T251): …`
 
 ## Learning path
 
@@ -148,3 +148,4 @@ No tutorial: the task teaches no new Rust idea. The docs step updates [[Touch in
   - Now pinned in `pages_panel_shows_a_page_or_closes`; before, not pinned in `app`: that `ToggleDots` changes the dots and that `ClearBackground` removes the image; the tests only see the panel ask for them (and stay open for the dots). Add both if they are cheap.
 - 2026-12-23 — Quality step: the old page drawer is removed, `cargo fmt` applied, `scripts/check.sh` green. Android not built. Docs step is what is left.
 - 2026-12-23 — UNATTENDED CHOICE (review): clippy failed on four lines of the committed tests, so they were rewritten with the same meaning: the field order of a `TabletUiState` in `tablet_ui`, a closure of `shape_counts` in `app`, and `assert!` as `assert_ne!`/`assert_eq!` in `drawing_menu` and `core::editor`. No input, expected value or case changed.
+- 2026-12-23 — Docs step: [[Touch interface]] (feature) updated. No tutorial. For the owner: `docs/tutorials/Touch interface.md` (outside *Files owned*) still describes the old page drawer. To check on the tablet: the page buttons and the panel; Android was not built.

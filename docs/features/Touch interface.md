@@ -27,12 +27,14 @@ desktop UI unchanged when tablet mode is off.
 | Switch drawing tools | Tap a tool button on the floating dock ; in the wide top dock the five shapes share one button that shows the last one used (tap it to use that shape, tap it again for the **Shapes** popover), and Medium and side docks have a **Shapes** button |
 | Pick colour, width, smoothing, or helpers | Tap a colour dot or open the **Style** popover (`Width -/+`, smoothing cycle, Smart Snap, Grid Snap, Numbering, and Grid `cols`/`rows` steppers when the Grid tool is active) |
 | Undo / redo | Tap **Undo** / **Redo** on the dock (in addition to T230 two/three-finger tap gestures) |
-| Switch pages or inspect the page background | Tap `<` / `>` on the page pill or tap the page pill to open the **Pages** drawer (6 page tiles showing Current/Used/Empty state, background dimensions/lock state, dot-grid toggle, **Clear** background, and a button that clears the page) |
+| Change page | Tap `‹` or `›` of the `‹ 3/12 ›` in the bottom corner opposite the writing hand; they stop at the first and last page |
+| See and manage the pages | Tap the number to open the **Pages** panel: a preview of every page, opened at the current one; tap a card to show it, or **Blank page** at the end to add one. The footer has **Dots on the canvas** and, when the page has one, **Remove the background image** |
+| Act on one page | Tap `⋯` on its card: **Blank page after**, **Duplicate**, **Move earlier**, **Move later**, **Export this page**, **Clear the page**, **Delete page**. Clear and delete offer **Undo** |
 | Reset zoom, fit view, or pin the minimap | In the wide top dock, tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`); other docks have no zoom pill, so use **Fit** or **Reset view** in the command list |
 | Export the drawing | Tap **Export** on the dock, choose what (**This page**, **On screen**, **Selection**) and the format (**PNG**, with optional **Transparent background**, **SVG** or **.draw**), then **Save to gallery** (PNG only), **Save to folder…** or **Share…** |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode) |
-| Read what an action did | A message at the bottom reports a failed save, a cleared page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
+| Read what an action did | A message at the bottom reports a failed save, a cleared or deleted page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the drawing menu | Tap the name of the drawing at the start of the dock (an icon in split screen, on a side dock and where there is no room): **Rename** (the row with the name), **New drawing**, **All drawings**, **Duplicate** (needs a file; the open drawing stays open), **Fit to screen**, **Settings** and **All commands**. Under the name it says *Saved*, or why it is not saved, with **Try again**; there is no Save button |
 | Change the settings | **Settings** in the drawing menu: `Finger draws`, dock edge and handedness |
 | Run any command by touch | **All commands** in the drawing menu: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
@@ -64,21 +66,31 @@ desktop UI unchanged when tablet mode is off.
 - **Safe insets & Android gesture exclusion (`src/shell/tablet_ui.rs`):**
   `safe_rect` clamps `draw_sys::android::lifecycle::SafeInsets` against the
   viewport (sanitizing negative, non-finite, or overlapping insets), and every
-  dock, popover, selection bar, page drawer, and touch palette clamps strictly
+  dock, popover, selection bar, page buttons, Pages panel, and touch palette clamps strictly
   inside it. `system_gesture_exclusion_rects` produces physical-pixel
   `GestureExclusionRect` entries for pen writing bands and side-docked grip
   handles, capped at Android's `200 dp` per vertical edge.
-- **Adaptive floating dock, popovers, selection bar & page drawer
+- **Adaptive floating dock, popovers & selection bar
   (`src/shell/tablet_ui.rs`):** `SizeClass::from_width_dp` reflows across
   `Expanded` (`>= 840 dp`), `Medium` (`600–839 dp`), and `Compact` (`< 600 dp`)
   widths, while `DockEdge::{Top, Left, Right}` and `Handedness` orient and
   mirror controls (with `snap_dock_edge` for grip drags). Mutually exclusive
-  popovers (`Style`, `Shapes`, `Zoom`, `Pages`, `Export`, `Drawing`) keep the canvas unobstructed;
-  `Pages` shows `PageTileState::{Current, Used, Empty}` tiles and
-  `BackgroundSummary::from_image(editor.background())` wired to
-  [[Background image layer]] (`T228`). `layout_selection_bar` floats above (or
+  popovers (`Style`, `Shapes`, `Zoom`, `Export`, `Drawing`) keep the canvas unobstructed.
+  `layout_selection_bar` floats above (or
   flips below) the selection bounds when selection is non-empty and no drag,
   text edit, or palette is active.
+- **Page buttons (`src/shell/tablet_ui.rs`):** `layout_page_buttons` puts
+  `‹ n/m ›` in a bottom corner inside the safe area, moved inward beside the
+  dock and above the minimap when they would meet. They hide while the TeX bar
+  shows, and a result message goes above them.
+- **Pages panel (`src/shell/pages_panel.rs`):** the panel takes every event
+  while open and only returns a `PagesRequest`, which `app.rs` runs. Cards go
+  in 3 columns, 2 in a window of 540 dp or less. `PagePreviews` makes at most
+  one preview per frame, for a card in view, and keeps up to `KEPT_PREVIEWS`
+  (64) of them by `PageStamp` (`draw-core`), which is new only when the content
+  of a page changes, so a moved page keeps its preview. *Remove the background
+  image* stays in the footer until images are shapes
+  ([[T255 Images as shapes]]).
 - **Touch command palette (`src/shell/command_palette.rs`):** Layers
   `PaletteCategory`, `QuickAction`, `PaletteView` (command list or settings), `TouchPaletteState`, `touch_layout`,
   `route_touch_palette`, and `draw_touch` on top of `CommandPalette`. Vertical
@@ -159,15 +171,12 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   window `SafeInsets` into `run()` and ergonomic testing on the physical
   Lenovo Tab M11 (TB330FU) are verified on-device after merging the Android
   stack.
-- The `Pages` drawer has tiles for the first six pages only. In a longer
-  drawing `<` / `>` reach every page and the pill counts them all (`7/8`); with
-  fewer than six pages it still counts six (`1/6`). *New page* and tiles for
-  every page come with [[T251 Page buttons and Pages panel]].
+- Pages are not reordered by dragging; use **Move earlier** and **Move later**.
 - The number of pages on a card can be low for a drawing with blank pages
   between used ones: a version 1 file says only how many pages are written
   ([[ADR-T249-1 Any number of pages and the smallest version that holds them]]).
-- PDF page selection in the `Pages` drawer awaits [[T233 PDF pages as backgrounds]],
-  which plugs into `BackgroundSummary`.
+- The **Pages** panel does not pick pages of a PDF yet
+  ([[T233 PDF pages as backgrounds]]).
 - The open drawing is saved on its own, without **Save**, 2 s after the last
   change and when the app is paused, and it opens again at the next start
   ([[ADR-T240-1 The open drawing is always in a file]]). A pan or zoom alone is
