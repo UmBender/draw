@@ -7871,7 +7871,7 @@ mod tests {
 
             // Act, Assert: keys go to the field, a tap on it keeps it.
             rig.type_char('b');
-            let mut tap = |rig: &mut ImeRig, pos, time_ms| match tool {
+            let tap = |rig: &mut ImeRig, pos, time_ms| match tool {
                 Some(tool) => rig.tap(tool, pos, time_ms),
                 None => rig.click(pos),
             };
