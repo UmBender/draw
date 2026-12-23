@@ -6105,9 +6105,10 @@ mod tests {
             mods: Modifiers::NONE,
         };
 
-        // Act 1: tap Rect tool on dock and draw a shape
+        // Act 1: tap the Shapes button, which shows Rect, and draw a shape
+        shell.ui.last_shape = Some(Tool::Rect);
         let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
-        let rect_pos = dock_control_center(&dock, DockControlKind::Tool(Tool::Rect), "dock Rect");
+        let rect_pos = dock_control_center(&dock, DockControlKind::Shape(Tool::Rect), "dock Rect");
         dispatch_with_shell(&mut editor, &mut shell, down(rect_pos), &mut effects);
         assert_eq!(editor.tool(), Tool::Rect);
 
@@ -7126,6 +7127,405 @@ mod tests {
         for gone in ["pending_notices", "set_notice"] {
             assert!(!code.contains(gone), "app.rs still has {gone}");
         }
+    }
+
+    // ---- export menu (T244) --------------------------------------------------
+
+    use crate::shell::export_menu::{
+        self, ExportControl, ExportDestination, ExportFormat, ExportRequest, ExportWhat,
+    };
+    use draw_sys::android::storage::{
+        FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests, FileResult,
+    };
+
+    /// A platform that hands files out as Android does, or not at all.
+    struct FilePlatform {
+        supported: bool,
+        requests: FileRequests,
+        files: Vec<FileRequest>,
+    }
+
+    impl FilePlatform {
+        fn new(supported: bool) -> Self {
+            Self {
+                supported,
+                requests: FileRequests::new(),
+                files: Vec::new(),
+            }
+        }
+
+        /// Ends the running request with `outcome`.
+        fn end(&mut self, outcome: FileOutcome) {
+            let id = must(self.requests.pending(), "running request");
+            assert!(self.requests.deliver(id.get(), outcome));
+        }
+    }
+
+    impl Platform for FilePlatform {
+        fn poll(&mut self, _out: &mut Vec<RawEvent>) {}
+
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: 1280.0,
+                height: 800.0,
+                scale: 1.0,
+            }
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn request_file(
+            &mut self,
+            request: FileRequest,
+        ) -> Result<FileRequestId, FileRequestError> {
+            if !self.supported {
+                return Err(FileRequestError::Unsupported);
+            }
+            let id = self.requests.begin(request.target, request.mime_type)?;
+            self.files.push(request);
+            Ok(id)
+        }
+
+        fn poll_file_result(&mut self) -> Option<FileResult> {
+            self.requests.poll()
+        }
+    }
+
+    /// A request for page 2.
+    fn export_of(what: ExportWhat, format: ExportFormat, to: ExportDestination) -> ExportRequest {
+        ExportRequest {
+            what,
+            format,
+            transparent: false,
+            to,
+            page: 1,
+        }
+    }
+
+    fn page_png(to: ExportDestination) -> ExportRequest {
+        export_of(ExportWhat::Page, ExportFormat::Png, to)
+    }
+
+    const EXPORT_NAME: &str = "graphs-p2.png";
+
+    /// Sends `bytes` as [`EXPORT_NAME`], with no files folder.
+    fn send_bytes(platform: &mut FilePlatform, shell: &mut TabletShell, request: ExportRequest) {
+        let bytes = Ok(b"bytes".to_vec());
+        send_export(
+            platform,
+            shell,
+            request,
+            EXPORT_NAME.to_owned(),
+            bytes,
+            None,
+        );
+    }
+
+    fn failed_export(request: ExportRequest, reason: &str) -> Option<Message> {
+        let outcome = FileOutcome::Failed {
+            reason: reason.to_owned(),
+        };
+        export_menu::result_message(request, EXPORT_NAME, &outcome)
+    }
+
+    #[test]
+    fn export_bytes_follow_the_request() {
+        use crate::shell::page_image::{self, Backdrop, Content};
+        use crate::shell::recording::RecordingGpu;
+
+        // Arrange: one rectangle on page 2, selected, and a drawn frame.
+        let size = Vec2::new(800.0, 600.0);
+        let mut ctx = RenderCtx::new(RecordingGpu::new());
+        ctx.sync_window(WindowMetrics {
+            width: size.x,
+            height: size.y,
+            scale: 1.0,
+        });
+        let mut editor = Editor::new();
+        editor.handle(InputEvent::Resize { size });
+        editor.apply(Command::GoToPage(1));
+        draw_rect(&mut editor);
+        editor.apply(Command::SelectAll);
+        assert!(editor.selection_bounds().is_some());
+        let mut frame = CachedFrame::new(1, false);
+        let shell = TabletShell::new(true);
+        let _ = frame.present(&mut ctx, &editor, size, 1.0, true, &[], &shell);
+        let to = ExportDestination::Folder;
+
+        // Act, Assert: the PNG of the page and of the selection.
+        for (what, content) in [
+            (ExportWhat::Page, Content::Page(1)),
+            (ExportWhat::Selection, Content::Selection),
+        ] {
+            for (transparent, backdrop) in
+                [(false, Backdrop::Canvas), (true, Backdrop::Transparent)]
+            {
+                let request = ExportRequest {
+                    transparent,
+                    ..export_of(what, ExportFormat::Png, to)
+                };
+                let image = page_image::render(&mut ctx, &editor, content, backdrop, 1)
+                    .unwrap_or_else(|err| panic!("{err}"));
+                let expected = export::encode_png(image.size.0, image.size.1, &image.rgba).ok();
+                assert!(expected.is_some());
+                let bytes = export_bytes(&mut ctx, &frame, &editor, request);
+                assert!(bytes.ok() == expected, "{request:?}");
+            }
+        }
+
+        // Act, Assert: what is on screen.
+        let (rgba, view) = frame
+            .read_view(&mut ctx)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let request = export_of(ExportWhat::Screen, ExportFormat::Png, to);
+        let bytes = export_bytes(&mut ctx, &frame, &editor, request);
+        assert!(bytes.ok() == export::encode_png(view.0, view.1, &rgba).ok());
+
+        // Act, Assert: SVG and the drawing itself.
+        let svg = export_of(ExportWhat::Page, ExportFormat::Svg, to);
+        let of_page_2 = must(export_bytes(&mut ctx, &frame, &editor, svg).ok(), "SVG");
+        assert!(String::from_utf8_lossy(&of_page_2).contains("<svg"));
+        let draw = export_of(ExportWhat::Page, ExportFormat::Draw, to);
+        let bytes = export_bytes(&mut ctx, &frame, &editor, draw).ok();
+        assert_eq!(bytes, Some(editor.file().to_text().into_bytes()));
+
+        // Act, Assert: page 1 is empty.
+        let png = page_png(to);
+        for request in [png, svg] {
+            let request = ExportRequest { page: 0, ..request };
+            let result = export_bytes(&mut ctx, &frame, &editor, request);
+            assert!(matches!(result, Err(ExportError::Empty)), "{request:?}");
+        }
+
+        // Act, Assert: the page asked for, not the current one.
+        editor.apply(Command::GoToPage(0));
+        assert!(export_bytes(&mut ctx, &frame, &editor, png).is_ok());
+        let bytes = export_bytes(&mut ctx, &frame, &editor, svg).ok();
+        assert!(bytes == Some(of_page_2));
+    }
+
+    #[test]
+    fn export_results_become_messages() {
+        // Done, cancelled and failed, for each destination.
+        for to in [
+            ExportDestination::Gallery,
+            ExportDestination::Folder,
+            ExportDestination::Share,
+        ] {
+            for outcome in [
+                FileOutcome::Done {
+                    place: "Pictures/draw".to_owned(),
+                },
+                FileOutcome::Cancelled,
+                FileOutcome::Failed {
+                    reason: "no app can open it".to_owned(),
+                },
+            ] {
+                // Arrange
+                let mut platform = FilePlatform::new(true);
+                let mut shell = TabletShell::new(true);
+                let request = page_png(to);
+
+                // Act, Assert: the platform gets the file, and nothing is said.
+                send_bytes(&mut platform, &mut shell, request);
+                assert_eq!(
+                    platform.files,
+                    [FileRequest {
+                        target: to.target(),
+                        name: EXPORT_NAME.to_owned(),
+                        mime_type: request.format.mime(),
+                        bytes: b"bytes".to_vec(),
+                    }]
+                );
+                let sent = must(shell.export_sent.as_ref(), "sent export");
+                assert_eq!(Some(sent.id), platform.requests.pending());
+                assert_eq!(sent.request, request);
+                assert_eq!(sent.name, EXPORT_NAME);
+                poll_exports(&mut platform, &mut shell);
+                assert!(shell.export_sent.is_some());
+                assert_eq!(shell.messages.message(), None);
+
+                // Act, Assert: the result is said once.
+                platform.end(outcome.clone());
+                poll_exports(&mut platform, &mut shell);
+                assert!(shell.export_sent.is_none());
+                let expected = export_menu::result_message(request, EXPORT_NAME, &outcome);
+                assert_eq!(shell.messages.message(), expected.as_ref(), "{outcome:?}");
+            }
+        }
+
+        // Refused: the first export still runs, and its result is said.
+        let mut platform = FilePlatform::new(true);
+        let mut shell = TabletShell::new(true);
+        let (first, second) = (
+            page_png(ExportDestination::Gallery),
+            page_png(ExportDestination::Share),
+        );
+        send_bytes(&mut platform, &mut shell, first);
+        send_bytes(&mut platform, &mut shell, second);
+        let busy = FileRequestError::Busy.to_string();
+        assert_eq!(
+            shell.messages.message(),
+            failed_export(second, &busy).as_ref()
+        );
+        assert_eq!(
+            shell.export_sent.as_ref().map(|sent| sent.request),
+            Some(first)
+        );
+        let done = FileOutcome::Done {
+            place: "Pictures/draw".to_owned(),
+        };
+        platform.end(done.clone());
+        poll_exports(&mut platform, &mut shell);
+        let expected = export_menu::result_message(first, EXPORT_NAME, &done);
+        assert_eq!(shell.messages.message(), expected.as_ref());
+
+        // No bytes: the reason is said, and the platform is not asked.
+        let mut platform = FilePlatform::new(true);
+        let mut shell = TabletShell::new(true);
+        send_export(
+            &mut platform,
+            &mut shell,
+            first,
+            EXPORT_NAME.to_owned(),
+            Err(ExportError::Empty),
+            None,
+        );
+        assert!(platform.files.is_empty() && shell.export_sent.is_none());
+        let reason = ExportError::Empty.to_string();
+        assert_eq!(
+            shell.messages.message(),
+            failed_export(first, &reason).as_ref()
+        );
+
+        // An unknown result is dropped, and does not end the running export.
+        let mut platform = FilePlatform::new(true);
+        let mut shell = TabletShell::new(true);
+        send_bytes(&mut platform, &mut shell, first);
+        let sent = must(platform.requests.pending(), "running request");
+        platform.requests.abort(sent);
+        let other = platform
+            .requests
+            .begin(first.to.target(), first.format.mime());
+        assert!(other.is_ok_and(|other| other != sent));
+        platform.end(done);
+        poll_exports(&mut platform, &mut shell);
+        assert_eq!(platform.requests.poll(), None);
+        assert_eq!(shell.messages.message(), None);
+        assert_eq!(shell.export_sent.as_ref().map(|sent| sent.id), Some(sent));
+    }
+
+    #[test]
+    fn try_again_repeats_the_export() {
+        // Arrange: a failed export with choices that are not the defaults.
+        let mut rig = ImeRig::new(true);
+        let request = ExportRequest {
+            transparent: true,
+            ..page_png(ExportDestination::Share)
+        };
+        let message = must(failed_export(request, "no app can open it"), "message");
+        rig.state.tablet_shell.say(message, Instant::now());
+        let revision = rig.editor.document_revision();
+        let (button, _) = message_spots(&rig);
+
+        // Act
+        assert!(send(&mut rig, press_at(button)));
+
+        // Assert: asked once, and nothing else happened.
+        assert_eq!(rig.state.tablet_shell.export_asked.take(), Some(request));
+        assert_eq!(said(&rig), None);
+        assert_eq!(rig.editor.document_revision(), revision);
+        assert!(rig.state.effects.is_empty());
+        send(&mut rig, press_at(button));
+        assert_eq!(rig.state.tablet_shell.export_asked, None);
+
+        // Act, Assert: a destination of the panel asks the same way.
+        let mut rig = ImeRig::new(true);
+        rig.state.tablet_shell.ui.popover = tablet_ui::ActivePopover::Export;
+        let shell = &rig.state.tablet_shell;
+        let dock =
+            tablet_ui::layout_dock(rig.editor.viewport(), shell.insets, &shell.ui, &rig.editor);
+        let panel = must(
+            tablet_ui::layout_popover(&dock, &shell.ui, &rig.editor),
+            "export panel",
+        );
+        let gallery =
+            tablet_ui::DockControlKind::Export(ExportControl::To(ExportDestination::Gallery));
+        let control = panel.controls.iter().find(|c| c.kind == gallery);
+        let pos = must(control, "gallery").rect.center();
+        assert!(send(&mut rig, press_at(pos)));
+        let expected = ExportRequest {
+            page: 0,
+            ..page_png(ExportDestination::Gallery)
+        };
+        assert_eq!(rig.state.tablet_shell.export_asked, Some(expected));
+    }
+
+    #[test]
+    fn loop_sends_and_polls_exports() {
+        // Arrange: the source above the tests. A definition has `<` after
+        // its name, so only calls match.
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+
+        // Act, Assert
+        for call in ["export_bytes(", "send_export(", "poll_exports("] {
+            assert!(code.contains(call), "app.rs does not call {call}");
+        }
+    }
+
+    #[test]
+    fn desktop_destinations_write_to_the_files_folder() {
+        // Arrange: no file requests, and a new folder.
+        let dir = std::env::temp_dir().join(format!("draw-export-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{err}"));
+        let mut platform = FilePlatform::new(false);
+        let mut shell = TabletShell::new(true);
+
+        // Act, Assert: each one writes a new file and names it.
+        for (to, file) in [
+            (ExportDestination::Gallery, "graphs-p2.png"),
+            (ExportDestination::Folder, "graphs-p2-1.png"),
+            (ExportDestination::Share, "graphs-p2-2.png"),
+        ] {
+            send_export(
+                &mut platform,
+                &mut shell,
+                page_png(to),
+                EXPORT_NAME.to_owned(),
+                Ok(file.as_bytes().to_vec()),
+                Some(&dir),
+            );
+            let path = dir.join(file);
+            assert_eq!(
+                std::fs::read(&path).ok().as_deref(),
+                Some(file.as_bytes()),
+                "{file}"
+            );
+            assert_eq!(shell.messages.message(), Some(&Message::saved_to(&path)));
+            assert!(shell.export_sent.is_none());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Act, Assert: with no folder it says why.
+        let request = page_png(ExportDestination::Folder);
+        send_bytes(&mut platform, &mut shell, request);
+        let expected = failed_export(request, crate::shell::paths::NO_FILES_DIR);
+        assert_eq!(shell.messages.message(), expected.as_ref());
+        assert!(shell.export_sent.is_none());
     }
 
     #[test]

@@ -297,6 +297,7 @@ mod tests {
     use super::*;
     use crate::core::command::Command;
     use crate::shell::export::ExportError;
+    use crate::shell::export_menu::{ExportDestination, ExportFormat, ExportRequest, ExportWhat};
     use std::io;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
@@ -571,7 +572,28 @@ mod tests {
             ),
         ] {
             assert_eq!(action.label(), label);
-            assert_eq!(action.command(), command);
+            assert_eq!(action.command(), Some(command));
+        }
+
+        // An export with its choices is no command.
+        let again = MessageAction::ExportAgain(ExportRequest {
+            what: ExportWhat::Page,
+            format: ExportFormat::Png,
+            transparent: true,
+            to: ExportDestination::Share,
+            page: 3,
+        });
+        assert_eq!(again.label(), "Try again");
+        assert_eq!(again.command(), None);
+    }
+
+    #[test]
+    fn saved_to_names_the_folder_and_the_file() {
+        for (path, text) in [
+            ("/home/x/Documents/a.svg", "Saved to Documents: a.svg"),
+            ("a.svg", "Saved: a.svg"),
+        ] {
+            assert_eq!(Message::saved_to(Path::new(path)), Message::done(text));
         }
     }
 

@@ -45,7 +45,8 @@ The screens to follow are in `docs/proposals/tablet-flows-prototype.html`
   *Tests:* `app::export_results_become_messages` — with a fake platform: done, cancelled, failed, refused (`Busy`), and a result with an unknown id is ignored;
   `em::texts_name_the_place_or_the_reason` — the exact texts below;
   `app::try_again_repeats_the_export` — a tap on the button asks for the same `ExportRequest` once;
-  `m::actions_name_their_button_and_command` (changed: `command()` is an `Option`)
+  `app::loop_sends_and_polls_exports` — the loop calls `export_bytes`, `send_export` and `poll_exports`;
+  `m::actions_name_their_button_and_command` (changed: `command()` is an `Option`); `m::saved_to_names_the_folder_and_the_file`
 - **AC-6** — **Layout.** The panel fits landscape, portrait and split screen with 48 dp targets, and also runs with `--tablet-ui` on the desktop, where the three destinations write to the files folder.
   *Tests:* `ui::export_panel_fits_every_window` — 1440x900, 1280x800, 800x1280, 540x900, 400x800 and 1280x400, with and without insets, dock on the three edges: the frame is inside the safe area, controls are inside the frame, disjoint and at least 48 dp a side;
   `app::desktop_destinations_write_to_the_files_folder` — a platform without file requests, all three destinations;
@@ -198,7 +199,7 @@ pub fn write_named(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Expo
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T244): …`
-- [ ] tests — `test(T244): …`
+- [x] tests — `test(T244): …`
 - [ ] models — `feat(T244): …`
 - [ ] behaviour — `feat(T244): …`
 - [ ] quality — `chore(T244): …`
@@ -216,4 +217,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: the switch reads *Transparent background* (AC-3), off by default, instead of the prototype's *Canvas colour behind*.
 - 2026-12-23 — UNATTENDED CHOICE: *Bucket fill* counts as a shape for the Shapes button, so the tool in use is always visible in landscape.
 - 2026-12-23 — UNATTENDED CHOICE: *Copy image* of the prototype is left out; AC-4 names three destinations.
+- 2026-12-23 — Tests written. They do not compile yet: `cargo check --tests` reports only the items this note names and errors that follow from them, so the tests were never run. The module line of `export_menu` is in `mod.rs`. A format tap changes only `format`; `what` and `transparent` come back with PNG. `SentExport` needs no derive for the tests. Two tests were added to those of the spec: `app::loop_sends_and_polls_exports` and `m::saved_to_names_the_folder_and_the_file`.
 - 2026-12-23 — UNATTENDED CHOICE: a share says *Sent to the share screen*, because Android does not report whether the file was sent.

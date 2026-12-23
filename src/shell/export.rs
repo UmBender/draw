@@ -503,6 +503,40 @@ mod tests {
         assert_eq!(std::fs::read(&path).ok().as_deref(), Some(&b"later"[..]));
     }
 
+    #[test]
+    fn write_named_never_replaces_a_file() {
+        // Arrange: the name is taken.
+        let dir = temp_dir("named");
+        std::fs::write(dir.join("a.b-p1.png"), b"earlier").unwrap_or_else(|err| panic!("{err}"));
+
+        // Act, Assert: the next suffixes, before the last extension.
+        for (name, bytes) in [("a.b-p1-1.png", b"first."), ("a.b-p1-2.png", b"second")] {
+            let path = write_named(&dir, "a.b-p1.png", bytes).unwrap_or_else(|err| panic!("{err}"));
+            assert_eq!(path, dir.join(name));
+            assert_eq!(std::fs::read(&path).ok().as_deref(), Some(&bytes[..]));
+        }
+        assert_eq!(
+            std::fs::read(dir.join("a.b-p1.png")).ok().as_deref(),
+            Some(&b"earlier"[..])
+        );
+
+        // Act, Assert: a free name is used as it is.
+        let path = write_named(&dir, "graphs.draw", b"x").ok();
+        assert_eq!(path, Some(dir.join("graphs.draw")));
+        assert_eq!(
+            files_in(&dir),
+            ["a.b-p1-1.png", "a.b-p1-2.png", "a.b-p1.png", "graphs.draw"]
+        );
+
+        // Act, Assert: a file where the folder should be is an error.
+        let result = write_named(&dir.join("graphs.draw"), "a.png", b"x");
+        assert!(
+            matches!(result, Err(ExportError::Write { .. })),
+            "{result:?}"
+        );
+        assert_eq!(files_in(&dir).len(), 4);
+    }
+
     // ---- AC-3 failures -----------------------------------------------------
 
     #[test]

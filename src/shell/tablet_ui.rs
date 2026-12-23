@@ -3111,6 +3111,9 @@ mod tests {
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::core::palette::{ColorId, PALETTE_LEN};
     use crate::shell::export::encode_png;
+    use crate::shell::export_menu::{
+        ExportControl, ExportDestination, ExportFormat, ExportMenu, ExportRequest, ExportWhat,
+    };
     use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap};
 
     fn assert_inside(inner: Aabb, outer: Aabb, label: &str) {
@@ -3194,6 +3197,355 @@ mod tests {
             pos,
             button: PointerButton::Left,
             mods: Modifiers::NONE,
+        }
+    }
+
+    // ---- T244 export menu ----------------------------------------------------
+
+    /// Presses the control `kind` of the open popover or, if it has none, of
+    /// the dock, with no insets.
+    fn press_kind(
+        state: &mut TabletUiState,
+        editor: &Editor,
+        viewport: Vec2,
+        kind: DockControlKind,
+    ) -> TabletRoute {
+        let insets = SafeInsets::default();
+        let dock = layout_dock(viewport, insets, state, editor);
+        let popover = layout_popover(&dock, state, editor);
+        let in_popover = popover.iter().flat_map(|popover| &popover.controls);
+        let control = in_popover
+            .chain(&dock.controls)
+            .find(|control| control.kind == kind)
+            .unwrap_or_else(|| panic!("no control {kind:?} at {viewport:?}"));
+        let metrics = TouchMetrics::for_dpi(1.0);
+        let down = left_down(control.rect.center());
+        route(viewport, insets, metrics, state, editor, down)
+    }
+
+    #[test]
+    fn dock_has_export_and_one_shapes_button() {
+        use crate::shell::ui_shapes::Icon;
+
+        // Arrange: a fresh editor, so the Shapes button shows Line.
+        const EXPORT: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Export);
+        let [red, blue] = [1, 3].map(|id| must(ColorId::new(id), "colour"));
+        let ink = Editor::new().style().color;
+        let expanded = vec![
+            DockControlKind::Grip,
+            DockControlKind::Tool(Tool::Pen),
+            DockControlKind::Tool(Tool::Eraser),
+            DockControlKind::Shape(Tool::Line),
+            DockControlKind::Tool(Tool::Text),
+            DockControlKind::Tool(Tool::Select),
+            DockControlKind::ColorDot(ColorId::INK),
+            DockControlKind::ColorDot(red),
+            DockControlKind::ColorDot(blue),
+            DockControlKind::OpenPopover(ActivePopover::Style),
+            DockControlKind::Undo,
+            DockControlKind::Redo,
+            DockControlKind::PagePrev,
+            DockControlKind::OpenPopover(ActivePopover::Pages),
+            DockControlKind::PageNext,
+            DockControlKind::OpenPopover(ActivePopover::Zoom),
+            EXPORT,
+            DockControlKind::OpenPalette,
+            DockControlKind::ToggleCollapse,
+        ];
+        let medium = vec![
+            DockControlKind::Grip,
+            DockControlKind::Tool(Tool::Pen),
+            DockControlKind::Tool(Tool::Eraser),
+            DockControlKind::OpenPopover(ActivePopover::Shapes),
+            DockControlKind::ColorDot(ink),
+            DockControlKind::OpenPopover(ActivePopover::Style),
+            DockControlKind::Undo,
+            DockControlKind::Redo,
+            DockControlKind::OpenPopover(ActivePopover::Pages),
+            EXPORT,
+            DockControlKind::OpenPalette,
+            DockControlKind::ToggleCollapse,
+        ];
+        let compact = vec![
+            DockControlKind::Tool(Tool::Pen),
+            DockControlKind::Tool(Tool::Eraser),
+            DockControlKind::OpenPopover(ActivePopover::Style),
+            DockControlKind::Undo,
+            EXPORT,
+            DockControlKind::OpenPalette,
+            DockControlKind::ToggleCollapse,
+        ];
+
+        for (viewport, dock_edge, expected) in [
+            (Vec2::new(1440.0, 900.0), DockEdge::Top, &expanded),
+            (Vec2::new(1280.0, 800.0), DockEdge::Top, &expanded),
+            (Vec2::new(1440.0, 900.0), DockEdge::Left, &medium),
+            (Vec2::new(1440.0, 900.0), DockEdge::Right, &medium),
+            (Vec2::new(800.0, 1280.0), DockEdge::Top, &medium),
+            (Vec2::new(540.0, 900.0), DockEdge::Top, &compact),
+        ] {
+            for handedness in [Handedness::RightHanded, Handedness::LeftHanded] {
+                // Act
+                let state = TabletUiState {
+                    dock_edge,
+                    handedness,
+                    ..TabletUiState::default()
+                };
+                let editor = editor_with_viewport(viewport);
+                let dock = layout_dock(viewport, SafeInsets::default(), &state, &editor);
+
+                // Assert
+                let kinds: Vec<_> = dock.controls.iter().map(|c| c.kind).collect();
+                let mut expected = expected.clone();
+                if handedness == Handedness::LeftHanded {
+                    expected.reverse();
+                }
+                assert_eq!(kinds, expected, "{viewport:?} {dock_edge:?} {handedness:?}");
+            }
+        }
+
+        // Look and group of the new buttons.
+        let shape = DockControlKind::Shape(Tool::Rect);
+        let icon = |kind| dock_control_icon(kind, DockEdge::Top, false);
+        assert_eq!(icon(EXPORT), Some(Icon::Export));
+        assert_eq!(icon(shape), Some(Icon::from_tool(Tool::Rect)));
+        assert_eq!(
+            icon(DockControlKind::Export(ExportControl::Transparent)),
+            None
+        );
+        assert_eq!(dock_control_group(EXPORT), DockGroup::Menu);
+        assert_eq!(dock_control_group(shape), DockGroup::Tools);
+        for kind in [EXPORT, shape] {
+            assert_eq!(dock_control_chrome(kind, false), ControlChrome::Borderless);
+            assert_eq!(dock_control_chrome(kind, true), ControlChrome::ActivePill);
+        }
+    }
+
+    #[test]
+    fn shape_button_selects_then_opens_the_shapes() {
+        // Arrange
+        let viewport = Vec2::new(1280.0, 800.0);
+        let mut editor = editor_with_viewport(viewport);
+        editor.apply(Command::SetTool(Tool::Pen));
+        let mut state = TabletUiState::default();
+        let line = DockControlKind::Shape(Tool::Line);
+        assert_eq!(shape_button_tool(&state, &editor), Tool::Line);
+        assert!(!dock_control_is_active(line, &editor, state));
+
+        // Act, Assert: the first tap selects, and closes another popover.
+        state.popover = ActivePopover::Style;
+        assert_eq!(
+            press_kind(&mut state, &editor, viewport, line),
+            TabletRoute::Apply(Command::SetTool(Tool::Line))
+        );
+        assert_eq!(state.popover, ActivePopover::None);
+        editor.apply(Command::SetTool(Tool::Line));
+        assert!(dock_control_is_active(line, &editor, state));
+
+        // Act, Assert: the next ones open and close the shapes.
+        for popover in [ActivePopover::Shapes, ActivePopover::None] {
+            assert_eq!(
+                press_kind(&mut state, &editor, viewport, line),
+                TabletRoute::Redraw
+            );
+            assert_eq!(state.popover, popover);
+        }
+
+        // Act, Assert: each shape stays on the button after another tool.
+        for shape in [
+            Tool::Arrow,
+            Tool::Rect,
+            Tool::Ellipse,
+            Tool::Grid,
+            Tool::Bucket,
+            Tool::Line,
+        ] {
+            editor.apply(Command::SetTool(shape));
+            assert_eq!(shape_button_tool(&state, &editor), shape);
+            let _ = route(
+                viewport,
+                SafeInsets::default(),
+                TouchMetrics::for_dpi(1.0),
+                &mut state,
+                &editor,
+                left_move(Vec2::new(640.0, 500.0)),
+            );
+            assert_eq!(state.last_shape, Some(shape));
+            for other in [Tool::Pen, Tool::Text, Tool::Select] {
+                editor.apply(Command::SetTool(other));
+                assert_eq!(shape_button_tool(&state, &editor), shape);
+                assert_eq!(
+                    press_kind(&mut state, &editor, viewport, DockControlKind::Shape(shape)),
+                    TabletRoute::Apply(Command::SetTool(shape))
+                );
+                assert_eq!(state.last_shape, Some(shape));
+            }
+        }
+    }
+
+    #[test]
+    fn export_panel_routes_every_choice() {
+        for viewport in [
+            Vec2::new(1280.0, 800.0),
+            Vec2::new(800.0, 1280.0),
+            Vec2::new(540.0, 900.0),
+        ] {
+            // Arrange: page 2, with a selection, far from the panel.
+            let mut editor = editor_with_viewport(viewport);
+            editor.apply(Command::GoToPage(1));
+            draw_selected_rect(
+                &mut editor,
+                Vec2::new(200.0, 600.0),
+                Vec2::new(360.0, 700.0),
+            );
+            let mut state = TabletUiState {
+                export: ExportMenu {
+                    what: ExportWhat::Screen,
+                    format: ExportFormat::Png,
+                    transparent: false,
+                },
+                ..TabletUiState::default()
+            };
+
+            // Act, Assert: it opens on this page.
+            let open = DockControlKind::OpenPopover(ActivePopover::Export);
+            assert_eq!(
+                press_kind(&mut state, &editor, viewport, open),
+                TabletRoute::Redraw
+            );
+            assert_eq!(state.popover, ActivePopover::Export);
+            assert_eq!(state.export, ExportMenu::default());
+
+            // Act, Assert: each choice changes the menu, and the panel stays.
+            let mut menu = state.export;
+            for (control, enabled) in [
+                (ExportControl::What(ExportWhat::Screen), true),
+                (ExportControl::Transparent, false),
+                (ExportControl::What(ExportWhat::Selection), true),
+                (ExportControl::Transparent, true),
+                (ExportControl::Format(ExportFormat::Svg), true),
+                (ExportControl::What(ExportWhat::Screen), false),
+                (ExportControl::To(ExportDestination::Gallery), false),
+                (ExportControl::Format(ExportFormat::Draw), true),
+                (ExportControl::What(ExportWhat::Page), false),
+                (ExportControl::Format(ExportFormat::Png), true),
+            ] {
+                let answer = press_kind(
+                    &mut state,
+                    &editor,
+                    viewport,
+                    DockControlKind::Export(control),
+                );
+                let expected = if enabled {
+                    TabletRoute::Redraw
+                } else {
+                    TabletRoute::Swallow
+                };
+                assert_eq!(answer, expected, "{control:?}");
+                assert_eq!(state.popover, ActivePopover::Export, "{control:?}");
+                menu = menu.chosen(control, true);
+                assert_eq!(state.export, menu, "{control:?}");
+            }
+            assert_eq!(menu.what, ExportWhat::Selection);
+            assert!(menu.transparent);
+
+            // Act, Assert: a destination asks for the export and closes it.
+            for to in [
+                ExportDestination::Gallery,
+                ExportDestination::Folder,
+                ExportDestination::Share,
+            ] {
+                state.popover = ActivePopover::Export;
+                let control = DockControlKind::Export(ExportControl::To(to));
+                assert_eq!(
+                    press_kind(&mut state, &editor, viewport, control),
+                    TabletRoute::Export(ExportRequest {
+                        what: ExportWhat::Selection,
+                        format: ExportFormat::Png,
+                        transparent: true,
+                        to,
+                        page: 1,
+                    })
+                );
+                assert_eq!(state.popover, ActivePopover::None);
+                assert_eq!(state.export, menu);
+            }
+
+            // Act, Assert: no selection, no choice of it.
+            let editor = editor_with_viewport(viewport);
+            state.popover = ActivePopover::Export;
+            let control = DockControlKind::Export(ExportControl::What(ExportWhat::Selection));
+            assert_eq!(
+                press_kind(&mut state, &editor, viewport, control),
+                TabletRoute::Swallow
+            );
+        }
+    }
+
+    #[test]
+    fn export_panel_fits_every_window() {
+        let some = SafeInsets {
+            top: 24.0,
+            bottom: 16.0,
+            left: 8.0,
+            right: 8.0,
+        };
+        for (width, height) in [
+            (1440.0, 900.0),
+            (1280.0, 800.0),
+            (800.0, 1280.0),
+            (540.0, 900.0),
+            (400.0, 800.0),
+            (1280.0, 400.0),
+        ] {
+            for insets in [SafeInsets::default(), some] {
+                for dock_edge in [DockEdge::Top, DockEdge::Left, DockEdge::Right] {
+                    // Arrange
+                    let label = format!("{width}x{height} {dock_edge:?} {insets:?}");
+                    let viewport = Vec2::new(width, height);
+                    let editor = editor_with_viewport(viewport);
+                    let mut state = TabletUiState {
+                        dock_edge,
+                        popover: ActivePopover::Export,
+                        ..TabletUiState::default()
+                    };
+
+                    // Act
+                    let dock = layout_dock(viewport, insets, &state, &editor);
+                    let panel = must(layout_popover(&dock, &state, &editor), &label);
+
+                    // Assert
+                    let safe = safe_rect(viewport, insets);
+                    assert_inside(panel.frame, safe, &label);
+                    let panel_width = (safe.width() - 2.0 * FLOAT_GAP_DP).min(520.0);
+                    assert!(
+                        approx_eq(panel.frame.width(), panel_width, 1e-2),
+                        "{label}: {:?}",
+                        panel.frame
+                    );
+                    assert_eq!(panel.controls.len(), 10, "{label}");
+                    for (i, control) in panel.controls.iter().enumerate() {
+                        assert_inside(control.rect, panel.frame, &label);
+                        assert!(
+                            control.rect.width() >= MIN_TARGET_DP - 1e-3
+                                && control.rect.height() >= MIN_TARGET_DP - 1e-3,
+                            "{label}: {control:?}"
+                        );
+                        for other in &panel.controls[i + 1..] {
+                            assert!(
+                                rects_disjoint(control.rect, other.rect),
+                                "{label}: {control:?} {other:?}"
+                            );
+                        }
+                    }
+
+                    // The panel does not jump when the format changes.
+                    state.export.format = ExportFormat::Draw;
+                    let other = must(layout_popover(&dock, &state, &editor), &label);
+                    assert_eq!(other.frame, panel.frame, "{label}");
+                    assert_eq!(other.controls, panel.controls, "{label}");
+                }
+            }
         }
     }
 
@@ -4345,11 +4697,11 @@ mod tests {
         assert_inside(med.frame, safe_rect(med_vp, insets), "Medium dock");
         assert_inside(cmp.frame, safe_rect(cmp_vp, insets), "Compact dock");
 
-        // Expanded exposes direct geometric tools (e.g. Rect, Line).
+        // Expanded folds the geometric tools into one Shapes button (T244).
         assert!(
             exp.controls
                 .iter()
-                .any(|c| c.kind == DockControlKind::Tool(Tool::Rect))
+                .any(|c| matches!(c.kind, DockControlKind::Shape(_)))
         );
         // Medium folds geometric tools into Shapes popover and caps inline colours at 3.
         assert!(
@@ -4363,9 +4715,9 @@ mod tests {
             .filter(|c| matches!(c.kind, DockControlKind::ColorDot(_)))
             .count();
         assert!(med_colors <= 3);
-        // Compact keeps a minimal floating bar (5 primary targets + collapse pill).
+        // Compact keeps a minimal floating bar (6 primary targets + collapse pill).
         assert!(
-            cmp.controls.len() <= 6,
+            cmp.controls.len() <= 7,
             "compact controls: {:?}",
             cmp.controls
         );
