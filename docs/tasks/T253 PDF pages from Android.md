@@ -181,7 +181,7 @@ impl PdfSource {
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T253): …`
-- [ ] tests — `test(T253): …`
+- [x] tests — `test(T253): …`
 - [ ] models — `feat(T253): …`
 - [ ] behaviour — `feat(T253): …`
 - [ ] quality — `chore(T253): …`
@@ -198,4 +198,5 @@ No feature note: nothing is visible until [[T254 Solve a list in PDF]], which wr
 - 2026-12-23 — UNATTENDED CHOICE: `SafQueue` is not used for PDF, against the note in ADR-T242-1: it would only give Rust an address it cannot read.
 - 2026-12-23 — UNATTENDED CHOICE: one document open at a time; the large pages go before the previews that still wait.
 - 2026-12-23 — UNATTENDED CHOICE: the stand-in of the desktop reads the fixed folder `pdf-pages` in the files folder and gives the original PNG for previews too.
+- 2026-12-23 — Tests written. Names the tests read in the Java sources: the field `PdfBridge pdf` of `DrawActivity`; in `PdfBridge.java` the field `renderer` and the method `void closeRenderer(`, which `closePdf` calls on the worker and `close()` calls before `worker.shutdown()`.
 - 2026-12-23 — For T254: checking a PNG decodes it, so a page file has to become a background off the frame.

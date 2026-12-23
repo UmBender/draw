@@ -18,6 +18,7 @@ pub mod input;
 pub mod jni;
 pub mod keymap;
 pub mod lifecycle;
+pub mod pdf;
 pub mod storage;
 
 use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
@@ -1469,6 +1470,7 @@ mod tests {
     use std::path::Path;
 
     use super::lifecycle::{AppCmd, ContentRect, SafeInsets, SurfaceAction};
+    use super::pdf::{PdfError, PdfEvent, PdfFailure, PdfId, PdfPageRequest, PdfScale};
     use super::storage::{
         FileOutcome, FileRequest, FileRequestError, FileResult, FileTarget, SafMimeType,
     };
@@ -1885,6 +1887,180 @@ mod tests {
                 .request_file(png_request(FileTarget::Folder, b"a"))
                 .is_ok()
         );
+    }
+
+    /// A platform whose files folder is `root`.
+    fn platform_in(root: &Path) -> AndroidPlatform {
+        let mut platform = AndroidPlatform::new();
+        platform.set_paths(TempRoot::paths(root));
+        platform
+    }
+
+    fn open_pdf(platform: &mut AndroidPlatform) -> PdfId {
+        platform
+            .open_pdf()
+            .unwrap_or_else(|err| panic!("the opening was refused: {err}"))
+    }
+
+    fn write_file(path: &Path) {
+        fs::write(path, b"png").unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    }
+
+    /// T253 AC-2: Rust makes the folder of a document and names its pages.
+    #[test]
+    fn pdf_page_files_live_in_the_folder_of_the_document() {
+        // Arrange: a document left there by an earlier run.
+        let root = TempRoot::new("pdf-pages");
+        let pdf_dir = root.0.join("cache").join("pdf");
+        assert_eq!(TempRoot::paths(&root.0).pdf_dir(), pdf_dir);
+        let leftover = pdf_dir.join("leftover");
+        fs::create_dir_all(&leftover).unwrap_or_else(|err| panic!("{}: {err}", leftover.display()));
+        write_file(&leftover.join("0-page.png"));
+
+        // Act and Assert: without a folder nothing opens.
+        let blocked = root.0.join("not-a-folder");
+        write_file(&blocked);
+        let mut platform = AndroidPlatform::new();
+        let without_paths = platform.open_pdf();
+        assert!(
+            matches!(without_paths, Err(PdfError::Write(_))),
+            "{without_paths:?}"
+        );
+        platform.set_paths(TempRoot::paths(&blocked));
+        let without_folder = platform.open_pdf();
+        assert!(
+            matches!(without_folder, Err(PdfError::Write(_))),
+            "{without_folder:?}"
+        );
+        assert_eq!(platform.poll_pdf(), None);
+
+        // Act and Assert: only the new document is there.
+        platform.set_paths(TempRoot::paths(&root.0));
+        let doc = open_pdf(&mut platform);
+        assert_eq!(names_in(&pdf_dir), [doc.get().to_string()]);
+
+        // A second opening is refused and touches no file.
+        let folder = pdf_dir.join(doc.get().to_string());
+        write_file(&folder.join("document.pdf"));
+        assert_eq!(platform.open_pdf(), Err(PdfError::Busy));
+        assert_eq!(names_in(&folder), ["document.pdf"]);
+
+        // The opening ends and wakes the shell.
+        platform.update_scheduled = false;
+        platform.deliver_pdf_result(doc.get(), 0, "Lista.pdf\n595 842\n595 842");
+        assert!(platform.update_scheduled);
+        let event = platform.poll_pdf();
+        assert!(
+            matches!(&event, Some(PdfEvent::Opened { doc: id, info })
+                if *id == doc && info.pages.len() == 2),
+            "{event:?}"
+        );
+
+        // Each result answers the page in progress and starts the next one.
+        let asked = [
+            (0, PdfScale::Preview, "0-preview.png"),
+            (1, PdfScale::Page, "1-page.png"),
+        ]
+        .map(|(page, scale, file)| (PdfPageRequest { doc, page, scale }, folder.join(file)));
+        for (request, _) in &asked {
+            assert_eq!(platform.request_pdf_page(*request), Ok(()));
+        }
+        for (request, path) in asked {
+            assert_eq!(platform.poll_pdf(), None);
+            write_file(&path);
+            platform.update_scheduled = false;
+            platform.deliver_pdf_result(doc.get(), 0, "");
+            assert!(platform.update_scheduled);
+            assert!(path.exists());
+            assert_eq!(
+                platform.poll_pdf(),
+                Some(PdfEvent::PageReady { request, path })
+            );
+        }
+
+        // A page that fails says why; a result nobody waits for does nothing.
+        let request = PdfPageRequest {
+            doc,
+            page: 0,
+            scale: PdfScale::Page,
+        };
+        assert_eq!(platform.request_pdf_page(request), Ok(()));
+        platform.deliver_pdf_result(doc.get(), 4, "");
+        assert_eq!(
+            platform.poll_pdf(),
+            Some(PdfEvent::PageFailed {
+                request,
+                failure: PdfFailure::Damaged,
+            })
+        );
+        platform.deliver_pdf_result(doc.get(), 0, "");
+        assert_eq!(platform.poll_pdf(), None);
+        assert!(folder.join("1-page.png").exists());
+    }
+
+    /// T253 AC-4: no file of a document outlives it.
+    #[test]
+    fn closing_a_pdf_removes_its_files() {
+        // Arrange: a document with a page in progress.
+        let root = TempRoot::new("pdf-close");
+        let pdf_dir = root.0.join("cache").join("pdf");
+        let mut platform = platform_in(&root.0);
+        let doc = open_pdf(&mut platform);
+        let folder = pdf_dir.join(doc.get().to_string());
+        write_file(&folder.join("document.pdf"));
+        platform.deliver_pdf_result(doc.get(), 0, "Lista.pdf\n595 842");
+        assert!(platform.poll_pdf().is_some());
+        assert_eq!(
+            platform.request_pdf_page(PdfPageRequest {
+                doc,
+                page: 0,
+                scale: PdfScale::Page,
+            }),
+            Ok(())
+        );
+
+        // Act
+        platform.close_pdf(doc);
+
+        // Assert
+        assert!(!folder.exists());
+        assert_eq!(platform.poll_pdf(), None);
+
+        // The page in progress is written after the close, while a newer
+        // document is open: only the folder of the old one goes.
+        let newer = open_pdf(&mut platform);
+        let newer_folder = pdf_dir.join(newer.get().to_string());
+        write_file(&newer_folder.join("document.pdf"));
+        fs::create_dir_all(&folder).unwrap_or_else(|err| panic!("{}: {err}", folder.display()));
+        write_file(&folder.join("0-page.png"));
+        platform.update_scheduled = false;
+        platform.deliver_pdf_result(doc.get(), 0, "");
+        assert!(!folder.exists());
+        assert!(!platform.update_scheduled);
+        assert_eq!(platform.poll_pdf(), None);
+
+        // Closing the old one again leaves the newer one alone.
+        platform.close_pdf(doc);
+        assert_eq!(names_in(&newer_folder), ["document.pdf"]);
+        assert_eq!(platform.open_pdf(), Err(PdfError::Busy));
+        platform.close_pdf(newer);
+        assert!(!newer_folder.exists());
+
+        // An opening that does not end well leaves nothing either.
+        for code in [1, 2, 3, 4] {
+            let doc = open_pdf(&mut platform);
+            let folder = pdf_dir.join(doc.get().to_string());
+            write_file(&folder.join("document.pdf"));
+            platform.deliver_pdf_result(doc.get(), code, "");
+            assert!(!folder.exists(), "code {code}");
+            let event = platform.poll_pdf();
+            let ended = if code == 1 {
+                event == Some(PdfEvent::OpenCancelled { doc })
+            } else {
+                matches!(&event, Some(PdfEvent::OpenFailed { doc: id, .. }) if *id == doc)
+            };
+            assert!(ended, "code {code}: {event:?}");
+        }
     }
 
     #[test]

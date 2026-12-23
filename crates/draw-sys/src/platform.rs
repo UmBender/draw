@@ -609,6 +609,32 @@ mod tests {
         }
     }
 
+    /// T253 AC-1: a desktop platform refuses PDF requests and has no events.
+    #[test]
+    fn platform_pdf_defaults_are_no_ops() {
+        use crate::android::pdf::{PdfError, PdfPageRequest, PdfRequests, PdfScale};
+
+        // Arrange
+        let mut platform = Bare;
+        let doc = PdfRequests::new()
+            .begin_open()
+            .unwrap_or_else(|err| panic!("the opening was refused: {err}"));
+
+        // Act
+        let open = platform.open_pdf();
+        let page = platform.request_pdf_page(PdfPageRequest {
+            doc,
+            page: 0,
+            scale: PdfScale::Page,
+        });
+        platform.close_pdf(doc);
+
+        // Assert
+        assert_eq!(open, Err(PdfError::Unsupported));
+        assert_eq!(page, Err(PdfError::Unsupported));
+        assert_eq!(platform.poll_pdf(), None);
+    }
+
     #[test]
     fn idle_timeout_covers_every_wake() {
         // Arrange: scheduled, limit, timeout in milliseconds.

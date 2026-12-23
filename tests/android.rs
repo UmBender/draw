@@ -1131,6 +1131,171 @@ fn android_file_bridge_reports_exceptions_as_failures() {
     );
 }
 
+/// The first `catch` of `code` whose types start with `kind`, up to the next
+/// `catch`.
+fn java_catch<'a>(code: &'a str, kind: &str) -> &'a str {
+    code.split("catch (")
+        .skip(1)
+        .find(|part| part.starts_with(kind))
+        .unwrap_or_else(|| panic!("no `catch ({kind}`:\n{code}"))
+}
+
+/// T253 AC-1: the picker offers PDF only, and the copy to the cache runs on
+/// the worker thread.
+#[test]
+fn android_pdf_picker_copies_the_document_to_the_cache() {
+    // Act
+    let bridge = java_code("PdfBridge");
+    let activity = java_code("DrawActivity");
+
+    // Assert
+    assert_contains_all(
+        "PdfBridge.java",
+        &bridge,
+        &[
+            "ACTION_OPEN_DOCUMENT",
+            "CATEGORY_OPENABLE",
+            "\"application/pdf\"",
+            "startActivityForResult(",
+            "OPEN_PDF = 2",
+            "\"document.pdf\"",
+        ],
+    );
+    assert_contains_all(
+        "PdfBridge.onActivityResult",
+        java_method(&bridge, "onActivityResult"),
+        &["worker.execute(", "CANCELLED"],
+    );
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &["PdfBridge pdf = new PdfBridge(this)", "void openPdf(long"],
+    );
+    assert_contains_all(
+        "DrawActivity.onActivityResult",
+        java_method(&activity, "onActivityResult"),
+        &["files.onActivityResult(", "pdf.onActivityResult("],
+    );
+}
+
+/// T253 AC-2: pages are drawn on white paper, on the one worker thread.
+#[test]
+fn android_pdf_renders_on_one_worker_thread() {
+    // Act
+    let bridge = java_code("PdfBridge");
+    let activity = java_code("DrawActivity");
+
+    // Assert
+    assert_contains_all(
+        "PdfBridge.java",
+        &bridge,
+        &[
+            "newSingleThreadExecutor(",
+            "ARGB_8888",
+            "RENDER_MODE_FOR_DISPLAY",
+            "CompressFormat.PNG",
+            "recycle()",
+        ],
+    );
+    assert_contains_all(
+        "PdfBridge.renderPage",
+        java_method(&bridge, "void renderPage"),
+        &["worker.execute("],
+    );
+    let paper = bridge.find("eraseColor(Color.WHITE)");
+    let ink = bridge.find(".render(");
+    assert!(
+        paper.is_some() && ink.is_some() && paper < ink,
+        "PdfBridge.java must paint the paper white before it renders:\n{bridge}"
+    );
+    assert_contains_all("DrawActivity.java", &activity, &["void renderPdfPage(long"]);
+}
+
+/// T253 AC-4: the renderer is closed on the thread that uses it, also when
+/// the activity ends.
+#[test]
+fn android_pdf_close_frees_the_renderer() {
+    // Act
+    let bridge = java_code("PdfBridge");
+    let activity = java_code("DrawActivity");
+
+    // Assert
+    let close = java_method(&bridge, "void closePdf");
+    let on_worker = close
+        .split_once("worker.execute(")
+        .unwrap_or_else(|| panic!("closePdf must use the worker:\n{close}"))
+        .1;
+    assert_contains_all("PdfBridge.closePdf", on_worker, &["closeRenderer("]);
+    assert_contains_all(
+        "PdfBridge.closeRenderer",
+        java_method(&bridge, "void closeRenderer"),
+        &["renderer.close()"],
+    );
+    assert_contains_all(
+        "PdfBridge.close",
+        java_method(&bridge, "void close"),
+        &["closeRenderer(", "worker.shutdown()"],
+    );
+    assert_contains_all("DrawActivity.java", &activity, &["void closePdf(long"]);
+    assert_contains_all(
+        "DrawActivity.onDestroy",
+        java_method(&activity, "onDestroy"),
+        &["files.close()", "pdf.close()"],
+    );
+}
+
+/// T253 AC-5: a password, a damaged file and anything else have codes of
+/// their own, those of `PdfFailure::from_code`.
+#[test]
+fn android_pdf_reports_failures_by_kind() {
+    // Act
+    let bridge = java_code("PdfBridge");
+    let activity = java_code("DrawActivity");
+    let module = read("crates/draw-sys/src/android/mod.rs");
+    let jni = read("crates/draw-sys/src/android/jni.rs");
+
+    // Assert
+    assert_contains_all(
+        "PdfBridge.java",
+        &bridge,
+        &[
+            "DONE = 0",
+            "CANCELLED = 1",
+            "FAILED = 2",
+            "PASSWORD = 3",
+            "DAMAGED = 4",
+            "nativePdfResult(",
+            "catch (Exception | OutOfMemoryError ",
+        ],
+    );
+    let (_, after) = bridge
+        .split_once("new PdfRenderer(")
+        .unwrap_or_else(|| panic!("PdfBridge.java never makes a renderer:\n{bridge}"));
+    assert_contains_all(
+        "PdfBridge.java, a password",
+        java_catch(after, "SecurityException "),
+        &["PASSWORD"],
+    );
+    assert_contains_all(
+        "PdfBridge.java, a damaged file",
+        java_catch(after, "IOException "),
+        &["DAMAGED"],
+    );
+
+    // Assert: both sides of the bridge have the same names.
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &["native void nativePdfResult(long"],
+    );
+    assert_contains_all("mod.rs", &module, &["c\"nativePdfResult\""]);
+    assert_contains_all(
+        "jni.rs",
+        &jni,
+        &["c\"openPdf\"", "c\"renderPdfPage\"", "c\"closePdf\""],
+    );
+}
+
 /// T242 AC-6: the APK asks for no permission and is stock SDK Java only.
 #[test]
 fn android_manifest_requests_no_permissions() {

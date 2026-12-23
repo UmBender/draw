@@ -26,6 +26,7 @@ pub mod page_image;
 pub mod page_images;
 pub mod pages_panel;
 pub mod paths;
+pub mod pdf_source;
 #[cfg(any(target_os = "linux", windows))]
 pub mod preflight;
 pub mod recording;
