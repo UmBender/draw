@@ -51,6 +51,8 @@ Tests are in `core::editor::tests` unless another place is named.
   - `page_undo_is_not_saved`: an editor from the snapshot has nothing to undo, and equals the original.
   - `can_undo_and_can_redo_see_the_page_log`.
   - `core::page_log::tests::page_log_drops_the_oldest_over_its_limits` and `deleted_page_counts_in_history_bytes`: the memory limit.
+  - `page_log_budget_covers_both_stacks` and `page_log_record_empties_redo_and_clear_empties_both` (`core::page_log::tests`).
+  - `opening_a_file_ends_the_page_undo`, and `page_operation_ends_the_gesture_and_the_open_text`.
   - `page_operations_advance_both_revisions`: operation, undo and redo.
 - **AC-5** — **Clear any page.** Clearing a page that is not shown works, keeps locked shapes and the background, and can be undone.
   - `clear_other_page_keeps_locked_shapes`: the page shown does not change; the background stays; undo gives the shapes back.
@@ -87,6 +89,8 @@ Tests are in `core::editor::tests` unless another place is named.
   - `fn park_page(&mut self)` and `fn show_page(&mut self, page: usize)`: the two halves of the swap in `go_to_page`. An operation parks, changes `pages.slots`, then shows.
   - `apply` steps the log for `Undo` and `Redo` before `track_document`; `track_document` empties the log when `History::changes` moved.
   - `can_undo`, `can_redo` and `history_bytes` add the log.
+- `core::command_palette`: `pub fn CommandPalette::finds(&self, text: &str) -> bool`, whether the query finds `text` by the same `rank` as the descriptions; an empty query finds all. `CommandPalette::rows` stays as it is; `touch_layout` puts the page commands that `finds` accepts after it.
+- `PageLog::undo_len` is used only by tests: mark it `#[cfg(test)]`, or it is dead code.
 - `shell::command_palette`:
   - `pub const PAGE_COMMANDS: [(Command, &str); 6]`, all with `None`: `Add a page after this one`, `Duplicate this page`, `Move this page earlier`, `Move this page later`, `Clear this page`, `Delete this page`.
   - `TouchPaletteRow::chord` becomes `Option<KeyChord>`; no label is drawn for `None`.
@@ -97,6 +101,12 @@ Tests are in `core::editor::tests` unless another place is named.
 - The gesture is cancelled and an open text is committed first, as in `go_to_page`.
 - The text of the notice is `page refused: a drawing has at most 500 pages`, made from `PAGE_LIMIT`.
 - A page equal to `Page::fresh` takes no slot (`None`), as today.
+- A missing page is checked before the limit, so it leaves no notice.
+- A duplicated page keeps the number counter of the original.
+- Deleting the only page returns `false` when it has no shape and no background, the default view and a number counter of at most `FIRST_NUMBER`, and keeps its history. Do not use `Page::is_blank` for this: it also compares the id counter of the document, so a shape drawn and undone makes it `false`.
+- `UndoIn` and `RedoIn` also work when that page is the current one by then, without emptying the log, and drop missing or locked ids from its selection. Clearing empties the selection of the page.
+- `Page::heap_bytes` is `pub(crate)`. The test helper `Page::with_document` is already there.
+- `PageLog` after each push: over the byte budget it drops the oldest undo entries, then the oldest redo entries, never the entry just pushed. The entry limit is for the undo stack.
 
 ## Out of scope
 
@@ -113,7 +123,7 @@ Tests are in `core::editor::tests` unless another place is named.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T250): …`
-- [ ] tests — `test(T250): …`
+- [x] tests — `test(T250): …`
 - [ ] models — `feat(T250): …`
 - [ ] behaviour — `feat(T250): …`
 - [ ] quality — `chore(T250): …`
@@ -132,3 +142,5 @@ No tutorial: the task teaches no new Rust idea. The docs step updates
 - 2026-12-23 — UNATTENDED CHOICE: a duplicated page starts with an empty history and no selection.
 - 2026-12-23 — UNATTENDED CHOICE: the page commands are only in the palette of the tablet, because the plan keeps new interface off the desktop.
 - 2026-12-23 — UNATTENDED CHOICE: the log of page operations is not in the snapshot, so it does not survive a restart.
+- 2026-12-23 — Tests written, and checked with throwaway code: the `draw-core` unit tests, the palette tests and the page tests of `tests/fuzz.rs` passed. The code is in the stash `batch-T250-2026-12-23 scratch implementation used to check the tests`; it is not a base for the implementation. The branch does not compile until the types exist.
+- 2026-12-23 — Spec corrected by that check: when the only page counts as blank, and `CommandPalette::finds`.

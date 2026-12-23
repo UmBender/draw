@@ -177,6 +177,15 @@ impl Page {
         }
     }
 
+    /// A page that holds `doc` and is otherwise fresh.
+    #[cfg(test)]
+    pub(crate) fn with_document(doc: Document) -> Self {
+        Self {
+            doc,
+            ..Self::fresh(FIRST_NUMBER)
+        }
+    }
+
     /// Whether a document file leaves this page out: nothing on it, the
     /// default view and the first number (ADR-T108-1).
     fn is_blank(&self) -> bool {
@@ -10528,6 +10537,478 @@ mod tests {
         assert_eq!(fresh_counter, FIRST_NUMBER);
         assert_eq!(on_second, vec![Some(FIRST_NUMBER)]);
         assert_eq!(ed.helpers().next_number, FIRST_NUMBER + 2);
+    }
+
+    // ---- T250 page operations --------------------------------------------
+
+    use crate::core::command::PageAction;
+
+    fn act(ed: &mut Editor, action: PageAction, page: Option<usize>) -> bool {
+        ed.apply(Command::Page(action, page))
+    }
+
+    /// One page per count, each with that many rectangles (one undo step
+    /// each), all selected, and a view of its own; `current` is shown.
+    fn paged_editor(counts: &[usize], current: usize) -> Editor {
+        let mut ed = Editor::new();
+        for (page, &count) in counts.iter().enumerate() {
+            go(&mut ed, page);
+            for n in 0..count {
+                let tx = tx_insert(&mut ed.doc, vec![rect(n as f32 * 20.0, 0.0, 9.0, 9.0)]);
+                assert!(ed.history.commit(&mut ed.doc, tx).is_ok());
+            }
+            if count > 0 {
+                ed.view.selection = ids(&ed);
+                ed.view.camera = view_of(count);
+            }
+        }
+        go(&mut ed, current);
+        ed
+    }
+
+    /// The view [`paged_editor`] gives a page with `count` rectangles.
+    fn view_of(count: usize) -> Camera {
+        Camera::new(Vec2::new(count as f32 * 10.0, 5.0), 2.0)
+    }
+
+    /// The documents of all pages and the page shown.
+    fn pages_of(ed: &Editor) -> (Vec<Document>, usize) {
+        let doc = |page| ed.page_document(page).cloned();
+        let docs = (0..ed.page_count()).map(|page| doc(page).unwrap_or_else(Document::new));
+        (docs.collect(), ed.page())
+    }
+
+    /// How many shapes each page has, and the page shown.
+    fn counts_of(ed: &Editor) -> (Vec<usize>, usize) {
+        let (docs, page) = pages_of(ed);
+        (docs.iter().map(Document::len).collect(), page)
+    }
+
+    fn draw_rect(ed: &mut Editor) {
+        ed.apply(Command::SetTool(Tool::Rect));
+        down(ed, PointerButton::Left, 300.0, 300.0);
+        move_to(ed, 400.0, 380.0);
+        up(ed, PointerButton::Left, 400.0, 380.0);
+    }
+
+    #[test]
+    fn add_page_after_shows_it() {
+        for (page, counts, shown) in [
+            (Some(0), [1, 0, 2, 3], 1),
+            (Some(1), [1, 2, 0, 3], 2),
+            (Some(2), [1, 2, 3, 0], 3),
+            (None, [1, 2, 0, 3], 2),
+        ] {
+            let mut ed = paged_editor(&[1, 2, 3], 1);
+
+            assert!(act(&mut ed, PageAction::Add, page));
+
+            assert_eq!(counts_of(&ed), (counts.to_vec(), shown));
+            assert_eq!(ed.view.camera, Camera::default());
+            assert!(ed.selection().is_empty() && !ed.history.can_undo());
+            // The page that was shown kept its state.
+            go(&mut ed, if page == Some(0) { 2 } else { 1 });
+            assert_eq!(ed.view.camera, view_of(2));
+            assert_eq!(ed.selection().len(), 2);
+        }
+    }
+
+    #[test]
+    fn duplicate_page_copies_shapes_and_view() {
+        for (page, source, count) in [
+            (None, 1, 2),
+            (Some(1), 1, 2),
+            (Some(0), 0, 1),
+            (Some(2), 2, 0),
+        ] {
+            let mut ed = paged_editor(&[1, 2, 0], source);
+            if count > 0 {
+                ed.style.helpers.next_number = 7;
+            }
+            let number = ed.helpers().next_number;
+            go(&mut ed, 1);
+            let original = pages_of(&ed).0[source].clone();
+
+            assert!(act(&mut ed, PageAction::Duplicate, page));
+
+            assert_eq!((ed.page(), ed.page_count()), (source + 1, 4));
+            assert_eq!(ed.document(), &original);
+            let view = if count > 0 {
+                view_of(count)
+            } else {
+                Camera::default()
+            };
+            assert_eq!(ed.view.camera, view);
+            assert_eq!(ed.helpers().next_number, number);
+            assert_eq!(ed.selection(), []);
+            assert!(!ed.history.can_undo() && !ed.history.can_redo());
+            draw_rect(&mut ed);
+            assert_eq!(ed.document().len(), count + 1);
+            assert_eq!(pages_of(&ed).0[source], original);
+        }
+    }
+
+    #[test]
+    fn add_page_at_the_limit_leaves_a_notice() {
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+        go(&mut ed, PAGE_LIMIT - 1);
+        let before = ed.clone();
+        for action in [PageAction::Add, PageAction::Duplicate] {
+            for page in [None, Some(0)] {
+                assert!(!act(&mut ed, action, page));
+                assert_eq!(ed, before);
+                assert!(!ed.can_undo());
+                let notice = ed.take_notice();
+                let text = "page refused: a drawing has at most 500 pages";
+                assert_eq!(notice.as_deref(), Some(text));
+            }
+            assert!(!act(&mut ed, action, Some(PAGE_LIMIT)));
+            assert_eq!(ed.take_notice(), None);
+        }
+    }
+
+    #[test]
+    fn moved_page_keeps_its_state() {
+        use PageAction::{MoveEarlier, MoveLater};
+        for (current, page, action, counts, shown) in [
+            (1, None, MoveEarlier, [2, 1, 3], 0),
+            (1, None, MoveLater, [1, 3, 2], 2),
+            (0, Some(2), MoveEarlier, [1, 3, 2], 1),
+            (2, Some(0), MoveLater, [2, 1, 3], 1),
+            (2, Some(1), MoveLater, [1, 3, 2], 2),
+        ] {
+            let mut ed = paged_editor(&[1, 2, 3], current);
+
+            assert!(act(&mut ed, action, page));
+
+            assert_eq!(counts_of(&ed), (counts.to_vec(), shown));
+            let count = counts[shown];
+            assert_eq!(ed.view.camera, view_of(count));
+            assert_eq!(ed.selection(), ids(&ed).as_slice());
+            assert_eq!(ed.history.undo_len(), count);
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(counts_of(&ed), (vec![1, 2, 3], current));
+            go(&mut ed, page.unwrap_or(current));
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(ed.document().len(), count - 1);
+        }
+    }
+
+    #[test]
+    fn move_page_past_the_ends_does_nothing() {
+        let mut ed = paged_editor(&[1, 2], 0);
+        let before = ed.clone();
+        for (action, page) in [
+            (PageAction::MoveEarlier, None),
+            (PageAction::MoveEarlier, Some(0)),
+            (PageAction::MoveLater, Some(1)),
+        ] {
+            assert!(!act(&mut ed, action, page));
+            assert_eq!(ed, before);
+        }
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![0, 2], 0));
+    }
+
+    #[test]
+    fn delete_page_shows_the_neighbour() {
+        for current in 0..3 {
+            for (deleted, counts) in [(0, [2, 3]), (1, [1, 3]), (2, [1, 2])] {
+                let mut ed = paged_editor(&[1, 2, 3], current);
+                assert!(act(&mut ed, PageAction::Delete, Some(deleted)));
+                let shown = deleted.min(1);
+                assert_eq!(counts_of(&ed), (counts.to_vec(), shown));
+                assert_eq!(ed.view.camera, view_of(counts[shown]));
+            }
+        }
+    }
+
+    #[test]
+    fn delete_only_page_leaves_a_blank_one() {
+        let mut ed = paged_editor(&[2], 0);
+        let before = ed.clone();
+        assert!(act(&mut ed, PageAction::Delete, None));
+        assert_eq!(counts_of(&ed), (vec![0], 0));
+        assert_eq!(ed.view.camera, Camera::default());
+        assert!(!ed.history.can_undo() && ed.can_undo());
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed, before);
+
+        // Already blank: nothing to delete, and its redo stays.
+        let mut ed = Editor::new();
+        draw_rect(&mut ed);
+        ed.apply(Command::Undo);
+        for page in [None, Some(0)] {
+            assert!(!act(&mut ed, PageAction::Delete, page));
+        }
+        assert!(!ed.can_undo() && ed.apply(Command::Redo));
+        assert_eq!(ed.document().len(), 1);
+    }
+
+    #[test]
+    fn undo_reverts_the_page_operation() {
+        for current in 0..3 {
+            for action in PageAction::ALL {
+                for page in [None, Some(0), Some(1), Some(2)] {
+                    let mut ed = paged_editor(&[1, 2, 3], current);
+                    let before = pages_of(&ed);
+                    let changed = act(&mut ed, action, page);
+                    let after = pages_of(&ed);
+                    assert_eq!(changed, after != before, "{action:?} {page:?}");
+                    if !changed {
+                        continue;
+                    }
+                    for (command, state) in [
+                        (Command::Undo, &before),
+                        (Command::Redo, &after),
+                        (Command::Undo, &before),
+                    ] {
+                        assert!(ed.apply(command));
+                        assert_eq!(&pages_of(&ed), state, "{action:?} {page:?} {command:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn undo_of_a_deleted_page_brings_its_history_back() {
+        let mut ed = paged_editor(&[1, 2, 3], 1);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        for (command, count) in [(Command::Undo, 2), (Command::Undo, 1), (Command::Redo, 2)] {
+            assert!(ed.apply(command));
+            assert_eq!(counts_of(&ed), (vec![1, count, 3], 1));
+        }
+    }
+
+    #[test]
+    fn page_operations_are_undone_one_by_one() {
+        let mut ed = paged_editor(&[1, 2], 0);
+        let mut states = vec![pages_of(&ed)];
+        for (action, page) in [
+            (PageAction::Add, Some(0)),
+            (PageAction::MoveLater, None),
+            (PageAction::Delete, Some(0)),
+        ] {
+            assert!(act(&mut ed, action, page));
+            states.push(pages_of(&ed));
+        }
+        assert_eq!(counts_of(&ed), (vec![2, 0], 0));
+        for state in states[..3].iter().rev() {
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(&pages_of(&ed), state);
+        }
+        for state in &states[1..] {
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(&pages_of(&ed), state);
+        }
+        // A new operation ends the redo.
+        ed.apply(Command::Undo);
+        assert!(ed.can_redo() && act(&mut ed, PageAction::Add, None));
+        assert!(!ed.can_redo());
+    }
+
+    #[test]
+    fn edit_after_a_page_operation_ends_its_undo() {
+        let mut ed = paged_editor(&[1, 2, 3], 1);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        draw_rect(&mut ed);
+        for count in [4, 3, 2] {
+            assert_eq!(counts_of(&ed), (vec![1, count], 1));
+            assert!(ed.apply(Command::Undo));
+        }
+
+        // Neither can an operation be repeated after an edit.
+        let mut ed = paged_editor(&[1, 2], 0);
+        assert!(act(&mut ed, PageAction::Delete, Some(1)) && ed.apply(Command::Undo));
+        draw_rect(&mut ed);
+        assert!(!ed.can_redo() && !ed.apply(Command::Redo));
+        assert_eq!(counts_of(&ed), (vec![2, 2], 0));
+    }
+
+    #[test]
+    fn going_to_a_page_keeps_the_page_undo_until_pages_are_added() {
+        let mut ed = paged_editor(&[1, 2, 3], 2);
+        assert!(act(&mut ed, PageAction::Delete, Some(0)));
+        go(&mut ed, 1);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![1, 2, 3], 2));
+
+        assert!(act(&mut ed, PageAction::Delete, Some(0)));
+        go(&mut ed, 5);
+        assert!(!ed.can_undo() && !ed.apply(Command::Undo));
+        assert_eq!(ed.page_count(), 6);
+    }
+
+    #[test]
+    fn opening_a_file_ends_the_page_undo() {
+        let mut ed = paged_editor(&[1, 0], 0);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        let file = ed.file();
+        ed.apply_file(file);
+        assert!(!ed.can_undo() && !ed.can_redo());
+    }
+
+    #[test]
+    fn page_undo_is_not_saved() {
+        let mut ed = paged_editor(&[1, 0], 0);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        assert!(ed.can_undo());
+        let loaded = Editor::from_snapshot(ed.snapshot());
+        assert_eq!(loaded, ed);
+        assert!(!loaded.can_undo() && !loaded.can_redo());
+    }
+
+    #[test]
+    fn can_undo_and_can_redo_see_the_page_log() {
+        let mut ed = Editor::new();
+        for (command, undo, redo) in [
+            (Command::Page(PageAction::Add, None), true, false),
+            (Command::Undo, false, true),
+            (Command::Redo, true, false),
+        ] {
+            assert!(ed.apply(command));
+            assert_eq!((ed.can_undo(), ed.can_redo()), (undo, redo));
+        }
+    }
+
+    #[test]
+    fn deleted_page_counts_in_history_bytes() {
+        let bg = background_image(40, 30, Vec2::ZERO, 1.0, [9, 9, 9, 255]);
+        let mut ed = paged_editor(&[1, 0], 0);
+        ed.load_background(bg.clone());
+        let history = ed.history.bytes();
+        assert!(act(&mut ed, PageAction::Delete, None));
+        assert!(ed.history_bytes() >= history + bg.heap_bytes());
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed.history_bytes(), history);
+    }
+
+    #[test]
+    fn page_operations_advance_both_revisions() {
+        for action in PageAction::ALL {
+            for page in [None, Some(0), Some(2)] {
+                let mut ed = paged_editor(&[1, 2, 3], 1);
+                let command = Command::Page(action, page);
+                for command in [command, Command::Undo, Command::Redo] {
+                    let before = ed.document_revision();
+                    if !ed.apply(command) {
+                        assert_eq!(ed.document_revision(), before);
+                        break;
+                    }
+                    assert!(ed.document_revision() > before, "{action:?} {command:?}");
+                    assert_eq!(ed.document_base_revision(), ed.document_revision());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clear_other_page_keeps_locked_shapes() {
+        let bg = background_image(4, 4, Vec2::ZERO, 1.0, [9, 9, 9, 255]);
+        let mut ed = paged_editor(&[3, 1], 0);
+        let kept = ids(&ed)[1];
+        ed.view.selection = vec![kept];
+        ed.apply(Command::LockSelection);
+        ed.view.selection = vec![ids(&ed)[0]];
+        ed.load_background(bg.clone());
+        go(&mut ed, 1);
+        let before = pages_of(&ed);
+
+        assert!(act(&mut ed, PageAction::Clear, Some(0)));
+        let after = pages_of(&ed);
+        assert_eq!(counts_of(&ed), (vec![1, 1], 1));
+        assert!(after.0[0].is_locked(kept));
+        assert_eq!(after.0[0].background(), Some(&bg));
+
+        // Undone and redone from the other page and from the page itself.
+        for page in [1, 0] {
+            go(&mut ed, page);
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(pages_of(&ed), (before.0.clone(), page));
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(pages_of(&ed), (after.0.clone(), page));
+        }
+        assert_eq!(ed.selection(), []);
+    }
+
+    #[test]
+    fn clear_other_page_stays_in_its_history() {
+        let mut ed = paged_editor(&[2, 1], 1);
+        assert!(act(&mut ed, PageAction::Clear, Some(0)));
+        draw_rect(&mut ed);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![0, 1], 1));
+        go(&mut ed, 0);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![2, 1], 0));
+    }
+
+    #[test]
+    fn clear_current_page_is_clear_all() {
+        for page in [None, Some(1)] {
+            let mut ed = paged_editor(&[1, 2, 3], 1);
+            assert!(act(&mut ed, PageAction::Add, Some(2)));
+            go(&mut ed, 1);
+            let mut other = ed.clone();
+            for (one, two) in [
+                (Command::Page(PageAction::Clear, page), Command::ClearAll),
+                (Command::Undo, Command::Undo),
+            ] {
+                assert!(ed.apply(one) && other.apply(two));
+                assert_eq!(ed, other);
+                assert_eq!(ed.document_revision(), other.document_revision());
+                assert!(!ed.page_log.can_undo() && !ed.page_log.can_redo());
+            }
+        }
+    }
+
+    #[test]
+    fn clear_page_without_unlocked_shapes_does_nothing() {
+        let mut ed = paged_editor(&[2, 0], 0);
+        ed.apply(Command::LockSelection);
+        for current in [0, 1] {
+            go(&mut ed, current);
+            let before = ed.clone();
+            for page in [None, Some(0), Some(1)] {
+                assert!(!act(&mut ed, PageAction::Clear, page));
+                assert_eq!(ed, before);
+                assert!(!ed.page_log.can_undo());
+            }
+        }
+    }
+
+    #[test]
+    fn page_operation_on_a_missing_page_does_nothing() {
+        let mut ed = paged_editor(&[1, 2, 3], 1);
+        let before = ed.clone();
+        for action in PageAction::ALL {
+            for page in [3, usize::MAX] {
+                assert!(!act(&mut ed, action, Some(page)));
+                assert_eq!(ed, before);
+                assert_eq!(ed.take_notice(), None);
+                assert!(!ed.page_log.can_undo());
+            }
+        }
+    }
+
+    #[test]
+    fn page_operation_ends_the_gesture_and_the_open_text() {
+        let mut ed = Editor::new();
+        ed.apply(Command::SetTool(Tool::Rect));
+        down(&mut ed, PointerButton::Left, 10.0, 10.0);
+        move_to(&mut ed, 60.0, 50.0);
+        assert!(act(&mut ed, PageAction::Add, None));
+        up(&mut ed, PointerButton::Left, 60.0, 50.0);
+        assert_eq!(counts_of(&ed), (vec![0, 0], 1));
+
+        let mut ed = text_editor();
+        place(&mut ed, 100.0, 100.0, "abc");
+        assert!(act(&mut ed, PageAction::Add, None));
+        assert!(ed.text_edit().is_none());
+        assert_eq!(counts_of(&ed), (vec![1, 0], 1));
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![1], 0));
     }
 
     // ---- T113 shortcut sheet -------------------------------------------------

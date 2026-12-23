@@ -17,6 +17,7 @@ pub mod markdown;
 pub mod math_metrics;
 pub mod minimap;
 pub mod numbering;
+pub(crate) mod page_log;
 pub mod palette;
 pub mod pressure;
 pub mod recognize;

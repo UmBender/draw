@@ -8,9 +8,9 @@
 use std::collections::HashSet;
 
 use draw::core::camera::{ZOOM_MAX, ZOOM_MIN};
-use draw::core::command::{Command, Tool};
-use draw::core::document::ShapeId;
-use draw::core::editor::Editor;
+use draw::core::command::{Command, PageAction, Tool};
+use draw::core::document::{Document, ShapeId};
+use draw::core::editor::{Editor, PAGE_LIMIT};
 use draw::core::file::DocFile;
 use draw::core::geom::{Aabb, Vec2};
 use draw::core::history::HISTORY_LIMIT;
@@ -2361,6 +2361,76 @@ fn walked_editor(steps: &[(usize, bool)]) -> Editor {
     editor
 }
 
+/// One step of a session of page operations (T250).
+#[derive(Debug, Clone, Copy)]
+enum PageStep {
+    /// Draws one line on the page shown.
+    Draw,
+    /// Runs a command that is not a page operation.
+    Run(Command),
+    /// Runs a page operation, then its undo and its redo.
+    Operate(PageAction, Option<usize>),
+}
+
+fn arb_page_operations() -> impl Strategy<Value = Vec<PageStep>> {
+    let go = prop_oneof![9 => 0usize..5, 1 => Just(PAGE_LIMIT - 1)];
+    let page = prop::option::of(prop_oneof![9 => 0usize..6, 1 => Just(PAGE_LIMIT)]);
+    let plain = [
+        Command::Undo,
+        Command::Redo,
+        Command::SelectAll,
+        Command::LockSelection,
+        Command::ClearAll,
+    ];
+    let step = prop_oneof![
+        3 => Just(PageStep::Draw),
+        3 => select(plain.to_vec()).prop_map(PageStep::Run),
+        2 => go.prop_map(|page| PageStep::Run(Command::GoToPage(page))),
+        6 => (select(PageAction::ALL.to_vec()), page)
+            .prop_map(|(action, page)| PageStep::Operate(action, page)),
+    ];
+    prop::collection::vec(step, 0..24)
+}
+
+/// The document of every page and the page shown.
+fn all_pages(editor: &Editor) -> (Vec<Document>, usize) {
+    let doc = |page| editor.page_document(page).cloned();
+    let docs = (0..editor.page_count()).map(|page| doc(page).unwrap_or_else(Document::new));
+    (docs.collect(), editor.page())
+}
+
+fn check_page_step(editor: &mut Editor, step: PageStep) -> Result<(), TestCaseError> {
+    match step {
+        PageStep::Draw => {
+            let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+            let (from, to) = (Vec2::new(20.0, 30.0), Vec2::new(220.0, 90.0));
+            editor.apply(Command::SetTool(Tool::Line));
+            let pos = from;
+            editor.handle(InputEvent::PointerDown { pos, button, mods });
+            let pos = to;
+            editor.handle(InputEvent::PointerMove { pos, mods });
+            editor.handle(InputEvent::PointerUp { pos, button, mods });
+        }
+        PageStep::Run(command) => {
+            editor.apply(command);
+        }
+        PageStep::Operate(action, page) => {
+            let before = all_pages(editor);
+            let changed = editor.apply(Command::Page(action, page));
+            let after = all_pages(editor);
+            // Moving one of two equal pages changes nothing one can see.
+            prop_assert!(changed || after == before, "{:?}", step);
+            if changed {
+                prop_assert!(editor.can_undo() && editor.apply(Command::Undo));
+                prop_assert_eq!(all_pages(editor), before, "undo of {:?}", step);
+                prop_assert!(editor.can_redo() && editor.apply(Command::Redo));
+                prop_assert_eq!(all_pages(editor), after, "redo of {:?}", step);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Tokens that appear in snapshot text, for mutations.
 const SNAPSHOT_TOKENS: [&str; 35] = [
     "-",
@@ -2945,6 +3015,29 @@ proptest! {
         for page in 0..=last {
             prop_assert_eq!(loaded.page_document(page), editor.page_document(page));
         }
+        prop_assert!(snapshot_round_trip(&editor)? == editor);
+    }
+
+    /// T250 AC-6: page operations between edits, page switches and undo.
+    #[test]
+    fn page_operations_keep_the_model_valid(steps in arb_page_operations()) {
+        let mut editor = arrange_editor(&[]);
+        for (i, &step) in steps.iter().enumerate() {
+            check_page_step(&mut editor, step)?;
+            check_invariants(&editor, i)?;
+            let count = editor.page_count();
+            prop_assert!((1..=PAGE_LIMIT).contains(&count), "{} pages", count);
+            prop_assert!(editor.page() < count, "page {} of {}", editor.page(), count);
+        }
+
+        let text = editor.file().to_text();
+        let file = DocFile::parse(&text)
+            .map_err(|err| TestCaseError::fail(format!("own text rejected: {err}\n{text}")))?;
+        let mut loaded = Editor::new();
+        loaded.apply_file(file);
+        prop_assert_eq!(loaded.file().to_text(), text);
+        prop_assert_eq!(loaded.page(), editor.page());
+        prop_assert_eq!(loaded.page_count(), editor.page_count());
         prop_assert!(snapshot_round_trip(&editor)? == editor);
     }
 
