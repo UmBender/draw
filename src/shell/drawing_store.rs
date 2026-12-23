@@ -1431,12 +1431,22 @@ mod tests {
         assert_eq!(dirs.drawings().len(), 2);
         assert_eq!(fs::read_to_string(&a)?, a_text);
 
-        // Act, Assert: a background does not follow into a file either.
-        set_test_background(&mut ed)?;
+        // Act, Assert: a file gives back its own background.
         assert_eq!(store.switch(&mut ed, Some(&a)), Ok(()));
-        assert!(ed.background().is_none());
+        assert!(ed.background().is_some());
         assert_eq!(text(&ed), a_text);
+        assert!(!ed.can_undo());
         assert_eq!(store.tick(&ed, Instant::now()), None);
+
+        // Act, Assert: it does not follow into a file that has none.
+        let mut plain = Editor::new();
+        draw_line(&mut plain);
+        let plain_path = dirs.files.join("Plain.draw");
+        fs::write(&plain_path, text(&plain))?;
+        assert_eq!(store.switch(&mut ed, Some(&plain_path)), Ok(()));
+        assert!(ed.background().is_none());
+        assert_eq!(text(&ed), text(&plain));
+        assert_eq!(fs::read_to_string(&a)?, a_text);
         Ok(())
     }
 
