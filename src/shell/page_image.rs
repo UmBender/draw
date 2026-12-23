@@ -1,6 +1,85 @@
 //! A whole page, or the selection, as an image, whatever the view shows
 //! (ADR-T243-1).
 
+use draw_gfx::gpu::Gpu;
+
+use crate::core::editor::Editor;
+use crate::core::geom::Aabb;
+use crate::core::snapshot_image::ImagePlan;
+use crate::shell::export::ExportError;
+use crate::shell::render_ctx::RenderCtx;
+
+/// Margin around the content's box, in canvas units.
+pub const MARGIN: f32 = 32.0;
+
+/// Image pixels per canvas unit, unless the limits scale the image down.
+pub const PIXELS_PER_UNIT: f32 = 2.0;
+
+/// Largest width or height of the image, in pixels.
+pub const MAX_SIDE_PX: u32 = 8192;
+
+/// Largest number of pixels in the image.
+pub const MAX_PIXELS: u64 = 16_000_000;
+
+/// What the image shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// The shapes and the background of this page (`0` is page 1).
+    Page(usize),
+    /// The selected shapes of the current page.
+    Selection,
+}
+
+/// What lies behind the content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    /// The canvas colour: every pixel is opaque.
+    Canvas,
+    /// Nothing: the alpha channel is kept.
+    Transparent,
+}
+
+/// An exported image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageImage {
+    /// Rows from the top, straight alpha.
+    pub rgba: Vec<u8>,
+    /// Width and height in pixels.
+    pub size: (u32, u32),
+    /// Whether the limits forced fewer than [`PIXELS_PER_UNIT`].
+    pub scaled_down: bool,
+}
+
+/// Box of the content, without the margin; `None` if there is nothing.
+#[must_use]
+pub fn content_box(editor: &Editor, content: Content) -> Option<Aabb> {
+    todo!()
+}
+
+/// Where and how large the image of `bounds` is; its `world` has the
+/// margin. `None` if a side of `bounds` is not finite.
+#[must_use]
+pub fn plan(bounds: Aabb) -> Option<ImagePlan> {
+    todo!()
+}
+
+/// The image of `content`, rendered off screen whatever the view shows.
+///
+/// # Errors
+///
+/// [`ExportError::Empty`] if there is nothing to show,
+/// [`ExportError::Pixels`] if the target, the read-back or the glyph atlas
+/// fails.
+pub fn render<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    content: Content,
+    backdrop: Backdrop,
+    samples: u8,
+) -> Result<PageImage, ExportError> {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -146,7 +146,7 @@ pub fn render<G: Gpu>(
 
 - [x] spec — `docs(T243): …`
 - [x] tests — `test(T243): …`
-- [ ] models — `feat(T243): …`
+- [x] models — `feat(T243): …`
 - [ ] behaviour — `feat(T243): …`
 - [ ] quality — `chore(T243): …`
 - [ ] docs — `docs(T243): …`

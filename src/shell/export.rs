@@ -26,6 +26,8 @@ const MAX_ATTEMPTS: u32 = 10_000;
 pub enum ExportError {
     /// `HOME` is unset or empty.
     NoHome,
+    /// The page or the selection holds nothing.
+    Empty,
     /// The pixels do not match the size they were said to have.
     Pixels,
     /// The PNG encoder failed.
@@ -45,6 +47,7 @@ impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoHome => f.write_str("HOME is not set"),
+            Self::Empty => f.write_str("there is nothing to export"),
             Self::Pixels => f.write_str("the view's pixels could not be read"),
             Self::Encode(err) => write!(f, "cannot encode the PNG: {err}"),
             Self::Fonts(message) => write!(f, "cannot build the SVG: {message}"),
@@ -56,7 +59,7 @@ impl fmt::Display for ExportError {
 impl Error for ExportError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::NoHome | Self::Pixels | Self::Fonts(_) => None,
+            Self::NoHome | Self::Empty | Self::Pixels | Self::Fonts(_) => None,
             Self::Encode(err) => Some(err),
             Self::Write { source, .. } => Some(source),
         }
@@ -107,6 +110,16 @@ pub fn view_pixels(
         }
     }
     Ok(pixels)
+}
+
+/// A read-back `layer` of premultiplied RGBA pixels, bottom row first, as
+/// straight RGBA rows from the top.
+///
+/// # Errors
+///
+/// [`ExportError::Pixels`] if `layer` is not `size` long.
+pub fn transparent_pixels(layer: &[u8], size: (u32, u32)) -> Result<Vec<u8>, ExportError> {
+    todo!()
 }
 
 /// `rgba` as the bytes of a PNG file of `width` × `height` pixels.

@@ -672,6 +672,14 @@ impl Editor {
         Ok(ed)
     }
 
+    /// The document of page `page` (`0` is page 1); `None` for a page that
+    /// was never stored or does not exist. The current page is always
+    /// `Some`.
+    #[must_use]
+    pub fn page_document(&self, page: usize) -> Option<&Document> {
+        todo!()
+    }
+
     /// Whether page `page` (`0` is page 1) holds a shape; `false` for a
     /// page out of range (ADR-T124-1).
     #[must_use]
