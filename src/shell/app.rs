@@ -6662,9 +6662,17 @@ mod tests {
         clipboard: Option<String>,
         ime_calls: Vec<bool>,
         restarts: usize,
+        /// Presses of Back that wait (T245).
+        backs: u32,
     }
 
     impl Platform for ImePlatform {
+        fn take_back(&mut self) -> bool {
+            let waits = self.backs > 0;
+            self.backs = self.backs.saturating_sub(1);
+            waits
+        }
+
         fn poll(&mut self, out: &mut Vec<RawEvent>) {
             out.append(&mut self.events);
         }
@@ -6730,6 +6738,7 @@ mod tests {
                     clipboard: None,
                     ime_calls: Vec::new(),
                     restarts: 0,
+                    backs: 0,
                 },
                 collector: Collector::new(),
                 editor: Editor::new(),
@@ -6746,13 +6755,17 @@ mod tests {
         }
 
         fn frame(&mut self) {
-            let _ = gather_input(
+            let _ = self.gather();
+        }
+
+        fn gather(&mut self) -> Gathered {
+            gather_input(
                 &mut self.platform,
                 &mut self.collector,
                 &mut self.editor,
                 &mut self.state,
                 &mut self.laser,
-            );
+            )
         }
 
         fn settle(&mut self) {
@@ -6763,34 +6776,47 @@ mod tests {
 
         /// One touch-screen tap: down in one frame, up in the next.
         fn tap(&mut self, tool: ToolType, pos: Vec2, time_ms: u64) {
-            use draw_sys::android::input::{MotionAction, PointerSample};
+            use draw_sys::android::input::MotionAction;
 
             for (action, time_ms) in [
                 (MotionAction::Down, time_ms),
                 (MotionAction::Up, time_ms + 40),
             ] {
-                self.platform.batches.push(MotionBatch {
-                    action,
-                    action_index: 0,
-                    flags: 0,
-                    button_state: 0,
-                    time_ms,
-                    history: Vec::new(),
-                    current: vec![PointerSample {
-                        pointer_id: 0,
-                        tool,
-                        x: pos.x,
-                        y: pos.y,
-                        pressure: 0.5,
-                        size: 0.01,
-                        touch_major: 8.0,
-                        touch_minor: 8.0,
-                        tilt: 0.0,
-                        orientation: 0.0,
-                    }],
-                });
+                self.queue_touch(action, tool, pos, time_ms);
                 self.frame();
             }
+        }
+
+        /// Queues one touch-screen event for the next frame.
+        fn queue_touch(
+            &mut self,
+            action: draw_sys::android::input::MotionAction,
+            tool: ToolType,
+            pos: Vec2,
+            time_ms: u64,
+        ) {
+            use draw_sys::android::input::PointerSample;
+
+            self.platform.batches.push(MotionBatch {
+                action,
+                action_index: 0,
+                flags: 0,
+                button_state: 0,
+                time_ms,
+                history: Vec::new(),
+                current: vec![PointerSample {
+                    pointer_id: 0,
+                    tool,
+                    x: pos.x,
+                    y: pos.y,
+                    pressure: 0.5,
+                    size: 0.01,
+                    touch_major: 8.0,
+                    touch_minor: 8.0,
+                    tilt: 0.0,
+                    orientation: 0.0,
+                }],
+            });
         }
 
         fn click(&mut self, pos: Vec2) {
@@ -7294,6 +7320,85 @@ mod tests {
         for gone in ["pending_notices", "set_notice"] {
             assert!(!code.contains(gone), "app.rs still has {gone}");
         }
+    }
+
+    // ---- Back (T245) ---------------------------------------------------------
+
+    #[test]
+    fn back_during_text_hides_the_keyboard_in_the_same_turn() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.tap(ToolType::Finger, ImeRig::TEXT_POS, 1_000);
+        rig.type_char('a');
+        assert_eq!(rig.text(), "a");
+        assert_eq!(rig.platform.ime_calls, [true]);
+
+        // Act
+        rig.platform.backs = 1;
+        let gathered = rig.gather();
+
+        // Assert: the text is kept and draw stays.
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(rig.platform.ime_calls, [true, false]);
+        assert!(gathered.dirty);
+        assert!(gathered.had_input);
+        assert!(!gathered.leave);
+    }
+
+    #[test]
+    fn back_after_a_cancelled_touch_is_served() {
+        use draw_sys::android::input::MotionAction;
+
+        // Arrange: a finger rests on the text of a message with a button.
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+        send(&mut rig, CTRL_BACKSPACE);
+        let (_, body) = message_spots(&rig);
+        rig.queue_touch(MotionAction::Down, ToolType::Finger, body, 1_000);
+        rig.frame();
+        assert!(rig.state.ui_finger_id.is_some());
+
+        // Act, Assert: a Back while it is down does nothing.
+        rig.platform.backs = 1;
+        assert!(!rig.gather().leave);
+        assert_eq!(said(&rig), Some("Page 1 cleared"));
+
+        // Act: the Back gesture cancels its touch and arrives with it.
+        rig.queue_touch(MotionAction::Cancel, ToolType::Finger, body, 1_040);
+        rig.platform.backs = 1;
+        let gathered = rig.gather();
+
+        // Assert: the message is closed and its Undo did not run.
+        assert_eq!(said(&rig), None);
+        assert_eq!(rig.editor.document().len(), 0);
+        assert!(gathered.dirty);
+        assert!(!gathered.leave);
+    }
+
+    #[test]
+    fn loop_serves_back_and_leaves() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.platform.backs = 1;
+
+        // Act, Assert: a Back on the bare canvas asks to leave, once.
+        assert!(rig.gather().leave);
+        assert!(!rig.gather().leave);
+
+        // Arrange: the source above the tests.
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let at = |call: &str| must(code.find(call), call);
+
+        // Act, Assert: after the touches, before the keyboard.
+        assert!(at("process_android_motion_batches(platform") < at("back::serve("));
+        assert!(at("back::serve(") < at("sync_ime(platform"));
+
+        // Act, Assert: the loop leaves after the store had its turn.
+        assert!(at("tick_store(&mut platform") < at("gathered.leave"));
+        assert!(at("gathered.leave") < at("back::leave("));
+        assert!(at("back::leave(") < at("should_exit(platform.close_state()"));
     }
 
     // ---- export menu (T244) --------------------------------------------------

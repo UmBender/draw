@@ -1,0 +1,451 @@
+//! What the Back key and gesture of Android close (T245): the topmost layer,
+//! and on the bare canvas draw itself. No GPU here.
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::future::Future;
+    use std::io;
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    use draw_core::machine::Effect;
+    use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
+
+    use super::{BackLayer, BackOutcome, BackTurn, back, leave, serve, topmost};
+    use crate::core::command::{Command, Tool};
+    use crate::core::editor::Editor;
+    use crate::core::geom::Vec2;
+    use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
+    use crate::shell::app::TabletShell;
+    use crate::shell::drawing_store::DrawingStore;
+    use crate::shell::message::Message;
+    use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
+
+    /// A platform with Backs waiting, that looks at the files folder when the
+    /// app leaves.
+    #[derive(Default)]
+    struct BackPlatform {
+        backs: u32,
+        leaves: usize,
+        files: Option<PathBuf>,
+        /// The text of every drawing found in `files` inside `leave`.
+        found: Vec<String>,
+    }
+
+    impl Platform for BackPlatform {
+        fn poll(&mut self, _out: &mut Vec<RawEvent>) {}
+
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: 1280.0,
+                height: 800.0,
+                scale: 1.0,
+            }
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn take_back(&mut self) -> bool {
+            let waits = self.backs > 0;
+            self.backs = self.backs.saturating_sub(1);
+            waits
+        }
+
+        fn leave(&mut self) {
+            self.leaves += 1;
+            let entries = self.files.as_ref().and_then(|dir| fs::read_dir(dir).ok());
+            self.found = entries
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter_map(|entry| fs::read_to_string(entry.path()).ok())
+                .collect();
+        }
+    }
+
+    /// The tablet interface over one rectangle, with nothing open.
+    struct Rig {
+        editor: Editor,
+        shell: TabletShell,
+        effects: Vec<Effect>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let mut rig = Self {
+                editor: Editor::new(),
+                shell: TabletShell::new(true),
+                effects: Vec::new(),
+            };
+            rig.editor.handle(InputEvent::Resize {
+                size: Vec2::new(1280.0, 800.0),
+            });
+            rig.start_rect();
+            rig.release(Vec2::new(500.0, 460.0));
+            assert_eq!(rig.editor.document().len(), 1);
+            rig.editor.apply(Command::Cancel);
+            assert_eq!(rig.editor.selection(), []);
+            rig
+        }
+
+        /// Presses and moves with the Rectangle tool, without the release.
+        fn start_rect(&mut self) {
+            self.editor.apply(Command::SetTool(Tool::Rect));
+            self.press(Vec2::new(320.0, 320.0));
+            self.editor.handle(InputEvent::PointerMove {
+                pos: Vec2::new(500.0, 460.0),
+                mods: Modifiers::NONE,
+            });
+        }
+
+        fn press(&mut self, pos: Vec2) {
+            self.editor.handle(InputEvent::PointerDown {
+                pos,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            });
+        }
+
+        fn release(&mut self, pos: Vec2) {
+            self.editor.handle(InputEvent::PointerUp {
+                pos,
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            });
+        }
+
+        fn select_all(&mut self) {
+            self.editor.apply(Command::SelectAll);
+            assert_eq!(self.editor.selection().len(), 1);
+        }
+
+        fn show(&mut self, message: Message) {
+            self.shell.say(message, Instant::now());
+        }
+
+        fn topmost(&self) -> BackLayer {
+            topmost(&self.editor, &self.shell, false)
+        }
+
+        fn back(&mut self) -> BackOutcome {
+            self.back_touching(false)
+        }
+
+        fn back_touching(&mut self, touching: bool) -> BackOutcome {
+            back(
+                &mut self.editor,
+                &mut self.shell,
+                touching,
+                &mut self.effects,
+            )
+        }
+
+        fn serve(&mut self, platform: &mut BackPlatform) -> BackTurn {
+            serve(
+                platform,
+                &mut self.editor,
+                &mut self.shell,
+                false,
+                &mut self.effects,
+            )
+        }
+
+        /// Whether the sub-menu, menu, message and selection are open.
+        fn open(&self) -> [bool; 4] {
+            [
+                self.shell.ui.selection_popover != SelectionSubPopover::None,
+                self.shell.ui.popover != ActivePopover::None,
+                self.shell.messages.message().is_some(),
+                !self.editor.selection().is_empty(),
+            ]
+        }
+    }
+
+    // ---- AC-2 order ---------------------------------------------------------
+
+    #[test]
+    fn back_closes_one_layer_at_a_time() {
+        // Arrange
+        let mut rig = Rig::new();
+        rig.select_all();
+        rig.shell.ui.selection_popover = SelectionSubPopover::Color;
+        rig.shell.ui.popover = ActivePopover::Style;
+        rig.show(Message::save_failed("no folder"));
+        assert_eq!(rig.open(), [true; 4]);
+
+        for (layer, left) in [
+            (BackLayer::SubMenu, [false, true, true, true]),
+            (BackLayer::Menu, [false, false, true, true]),
+            (BackLayer::Message, [false, false, false, true]),
+            (BackLayer::Selection, [false; 4]),
+        ] {
+            // Act, Assert
+            assert_eq!(rig.topmost(), layer);
+            assert_eq!(rig.back(), BackOutcome::Closed, "{layer:?}");
+            assert_eq!(rig.open(), left, "{layer:?}");
+        }
+        assert_eq!(rig.topmost(), BackLayer::Canvas);
+        assert_eq!(rig.back(), BackOutcome::Leave);
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(rig.effects, [] as [Effect; 0]);
+    }
+
+    #[test]
+    fn back_closes_the_palette_and_the_sheet() {
+        let palette = InputEvent::KeyDown {
+            key: Key::P,
+            mods: Modifiers {
+                shift: true,
+                ctrl: true,
+                alt: false,
+            },
+        };
+        let sheet = InputEvent::Char {
+            ch: '?',
+            mods: Modifiers::NONE,
+        };
+        for event in [palette, sheet] {
+            // Arrange: over a dock menu and a selection.
+            let mut rig = Rig::new();
+            rig.select_all();
+            rig.shell.ui.popover = ActivePopover::Zoom;
+            rig.editor.handle(event.clone());
+            assert!(rig.editor.palette().is_some() || rig.editor.sheet().is_some());
+            let below = rig.open();
+            assert_eq!(rig.topmost(), BackLayer::Menu, "{event:?}");
+
+            // Act
+            let outcome = rig.back();
+
+            // Assert: only what covers everything is gone.
+            assert_eq!(outcome, BackOutcome::Closed, "{event:?}");
+            assert!(rig.editor.palette().is_none(), "{event:?}");
+            assert!(rig.editor.sheet().is_none(), "{event:?}");
+            assert_eq!(rig.open(), below, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn back_drops_the_choice_of_a_message() {
+        // Arrange
+        let mut rig = Rig::new();
+        let revision = rig.editor.document_revision();
+        let undo = Message::page_cleared(rig.editor.page(), false, revision);
+        for message in [undo, Message::save_failed("no folder")] {
+            rig.show(message);
+            assert_eq!(rig.topmost(), BackLayer::Message);
+
+            // Act
+            let outcome = rig.back();
+
+            // Assert: nothing was undone or saved.
+            assert_eq!(outcome, BackOutcome::Closed);
+            assert_eq!(rig.shell.messages.message(), None);
+            assert_eq!(rig.editor.document_revision(), revision);
+            assert_eq!(rig.editor.document().len(), 1);
+            assert_eq!(rig.effects, [] as [Effect; 0]);
+        }
+
+        // Act, Assert: an Undo of an older change is stale, so no layer.
+        rig.show(Message::page_cleared(
+            rig.editor.page(),
+            false,
+            revision.wrapping_add(1),
+        ));
+        assert_eq!(rig.back(), BackOutcome::Leave);
+        assert_eq!(rig.shell.messages.message(), None);
+    }
+
+    #[test]
+    fn a_message_without_a_choice_is_no_layer() {
+        for message in [Message::done("Saved"), Message::failed("Could not save")] {
+            // Arrange
+            let mut rig = Rig::new();
+            rig.show(message.clone());
+
+            // Act, Assert
+            assert_eq!(rig.topmost(), BackLayer::Canvas);
+            assert_eq!(rig.back(), BackOutcome::Leave);
+            assert_eq!(rig.shell.messages.message(), Some(&message));
+        }
+    }
+
+    #[test]
+    fn two_backs_in_one_turn_close_two_layers() {
+        // Arrange
+        let mut rig = Rig::new();
+        rig.select_all();
+        rig.shell.ui.popover = ActivePopover::Pages;
+        let mut platform = BackPlatform {
+            backs: 2,
+            ..BackPlatform::default()
+        };
+
+        // Act
+        let turn = rig.serve(&mut platform);
+
+        // Assert
+        let closed = BackTurn {
+            dirty: true,
+            leave: false,
+        };
+        assert_eq!(turn, closed);
+        assert_eq!(rig.open(), [false; 4]);
+
+        // Act, Assert: no Back waits.
+        assert_eq!(rig.serve(&mut platform), BackTurn::default());
+
+        // Act, Assert: what waits after the one that leaves is dropped.
+        rig.select_all();
+        platform.backs = 4;
+        let left = BackTurn {
+            dirty: true,
+            leave: true,
+        };
+        assert_eq!(rig.serve(&mut platform), left);
+        assert_eq!(platform.backs, 0);
+
+        // `serve` only asks to leave; `leave` does it, after the save.
+        assert_eq!(platform.leaves, 0);
+    }
+
+    // ---- AC-3 text ----------------------------------------------------------
+
+    #[test]
+    fn back_commits_the_text() {
+        // Arrange
+        let mut rig = Rig::new();
+        rig.editor.apply(Command::SetTool(Tool::Text));
+        let pos = Vec2::new(700.0, 600.0);
+        rig.press(pos);
+        rig.release(pos);
+        for ch in "hello".chars() {
+            rig.editor.handle(InputEvent::Char {
+                ch,
+                mods: Modifiers::NONE,
+            });
+        }
+        rig.shell.ui.selection_popover = SelectionSubPopover::Overflow;
+        assert_eq!(rig.topmost(), BackLayer::Text);
+
+        // Act
+        let outcome = rig.back();
+
+        // Assert
+        assert_eq!(outcome, BackOutcome::Closed);
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(rig.editor.document().len(), 2);
+        assert!(rig.editor.file().to_text().contains("hello"));
+        assert_eq!(
+            rig.shell.ui.selection_popover,
+            SelectionSubPopover::Overflow
+        );
+        assert_eq!(rig.topmost(), BackLayer::SubMenu);
+    }
+
+    // ---- AC-4 leaving -------------------------------------------------------
+
+    #[test]
+    fn back_on_the_canvas_saves_and_leaves() -> io::Result<()> {
+        // Arrange: a change the store has seen and not written yet.
+        let root = std::env::temp_dir().join(format!("draw-back-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root)?;
+        let files = root.join("files");
+        let blank = Editor::new();
+        let mut store = Some(DrawingStore::new(
+            Some(files.clone()),
+            Some(root.join("state")),
+            None,
+            &blank,
+        ));
+        let mut rig = Rig::new();
+        if let Some(store) = store.as_mut() {
+            store.tick(&rig.editor, Instant::now());
+        }
+        let mut platform = BackPlatform {
+            backs: 1,
+            files: Some(files),
+            ..BackPlatform::default()
+        };
+
+        // Act
+        let turn = rig.serve(&mut platform);
+        assert!(turn.leave);
+        leave(&mut platform, &mut store, &rig.editor);
+
+        // Assert: the file was complete before the app left.
+        assert_eq!(platform.leaves, 1);
+        assert_eq!(platform.found, [rig.editor.file().to_text()]);
+        assert_eq!(rig.editor.document().len(), 1);
+        fs::remove_dir_all(&root)
+    }
+
+    #[test]
+    fn leaving_without_a_store_still_leaves() {
+        // Arrange
+        let rig = Rig::new();
+        let mut platform = BackPlatform::default();
+
+        // Act
+        leave(&mut platform, &mut None, &rig.editor);
+
+        // Assert
+        assert_eq!(platform.leaves, 1);
+    }
+
+    // ---- AC-5 gesture -------------------------------------------------------
+
+    #[test]
+    fn back_during_a_gesture_is_ignored() {
+        // Arrange: a shape half drawn, with a menu open.
+        let mut rig = Rig::new();
+        rig.start_rect();
+        rig.shell.ui.popover = ActivePopover::Style;
+        assert!(rig.editor.active_gesture().is_some());
+        assert_eq!(rig.topmost(), BackLayer::Gesture);
+
+        // Act, Assert
+        assert_eq!(rig.back(), BackOutcome::Ignored);
+        assert!(rig.editor.active_gesture().is_some());
+        assert_eq!(rig.shell.ui.popover, ActivePopover::Style);
+        let mut platform = BackPlatform {
+            backs: 1,
+            ..BackPlatform::default()
+        };
+        assert_eq!(rig.serve(&mut platform), BackTurn::default());
+
+        // The shape can still be finished.
+        rig.release(Vec2::new(500.0, 460.0));
+        assert_eq!(rig.editor.document().len(), 2);
+
+        // Act, Assert: the grip of the dock is dragged.
+        rig.shell.ui.dragging_grip = true;
+        assert_eq!(rig.topmost(), BackLayer::Gesture);
+        assert_eq!(rig.back(), BackOutcome::Ignored);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::Style);
+        rig.shell.ui.dragging_grip = false;
+
+        // Act, Assert: a finger is down on the interface.
+        assert_eq!(topmost(&rig.editor, &rig.shell, true), BackLayer::Gesture);
+        assert_eq!(rig.back_touching(true), BackOutcome::Ignored);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::Style);
+
+        // Act, Assert: with nothing in progress the same Back counts.
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+    }
+}

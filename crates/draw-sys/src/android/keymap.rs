@@ -363,6 +363,61 @@ mod tests {
         );
     }
 
+    /// T245 AC-1: one press of Back is one request and never a key.
+    #[test]
+    fn back_is_a_request_not_a_key() {
+        /// The action and the flags of one key event.
+        type Event = (i32, i32);
+        /// A name, the events and the requests they make.
+        type Case = (&'static str, &'static [Event], u32);
+
+        const DOWN: Event = (AKEY_EVENT_ACTION_DOWN, 0);
+        const UP: Event = (AKEY_EVENT_ACTION_UP, 0);
+        const CANCELED_UP: Event = (AKEY_EVENT_ACTION_UP, AKEY_EVENT_FLAG_CANCELED);
+        // Android sets other flags too, such as FROM_SYSTEM (0x8).
+        const SYSTEM_UP: Event = (AKEY_EVENT_ACTION_UP, 0x8);
+
+        let cases: [Case; 8] = [
+            ("press", &[DOWN, UP], 1),
+            ("press with other flags", &[DOWN, SYSTEM_UP], 1),
+            ("two presses", &[DOWN, UP, DOWN, UP], 2),
+            ("down alone", &[DOWN], 0),
+            ("repeats", &[DOWN, DOWN, DOWN], 0),
+            ("held, then released", &[DOWN, DOWN, DOWN, UP], 1),
+            ("up without its down", &[UP], 0),
+            ("cancelled, then a late up", &[DOWN, CANCELED_UP, UP], 0),
+        ];
+        for (name, events, expected) in cases {
+            // Arrange
+            let mut back = BackKey::default();
+
+            // Act
+            for &(action, flags) in events {
+                assert!(back.apply(action, AKEYCODE_BACK, flags), "{name}");
+            }
+
+            // Assert
+            for _ in 0..expected {
+                assert!(back.take(), "{name}");
+            }
+            assert!(!back.take(), "{name}");
+        }
+
+        // Act, Assert: Back is not decoded, not even from a soft keyboard.
+        let mut events = Vec::new();
+        for action in [AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP] {
+            decode_key_event(action, AKEYCODE_BACK, 0, 0, &mut events);
+        }
+        assert_eq!(events, []);
+
+        // Act, Assert: another key is left alone.
+        let mut back = BackKey::default();
+        for action in [AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP] {
+            assert!(!back.apply(action, AKEYCODE_ESCAPE, 0));
+        }
+        assert!(!back.take());
+    }
+
     #[test]
     fn keymap_unknown_keycode_maps_to_other_without_panicking() {
         // Arrange

@@ -563,6 +563,20 @@ mod tests {
         platform.set_ime_visible(false);
     }
 
+    /// T245 AC-1: a desktop platform has no Back and does not leave.
+    #[test]
+    fn platform_back_defaults_are_no_ops() {
+        // Arrange
+        let mut platform = Bare;
+
+        // Act
+        platform.leave();
+
+        // Assert
+        assert!(!platform.take_back());
+        assert_eq!(platform.close_state(), CloseState::Open);
+    }
+
     /// T242 AC-1: a desktop platform refuses file requests and has no results.
     #[test]
     fn platform_file_request_defaults_are_no_ops() {

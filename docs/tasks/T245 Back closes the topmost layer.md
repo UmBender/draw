@@ -149,7 +149,7 @@ pub fn leave<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, ed
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T245): …`
-- [ ] tests — `test(T245): …`
+- [x] tests — `test(T245): …`
 - [ ] models — `feat(T245): …`
 - [ ] behaviour — `feat(T245): …`
 - [ ] quality — `chore(T245): …`
@@ -165,4 +165,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: when the soft keyboard is open, Android gives the first Back to the keyboard, which closes itself; draw does not see it and the text stays open. The next Back keeps the text and closes the block.
 - 2026-12-23 — UNATTENDED CHOICE: the command palette and the shortcut sheet close before an open text, because they cover it. The `αβ` popover closes together with its text.
 - 2026-12-23 — UNATTENDED CHOICE: a message without a button is no layer. Back on the canvas leaves draw while it is shown.
+- 2026-12-23 — Tests written, red: they do not compile until the models step adds the types and signatures of the spec. Each Rust test was checked once against a throwaway implementation of the spec and passes, clippy included; `ta::android_back_moves_the_task_to_the_background` reads the Java, JNI and FFI sources and has only been seen failing. The throwaway code is in `git stash` (`batch-T245-2026-12-23`), covers no Java, JNI or FFI, and may be dropped.
 - 2026-12-23 — UNATTENDED CHOICE: a release of Back without its press is ignored: the press went to the keyboard or to another window.

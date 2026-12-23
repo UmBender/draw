@@ -955,6 +955,38 @@ fn android_gallery_uses_media_store_without_permissions() {
     );
 }
 
+/// T245 AC-4: leaving moves the task to the background, on the thread of the
+/// interface, and Back stays a key event (no predictive back).
+#[test]
+fn android_back_moves_the_task_to_the_background() {
+    // Act
+    let activity = java_code("DrawActivity");
+    let manifest = read("packaging/android/app/src/main/AndroidManifest.xml");
+    let jni = read("crates/draw-sys/src/android/jni.rs");
+    let ffi = read("crates/draw-sys/src/android/ffi.rs");
+
+    // Assert
+    let leave = java_method(&activity, "leave");
+    assert_contains_all(
+        "DrawActivity.leave",
+        leave,
+        &["runOnUiThread(", "moveTaskToBack(true)"],
+    );
+    assert_contains_none("DrawActivity.leave", leave, &["finish"]);
+    assert_contains_none(
+        "DrawActivity.java",
+        &activity,
+        &["OnBackInvokedCallback", "onBackPressed"],
+    );
+    assert_contains_none(
+        "AndroidManifest.xml",
+        &manifest,
+        &["enableOnBackInvokedCallback=\"true\""],
+    );
+    assert_contains_all("jni.rs", &jni, &["c\"leave\""]);
+    assert_contains_all("ffi.rs", &ffi, &["\"AKeyEvent_getFlags\"", "back.apply("]);
+}
+
 /// T242 AC-3: the folder picker suggests name and type, and the copy runs on
 /// the worker thread with a stream that shortens an existing file.
 #[test]

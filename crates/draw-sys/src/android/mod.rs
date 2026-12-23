@@ -1628,6 +1628,36 @@ mod tests {
         }
     }
 
+    /// T245 AC-1: every press of Back is handed over once, and none is input.
+    #[test]
+    fn android_platform_hands_back_over_once_per_press() {
+        use super::keymap::{AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP, AKEYCODE_BACK};
+
+        // Arrange
+        let mut platform = AndroidPlatform::new();
+        let mut events = Vec::new();
+        platform.poll(&mut events);
+        events.clear();
+        assert!(!platform.take_back());
+
+        // Act
+        for action in [
+            AKEY_EVENT_ACTION_DOWN,
+            AKEY_EVENT_ACTION_UP,
+            AKEY_EVENT_ACTION_DOWN,
+            AKEY_EVENT_ACTION_UP,
+        ] {
+            platform.push_key(action, AKEYCODE_BACK, 0, 0);
+        }
+        platform.poll(&mut events);
+
+        // Assert
+        assert_eq!(events, []);
+        assert!(platform.take_back());
+        assert!(platform.take_back());
+        assert!(!platform.take_back());
+    }
+
     #[test]
     fn android_platform_ime_events_and_inset_reach_the_platform() {
         use super::ime::ImeEvent;
