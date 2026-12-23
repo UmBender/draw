@@ -661,6 +661,37 @@ mod tests {
         );
     }
 
+    /// T252 AC-5: an export never shows the paper of an image that waits.
+    #[test]
+    fn export_has_an_image_that_is_not_ready() {
+        for dark in [false, true] {
+            // Arrange
+            let mut ed = Editor::new();
+            assert!(ed.set_background(Some(background().with_dark(dark))));
+            let mut ctx = ctx();
+            ctx.set_decode_ahead(true);
+            assert!(!ctx.background_ready(ed.background()));
+            ctx.gpu_mut().take_calls();
+
+            // Act
+            let image = render(&mut ctx, &ed, Content::Page(0), Backdrop::Canvas, SAMPLES);
+
+            // Assert: the image is drawn, and its texture is not kept.
+            assert!(image.is_ok());
+            let calls = ctx.gpu_mut().take_calls();
+            assert!(creates_texture(&calls));
+            let draws: Vec<bool> = only_pass(&calls)
+                .iter()
+                .filter_map(|command| match command {
+                    GpuCommand::Draw { texture, .. } => Some(texture.is_some()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(draws, [true]);
+            assert_eq!(ctx.background_count(), 0);
+        }
+    }
+
     // ---- AC-5 any page -----------------------------------------------------
 
     #[test]

@@ -384,6 +384,38 @@ fn gl_background_texture_renders_under_shape_and_reads_back() {
 
 // ---- AC-6: PNG export pipeline includes background under shapes ------------
 
+/// T252 AC-5.
+#[cfg(target_os = "linux")]
+#[test]
+fn dark_paper_is_in_the_exported_image() {
+    use draw::core::background::dark_pixel;
+    use draw::shell::page_image::{Backdrop, Content, render};
+    use draw_gfx::gpu::gl::GlGpu;
+    use draw_sys::egl::EglContext;
+
+    for ahead in [false, true] {
+        // Arrange
+        let egl = EglContext::headless(64, 64).unwrap_or_else(|err| panic!("egl: {err}"));
+        let gpu = GlGpu::new(egl, (64, 64)).unwrap_or_else(|err| panic!("gl: {err}"));
+        let mut ctx = RenderCtx::new(gpu);
+        ctx.set_decode_ahead(ahead);
+        let mut ed = Editor::new();
+        ed.load_background(two_tone_bg_64().with_dark(true));
+
+        // Act: 64 px of margin, then two pixels per unit.
+        let image = render(&mut ctx, &ed, Content::Page(0), Backdrop::Canvas, 1)
+            .unwrap_or_else(|err| panic!("{err}"));
+
+        // Assert
+        assert_eq!(image.size, (256, 256));
+        for (y, light) in [(96, [0, 255, 0, 255]), (160, [0, 0, 255, 255])] {
+            let (got, dark) = (pixel_top_down(&image.rgba, 256, 128, y), dark_pixel(light));
+            let near = got.iter().zip(dark).all(|(a, b)| a.abs_diff(b) <= 1);
+            assert!(near, "{got:?} is not {dark:?}");
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn png_export_pipeline_encodes_background_under_shapes() {
@@ -438,10 +470,11 @@ fn png_export_pipeline_encodes_background_under_shapes() {
         .unwrap_or_else(|err| panic!("decode exported png: {err}"));
     assert_eq!(decoded.width(), 64);
     assert_eq!(decoded.height(), 64);
-    assert_eq!(pixel_top_down(decoded.rgba(), 64, 8, 8), [0, 255, 0, 255]);
-    assert_eq!(pixel_top_down(decoded.rgba(), 64, 8, 56), [0, 0, 255, 255]);
+    let decoded = decoded.decode().unwrap_or_else(|err| panic!("{err}")).rgba;
+    assert_eq!(pixel_top_down(&decoded, 64, 8, 8), [0, 255, 0, 255]);
+    assert_eq!(pixel_top_down(&decoded, 64, 8, 56), [0, 0, 255, 255]);
     let ink = Rgba::from_hex(draw::theme::INK);
-    let center = pixel_top_down(decoded.rgba(), 64, 32, 32);
+    let center = pixel_top_down(&decoded, 64, 32, 32);
     assert!(center[0].abs_diff(ink.r) <= 1, "{center:?} vs {ink:?}");
     assert!(center[1].abs_diff(ink.g) <= 1, "{center:?} vs {ink:?}");
     assert!(center[2].abs_diff(ink.b) <= 1, "{center:?} vs {ink:?}");

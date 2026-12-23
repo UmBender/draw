@@ -790,6 +790,50 @@ fn perf_autosave_capture_of_5120_strokes_is_under_2ms() {
     assert_within_budget("autosave capture, 5 120 strokes", median, AUTOSAVE_BUDGET);
 }
 
+/// An A4 page at 200 dpi whose PNG has the size of a scanned one.
+fn scanned_page() -> Vec<u8> {
+    let (width, height) = (1654_u32, 2339_u32);
+    let pixels: Vec<u8> = (0..width * height)
+        .flat_map(|i| {
+            // Noise in one row of eight, white in the others.
+            let noise = (i.wrapping_mul(2_654_435_761) >> 24) as u8;
+            let grey = if (i / width) % 8 == 0 { noise } else { 255 };
+            [grey, grey, grey, 255]
+        })
+        .collect();
+    draw::shell::export::encode_png(width, height, &pixels).unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[test]
+#[ignore = "perf: run with `cargo test --release -- --ignored perf`"]
+fn perf_save_of_many_images_is_under_2ms() {
+    // Arrange (T252, AC-3): 40 pages with an image each. The store has no
+    // folder, so its writer builds the text and leaves the disk alone.
+    if !optimised() {
+        return;
+    }
+    let png = scanned_page();
+    let mut ed = Editor::new();
+    for page in 0..40 {
+        ed.apply(Command::GoToPage(page));
+        let image = draw::core::background::BackgroundImage::from_png(png.clone(), Vec2::ZERO, 1.0)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert!(ed.set_background(Some(image)));
+    }
+    let store = draw::shell::drawing_store::DrawingStore::new(None, None, None, &ed);
+    let store = std::cell::RefCell::new(store);
+
+    // Act: what the frame that starts a save pays, with no write running.
+    let median = median_time(
+        || store.borrow_mut().wait(),
+        |()| store.borrow_mut().save_now(&ed),
+    );
+
+    // Assert
+    eprintln!("perf: one page is {} bytes of PNG", png.len());
+    assert_within_budget("start of a save, 40 images", median, AUTOSAVE_BUDGET);
+}
+
 #[test]
 #[ignore = "perf: run with `cargo test --release -- --ignored perf`"]
 fn perf_autosave_text_of_5120_strokes_is_measured() {

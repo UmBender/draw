@@ -817,6 +817,39 @@ mod tests {
         Ok(())
     }
 
+    /// T252 AC-3.
+    #[test]
+    fn the_writer_builds_the_text() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("writer-text")?;
+        let mut ed = Editor::new();
+        let mut store = dirs.store(&ed);
+        assert_eq!(store.on_disk, Some(TextMark::of(&text(&ed))));
+        set_test_background(&mut ed)?;
+
+        // Act, Assert: what is on disk is not known while the writer runs.
+        store.save_now(&ed);
+        assert!(store.writer_thread().is_some());
+        assert_eq!(store.on_disk, None);
+        store.wait();
+        let (path, saved) = only_file(&dirs)?;
+        assert_eq!(saved, text(&ed));
+        assert_eq!(store.on_disk, Some(TextMark::of(&saved)));
+
+        // Act, Assert: a flush with no change writes nothing.
+        fs::write(&path, "kept")?;
+        store.flush(&ed);
+        assert_eq!(fs::read_to_string(&path)?, "kept");
+
+        // Act, Assert: one with a change does.
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(fs::read_to_string(&path)?, text(&ed));
+        assert_eq!(store.on_disk, Some(TextMark::of(&text(&ed))));
+        assert_ne!(TextMark::of("ab"), TextMark::of("ba"));
+        Ok(())
+    }
+
     // ---- AC-4 saved on pause ------------------------------------------------
 
     #[test]

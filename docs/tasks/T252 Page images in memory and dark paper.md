@@ -53,7 +53,7 @@ Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead"
   - `core::background::tests::dark_pixel_inverts_lightness_and_keeps_hue`: white to about 26, black to about 230 (±1), greys stay grey, dark red stays reddest in red, alpha is kept.
   - `core::editor::tests::dark_paper_can_be_undone`: also `false` with no background or no change, and a new page stamp.
   - `core::svg::tests::dark_paper_is_a_filter_in_svg`: same data URI, one filter; without the flag the text is as before.
-  - `shell::page_image::tests::dark_paper_is_in_the_exported_image`, also when ahead with no texture ready.
+  - `dark_paper_is_in_the_exported_image` (tests/background.rs, on GL: the recording GPU keeps no pixels), also when ahead with no texture ready; `shell::page_image::tests::export_has_an_image_that_is_not_ready`.
 - **AC-6** — **File.** The flag and the origin (name of the source file and page number) are optional records of file version 2.
   - `core::file::tests::background_flag_and_origin_round_trip`: each alone and both, a name with spaces, quotes and accents; version 2 with them, version 1 without; refused in version 1, without a `background`, twice, or with page 0.
   - `core::snapshot::tests::background_extras_round_trip_in_the_history`: version 4 also when only an undo or redo entry has them.
@@ -70,7 +70,7 @@ Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead"
 - `core::editor`: `set_dark_paper(&mut self, dark: bool) -> bool`, through `set_background`. `file_version` and `snapshot_version` look at the extras.
 - `draw_gfx::background::BackgroundLayer`: keyed by `ImageKey`. `sync` stays: decodes when missing and keeps only that texture. New: `get(&self, &ImageKey) -> Option<&G::Texture>`, `put(&mut self, &mut G, &DecodedImage) -> Result<(), GpuError>`, `retain(&mut self, &[ImageKey])`, `len`, `is_empty`.
 - `shell::render_ctx`: `set_decode_ahead(bool)` (default `false`); `background_ready(&self, Option<&BackgroundImage>) -> bool` (true with none or not ahead); `put_background(&DecodedImage) -> bool`; `retain_backgrounds(&[ImageKey])`; `background_count() -> usize`; `draw_background_now(..)`, like `draw_background` but always with the image, whose texture is not kept if it was not there. `page_image::paint` uses it. Ahead, the two old functions draw the texture or the paper.
-- `shell::page_images` (new): `pub struct PageImages`; `new()`; `with_decoder<D>(decode: D) -> Self where D: Fn(&BackgroundImage) -> Option<DecodedImage> + Send + 'static`; `step<G: Gpu>(&mut self, ctx: &mut RenderCtx<G>, editor: &Editor, extra: Option<usize>) -> ImagesTurn`; `pub struct ImagesTurn { pub changed: bool, pub wake: Option<Duration> }` (`changed`: the image shown arrived; `wake`: while a decode runs).
+- `shell::page_images` (new): `pub struct PageImages`; `new()`; `with_decoder<D>(decode: D) -> Self where D: Fn(&BackgroundImage) -> Option<DecodedImage> + Send + 'static`; `step<G: Gpu>(&mut self, ctx: &mut RenderCtx<G>, editor: &Editor, extra: Option<usize>) -> ImagesTurn`; `pub struct ImagesTurn { pub changed: bool, pub wake: Option<Duration> }` (`changed`: the image shown arrived; `wake`: while a decode runs, or waits for the extra texture to go).
 - `shell::pages_panel::PagePreviews`: `wants_image<G>(&self, ctx, editor, pages: &[usize]) -> Option<usize>`; `step` skips pages that are not ready.
 - `shell::drawing_store`: private `TextMark { len: usize, hash: u64 }`, `TextMark::of(&str)`; `on_disk: Option<TextMark>`; the writer answers the path and the mark.
 - `shell::app`: `PageImages` only with the tablet interface, stepped before the frame; `changed` sets `CachedFrame::rerender`.
@@ -103,7 +103,7 @@ Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead"
 
 - [x] spec — `docs(T252): …`
 - [x] tests of `draw-core` and `draw-gfx` — `test(T252): …`
-- [ ] tests of the shell and `tests/` — `test(T252): …`
+- [x] tests of the shell and `tests/` — `test(T252): …`
 - [ ] models — `feat(T252): …`
 - [ ] behaviour — `feat(T252): …`
 - [ ] quality — `chore(T252): …`
@@ -122,4 +122,4 @@ No tutorial: channels and threads are already in the code. The docs step updates
 - 2026-12-23 — Not covered: previews of the Drawings screen open the whole file on the frame, as before.
 - 2026-12-23 — The tests step is two commits, for its size. Written: every test of `core::` and `draw_gfx::` above, plus `page_source_needs_a_page_from_one`, `image_key_is_that_of_the_png_in_memory` and `bad_background_extras_are_refused`. `damaged_image_is_refused_at_load` passed on the old code: it guards what is there. The others do not compile until the models step.
 - 2026-12-23 — Left for the second commit, before the models step: the tests of `shell::page_images` (new file and its line in `src/shell/mod.rs`), `shell::page_image`, `shell::pages_panel`, `shell::drawing_store`, and `perf_save_of_many_images_is_under_2ms`; `tests/background.rs:441` to `444` read `rgba()` and need `decode()`.
-- 2026-12-23 — To see in the tests step: whether `DocFile`, `DrawingStore` and what `perf_save_of_many_images_is_under_2ms` needs are public to `tests/`.
+- 2026-12-23 — Tests of the shell and `tests/` written, all that they need is public. They do not compile until the models step: `cargo check` names only the types and methods that are missing, and `cargo fmt` is clean. Clippy and the borrow checker have not seen them: the models step may fix what those refuse, without weakening a test. `src/shell/page_images.rs` has only its tests yet.

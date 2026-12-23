@@ -1268,6 +1268,46 @@ mod tests {
         assert_eq!(previews.rendered(), 4);
     }
 
+    /// T252 AC-2.
+    #[test]
+    fn preview_waits_for_its_image() {
+        // Arrange: the second of three pages has an image.
+        let mut editor = paged(3, 1, true);
+        let png = must(encode_png(2, 2, &[200; 16]).ok(), "PNG");
+        let image = must(
+            BackgroundImage::from_png(png, Vec2::ZERO, 1.0).ok(),
+            "image",
+        );
+        assert!(editor.set_background(Some(image.clone())));
+        let all = [0, 1, 2];
+
+        // Act, Assert: with no worker nothing waits.
+        let mut desktop = ctx();
+        let mut previews = PagePreviews::new();
+        assert_eq!(previews.wants_image(&desktop, &editor, &all), None);
+        assert_eq!(step_all(&mut previews, &mut desktop, &editor, &all), 3);
+
+        // Act, Assert: with one, the others are made and this one is asked for.
+        let mut ctx = ctx();
+        ctx.set_decode_ahead(true);
+        let mut previews = PagePreviews::new();
+        assert_eq!(step_all(&mut previews, &mut ctx, &editor, &all), 2);
+        assert_eq!(previews.rendered(), 2);
+        assert!(!has_texture(&previews, &editor, 1));
+        assert_eq!(previews.wants_image(&ctx, &editor, &all), Some(1));
+        assert_eq!(previews.wants_image(&ctx, &editor, &[0, 2, 99]), None);
+
+        // Act, Assert: the image arrives.
+        assert!(ctx.put_background(&must(image.decode().ok(), "pixels")));
+        assert_eq!(step_all(&mut previews, &mut ctx, &editor, &all), 1);
+        assert!(has_texture(&previews, &editor, 1));
+
+        // Act, Assert: the preview stays when the image goes.
+        ctx.retain_backgrounds(&[]);
+        assert_eq!(previews.wants_image(&ctx, &editor, &all), None);
+        assert_eq!(step_all(&mut previews, &mut ctx, &editor, &all), 0);
+    }
+
     #[test]
     fn previews_kept_are_limited() {
         // Arrange
