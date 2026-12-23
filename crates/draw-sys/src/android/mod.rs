@@ -1310,6 +1310,46 @@ mod tests {
     fn assert_implements_platform<P: Platform>(_platform: &P) {}
 
     #[test]
+    fn pause_ack_waits_for_the_next_turn() {
+        // Arrange
+        let mut ack = PauseAck::default();
+        assert_eq!(ack.release(false), None);
+
+        // Act: two pauses in one pump; the higher number covers both.
+        ack.park(4);
+        ack.park(3);
+
+        // Assert: held until the shell has taken the flush request.
+        assert_eq!(ack.release(true), None);
+        assert_eq!(ack.release(true), None);
+        assert_eq!(ack.release(false), Some(4));
+        assert_eq!(ack.release(false), None);
+    }
+
+    /// The source of the function that starts with `head`, up to `end`.
+    fn source_of(head: &str, end: &str) -> &'static str {
+        let source = include_str!("mod.rs");
+        let code = source.split("\nmod tests {").next().unwrap_or(source);
+        let body = code
+            .split(head)
+            .nth(1)
+            .unwrap_or_else(|| panic!("no {head}"));
+        body.split(end).next().unwrap_or(body)
+    }
+
+    #[test]
+    fn on_pause_blocks_until_the_pause_is_acknowledged() {
+        // Arrange: this code only compiles for Android, so read it.
+        let on_pause = source_of("fn on_pause(", "extern \"C\" fn");
+        let pump = source_of("fn pump_native(", "looper_poll_once(");
+
+        // Act, Assert: the answer goes out before the next sleep.
+        assert!(on_pause.contains("push_sync("), "{on_pause}");
+        assert!(pump.contains(".release("), "{pump}");
+        assert!(pump.contains("ack_sync("), "{pump}");
+    }
+
+    #[test]
     fn adr_t229_1_exists_and_records_platform_contract() {
         // Arrange
         let adr_path = Path::new(env!("CARGO_MANIFEST_DIR"))

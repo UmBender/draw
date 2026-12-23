@@ -63,6 +63,14 @@ The spec step may rename or add tests; it may not drop a criterion.
 | 5 | `ds::missing_last_drawing_opens_blank` | no pointer, or a pointer to a file that is gone |
 | 5 | `ds::other_startup_inputs_win_over_the_last_drawing` | see `starts_from_last` |
 | 6 | `ds::failed_write_is_retried_on_pause` | `flush` retries without a new change |
+| 2 | `ds::mark_unsaved_makes_the_whole_drawing_wait` | a recovered drawing gets a file |
+| 3 | `ds::open_text_edit_holds_the_save` | as for a gesture |
+| 3 | `ds::save_now_does_not_wait_for_the_change_to_settle` | `Ctrl+S` |
+| 4 | `draw_sys::android::tests::on_pause_blocks_until_the_pause_is_acknowledged` | the Android-only wiring, read from the source |
+| 5 | `ds::empty_last_drawing_keeps_its_file` | a file with no bytes is a blank drawing |
+| 6 | `ds::no_files_folder_is_a_failure` | the failure is `NO_FILES_DIR` |
+| 6 | `ds::failed_pointer_is_not_a_failed_save` | the pointer is only logged |
+| all | `ds::app_runs_the_store` | `app.rs` calls the store |
 
 ### Design
 
@@ -91,7 +99,7 @@ impl DrawingStore {
     pub fn writer_thread(&self) -> Option<ThreadId>;
 }
 
-pub fn open_last(editor: &mut Editor, files_dir: Option<&Path>, state_dir: Option<&Path>,
+pub fn open_last(editor: &mut Editor, state_dir: Option<&Path>,
                  report: &mut impl FnMut(Level, &str)) -> Option<PathBuf>;
 pub fn starts_from_last(launch: &Launch, snapshot: Option<&Path>,
                         file: Option<&Path>, background: Option<&Path>) -> bool;
@@ -106,8 +114,11 @@ pub fn starts_from_last(launch: &Launch, snapshot: Option<&Path>,
   that is not zero; else it starts the writer and returns `WRITING_WAKE`.
 - *Blank*: no page has shapes (`Editor::page_has_shapes`) and there is no
   `Editor::background`. A blank drawing without a file is never written.
-- The page and view are part of what is saved. A page or view change alone
-  does not start a save in `tick`; `flush` writes it if the drawing has a file.
+- The page and view are part of what is saved. A view change alone does not
+  start a save in `tick`; `flush` writes it if the drawing has a file. A page
+  change raises `document_revision`, so it is saved like any other change.
+- `path()` is the path given to `new`, or the file once its first write worked:
+  after a failed first write it is still `None`.
 - `save_now` starts the writer without the 2 s (`Ctrl+S`, `Effect::Save`);
   `wait` joins it; `flush` waits, then writes on the calling thread what is not
   on disk yet, even inside a gesture (the document without the gesture).
@@ -121,7 +132,7 @@ pub fn starts_from_last(launch: &Launch, snapshot: Option<&Path>,
   next document change plus 2 s; `flush` and `save_now` always try again.
   Without a files folder the failure is `paths::NO_FILES_DIR`.
 - `open_last` reads the pointer and `file::open`s it. *Loaded*: applies it and
-  returns the path. *Empty*: returns the path. *Missing* or no pointer: `None`.
+  returns the path. *Empty*: returns the path. *Missing* or no pointer: `None`, with no error line.
   *Refused*: reports the message as an error, returns `None`.
 - `starts_from_last`: true only for `Launch::Normal` and no other input.
 
@@ -137,9 +148,13 @@ Android, X11 and Wayland store the limit and use it for one `next_idle`, then dr
 On Wayland the wait must also end when the limit is over; a held key keeps its shorter wait.
 
 `crates/draw-sys/src/android/mod.rs`: `pub struct PauseAck` (`Default`), with
-`park(&mut self, seq: u64)` (keeps the highest) and `release(&mut self) -> Option<u64>`
-(takes it). `on_pause` uses `push_sync`; `pump_native` calls `release` and `ack_sync` on
-entry, before it polls, and `park`s the number when it takes the pause.
+`park(&mut self, seq: u64)` (keeps the highest) and
+`release(&mut self, flush_waits: bool) -> Option<u64>` (`None` while `flush_waits`, else
+takes it). `on_pause` uses `push_sync`; `pump_native` calls `release(self.flush_autosave)`
+and `ack_sync` on entry, before `looper_poll_once`, and `park`s the number when it takes
+the pause. The flag matters: `next_idle` can take the pause, and the `poll` that follows
+pumps again before the shell has called `take_flush_autosave`. The shell flushes right
+after that call, so the next pump on entry knows the file is written.
 
 `src/shell/app.rs`: `run` makes the store only when `tablet_ui_enabled`. It calls
 `open_last` if `starts_from_last`; after `tick_turn_overlays` it calls `tick` and hands
@@ -167,7 +182,7 @@ store, else to `save_file` as today. `run_android` sets the folders before `run`
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T240): …`
-- [ ] tests — `test(T240): …`
+- [x] tests — `test(T240): …`
 - [ ] models — `feat(T240): …`
 - [ ] behaviour — `feat(T240): …`
 - [ ] quality — `chore(T240): …`
@@ -190,3 +205,7 @@ Settled in the spec step.
   the command line wins over the last drawing.
 - 2026-12-22 — UNATTENDED CHOICE: `--tablet-ui` on Windows has no timed wake; it saves at
   the next input after the 2 s and on exit.
+- 2026-12-22 — Tests written; red because the types do not exist, so no compiler has
+  checked them yet. Spec corrected with them: `PauseAck::release` waits for the flush, a
+  page change counts as a change, `open_last` has no `files_dir` (nothing used it), and
+  `path()` stays `None` after a failed first write.

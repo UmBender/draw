@@ -7,6 +7,7 @@ pub mod backend;
 pub mod command_palette;
 pub mod crash;
 pub mod diag;
+pub mod drawing_store;
 pub mod export;
 pub mod file;
 pub mod glyphs;

@@ -527,6 +527,35 @@ mod tests {
     }
 
     #[test]
+    fn idle_timeout_covers_every_wake() {
+        // Arrange: scheduled, limit, timeout in milliseconds.
+        let second = Duration::from_secs(1);
+        let cases = [
+            (true, None, 0),
+            (true, Some(second), 0),
+            (false, None, -1),
+            (false, Some(Duration::ZERO), 0),
+            // Rounded up: a wake before the limit would find nothing to do.
+            (false, Some(Duration::from_nanos(1)), 1),
+            (false, Some(Duration::from_micros(1500)), 2),
+            (false, Some(second * 2), 2000),
+            (false, Some(Duration::MAX), i32::MAX),
+        ];
+
+        // Act, Assert
+        for (scheduled, wait, timeout) in cases {
+            assert_eq!(
+                idle_timeout_ms(scheduled, wait),
+                timeout,
+                "{scheduled} {wait:?}"
+            );
+        }
+        // A platform without a timed wake ignores the limit.
+        Bare.wake_within(Some(second));
+        Bare.wake_within(None);
+    }
+
+    #[test]
     fn raw_event_backend_keeps_the_record() {
         // Arrange
         let record = BackendRecord {

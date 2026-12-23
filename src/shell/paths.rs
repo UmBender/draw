@@ -388,6 +388,29 @@ mod tests {
         assert!(documents.join("draw").is_dir());
     }
 
+    #[test]
+    fn android_dirs_come_from_the_activity_paths() {
+        // Arrange
+        let external = Path::new("/storage/emulated/0/Android/data/app/files");
+        let internal = Path::new("/data/user/0/app/files");
+        let roots = [
+            (Some(external), Some(internal), external),
+            (None, Some(internal), internal),
+        ];
+
+        for (ext, int, root) in roots {
+            let paths = draw_sys::android::storage::AndroidPaths::from_activity_dirs(ext, int)
+                .unwrap_or_else(|err| panic!("{err}"));
+
+            // Act
+            let dirs = android_dirs(&paths);
+
+            // Assert
+            assert_eq!(dirs.files, root.join("documents"));
+            assert_eq!(dirs.state, root.join("autosave"));
+        }
+    }
+
     /// The source files of the workspace, `src/` and `crates/*/src/`.
     fn sources(root: &Path) -> Vec<PathBuf> {
         let mut dirs = vec![root.join("src")];
