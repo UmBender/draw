@@ -4,7 +4,7 @@
 //! are raw: the shell translates them into editor input.
 
 use std::future::Future;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A seat device of a Wayland seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -309,6 +309,14 @@ pub enum CloseState {
     SessionEnding,
 }
 
+/// The timeout of an idle wait, in milliseconds: 0 when a frame is
+/// `scheduled`, -1 (no limit) without a `wait`, else `wait` rounded up and
+/// at most [`i32::MAX`].
+#[must_use]
+pub fn idle_timeout_ms(scheduled: bool, wait: Option<Duration>) -> i32 {
+    todo!()
+}
+
 /// A window and its input (ADR-T140-1). The shell is generic over it: no
 /// trait objects.
 pub trait Platform {
@@ -379,6 +387,11 @@ pub trait Platform {
     fn take_flush_autosave(&mut self) -> bool {
         false
     }
+
+    /// Makes the next [`Platform::next_idle`] return within `wait`, `None`
+    /// for no limit. The limit holds for that one call. A platform without
+    /// a timed wake keeps the default, which does nothing (ADR-T240-1).
+    fn wake_within(&mut self, _wait: Option<Duration>) {}
 
     /// Returns `true` once when the platform requested an explicit redraw
     /// (e.g. Android `onNativeWindowRedrawNeeded` or lagging `EGLSurface`

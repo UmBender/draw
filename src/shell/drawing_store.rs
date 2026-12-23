@@ -1,6 +1,125 @@
 //! Keeps the open drawing in a file without a Save press: when to write,
 //! the write itself and the pointer to the last drawing (T240, ADR-T240-1).
 
+use std::io;
+use std::path::{Path, PathBuf};
+use std::thread::{JoinHandle, ThreadId};
+use std::time::{Duration, Instant};
+
+use crate::core::editor::Editor;
+use crate::shell::autosave::Launch;
+use crate::shell::diag::Level;
+
+/// How long after the last change the drawing is written.
+pub const SETTLE: Duration = Duration::from_secs(2);
+
+/// How soon the loop looks again while a write runs.
+pub const WRITING_WAKE: Duration = Duration::from_millis(100);
+
+/// The file of the state folder that names the last drawing.
+pub const LAST_FILE: &str = "last-drawing";
+
+/// The open drawing's file: when it is written, and how that went.
+#[derive(Debug)]
+pub struct DrawingStore {
+    files_dir: Option<PathBuf>,
+    state_dir: Option<PathBuf>,
+    path: Option<PathBuf>,
+    /// The document revision of the last call.
+    seen_revision: u64,
+    /// When the change that waits is due.
+    due: Option<Instant>,
+    /// The text that is on disk, or that the running writer writes.
+    on_disk: String,
+    /// The running write; it answers the path it wrote.
+    writer: Option<JoinHandle<io::Result<PathBuf>>>,
+    writer_thread: Option<ThreadId>,
+    failure: Option<String>,
+}
+
+impl DrawingStore {
+    /// A store for `editor`, which holds what `path` holds, so nothing
+    /// waits. `None` folders are places the system does not give.
+    #[must_use]
+    pub fn new(
+        files_dir: Option<PathBuf>,
+        state_dir: Option<PathBuf>,
+        path: Option<PathBuf>,
+        editor: &Editor,
+    ) -> Self {
+        todo!()
+    }
+
+    /// One loop turn at `now`: collects a finished write and starts a due
+    /// one. The answer is how soon it must run again, `None` when nothing
+    /// waits.
+    pub fn tick(&mut self, editor: &Editor, now: Instant) -> Option<Duration> {
+        todo!()
+    }
+
+    /// Starts writing without waiting for the change to settle.
+    pub fn save_now(&mut self, editor: &Editor) {
+        todo!()
+    }
+
+    /// Writes on this thread what is not on disk yet, the view included.
+    pub fn flush(&mut self, editor: &Editor) {
+        todo!()
+    }
+
+    /// Waits for the running write, if any.
+    pub fn wait(&mut self) {
+        todo!()
+    }
+
+    /// Makes the whole document wait to be written.
+    pub fn mark_unsaved(&mut self) {
+        todo!()
+    }
+
+    /// The drawing's file: the one given to [`DrawingStore::new`], or the
+    /// one its first successful write made.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        todo!()
+    }
+
+    /// Why the last write failed, until one succeeds.
+    #[must_use]
+    pub fn failure(&self) -> Option<&str> {
+        todo!()
+    }
+
+    /// The thread of the last write that was started.
+    #[must_use]
+    pub fn writer_thread(&self) -> Option<ThreadId> {
+        todo!()
+    }
+}
+
+/// Loads the last open drawing into `editor` and answers its file. `None`,
+/// with `editor` untouched, when there is none or it cannot be read; a
+/// refused file is reported.
+pub fn open_last(
+    editor: &mut Editor,
+    state_dir: Option<&Path>,
+    report: &mut impl FnMut(Level, &str),
+) -> Option<PathBuf> {
+    todo!()
+}
+
+/// Whether the start opens the last drawing: a normal launch with no
+/// snapshot, file or background to open instead.
+#[must_use]
+pub fn starts_from_last(
+    launch: &Launch,
+    snapshot: Option<&Path>,
+    file: Option<&Path>,
+    background: Option<&Path>,
+) -> bool {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,7 +657,10 @@ mod tests {
         assert_eq!(answer, None);
         assert_eq!(text(&ed), text(&Editor::new()));
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("draw-20260101-000000.draw"), "{errors:?}");
+        assert!(
+            errors[0].contains("draw-20260101-000000.draw"),
+            "{errors:?}"
+        );
 
         // Act: the next drawing gets a file of its own.
         let mut store = dirs.store_of(answer, &ed);
@@ -551,10 +673,7 @@ mod tests {
         assert_ne!(new.as_deref(), Some(damaged.as_path()));
         assert_eq!(dirs.pointer(), new);
         assert_eq!(dirs.drawings().len(), 2);
-        assert_eq!(
-            fs::read_to_string(&damaged)?,
-            "draw-file 1\n[pages]\ncurr"
-        );
+        assert_eq!(fs::read_to_string(&damaged)?, "draw-file 1\n[pages]\ncurr");
         Ok(())
     }
 

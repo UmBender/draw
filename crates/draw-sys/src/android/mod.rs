@@ -35,6 +35,29 @@ enum InsetPolicy {
     EdgeToEdgeFloor,
 }
 
+/// The `onPause` the activity still waits on. It is let go one loop turn
+/// after the shell was asked to flush, when the file is on disk
+/// (ADR-T240-1).
+#[derive(Debug, Default)]
+pub struct PauseAck {
+    seq: Option<u64>,
+}
+
+impl PauseAck {
+    /// Holds the pause number `seq` until [`PauseAck::release`]; of two, the
+    /// higher one, which answers both.
+    pub fn park(&mut self, seq: u64) {
+        todo!()
+    }
+
+    /// The number to acknowledge now: `None` while `flush_waits`, that is,
+    /// before the shell has taken the flush request, else the held number,
+    /// once.
+    pub fn release(&mut self, flush_waits: bool) -> Option<u64> {
+        todo!()
+    }
+}
+
 /// Android implementation of [`crate::platform::Platform`] with a pure,
 /// host-testable command/event harness.
 #[derive(Debug, Default)]

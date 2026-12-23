@@ -183,7 +183,7 @@ store, else to `save_file` as today. `run_android` sets the folders before `run`
 
 - [x] spec — `docs(T240): …`
 - [x] tests — `test(T240): …`
-- [ ] models — `feat(T240): …`
+- [x] models — `feat(T240): …`
 - [ ] behaviour — `feat(T240): …`
 - [ ] quality — `chore(T240): …`
 - [ ] docs — `docs(T240): …`
@@ -209,3 +209,6 @@ Settled in the spec step.
   checked them yet. Spec corrected with them: `PauseAck::release` waits for the flush, a
   page change counts as a change, `open_last` has no `files_dir` (nothing used it), and
   `path()` stays `None` after a failed first write.
+- 2026-12-22 — Models added with `todo!()` bodies; all test targets compile. Left:
+  behaviour (bodies, `wake_within` on the three platforms, `on_pause` and
+  `pump_native`, `app.rs` wiring), quality, docs.
