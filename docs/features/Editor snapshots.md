@@ -1,7 +1,7 @@
 ---
 title: Editor snapshots
 task: "[[T74 Editor snapshots for tests]]"
-adrs: ["[[ADR-T74-1 Line-based editor snapshot format]]", "[[ADR-T107-1 Lock flag kept by the document]]"]
+adrs: ["[[ADR-T74-1 Line-based editor snapshot format]]", "[[ADR-T107-1 Lock flag kept by the document]]", "[[ADR-T249-1 Any number of pages and the smallest version that holds them]]"]
 tutorial: ""
 shortcuts: ["Ctrl+Shift+S"]
 tags: [feature, testing]
@@ -82,9 +82,16 @@ Bug snapshots go in `tests/snapshots/regressions/` (see its README and
 
 T108 ([[ADR-T108-1 The draw file format and its promise]]) adds the file
 a user keeps, in the same text syntax but with a different header,
-`draw-file 1`, and only the document: for every non-empty page its view,
-number counter and `[document]` (shapes, text, locks), with the current
-page named. No history, selection, clipboard, tools or settings.
+`draw-file 1` or `draw-file 2`, and only the document: for every non-empty
+page its view, number counter and `[document]` (shapes, text, locks), with
+the current page named. No history, selection, clipboard, tools or settings.
+
+Version 2 ([[ADR-T249-1 Any number of pages and the smallest version that holds them]])
+adds one record, `total`: the number of pages, 1 to 500, blank ones included.
+A drawing is written as version 1 when that version holds it exactly: at most
+six pages, and the last one is drawn on, moved or current. Older builds keep
+reading those files, and refuse version 2 with a message. A version 1 file has
+as many pages as its last written or current page.
 
 | Action | How |
 |--------|-----|
@@ -94,8 +101,8 @@ page named. No history, selection, clipboard, tools or settings.
 
 `Ctrl+S` does nothing while a text block is open (every key types there):
 finish it first. Compatibility promise: every later build reads version 1
-and up; `tests/files/v1.draw` must keep loading, and the 2.0.0 refactor
-(T50) must keep it. Code: `src/core/file.rs`, `src/shell/file.rs`; tests:
+and up; `tests/files/v1.draw` and `tests/files/v2.draw` must keep loading,
+and the 2.0.0 refactor (T50) must keep it. Code: `src/core/file.rs`, `src/shell/file.rs`; tests:
 `tests/files.rs` and `file_*` in `tests/fuzz.rs`.
 
 ## Limits
@@ -109,6 +116,9 @@ and up; `tests/files/v1.draw` must keep loading, and the 2.0.0 refactor
   pages, and each stored page has a `[page]` section with its view, number
   counter, selection, document and history. Version 2 still loads, as one
   page; recovery restores the page that was open.
+- Version 4 (T249) adds `total`, the number of pages, to `[pages]`. As with
+  files, version 3 is still written when it holds the state exactly, so the
+  committed fixtures did not change, and versions 2 and 3 still load.
 - No other compatibility between format versions: a new `VERSION` means
   regenerating fixtures and regression snapshots.
 - A loaded snapshot replaces the old experimental switch and tablet
