@@ -54,6 +54,7 @@ Rust code, as in [[T226 Tablet interaction proposal]].
 ## Subtasks (one commit each)
 
 - [x] prototype — `docs(T238): add the tablet flow prototype`
+- [x] images and PDF — `docs(T238): extend the tablet flows to images and PDF`
 
 ## Learning path
 
@@ -68,3 +69,9 @@ None: a proposal, no user-facing code.
 - 2026-12-22 — Building it corrected two points of the proposal: five shape
   buttons do fit in landscape if zoom leaves the dock (decision 6), and portrait
   has no room for *Redo*.
+- 2026-12-22 — The owner accepted the first round and asked for more on images and
+  PDF: solving lists and writing on images. Verdicts recorded; ideas L1 to L3, I1
+  and I2, decisions 8 to 11 and a note on a later study mode added to the proposal.
+  The prototype gained the PDF page chooser, any number of pages, images that move,
+  resize and crop, the camera and files from other apps. Same script, now with 40
+  checks. PDF pages and photos in it are drawn samples, not real files.

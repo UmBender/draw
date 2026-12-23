@@ -24,9 +24,12 @@ to fix whatever the verdicts on the menus are ([D1](#d1-storage-and-autosave-tha
 **Prototype:** [tablet-flows-prototype.html](tablet-flows-prototype.html)
 ([[T238 Tablet flow prototype]]) — open it in a browser and try each flow.
 
-**What the owner is asked for:** a verdict per idea in the [ranking](#ranking)
-and an answer to the [decisions](#decisions-for-the-owner).
-[[T239 Plan the tablet flow tasks]] turns them into tasks.
+**Where it stands (2026-12-22):** the owner accepted the sixteen ideas of the
+first round and all the recommendations, and asked for more on images and PDF:
+the tablet is mainly for **solving exercise lists and writing on images**. That
+is the [second round](#images-and-pdf): four ideas marked `pending`, and
+decisions 8 to 11. [[T239 Plan the tablet flow tasks]] turns the result into
+tasks.
 
 ## Limits every idea is measured against
 
@@ -148,13 +151,14 @@ Each menu answers one question, so it is clear where to look:
 | Which drawing? | **Drawings** screen | Back, or *All drawings* in the drawing menu |
 | What about this drawing? | **Drawing menu**: name, new, duplicate, settings, help | the drawing's name, at the start of the dock |
 | How do I get it out? | **Export** | its own dock button |
-| How do I bring something in? | **Insert** | the `+` in the dock |
-| Which page? | **Pages** | the page button |
+| How do I bring something in? | **Insert**: photo, camera, file, PDF, paste | the `+` in the dock |
+| Which exercise list? | **Open PDF**, then the **page chooser** | the Drawings screen, Insert, or *Share* in another app |
+| Which page? | **Pages** | `‹ 3/12 ›` in the corner |
 | How does this tool behave? | **Tool options** | a second tap on the tool in use |
 | What about this spot? | **Canvas menu**: paste, select all, insert | holding a finger on the canvas |
 
 `⋯` disappears. To make room, the five shape tools become one *Shapes* button
-that shows the last shape used, and the page arrows move into the Pages panel.
+that shows the last shape used, and the page buttons move to the corner.
 In portrait the *Redo* button also leaves the dock; the three-finger tap and the
 command list still have it.
 
@@ -168,26 +172,32 @@ Value and risk are judgement calls; treat small differences as ties.
 
 ## Ranking
 
-The owner fills *Verdict* with `accepted`, `later` or `rejected`.
+The owner fills *Verdict* with `accepted`, `later` or `rejected`. The ideas `L`
+and `I` are the second round.
 
 | # | Idea | Value | Size | Risk | Cost | Score | Verdict |
 |---|------|-------|------|------|------|-------|---------|
-| 1 | X3 Result messages | 5 | S | low | 1 | 5.00 | pending |
-| 2 | H1 Back closes the topmost layer | 4 | S | low | 1 | 4.00 | pending |
-| 3 | O2 A command list for touch | 3 | S | low | 1 | 3.00 | pending |
-| 4 | D1 Storage and autosave that work on Android | 5 | M | low | 2 | 2.50 | pending |
-| 5 | X1 Export menu | 5 | M | low | 2 | 2.50 | pending |
-| 6 | D3 Drawing menu on the name | 4 | M | low | 2 | 2.00 | pending |
-| 7 | N2 System clipboard | 4 | S | medium | 2 | 2.00 | pending |
-| 8 | O1 Settings that are remembered | 4 | M | low | 2 | 2.00 | pending |
-| 9 | O3 Tool options on a second tap | 4 | M | low | 2 | 2.00 | pending |
-| 10 | O4 Gesture guide | 2 | S | low | 1 | 2.00 | pending |
-| 11 | X2 Gallery, folder and share | 5 | M | medium | 3 | 1.67 | pending |
-| 12 | P1 Pages panel with previews and actions | 3 | M | low | 2 | 1.50 | pending |
-| 13 | N1 Insert menu | 4 | M | medium | 3 | 1.33 | pending |
-| 14 | D2 Drawings screen | 5 | L | medium | 5 | 1.00 | pending |
-| 15 | D4 Open and receive files from other apps | 3 | M | medium | 3 | 1.00 | pending |
-| 16 | N3 Canvas menu on a long press | 3 | M | medium | 3 | 1.00 | pending |
+| 1 | X3 Result messages | 5 | S | low | 1 | 5.00 | accepted |
+| 2 | H1 Back closes the topmost layer | 4 | S | low | 1 | 4.00 | accepted |
+| 3 | O2 A command list for touch | 3 | S | low | 1 | 3.00 | accepted |
+| 4 | D1 Storage and autosave that work on Android | 5 | M | low | 2 | 2.50 | accepted |
+| 5 | X1 Export menu | 5 | M | low | 2 | 2.50 | accepted |
+| 6 | D3 Drawing menu on the name | 4 | M | low | 2 | 2.00 | accepted |
+| 7 | N2 System clipboard | 4 | S | medium | 2 | 2.00 | accepted |
+| 8 | O1 Settings that are remembered | 4 | M | low | 2 | 2.00 | accepted |
+| 9 | O3 Tool options on a second tap | 4 | M | low | 2 | 2.00 | accepted |
+| 10 | O4 Gesture guide | 2 | S | low | 1 | 2.00 | accepted |
+| 11 | X2 Gallery, folder and share | 5 | M | medium | 3 | 1.67 | accepted |
+| 12 | L1 Open a PDF and write on it | 5 | M | medium | 3 | 1.67 | pending |
+| 13 | P1 Pages panel with previews and actions | 3 | M | low | 2 | 1.50 | accepted |
+| 14 | N1 Insert menu | 4 | M | medium | 3 | 1.33 | accepted |
+| 15 | I2 Any photo, and the camera | 4 | M | medium | 3 | 1.33 | pending |
+| 16 | D2 Drawings screen | 5 | L | medium | 5 | 1.00 | accepted |
+| 17 | D4 Open and receive files from other apps | 3 | M | medium | 3 | 1.00 | accepted |
+| 18 | N3 Canvas menu on a long press | 3 | M | medium | 3 | 1.00 | accepted |
+| 19 | L2 As many pages as the list has | 5 | L | medium | 5 | 1.00 | pending |
+| 20 | I1 Images you can move, resize and crop | 5 | L | medium | 5 | 1.00 | pending |
+| 21 | L3 Export the annotated PDF | 3 | L | medium | 5 | 0.60 | later |
 
 ## Recommended short list
 
@@ -199,9 +209,32 @@ The owner fills *Verdict* with `accepted`, `later` or `rejected`.
 | 4 | X2 Gallery, folder and share | The destinations X1 offers; X1 is not useful on Android without it |
 | 5 | H1 Back closes the topmost layer | Small, and every new menu needs it |
 
-Next: D3 and D2, which make more than one drawing possible, then O1, N2 and N1.
+Then the second round, in this order: D2 and D3 (a list needs its own drawing),
+L2 (a list has more than six pages), L1, I1, I2. O1, N2 and the rest follow.
 
 ## Decisions for the owner
+
+**Decided on 2026-12-22:** decisions 1 to 7, all as recommended. The PDF goes in
+but does not need to come out annotated for now (L3 is `later`; the owner may
+still change this).
+
+**Open:**
+
+8. **A photo on an empty page: locked or movable?** Locked, it fills the page and
+   the pen writes on it at once. Movable, you place it first. Recommendation:
+   **locked on an empty page, movable on a page that already has something**. One
+   tap changes it either way.
+9. **Where are the page buttons?** With a list you change pages all the time.
+   Recommendation: **a small `‹ 3/12 ›` in the bottom corner, away from the
+   writing hand**, instead of a button in the dock.
+10. **Where does a PDF open?** Recommendation: **as a new drawing** with the name
+    of the file; the page chooser also offers *This drawing*.
+11. **White or dark paper?** draw's default ink is light grey and almost vanishes on
+    a white PDF page. Dark paper shows the page with inverted lightness, so the
+    six colours stay readable. Recommendation: **PDF pages open dark, photos
+    keep their colours**, with a *Dark paper* switch on every image.
+
+**First round:**
 
 1. **What opens when draw starts?** The last drawing, or the Drawings screen?
    Recommendation: **the last drawing**, so that the pen can write at once.
@@ -339,14 +372,14 @@ Next: D3 and D2, which make more than one drawing possible, then O1, N2 and N1.
 
 - **Value** — 4. Writing over a photo or a worksheet is a main reason to use a pen.
 - **Problem** — C1.
-- **In use** — Tap `+`: image from the gallery, image from a file, PDF page, paste.
-  The image becomes the page's background, as on the desktop.
+- **In use** — Tap `+`: photo, camera, image file, PDF, paste. The images are those
+  of I1 and I2, the PDF is L1.
 - **Size** — M. The panel, Android's photo picker, decoding.
 - **Cost** — Start-up: none; frame time: one upload; binary: see *Dependency*.
 - **Risk** — medium. Photos are usually JPEG and draw only reads PNG. Android can
   convert them on the Java side, which needs no new crate.
 - **Extends** — [[Background image layer#Limits]].
-- **Dependency** — None. The PDF entry waits for [[T233 PDF pages as backgrounds]].
+- **Dependency** — None. Each entry appears when its idea is built.
 - **Budgets** — Images over the background's size limit must be scaled down first.
 
 ### N2 System clipboard
@@ -388,7 +421,7 @@ Next: D3 and D2, which make more than one drawing possible, then O1, N2 and N1.
 - **Size** — M. Small previews; the minimap already draws an overview.
 - **Cost** — Start-up: none; frame time: previews made when the panel opens;
   binary: none.
-- **Risk** — low. The six pages stay as they are.
+- **Risk** — low. The actions on pages come with L2.
 - **Extends** — [[Touch interface]].
 - **Dependency** — None.
 - **Budgets** — Opening the panel must stay under 16 ms, or fill in the previews
@@ -462,13 +495,133 @@ Next: D3 and D2, which make more than one drawing possible, then O1, N2 and N1.
 - **Dependency** — None.
 - **Budgets** — None at risk.
 
+## Images and PDF
+
+The second round. Two activities, from start to end:
+
+**Solving a list.** Open the PDF from the Drawings screen, or share it to draw
+from WhatsApp or Files. Choose the pages; all are ticked. draw creates a drawing
+named after the file, one page per PDF page. Write on the page or beside it: every
+page is still an endless canvas, so there is room for the working next to the
+questions. `‹ 3/12 ›` moves on. A blank page can go between two PDF pages.
+
+**Writing on an image.** Tap `+`, choose a photo or take one. On an empty page it
+fills the page and is locked, so the pen writes at once. On a page in use it
+arrives selected, to be moved, resized and cropped. *Lock* pins it.
+
+What the code and Android say about it:
+
+| Fact | Consequence |
+|------|-------------|
+| Android draws PDF pages itself ([PdfRenderer](https://developer.android.com/reference/android/graphics/pdf/PdfRenderer), since Android 5) | [[T233 PDF pages as backgrounds]] planned to ship pdfium; the tablet does not need it. The desktop shows the pages too, because the drawing stores them as images |
+| Six pages is a constant, and the reader refuses a higher page number (`PAGE_COUNT`, `editor.rs`) | L2 needs version 2 of the file format. [[ADR-T108-1 The draw file format and its promise]] allows it: new builds read old files, old builds refuse new ones with a message |
+| Every image is kept uncompressed in memory (`background.rs`): about 9 MB for an A4 page at 150 dpi | A 40-page list would need about 350 MB. Only the pages near the current one may stay uncompressed |
+| Saving writes the whole file, images included | With a large PDF, each autosave would rewrite all of it. The spec step must measure this and, if needed, keep the images in files of their own inside the app |
+| draw reads only PNG; Android reads JPEG, WebP and HEIF ([formats](https://developer.android.com/media/platform/supported-formats)) | Android converts on the way in, so no new crate. Photos are scaled down first, because a photo as PNG is large |
+| The ink is made for a dark canvas (`theme.rs`), and PDF pages are white | Dark paper, decision 11. The original image is kept, so the switch loses nothing. How an export looks on white paper is for the spec step |
+| One image per page, always at the back (`Document::background`) | I1 makes images ordinary objects. An old background becomes a locked image at the back |
+
+### L1 Open a PDF and write on it
+
+- **Value** — 5. The main use of the tablet, by the owner's words.
+- **Problem** — C1, and the reason for [[T233 PDF pages as backgrounds]].
+- **In use** — *Open PDF* on the Drawings screen or in Insert, choose the pages,
+  write. Text in the PDF stays readable when you zoom in.
+- **Size** — M. The Java side draws the pages; a chooser; the pages become locked
+  images.
+- **Cost** — Start-up: none; frame time: one upload per page change; binary: none.
+- **Risk** — medium. Memory and file size, as in the table. A PDF with a password
+  can only be opened from Android 15 on; before that, draw says so.
+- **Extends** — [[Background image layer#Limits]]; replaces the pdfium plan of
+  [[T233 PDF pages as backgrounds]] on Android.
+- **Dependency** — None. Needs D1, D2 and L2. Opening a PDF on the desktop stays
+  out: that would need a library and an ADR.
+- **Budgets** — Changing page must stay under 16 ms, so neighbours load ahead.
+
+### L2 As many pages as the list has
+
+- **Value** — 5. A list rarely fits in six pages.
+- **Problem** — G1, G2, and the six-page limit.
+- **In use** — A new drawing starts with one page. `‹ 3/12 ›` moves between pages;
+  tapping the number opens the Pages panel: add a blank page after this one,
+  duplicate, move, clear, delete, each with *Undo*.
+- **Size** — L. The page model, file version 2, the panel, and the desktop strip.
+- **Cost** — Start-up: only the current page is prepared; frame time: none;
+  binary: none.
+- **Risk** — medium. It touches the file format and the desktop. There, `Alt+1` to
+  `Alt+6` and the six buttons keep working for the first six pages; how to reach
+  the others is for the spec step.
+- **Extends** — [[Touch interface]]; amends [[ADR-T108-1 The draw file format and its promise]].
+- **Dependency** — None. Needs an ADR for the format.
+- **Budgets** — Undo of a deleted page keeps its image in memory; count it in the
+  undo limit.
+
+### L3 Export the annotated PDF
+
+- **Value** — 3. Hands in a list, or prints it.
+- **Problem** — B4, for lists.
+- **In use** — *PDF* as one more format in Export: all pages in one file.
+- **Size** — L. Either draw's own PDF writer or Android's, plus the ink as vectors.
+- **Cost** — Start-up: none; frame time: none, it runs on a thread; binary: small.
+- **Risk** — medium. Keeping the original text of the PDF selectable is much
+  harder than exporting pages as images.
+- **Extends** — [[PNG export#Limits]].
+- **Dependency** — None, or one with an ADR; to decide if it is accepted.
+- **Budgets** — None at risk.
+
+L1 keeps the name of the PDF and the page number with each page, so that L3 stays
+possible for lists started before it exists.
+
+### I1 Images you can move, resize and crop
+
+- **Value** — 5. A photo of one question beside the working, or three on a page.
+- **Problem** — C1.
+- **In use** — Select the image: drag to move, corners to resize without
+  distortion, *Crop* with a handle on each side, *Lock*. The eraser never removes
+  an image.
+- **Size** — L. A new kind of shape: model, file format, drawing, export, select.
+- **Cost** — Start-up: decodes the images of the first page; frame time: one
+  textured rectangle per image; binary: none.
+- **Risk** — medium. It touches every place that handles shapes. Best done in the
+  same file version as L2.
+- **Extends** — [[Background image layer]].
+- **Dependency** — None. Needs an ADR for the format.
+- **Budgets** — Undo and copies share the image data instead of repeating it.
+
+### I2 Any photo, and the camera
+
+- **Value** — 4. Photos are JPEG or HEIF, never PNG.
+- **Problem** — C1, A6.
+- **In use** — *Take a photo* in Insert opens the camera app; any image Android can
+  read works, also when shared from another app.
+- **Size** — M. Conversion, rotation and scaling on the Java side.
+- **Cost** — Start-up: none; frame time: none; binary: none.
+- **Risk** — medium. Photos carry their rotation as a note that must be respected,
+  and receiving the camera's file needs the file provider of X2.
+- **Extends** — [[Background image layer#Limits]].
+- **Dependency** — None.
+- **Budgets** — Images are scaled down to the texture limit before they reach Rust.
+
+## Later: a study mode
+
+Not part of this proposal, and it gets its own when the time comes. The owner's
+idea: organise lists and studies, tick the questions already done, follow a study
+plan, and simulate an exam with time measured.
+
+What the tasks from this proposal should do so as not to get in its way:
+
+- L1 keeps where each page came from (file and page number), so a question can be
+  tied to a place in a list.
+- D2 keeps the drawings in a way that can later be grouped.
+- [[T232 Stroke times and session mode]] records the times of the strokes, which
+  is what measuring time per question needs. It should come before lists are used
+  a lot: strokes made without times stay without them.
+
 ## Left out
 
 - **Folders, tags, search and sync** — more than a scratch canvas needs.
-- **More than six pages, reordering pages** — changes the document model; it
-  deserves its own proposal if six pages prove too few.
-- **Export to PDF** — useful, but it needs a writer of its own; [[T233 PDF pages as backgrounds]]
-  only reads PDF.
+- **Editing the PDF itself, forms and text search in a PDF.**
+- **Rotating an image by hand** — photos arrive upright; add it if it is missed.
 
 ## Sources
 
@@ -481,8 +634,9 @@ Next: D3 and D2, which make more than one drawing possible, then O1, N2 and N1.
   files saved this way survive an uninstall.
 - [Sharing](https://developer.android.com/training/sharing/send) and
   [FileProvider](https://developer.android.com/reference/androidx/core/content/FileProvider).
+- [PDF pages](https://developer.android.com/reference/android/graphics/pdf/PdfRenderer).
 - [Photo picker](https://developer.android.com/training/data-storage/shared/photo-picker).
 
-Two points were not confirmed in these pages and must be checked in the tasks'
-spec steps: sharing an image by its gallery address, and the notice Android shows
-when the clipboard is read.
+Not confirmed in these pages, to check in the tasks' spec steps: sharing an image
+by its gallery address, the notice Android shows when the clipboard is read, and
+whether Android applies a photo's rotation by itself.
