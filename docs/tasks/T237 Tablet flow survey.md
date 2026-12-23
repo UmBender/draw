@@ -1,7 +1,7 @@
 ---
 id: T237
 title: Tablet flow survey
-status: in-progress
+status: review
 wave: 107
 branch: task/T237-tablet-flow-survey
 depends_on: [T231, T235, T236]
@@ -61,7 +61,7 @@ code, as in [[T226 Tablet interaction proposal]].
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T237): plan the tablet flow tasks and specify the survey`
-- [ ] proposal — `docs(T237): survey the tablet flows and propose menus`
+- [x] proposal — `docs(T237): survey the tablet flows and propose menus`
 
 ## Learning path
 
@@ -71,3 +71,8 @@ None: a proposal, no user-facing code.
 
 - 2026-12-22 — Planned with T238 and T239 at the owner's request: survey first,
   then a browser prototype, both reviewed by the owner before any task is written.
+- 2026-12-22 — Wrote the proposal: 29 findings and 16 ideas. Main finding: on
+  Android nothing is written to storage (`files_dir` and `state_dir` are `None`),
+  so save, export and autosave fail without a message. The interface was run with
+  `--tablet-ui` on a virtual display; the tablet was unplugged, so three points are
+  listed in the proposal to confirm on it. AC-3 and AC-4 checked by script.
