@@ -6575,8 +6575,19 @@ mod tests {
 
         // Act 4: open touch command palette, toggle Finger draws, dismiss on outside tap
         let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
-        let palette_pos = dock_control_center(&dock, DockControlKind::OpenPalette, "OpenPalette");
-        dispatch_with_shell(&mut editor, &mut shell, down(palette_pos), &mut effects);
+        let name = DockControlKind::OpenPopover(ActivePopover::Drawing);
+        let name_pos = dock_control_center(&dock, name, "name of the drawing");
+        dispatch_with_shell(&mut editor, &mut shell, down(name_pos), &mut effects);
+        let menu = must(layout_popover(&dock, &shell.ui, &editor), "drawing menu");
+        let settings =
+            DockControlKind::DrawingMenu(crate::shell::drawing_menu::DrawingMenuAction::Settings);
+        let settings_pos = must(
+            menu.controls.iter().find(|c| c.kind == settings),
+            "Settings",
+        )
+        .rect
+        .center();
+        dispatch_with_shell(&mut editor, &mut shell, down(settings_pos), &mut effects);
         let pal = must(editor.palette(), "open palette");
 
         let pal_layout = touch_layout(viewport, shell.insets, pal, &shell.palette);
@@ -7351,30 +7362,28 @@ mod tests {
         )
     }
 
-    /// Clears the page with the quick action of the open touch palette.
-    fn clear_from_palette(rig: &mut ImeRig) {
-        rig.editor.handle(InputEvent::KeyDown {
-            key: Key::P,
-            mods: Modifiers {
-                shift: true,
-                ctrl: true,
-                alt: false,
-            },
-        });
-        assert!(rig.editor.palette().is_some());
-        let dismiss = InputEvent::KeyDown {
-            key: Key::Escape,
-            mods: Modifiers::NONE,
-        };
+    /// Clears the page with the button of the Pages panel.
+    fn clear_from_pages(rig: &mut ImeRig) {
+        use crate::shell::tablet_ui::{ActivePopover, DockControlKind};
+
+        let shell = &mut rig.state.tablet_shell;
+        shell.ui.popover = ActivePopover::Pages;
+        let dock =
+            tablet_ui::layout_dock(rig.editor.viewport(), shell.insets, &shell.ui, &rig.editor);
+        let panel = tablet_ui::layout_popover(&dock, &shell.ui, &rig.editor);
+        let panel = must(panel, "Pages panel");
+        let clear = |c: &&tablet_ui::DockControl| c.kind == DockControlKind::ClearPage;
+        let pos = must(panel.controls.iter().find(clear), "ClearPage")
+            .rect
+            .center();
         let state = &mut rig.state;
-        dispatch_touch_quick_action(
+        dispatch_with_shell(
             &mut rig.editor,
             &mut state.tablet_shell,
-            QuickAction::ClearPage,
-            dismiss,
+            press_at(pos),
             &mut state.effects,
         );
-        assert!(rig.editor.palette().is_none());
+        state.tablet_shell.ui.popover = ActivePopover::None;
     }
 
     /// Centres of the button and of the text of the message on the screen.
@@ -7396,7 +7405,7 @@ mod tests {
         draw_rect(&mut rig.editor);
 
         // Act
-        clear_from_palette(&mut rig);
+        clear_from_pages(&mut rig);
 
         // Assert
         assert_eq!(rig.editor.document().len(), 0);
@@ -7418,13 +7427,13 @@ mod tests {
         rig.editor.apply(Command::SelectAll);
         rig.editor.apply(Command::LockSelection);
         draw_rect(&mut rig.editor);
-        clear_from_palette(&mut rig);
+        clear_from_pages(&mut rig);
         assert_eq!(rig.editor.document().len(), 1);
         assert_eq!(said(&rig), Some("Page 2 cleared. What is locked stayed"));
 
         // Act, Assert: a clear that removes nothing says nothing.
         let mut rig = ImeRig::new(true);
-        clear_from_palette(&mut rig);
+        clear_from_pages(&mut rig);
         assert_eq!(said(&rig), None);
     }
 
@@ -7768,6 +7777,155 @@ mod tests {
         rig.platform.backs = 1;
         assert!(!rig.gather().leave);
         assert_eq!(rig.platform.ime_calls, [true, false]);
+    }
+
+    // ---- drawing menu (T248) -------------------------------------------------
+
+    use crate::shell::drawing_menu::DrawingMenuAction;
+
+    /// The middle of the name in the dock, or of a row of the open menu.
+    fn menu_spot(rig: &ImeRig, row: Option<DrawingMenuAction>) -> Vec2 {
+        use crate::shell::tablet_ui::{ActivePopover, DockControlKind};
+
+        let shell = &rig.state.tablet_shell;
+        let dock =
+            tablet_ui::layout_dock(rig.editor.viewport(), shell.insets, &shell.ui, &rig.editor);
+        let (kind, controls) = match row {
+            None => (
+                DockControlKind::OpenPopover(ActivePopover::Drawing),
+                dock.controls,
+            ),
+            Some(row) => {
+                let menu = tablet_ui::layout_popover(&dock, &shell.ui, &rig.editor);
+                (
+                    DockControlKind::DrawingMenu(row),
+                    must(menu, "menu").controls,
+                )
+            }
+        };
+        must(controls.iter().find(|c| c.kind == kind), "spot")
+            .rect
+            .center()
+    }
+
+    fn rename_field() -> RenameField {
+        RenameField {
+            path: PathBuf::from("A.draw"),
+            text: "A".to_owned(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn settings_and_commands_open_their_panels() {
+        use crate::shell::command_palette::PaletteView;
+
+        let mut rig = ImeRig::new(true);
+        for (row, view) in [
+            (DrawingMenuAction::AllCommands, PaletteView::Commands),
+            (DrawingMenuAction::Settings, PaletteView::Settings),
+        ] {
+            // Act
+            let name = menu_spot(&rig, None);
+            send(&mut rig, press_at(name));
+            let spot = menu_spot(&rig, Some(row));
+            send(&mut rig, press_at(spot));
+
+            // Assert
+            assert!(rig.editor.palette().is_some(), "{row:?}");
+            assert_eq!(rig.state.tablet_shell.palette.view, view);
+            let escape = InputEvent::KeyDown {
+                key: Key::Escape,
+                mods: Modifiers::NONE,
+            };
+            send(&mut rig, escape);
+            assert!(rig.editor.palette().is_none(), "{row:?}");
+        }
+
+        // Act, Assert: after the settings, the chord opens the commands.
+        let chord = InputEvent::KeyDown {
+            key: Key::P,
+            mods: Modifiers {
+                shift: true,
+                ctrl: true,
+                alt: false,
+            },
+        };
+        send(&mut rig, chord);
+        assert!(rig.editor.palette().is_some());
+        assert_eq!(rig.state.tablet_shell.palette.view, PaletteView::Commands);
+    }
+
+    #[test]
+    fn the_rename_field_takes_every_event_on_the_canvas() {
+        for tool in [None, Some(ToolType::Finger), Some(ToolType::Stylus)] {
+            // Arrange: the Text tool opens a text wherever the canvas is hit.
+            let mut rig = ImeRig::new(true);
+            let camera = *rig.editor.camera();
+            rig.state.tablet_shell.renaming = Some(rename_field());
+            rig.settle();
+            assert_eq!(rig.platform.ime_calls, [true], "{tool:?}");
+            let insets = rig.state.tablet_shell.insets;
+            let panel = drawings_screen::rename_layout(rig.editor.viewport(), insets);
+            assert!(!panel.panel.contains(ImeRig::TEXT_POS));
+
+            // Act, Assert: keys go to the field, a tap on it keeps it.
+            rig.type_char('b');
+            let mut tap = |rig: &mut ImeRig, pos, time_ms| match tool {
+                Some(tool) => rig.tap(tool, pos, time_ms),
+                None => rig.click(pos),
+            };
+            tap(&mut rig, panel.field.center(), 1_000);
+            let field = must(rig.state.tablet_shell.renaming.as_ref(), "field");
+            assert_eq!(field.text, "Ab", "{tool:?}");
+
+            // Act, Assert: a tap outside only closes it.
+            tap(&mut rig, ImeRig::TEXT_POS, 3_000);
+            assert_eq!(rig.state.tablet_shell.renaming, None, "{tool:?}");
+            assert!(rig.editor.text_edit().is_none(), "{tool:?}");
+            assert_eq!(rig.editor.document().len(), 0, "{tool:?}");
+            assert_eq!(*rig.editor.camera(), camera, "{tool:?}");
+
+            // Act, Assert: the pen writes on the canvas again.
+            rig.tap(ToolType::Stylus, ImeRig::TEXT_POS, 5_000);
+            assert!(rig.editor.text_edit().is_some(), "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn a_pen_that_opened_the_field_writes_again() {
+        // Arrange: the pen opens the menu, then the field.
+        let mut rig = ImeRig::new(true);
+        let name = menu_spot(&rig, None);
+        rig.tap(ToolType::Stylus, name, 1_000);
+        let row = menu_spot(&rig, Some(DrawingMenuAction::Rename));
+        rig.tap(ToolType::Stylus, row, 3_000);
+        assert!(rig.state.tablet_shell.renaming.is_some());
+
+        // Act
+        let escape = InputEvent::KeyDown {
+            key: Key::Escape,
+            mods: Modifiers::NONE,
+        };
+        send(&mut rig, escape);
+        assert_eq!(rig.state.tablet_shell.renaming, None);
+        assert!(rig.editor.text_edit().is_none());
+        rig.tap(ToolType::Stylus, ImeRig::TEXT_POS, 5_000);
+
+        // Assert
+        assert!(rig.editor.text_edit().is_some());
+    }
+
+    #[test]
+    fn loop_serves_the_drawing_menu() {
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let at = |call: &str| must(code.find(call), call);
+
+        assert!(at("tick_store(&mut platform") < at("drawing_menu::refresh("));
+        for call in ["drawings_asked", "There is no folder for drawings"] {
+            assert!(code.contains(call), "app.rs does not use {call}");
+        }
     }
 
     // ---- export menu (T244) --------------------------------------------------

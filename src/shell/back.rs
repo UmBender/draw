@@ -404,6 +404,25 @@ mod tests {
     }
 
     #[test]
+    fn back_closes_the_rename_field_on_the_canvas() {
+        // Arrange: the field over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        let selected = rig.open();
+        rig.shell.renaming = Some(RenameField {
+            path: PathBuf::from("A.draw"),
+            text: "A".to_owned(),
+            error: None,
+        });
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+
+        // Act, Assert: only the field closes.
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.renaming, None);
+        assert_eq!(rig.open(), selected);
+    }
+
+    #[test]
     fn back_closes_the_rename_field_and_the_card_menu_first() {
         // Arrange
         let mut rig = Rig::new();

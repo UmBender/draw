@@ -1060,7 +1060,7 @@ mod tests {
     #[test]
     fn touch_palette_layout_fits_safe_insets_with_48dp_rows_chips_and_quick_actions() {
         // Arrange
-        use crate::shell::tablet_ui::{DockEdge, MIN_TARGET_DP, safe_rect};
+        use crate::shell::tablet_ui::{MIN_TARGET_DP, safe_rect};
         use draw_sys::android::lifecycle::SafeInsets;
 
         let viewport = Vec2::new(1024.0, 768.0);
@@ -1085,19 +1085,9 @@ mod tests {
             assert!(chip.rect.height() >= MIN_TARGET_DP - 1e-3, "{chip:?}");
             assert!(chip.rect.width() >= MIN_TARGET_DP - 1e-3, "{chip:?}");
         }
-        for required in [
-            QuickAction::SaveFile,
-            QuickAction::ExportPng,
-            QuickAction::ExportSvg,
-            QuickAction::ClearPage,
-            QuickAction::UnlockAll,
-            QuickAction::ToggleFingerDraws,
-            QuickAction::SetDockEdge(DockEdge::Top),
-            QuickAction::SetDockEdge(DockEdge::Left),
-            QuickAction::SetDockEdge(DockEdge::Right),
-            QuickAction::ToggleHandedness,
-        ] {
-            let btn = layout
+        let settings = touch_layout(viewport, insets, &palette, &settings_state());
+        for required in SETTINGS {
+            let btn = settings
                 .quick_actions
                 .iter()
                 .find(|btn| btn.action == required)
@@ -1204,20 +1194,15 @@ mod tests {
         assert_eq!(down, TouchPaletteRoute::Swallow);
         assert_eq!(up, TouchPaletteRoute::Apply(first_row.command));
 
-        // Act 3: tap QuickAction::ToggleFingerDraws and SaveFile
+        // Act 3: tap QuickAction::ToggleFingerDraws in the settings view
+        state.view = PaletteView::Settings;
+        let settings = touch_layout(viewport, insets, &palette, &state);
         let finger_btn = must(
-            filtered
+            settings
                 .quick_actions
                 .iter()
                 .find(|b| b.action == QuickAction::ToggleFingerDraws),
             "ToggleFingerDraws quick action",
-        );
-        let save_btn = must(
-            filtered
-                .quick_actions
-                .iter()
-                .find(|b| b.action == QuickAction::SaveFile),
-            "SaveFile quick action",
         );
         assert_eq!(
             route_touch_palette(
@@ -1228,16 +1213,6 @@ mod tests {
                 left_down(finger_btn.rect.center()),
             ),
             TouchPaletteRoute::QuickAction(QuickAction::ToggleFingerDraws)
-        );
-        assert_eq!(
-            route_touch_palette(
-                viewport,
-                insets,
-                &palette,
-                &mut state,
-                left_down(save_btn.rect.center()),
-            ),
-            TouchPaletteRoute::QuickAction(QuickAction::SaveFile)
         );
 
         // Act 4: tap outside panel dismisses
@@ -1431,17 +1406,7 @@ mod tests {
         assert!(approx_eq(touch_chip_radius(flat), 0.0, 1e-4));
         assert!(approx_eq(touch_chip_radius(nan_rect), 0.0, 1e-4));
 
-        // Destructive styling flags ClearPage and ClearAll only.
-        assert!(quick_action_is_destructive(QuickAction::ClearPage));
-        for btn in &layout.quick_actions {
-            let expected = btn.action == QuickAction::ClearPage;
-            assert_eq!(
-                quick_action_is_destructive(btn.action),
-                expected,
-                "unexpected destructive flag for {:?}",
-                btn.action
-            );
-        }
+        // Destructive styling flags ClearAll only.
         assert!(command_is_destructive(Command::ClearAll));
         for safe_cmd in [
             Command::SaveFile,
@@ -1460,6 +1425,134 @@ mod tests {
         assert_ne!(layout.rows, []);
         for row in &layout.rows {
             assert!(row.rect.height() >= TOUCH_ROW_DP - 1e-3);
+        }
+    }
+
+    // T248: the two views of the panel.
+
+    /// The five actions of the settings view, in the order they are drawn.
+    const SETTINGS: [QuickAction; 5] = [
+        QuickAction::ToggleFingerDraws,
+        QuickAction::SetDockEdge(crate::shell::tablet_ui::DockEdge::Top),
+        QuickAction::SetDockEdge(crate::shell::tablet_ui::DockEdge::Left),
+        QuickAction::SetDockEdge(crate::shell::tablet_ui::DockEdge::Right),
+        QuickAction::ToggleHandedness,
+    ];
+
+    /// Landscape, portrait and split screen.
+    const WINDOWS: [Vec2; 3] = [
+        Vec2::new(1280.0, 800.0),
+        Vec2::new(800.0, 1280.0),
+        Vec2::new(540.0, 900.0),
+    ];
+
+    fn settings_state() -> TouchPaletteState {
+        TouchPaletteState {
+            view: PaletteView::Settings,
+            ..TouchPaletteState::default()
+        }
+    }
+
+    #[test]
+    fn settings_view_has_only_the_settings() {
+        use crate::core::input::{InputEvent, Key, Modifiers};
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let insets = SafeInsets::default();
+        let palette = CommandPalette::new();
+        for viewport in WINDOWS {
+            let mut state = settings_state();
+            let layout = touch_layout(viewport, insets, &palette, &state);
+
+            let actions: Vec<_> = layout.quick_actions.iter().map(|b| b.action).collect();
+            assert_eq!(actions, SETTINGS, "{viewport:?}");
+            assert_eq!(layout.chips, []);
+            assert_eq!(layout.rows, []);
+            assert_eq!(layout.total_rows, 0);
+            assert!(approx_eq(layout.max_scroll, 0.0, 1e-4));
+
+            for button in &layout.quick_actions {
+                assert_inside(button.rect, layout.panel, "setting");
+                assert!(button.rect.width() >= 48.0 - 1e-3, "{button:?}");
+                assert!(button.rect.height() >= 48.0 - 1e-3, "{button:?}");
+                assert_eq!(
+                    route_touch_palette(
+                        viewport,
+                        insets,
+                        &palette,
+                        &mut state,
+                        left_down(button.rect.center()),
+                    ),
+                    TouchPaletteRoute::QuickAction(button.action)
+                );
+            }
+        }
+
+        // There is no list to search: only Escape leaves the panel.
+        let viewport = WINDOWS[0];
+        let mut state = settings_state();
+        for event in [
+            InputEvent::Char {
+                ch: 'r',
+                mods: Modifiers::NONE,
+            },
+            InputEvent::KeyDown {
+                key: Key::Enter,
+                mods: Modifiers::NONE,
+            },
+            InputEvent::KeyDown {
+                key: Key::Backspace,
+                mods: Modifiers::NONE,
+            },
+        ] {
+            assert_eq!(
+                route_touch_palette(viewport, insets, &palette, &mut state, event),
+                TouchPaletteRoute::Swallow
+            );
+        }
+        assert_eq!(
+            route_touch_palette(
+                viewport,
+                insets,
+                &palette,
+                &mut state,
+                InputEvent::KeyDown {
+                    key: Key::Escape,
+                    mods: Modifiers::NONE,
+                },
+            ),
+            TouchPaletteRoute::Ignored
+        );
+
+        // Opening the panel again resets the scroll, not the view.
+        state.reset();
+        assert_eq!(state.view, PaletteView::Settings);
+    }
+
+    #[test]
+    fn commands_view_has_no_quick_actions() {
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let insets = SafeInsets::default();
+        let palette = CommandPalette::new();
+        let state = TouchPaletteState::default();
+        assert_eq!(state.view, PaletteView::Commands);
+        for viewport in WINDOWS {
+            let layout = touch_layout(viewport, insets, &palette, &state);
+            let settings = touch_layout(viewport, insets, &palette, &settings_state());
+
+            assert_eq!(layout.quick_actions, []);
+            assert_eq!(layout.chips.len(), PaletteCategory::ALL.len());
+            assert_ne!(layout.rows, []);
+            assert_eq!(layout.total_rows, palette.rows().count());
+
+            // The chips start where the quick actions did.
+            assert_eq!(layout.panel, settings.panel);
+            assert!(approx_eq(
+                layout.chips[0].rect.min.y,
+                settings.quick_actions[0].rect.min.y,
+                1e-3
+            ));
         }
     }
 }

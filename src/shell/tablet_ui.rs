@@ -3386,11 +3386,13 @@ mod tests {
         use crate::shell::ui_shapes::Icon;
 
         // Arrange: a fresh editor, so the Shapes button shows Line.
+        const NAME: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Drawing);
         const EXPORT: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Export);
         let [red, blue] = [1, 3].map(|id| must(ColorId::new(id), "colour"));
         let ink = Editor::new().style().color;
         let expanded = vec![
             DockControlKind::Grip,
+            NAME,
             DockControlKind::Tool(Tool::Pen),
             DockControlKind::Tool(Tool::Eraser),
             DockControlKind::Shape(Tool::Line),
@@ -3407,11 +3409,11 @@ mod tests {
             DockControlKind::PageNext,
             DockControlKind::OpenPopover(ActivePopover::Zoom),
             EXPORT,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ];
         let medium = vec![
             DockControlKind::Grip,
+            NAME,
             DockControlKind::Tool(Tool::Pen),
             DockControlKind::Tool(Tool::Eraser),
             DockControlKind::OpenPopover(ActivePopover::Shapes),
@@ -3421,16 +3423,15 @@ mod tests {
             DockControlKind::Redo,
             DockControlKind::OpenPopover(ActivePopover::Pages),
             EXPORT,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ];
         let compact = vec![
+            NAME,
             DockControlKind::Tool(Tool::Pen),
             DockControlKind::Tool(Tool::Eraser),
             DockControlKind::OpenPopover(ActivePopover::Style),
             DockControlKind::Undo,
             EXPORT,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ];
 
@@ -4123,10 +4124,11 @@ mod tests {
                 metrics,
                 &mut state,
                 &editor,
-                left_down(find(DockControlKind::OpenPalette))
+                left_down(find(DockControlKind::OpenPopover(ActivePopover::Drawing)))
             ),
-            TabletRoute::OpenPalette
+            TabletRoute::Redraw
         );
+        assert_eq!(state.popover, ActivePopover::Drawing);
         assert_eq!(
             route(
                 viewport,
@@ -4741,6 +4743,141 @@ mod tests {
         );
     }
 
+    /// The rect of the name button, which must be in the dock.
+    fn name_rect(dock: &DockLayout) -> Aabb {
+        let name = DockControlKind::OpenPopover(ActivePopover::Drawing);
+        must(dock.controls.iter().find(|c| c.kind == name), "name").rect
+    }
+
+    #[test]
+    fn dock_shows_the_drawing_name() {
+        let insets = SafeInsets {
+            top: 24.0,
+            ..SafeInsets::default()
+        };
+        for (size, edge, width) in [
+            ((1440.0, 900.0), DockEdge::Top, 220.0),
+            ((1280.0, 800.0), DockEdge::Top, 220.0),
+            ((800.0, 1280.0), DockEdge::Top, 160.0),
+            ((540.0, 900.0), DockEdge::Top, 48.0),
+            ((1440.0, 900.0), DockEdge::Left, 48.0),
+            ((1440.0, 900.0), DockEdge::Right, 48.0),
+        ] {
+            for handedness in [Handedness::RightHanded, Handedness::LeftHanded] {
+                let viewport = Vec2::new(size.0, size.1);
+                let state = TabletUiState {
+                    dock_edge: edge,
+                    handedness,
+                    ..TabletUiState::default()
+                };
+                let editor = editor_with_viewport(viewport);
+                let dock = layout_dock(viewport, insets, &state, &editor);
+                let name = name_rect(&dock);
+                assert!((name.width() - width).abs() < 0.1, "{size:?}: {name:?}");
+                assert!((name.height() - 48.0).abs() < 0.1, "{size:?}: {name:?}");
+                assert_inside(dock.frame, safe_rect(viewport, insets), "dock");
+                for (index, control) in dock.controls.iter().enumerate() {
+                    assert_inside(control.rect, dock.frame, "control");
+                    for other in &dock.controls[index + 1..] {
+                        assert!(rects_disjoint(control.rect, other.rect), "{control:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dock_name_is_cut_to_its_button() {
+        let button = |width| Aabb::from_corners(Vec2::ZERO, Vec2::new(width, 48.0));
+        assert_eq!(dock_name("A", button(160.0)).as_deref(), Some("A"));
+        assert_eq!(dock_name("A", button(48.0)), None);
+        for width in [NAME_MIN_DP, NAME_MAX_PORTRAIT_DP, NAME_MAX_LANDSCAPE_DP] {
+            let text = must(dock_name(&"Graph ".repeat(12), button(width)), "text");
+            assert!(text.starts_with('G') && text.ends_with('…'), "{text}");
+            let drawn = crate::shell::ui_text::measure(&text, NAME_TEXT_PX).width;
+            assert!(drawn <= width, "{text} is {drawn} wide");
+        }
+    }
+
+    #[test]
+    fn a_cramped_dock_keeps_the_drawing_button() {
+        let name = DockControlKind::OpenPopover(ActivePopover::Drawing);
+        for (width, count) in [(300.0, 5), (120.0, 2), (90.0, 1)] {
+            let viewport = Vec2::new(width, 600.0);
+            let editor = editor_with_viewport(viewport);
+            let state = TabletUiState::default();
+            let dock = layout_dock(viewport, SafeInsets::default(), &state, &editor);
+            let kinds: Vec<_> = dock.controls.iter().map(|c| c.kind).collect();
+            assert_eq!(kinds.len(), count, "{width}: {kinds:?}");
+            assert_eq!(kinds.last(), Some(&DockControlKind::ToggleCollapse));
+            assert_eq!(kinds[0] == name, count > 1, "{width}: {kinds:?}");
+        }
+    }
+
+    #[test]
+    fn pages_panel_clears_the_page() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets::default();
+        let mut editor = editor_with_viewport(viewport);
+        let pages = TabletUiState {
+            popover: ActivePopover::Pages,
+            ..TabletUiState::default()
+        };
+        assert!(dock_control_is_disabled(
+            DockControlKind::ClearPage,
+            &editor,
+            pages
+        ));
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(320.0, 420.0),
+            Vec2::new(500.0, 560.0),
+        );
+        assert!(!dock_control_is_disabled(
+            DockControlKind::ClearPage,
+            &editor,
+            pages
+        ));
+
+        for background in [false, true] {
+            if background {
+                let png = must_ok(encode_png(64, 32, &[200; 64 * 32 * 4]), "png");
+                let image = BackgroundImage::from_png(png, Vec2::ZERO, 1.0);
+                editor.load_background(must_ok(image, "background"));
+            }
+            let mut state = pages;
+            let dock = layout_dock(viewport, insets, &state, &editor);
+            let panel = must(layout_popover(&dock, &state, &editor), "Pages popover");
+            let clears: Vec<_> = panel
+                .controls
+                .iter()
+                .filter(|c| c.kind == DockControlKind::ClearPage)
+                .collect();
+            assert_eq!(clears.len(), 1, "background: {background}");
+            let clear = clears[0].rect;
+            assert_inside(clear, panel.frame, "ClearPage");
+            assert!(clear.width() >= MIN_TARGET_DP - 1e-3);
+            assert!(clear.height() >= MIN_TARGET_DP - 1e-3);
+            for other in &panel.controls {
+                assert!(
+                    other.kind == DockControlKind::ClearPage || rects_disjoint(clear, other.rect),
+                    "{other:?} is under ClearPage"
+                );
+            }
+            assert_eq!(
+                route(
+                    viewport,
+                    insets,
+                    TouchMetrics::for_dpi(1.0),
+                    &mut state,
+                    &editor,
+                    left_down(clear.center())
+                ),
+                TabletRoute::Apply(Command::ClearAll)
+            );
+        }
+    }
+
     #[test]
     fn page_drawer_wires_background_image_metadata_and_clear_action() {
         // Arrange
@@ -4882,7 +5019,7 @@ mod tests {
         assert!(
             cmp.controls
                 .iter()
-                .any(|c| c.kind == DockControlKind::OpenPalette)
+                .any(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Drawing))
         );
         assert!(
             cmp.controls
@@ -5032,17 +5169,17 @@ mod tests {
             must(
                 d.controls
                     .iter()
-                    .find(|c| c.kind == DockControlKind::OpenPalette),
-                "OpenPalette",
+                    .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Drawing)),
+                "name of the drawing",
             )
             .rect
             .center()
             .x
         };
 
-        // Assert 1: Pen and Palette swap sides
-        assert!(pen_x(&right_dock) < palette_x(&right_dock));
-        assert!(pen_x(&left_dock) > palette_x(&left_dock));
+        // Assert 1: Pen and the name, which comes before it, swap sides
+        assert!(pen_x(&right_dock) > palette_x(&right_dock));
+        assert!(pen_x(&left_dock) < palette_x(&left_dock));
 
         // Act 2: collapsed pill anchor mirrors across safe_rect centre
         editor.apply(Command::ToggleToolbar);
@@ -5283,8 +5420,12 @@ mod tests {
             Some(Icon::ChevronRight)
         );
         assert_eq!(
-            dock_control_icon(DockControlKind::OpenPalette, DockEdge::Top, false),
-            Some(Icon::Overflow)
+            dock_control_icon(
+                DockControlKind::OpenPopover(ActivePopover::Drawing),
+                DockEdge::Top,
+                false
+            ),
+            Some(Icon::Drawing)
         );
 
         assert_collapse_chevrons_and_non_icon_controls(state, &editor);
@@ -5595,8 +5736,8 @@ mod tests {
             DockGroup::Navigation
         );
         assert_eq!(
-            dock_control_group(DockControlKind::OpenPalette),
-            DockGroup::Menu
+            dock_control_group(DockControlKind::OpenPopover(ActivePopover::Drawing)),
+            DockGroup::Drawing
         );
         assert_eq!(
             dock_control_group(DockControlKind::ToggleCollapse),
@@ -5730,7 +5871,6 @@ mod tests {
             DockControlKind::Redo,
             DockControlKind::PagePrev,
             DockControlKind::PageNext,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ] {
             assert_eq!(

@@ -113,9 +113,9 @@ pub fn refresh(shell: &mut TabletShell, store: Option<&mut DrawingStore>, editor
 pub fn handle_rename(shell: &mut TabletShell, event: &InputEvent, viewport: Vec2) -> bool;
 ```
 
-`layout`: width `330.min(safe.width())`; padding 12; the first row is 56 dp high, the others 48 dp, with no gap between rows. *Try again* is 96x48 at the end of the first row, whose own rect ends 8 dp before it. When the rows do not fit the height of `safe`, they go in two columns.
+`layout`: width `330.min(safe.width())`; padding 12; the first row is 56 dp high, the others 48 dp, with no gap between rows. *Try again* is 96x48 at the end of the first row, whose own rect ends 8 dp before it. When the rows do not fit the height of `safe`, the first row keeps the full width and the other six go under it in two columns of three, the left one first.
 
-`src/shell/tablet_ui.rs`: `ActivePopover::Drawing`; `DockControlKind::{DrawingMenu(DrawingMenuAction), ClearPage}`, and `OpenPalette` removed; `TabletUiState::save_failed: bool`; `pub const NAME_MIN_DP: f32 = 96.0`, `NAME_MAX_LANDSCAPE_DP = 220.0`, `NAME_MAX_PORTRAIT_DP = 160.0`; `TabletRoute::DrawingMenu(DrawingMenuAction)`, and `TabletRoute::OpenPalette` removed. `draw` takes a last argument `drawing: &OpenDrawing`. `OpenPopover(Drawing)` and `DrawingMenu(_)` are in the new `DockGroup::Drawing`. `OpenPopover(Drawing)` is `SubtlePill` (`ActivePill` while open) and has `Icon::Drawing`, drawn alone at 48 dp and left out when the name shows. `ClearPage` is in `DockGroup::Navigation`, `Borderless`, `Icon::ClearPage`, on a row of its own at the end of the Pages panel, as wide as the panel's content.
+`src/shell/tablet_ui.rs`: `ActivePopover::Drawing`; `DockControlKind::{DrawingMenu(DrawingMenuAction), ClearPage}`, and `OpenPalette` removed; `TabletUiState::save_failed: bool`; `pub const NAME_MIN_DP: f32 = 96.0`, `NAME_MAX_LANDSCAPE_DP = 220.0`, `NAME_MAX_PORTRAIT_DP = 160.0`; `TabletRoute::DrawingMenu(DrawingMenuAction)`, and `TabletRoute::OpenPalette` removed. `const NAME_TEXT_PX: u16 = 16` and `fn dock_name(name: &str, rect: Aabb) -> Option<String>`, the text drawn in the button: `None` under `NAME_MIN_DP`, else the name cut with `drawings_screen::cut` (now `pub(crate)`) to the width less 12 dp on each side. `draw` takes a last argument `drawing: &OpenDrawing`. `OpenPopover(Drawing)` and `DrawingMenu(_)` are in the new `DockGroup::Drawing`. `OpenPopover(Drawing)` is `SubtlePill` (`ActivePill` while open) and has `Icon::Drawing`, drawn alone at 48 dp and left out when the name shows. `ClearPage` is in `DockGroup::Navigation`, `Borderless`, `Icon::ClearPage`, on a row of its own at the end of the Pages panel, as wide as the panel's content.
 
 `src/shell/ui_shapes.rs`: `Icon::{Drawing, Drawings, Rename, Settings, Commands, ClearPage}`, all in `Icon::ALL`.
 
@@ -126,6 +126,16 @@ pub fn handle_rename(shell: &mut TabletShell, event: &InputEvent, viewport: Vec2
 `src/shell/app.rs`, `TabletShell`: `open_drawing: OpenDrawing`, `renaming: Option<RenameField>`, `drawings_asked: bool`, `save_asked: bool`. `dispatch_with_shell` gives every event but `Resize` to `handle_rename` while `renaming` is open, after the message tap. The soft keyboard shows for `renaming` as for the screen's field. The loop calls `drawing_menu::refresh` after `tick_store`, and serves `drawings_asked` with `open_drawings`; with no folder it says `There is no folder for drawings` and never leaves the app.
 
 `src/shell/back.rs`: `renaming` is `BackLayer::Menu`, above the palette, and Back closes only it.
+
+### Details the tests pin
+
+- **Blank drawing.** The loop passes `refresh` the name `drawings::name_of(path)`, or `drawings::default_name(now)` without a file. `RenameField::path` is then empty.
+- **Duplicate without a file.** `route` still answers `DrawingMenu(Duplicate)`; `choose` returns false and leaves the menu open. `draw` shows the row disabled from `drawing.path`.
+- **Two columns** when 368 dp do not fit the height of `safe`; the menu is then 224 dp high. `layout` lists the controls in the order of `ALL`, *Rename* first.
+- **`handle_rename` acts on `PointerDown`**, as the dock does, and swallows the rest: the `PointerUp` of the tap that opened the field does not close it.
+- **View of the palette.** `dispatch_with_shell` sets `palette.view` to `Commands` whenever it starts with the palette closed, so the chord never opens *Settings*.
+- **Touches (`app.rs`, the function with `let screen = …drawings.is_some()`).** `screen` is also true while `renaming` is open, and for the pointer in `ui_finger_id` until its `Up`, a pen included, so that closing the field on `Down` leaves nothing captured. `Up` and `Cancel` of a pointer that is not captured answer `None`, so the router ends a pen that opened the field.
+- More tests for AC-2: `shell::app::tests::a_pen_that_opened_the_field_writes_again`, `shell::app::tests::loop_serves_the_drawing_menu`.
 
 ### Existing tests to update in the test step
 
@@ -154,7 +164,7 @@ They pin what this task changes on purpose; the rest must pass untouched.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T248): …`
-- [ ] tests — `test(T248): …`
+- [x] tests — `test(T248): …`
 - [ ] models — `feat(T248): …`
 - [ ] behaviour — `feat(T248): …`
 - [ ] quality — `chore(T248): …`
@@ -172,4 +182,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: opening the menu writes what waits, so it never says *Saved* over a change that is not on disk.
 - 2026-12-23 — UNATTENDED CHOICE: *Duplicate* stays in the open drawing and says so; it is disabled for a blank drawing, which has no file.
 - 2026-12-23 — Files owned widened with `back.rs`: Back must close the rename field on the canvas.
+- 2026-12-23 — Tests written. They do not compile until the models step adds the types, so they were only formatted, never type-checked.
+- 2026-12-23 — UNATTENDED CHOICE: the rename field on the canvas acts on the press, and the palette goes back to the commands when it closes.
 - 2026-12-23 — An empty branch `task/T248-drawing-menu` was created with a mistyped name and could not be renamed (`git branch -m` is not allowed). It has no commits of its own and can be deleted.
