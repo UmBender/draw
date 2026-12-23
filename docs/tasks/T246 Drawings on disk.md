@@ -1,7 +1,7 @@
 ---
 id: T246
 title: Drawings on disk
-status: in-progress
+status: review
 wave: 116
 branch: task/T246-drawings-on-disk
 depends_on: [T245]
@@ -170,9 +170,9 @@ impl DrawingStore {
 - [x] spec — `docs(T246): …`
 - [x] tests — `test(T246): …`
 - [x] models — `feat(T246): …`
-- [ ] behaviour — `feat(T246): …`
-- [ ] quality — `chore(T246): …`
-- [ ] docs — `docs(T246): …`
+- [x] behaviour — `feat(T246): …`
+- [x] quality — `chore(T246): …`
+- [x] docs — `docs(T246): …`
 
 ## Learning path
 
@@ -188,3 +188,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: renaming to a name in use is refused; only new, duplicated and restored drawings get a number.
 - 2026-12-23 — BLOCKED (batch): `ds::switch_to_a_new_drawing_starts_blank` cannot pass, and step 5 of `switch` in the spec rests on a wrong fact. A drawing's file does hold the backgrounds of its pages (T228): `a_text` has a `background` line, and the test asserts that line is in the file on disk. After `switch(Some(&a))` the test asks for both `ed.background().is_none()` and `text(&ed) == a_text`, which no editor can give. Following step 5 (`set_background(None)` after loading) would also strip A's own background, add an undo entry and lose the image at the next save. Recommended fix: delete step 5 and the words "a file holds no background" (`apply_file` already replaces every page, background included, and `Editor::new().file()` has none); in the last part of the test, switch to a drawing saved without a background, or expect A's own background (`ed.background().is_some()`). The behaviour step is written and in `git stash` (`batch-T246-2026-12-23 …`): after `git stash pop`, remove the `set_background(None)` call and its comment in `switch`. With it, 840 tests of `draw` pass and only this one fails; the 1792 of `draw-core` pass. Clippy, fmt and docs were not run.
 - 2026-12-23 — UNBLOCKED: step 5 of `switch` corrected, since a file does hold the backgrounds of its pages. The end of `ds::switch_to_a_new_drawing_starts_blank` now expects the drawing's own background back, and none from a drawing saved without one.
+- 2026-12-23 — Behaviour, quality and docs done, every gate of `scripts/check.sh` green, status `review`. No tutorial. The stash `batch-T246-2026-12-23` is in the behaviour commit and may be dropped.
