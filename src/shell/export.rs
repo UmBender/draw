@@ -724,6 +724,44 @@ mod tests {
         assert!(matches!(result, Err(ExportError::Pixels)), "{result:?}");
     }
 
+    // ---- T243 page images --------------------------------------------------
+
+    #[test]
+    fn empty_error_says_there_is_nothing_to_export() {
+        assert_eq!(ExportError::Empty.to_string(), "there is nothing to export");
+        assert!(ExportError::Empty.source().is_none());
+    }
+
+    #[test]
+    fn transparent_pixels_undo_the_premultiplied_colour() {
+        // Arrange: read back, the first row is the bottom of the image.
+        let layer = [
+            64, 32, 0, 128, 9, 9, 9, 0, // bottom
+            10, 20, 30, 255, 200, 0, 0, 100, // top
+        ];
+
+        // Act
+        let rgba = transparent_pixels(&layer, (2, 2)).unwrap_or_else(|err| panic!("{err}"));
+
+        // Assert: rounded, never over 255, and no colour without alpha.
+        assert_eq!(
+            rgba,
+            [
+                10, 20, 30, 255, 255, 0, 0, 100, // top
+                128, 64, 0, 128, 0, 0, 0, 0, // bottom
+            ]
+        );
+    }
+
+    #[test]
+    fn transparent_pixels_wrong_length_is_an_error() {
+        for (len, size) in [(3, (1, 1)), (8, (1, 1)), (4, (2, 1))] {
+            let result = transparent_pixels(&vec![0; len], size);
+
+            assert!(matches!(result, Err(ExportError::Pixels)), "{result:?}");
+        }
+    }
+
     #[test]
     fn view_pixels_view_larger_than_layer_is_an_error() {
         // Arrange

@@ -119,8 +119,10 @@ pub fn render<G: Gpu>(
   selection), then `draw_shapes`. `Pixels` if the target, the read-back or the
   glyph atlas fails, as `render_selection` in `app.rs` does.
 - Camera of the target: `Camera::new(plan.world.min, plan.scale)`; logical view
-  `size * (camera.zoom() / plan.scale)` on both axes, which is `size` unless the
-  zoom was limited. The same view goes to `draw_shapes`.
+  on each axis `max(size * (camera.zoom() / plan.scale), world extent *
+  camera.zoom())`: `size` at full scale, and the whole box when it is scaled
+  down, also where the pixel side was rounded down. The same view goes to
+  `draw_shapes`.
 - Read-back: `export::view_pixels(&bytes, size, size, 0)` for the canvas colour,
   `export::transparent_pixels` for transparent.
 
@@ -143,7 +145,7 @@ pub fn render<G: Gpu>(
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T243): …`
-- [ ] tests — `test(T243): …`
+- [x] tests — `test(T243): …`
 - [ ] models — `feat(T243): …`
 - [ ] behaviour — `feat(T243): …`
 - [ ] quality — `chore(T243): …`
@@ -163,3 +165,7 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: *Files owned* widened with
   `crates/draw-core/src/core/editor.rs`: stored pages are private to the editor,
   so AC-5 needs a read accessor there.
+- 2026-12-23 — Failing tests written; they do not compile until the models exist.
+- 2026-12-23 — Spec corrected with the tests: the logical view is never smaller
+  than the box. With `size` alone, a side rounded down lost up to one pixel, which
+  at a small scale is more canvas than the margin.

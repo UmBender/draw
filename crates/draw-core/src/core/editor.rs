@@ -10175,6 +10175,25 @@ mod tests {
     }
 
     #[test]
+    fn page_document_reads_any_page() {
+        // Arrange: a shape on page 1, page 3 shown, page 5 never visited.
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+        let first = ed.document().clone();
+        assert_eq!(ed.page_document(0), Some(&first));
+        go(&mut ed, 2);
+        let before = ed.clone();
+
+        // Act and assert: a stored page, the current one, one never stored
+        // and two that do not exist.
+        assert_eq!(ed.page_document(0), Some(&first));
+        assert_eq!(ed.page_document(2), Some(ed.document()));
+        assert_eq!(ed.page_document(4), None);
+        assert_eq!(ed.page_document(PAGE_COUNT), None);
+        assert_eq!(ed.page_document(usize::MAX), None);
+        assert_eq!(ed, before);
+    }
+
+    #[test]
     fn going_to_a_page_out_of_range_changes_nothing() {
         let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
         let before = ed.clone();
