@@ -1830,7 +1830,10 @@ mod tests {
             platform.request_file(wrong_type),
             Err(FileRequestError::GalleryNeedsPng)
         );
-        assert!(names_in(&root.0.join("cache").join("outbox")).is_empty());
+        assert_eq!(
+            names_in(&root.0.join("cache").join("outbox")),
+            Vec::<String>::new()
+        );
         assert!(
             platform
                 .request_file(png_request(FileTarget::Folder, b"a"))

@@ -351,9 +351,7 @@ impl JavaActivity {
                 self.send_file,
                 &[
                     JValue { long: id },
-                    JValue {
-                        int: target as i32,
-                    },
+                    JValue { int: target as i32 },
                     JValue { object: path },
                     JValue { object: name },
                     JValue { object: mime },

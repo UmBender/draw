@@ -156,7 +156,7 @@ missing `JavaActivity` or an exception in `sendFile` aborts it with `Launch`.
 - [x] tests — `test(T242): …`
 - [x] models — `feat(T242): …`
 - [x] behaviour — `feat(T242): …`
-- [ ] quality — `chore(T242): …`
+- [x] quality — `chore(T242): …`
 - [ ] docs — `docs(T242): …`
 
 ## Learning path
@@ -174,3 +174,4 @@ No feature note: nothing is visible until [[T244 Export menu]], which documents 
 - 2026-12-23 — For the models step, the tests need: `Debug`, `Clone`, `PartialEq` on `FileOutcome`, `FileResult`, `FileRequestId` and `FileRequestError`; `Debug`, `Copy` on `FileTarget` and `FileRequestId`. `clean_file_name` trims again after the cut. A `Busy` request must not empty the outbox.
 - 2026-12-23 — Models written: the types of `storage.rs`, the two `Platform` methods and `JNI_NEW_STRING`. Seven unit tests of `draw-sys` are still red.
 - 2026-12-23 — Left for the behaviour step: the `todo!()` bodies in `storage.rs` and `android/mod.rs`, `send_file` in `jni.rs`, `nativeFileResult` in `mod.rs`, `FileBridge.java`, `ShareProvider.java`, `DrawActivity.java` and the manifest.
+- 2026-12-23 — Quality: `scripts/check.sh`, `scripts/android.sh check` and `scripts/android.sh build` pass. One assertion of `file_request_that_cannot_be_written_is_refused` became an `assert_eq!` with an empty list, as clippy asks; it checks the same thing.
