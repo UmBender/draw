@@ -67,6 +67,15 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     };
     if editor.active_gesture().is_some() || shell.ui.dragging_grip || touching {
         BackLayer::Gesture
+    } else if let Some(screen) = &shell.drawings {
+        // It covers the canvas and everything on it.
+        if screen.menu.is_some() || screen.rename.is_some() {
+            BackLayer::Menu
+        } else if offers_choice() {
+            BackLayer::Message
+        } else {
+            BackLayer::Drawings
+        }
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
@@ -105,6 +114,11 @@ pub fn back(
             step_editor(editor, escape, effects);
         }
         BackLayer::SubMenu => shell.ui.selection_popover = SelectionSubPopover::None,
+        BackLayer::Menu if shell.drawings.is_some() => {
+            if let Some(screen) = &mut shell.drawings {
+                screen.close_top();
+            }
+        }
         BackLayer::Menu if editor.palette().is_some() || editor.sheet().is_some() => {
             step_editor(editor, escape, effects);
         }
@@ -116,8 +130,8 @@ pub fn back(
         BackLayer::Selection => {
             editor.apply(Command::Cancel);
         }
-        BackLayer::Canvas => return BackOutcome::Leave,
-        BackLayer::Drawings => todo!(),
+        BackLayer::Canvas => return BackOutcome::OpenDrawings,
+        BackLayer::Drawings => return BackOutcome::Leave,
     }
     BackOutcome::Closed
 }
@@ -133,7 +147,8 @@ pub fn serve<P: Platform>(
 ) -> BackTurn {
     let mut turn = BackTurn::default();
     while platform.take_back() {
-        if turn.leave {
+        // The screen is not open yet, so another Back has nothing to act on.
+        if turn.leave || turn.open_drawings {
             continue;
         }
         match back(editor, shell, touching, effects) {

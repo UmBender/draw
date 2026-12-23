@@ -166,7 +166,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, screen: &DrawingsScreen, previews: &
 - [x] spec — `docs(T247): …`
 - [x] tests — `test(T247): …`
 - [x] models — `feat(T247): …`
-- [ ] behaviour — `feat(T247): …`
+- [x] behaviour — `feat(T247): …`
 - [ ] quality — `chore(T247): …`
 - [ ] docs — `docs(T247): …`
 
@@ -183,3 +183,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: the last drawing can be deleted; a blank one opens.
 - 2026-12-23 — UNATTENDED CHOICE: the rename field follows the palette's key handling but keeps its own text, since the palette belongs to the editor.
 - 2026-12-23 — Tests written. They were compiled once against empty stubs of the signatures above, which are not committed; without them the crate's tests do not compile.
+- 2026-12-23 — Behaviour written; the tests of `drawings_screen`, `back`, `page_image` and `app` pass. The whole gate runs in the quality step.
+- 2026-12-23 — UNATTENDED CHOICE: with no folder for drawings, Back on the canvas leaves draw, as before this task.

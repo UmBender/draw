@@ -1,19 +1,32 @@
 //! The screen with a card for each drawing (T247, ADR-T247-1).
 
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::hash::{Hash as _, Hasher as _};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use draw_gfx::gpu::Gpu;
+use draw_gfx::gpu::{Color, Filter, Gpu, TextureDesc};
 use draw_sys::android::lifecycle::SafeInsets;
 
-use crate::core::editor::Editor;
+use crate::core::command::{Command, Tool};
+use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
+use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::TabletShell;
+use crate::shell::diag::file::utc_stamp;
 use crate::shell::drawing_store::DrawingStore;
-use crate::shell::drawings::{DrawingEntry, Trashed};
+use crate::shell::drawings::{self, DrawingEntry, DrawingError, MAX_NAME_CHARS, Trashed};
+use crate::shell::file::{self, Opened};
+use crate::shell::message::{Message, MessageAction};
+use crate::shell::page_image::{self, Content};
+use crate::shell::render::hex_color;
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::ui_shapes::Icon;
+use crate::shell::{export, tablet_ui, ui_shapes, ui_text};
+use crate::theme;
 
 /// Width and height of a preview, in pixels.
 pub const PREVIEW_SIZE: (u32, u32) = (480, 300);
@@ -96,12 +109,26 @@ impl DrawingsScreen {
     /// The screen over the drawings of `files_dir`.
     #[must_use]
     pub fn new(files_dir: &Path, open: Option<&Path>) -> Self {
-        todo!()
+        Self {
+            entries: drawings::list(files_dir),
+            open: open.map(Path::to_path_buf),
+            scroll: 0.0,
+            menu: None,
+            rename: None,
+            press: None,
+        }
     }
 
     /// Reads the list again, closes the menu, keeps the scroll in range.
     pub fn refresh(&mut self, files_dir: &Path, open: Option<&Path>) {
-        todo!()
+        self.entries = drawings::list(files_dir);
+        self.open = open.map(Path::to_path_buf);
+        self.menu = None;
+        self.press = None;
+        // The range needs the viewport: the next event or frame has it.
+        if self.entries.is_empty() {
+            self.scroll = 0.0;
+        }
     }
 
     /// Whether anything changed, and what to do. Swallows every event.
@@ -111,17 +138,317 @@ impl DrawingsScreen {
         viewport: Vec2,
         insets: SafeInsets,
     ) -> (bool, Option<ScreenRequest>) {
-        todo!()
+        let max = Grid::new(self.entries.len(), viewport, insets).max_scroll;
+        let clamped = self.scroll_to(self.scroll, max);
+        let (changed, request) = match *event {
+            InputEvent::PointerDown {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => {
+                self.press = Some(Press {
+                    start: pos,
+                    last: pos,
+                    scrolling: false,
+                });
+                (false, None)
+            }
+            InputEvent::PointerMove { pos, .. } => (self.drag(pos, max), None),
+            InputEvent::PointerUp {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => self.release(pos, viewport, insets),
+            InputEvent::Scroll { delta, .. } if self.menu.is_none() && self.rename.is_none() => {
+                (self.scroll_to(self.scroll - delta * WHEEL_DP, max), None)
+            }
+            InputEvent::Char { ch, .. } => (self.type_char(ch), None),
+            InputEvent::KeyDown { key, .. } => self.key(key),
+            _ => (false, None),
+        };
+        (changed || clamped, request)
     }
 
     /// Forgets the press.
     pub fn cancel_press(&mut self) {
-        todo!()
+        self.press = None;
     }
 
     /// Closes the rename field, else the menu. False when neither is open.
     pub fn close_top(&mut self) -> bool {
-        todo!()
+        self.press = None;
+        self.rename.take().is_some() || self.menu.take().is_some()
+    }
+
+    fn scroll_to(&mut self, to: f32, max: f32) -> bool {
+        let to = to.clamp(0.0, max);
+        let moved = to < self.scroll || to > self.scroll;
+        self.scroll = to;
+        moved
+    }
+
+    fn drag(&mut self, pos: Vec2, max: f32) -> bool {
+        let Some(press) = self.press.as_mut() else {
+            return false;
+        };
+        press.scrolling |= (pos - press.start).length() > TAP_SLOP_DP;
+        if !press.scrolling {
+            return false;
+        }
+        let by = pos.y - press.last.y;
+        press.last = pos;
+        if self.menu.is_some() || self.rename.is_some() {
+            return false;
+        }
+        self.scroll_to(self.scroll - by, max)
+    }
+
+    fn target(&self, pos: Vec2, viewport: Vec2, insets: SafeInsets) -> Target {
+        let found = layout(self, viewport, insets);
+        if let Some(panel) = found.rename {
+            return if panel.cancel.contains(pos) {
+                Target::Cancel
+            } else if panel.confirm.contains(pos) {
+                Target::Confirm
+            } else if panel.panel.contains(pos) {
+                Target::Panel
+            } else {
+                Target::Outside
+            };
+        }
+        if let Some(items) = found.menu {
+            let item = items.iter().find(|(_, row)| row.contains(pos));
+            return item.map_or(Target::Outside, |&(action, _)| Target::Item(action));
+        }
+        if found.new_button.contains(pos) {
+            return Target::New;
+        }
+        if !found.clip.contains(pos) {
+            return Target::Nothing;
+        }
+        let card = found.cards.iter().find(|card| card.card.contains(pos));
+        card.map_or(Target::Nothing, |card| {
+            if card.more.contains(pos) {
+                Target::More(card.index)
+            } else {
+                Target::Card(card.index)
+            }
+        })
+    }
+
+    /// The pointer went up: a tap when it hits what it went down on.
+    fn release(
+        &mut self,
+        pos: Vec2,
+        viewport: Vec2,
+        insets: SafeInsets,
+    ) -> (bool, Option<ScreenRequest>) {
+        let Some(press) = self.press.take() else {
+            return (false, None);
+        };
+        if press.scrolling || (pos - press.start).length() > TAP_SLOP_DP {
+            return (false, None);
+        }
+        let target = self.target(pos, viewport, insets);
+        if self.target(press.start, viewport, insets) != target {
+            return (false, None);
+        }
+        match target {
+            Target::Nothing | Target::Panel => (false, None),
+            Target::New => (true, Some(ScreenRequest::New)),
+            Target::Card(index) => {
+                let entry = self.entries.get(index);
+                let open = entry.map(|entry| ScreenRequest::Open(entry.path.clone()));
+                (open.is_some(), open)
+            }
+            Target::More(index) => {
+                self.menu = Some(index);
+                (true, None)
+            }
+            Target::Item(action) => (true, self.choose(action)),
+            Target::Outside | Target::Cancel => (self.close_top(), None),
+            Target::Confirm => (false, self.confirm()),
+        }
+    }
+
+    /// Runs a row of the menu, which closes.
+    fn choose(&mut self, action: CardAction) -> Option<ScreenRequest> {
+        let entry = self.entries.get(self.menu.take()?)?;
+        let path = entry.path.clone();
+        match action {
+            CardAction::Rename => {
+                self.rename = Some(RenameField {
+                    path,
+                    text: entry.name.clone(),
+                    error: None,
+                });
+                None
+            }
+            CardAction::Duplicate => Some(ScreenRequest::Duplicate(path)),
+            CardAction::Delete => Some(ScreenRequest::Delete(path)),
+        }
+    }
+
+    fn confirm(&self) -> Option<ScreenRequest> {
+        self.rename.as_ref().map(|field| ScreenRequest::Rename {
+            path: field.path.clone(),
+            typed: field.text.clone(),
+        })
+    }
+
+    fn type_char(&mut self, ch: char) -> bool {
+        let Some(field) = self.rename.as_mut() else {
+            return false;
+        };
+        if ch.is_control() || field.text.chars().count() >= MAX_NAME_CHARS {
+            return false;
+        }
+        field.text.push(ch);
+        field.error = None;
+        true
+    }
+
+    fn key(&mut self, key: Key) -> (bool, Option<ScreenRequest>) {
+        match key {
+            Key::Escape => (self.close_top(), None),
+            Key::Enter => (false, self.confirm()),
+            Key::Backspace => {
+                let Some(field) = self.rename.as_mut() else {
+                    return (false, None);
+                };
+                field.text.pop();
+                field.error = None;
+                (true, None)
+            }
+            _ => (false, None),
+        }
+    }
+}
+
+const PADDING: f32 = 24.0;
+const GAP: f32 = 16.0;
+const ROW: f32 = 48.0;
+const CARD_MIN: f32 = 240.0;
+const FOOTER: f32 = 64.0;
+const NEW_WIDTH: f32 = 180.0;
+const MENU_WIDTH: f32 = 200.0;
+const PANEL_WIDTH: f32 = 420.0;
+const PANEL_HEIGHT: f32 = 192.0;
+const PANEL_BUTTON: f32 = 120.0;
+const WHEEL_DP: f32 = 60.0;
+const RADIUS: f32 = 14.0;
+const TEXT_PX: u16 = 16;
+const SMALL_PX: u16 = 13;
+const TITLE_PX: u16 = 22;
+
+/// What a point of the screen is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Nothing,
+    New,
+    Card(usize),
+    More(usize),
+    Item(CardAction),
+    /// Outside the open menu or panel.
+    Outside,
+    Panel,
+    Cancel,
+    Confirm,
+}
+
+fn area(x: f32, y: f32, width: f32, height: f32) -> Aabb {
+    Aabb {
+        min: Vec2::new(x, y),
+        max: Vec2::new(x + width, y + height),
+    }
+}
+
+/// The frame of the grid and where each card goes.
+struct Grid {
+    safe: Aabb,
+    new_button: Aabb,
+    clip: Aabb,
+    columns: usize,
+    card: Vec2,
+    max_scroll: f32,
+}
+
+impl Grid {
+    fn new(count: usize, viewport: Vec2, insets: SafeInsets) -> Self {
+        let safe = tablet_ui::safe_rect(viewport, insets);
+        let top = safe.min.y + PADDING;
+        let right = safe.max.x - PADDING;
+        let new_button = area(right - NEW_WIDTH, top, NEW_WIDTH, ROW);
+        let clip = Aabb {
+            min: Vec2::new(safe.min.x, (top + ROW + GAP).min(safe.max.y)),
+            max: safe.max,
+        };
+        let width = (safe.width() - 2.0 * PADDING).max(0.0);
+        let columns = (((width + GAP) / (CARD_MIN + GAP)) as usize).clamp(2, 4);
+        let card_width = ((width - GAP * (columns - 1) as f32) / columns as f32).max(0.0);
+        let card = Vec2::new(card_width, card_width / 1.6 + FOOTER);
+        let rows = count.div_ceil(columns) as f32;
+        let content = (rows * (card.y + GAP) - GAP).max(0.0) + PADDING;
+        Self {
+            safe,
+            new_button,
+            clip,
+            columns,
+            card,
+            max_scroll: (content - clip.height()).max(0.0),
+        }
+    }
+
+    fn card(&self, index: usize, scroll: f32, open: bool) -> CardLayout {
+        let x = self.safe.min.x + PADDING + (index % self.columns) as f32 * (self.card.x + GAP);
+        let y = self.clip.min.y + (index / self.columns) as f32 * (self.card.y + GAP) - scroll;
+        let card = area(x, y, self.card.x, self.card.y);
+        let preview = area(x, y, self.card.x, self.card.y - FOOTER);
+        let more = area(card.max.x - ROW, preview.max.y + 8.0, ROW, ROW);
+        CardLayout {
+            index,
+            card,
+            preview,
+            more,
+            open,
+        }
+    }
+
+    /// The rows of the menu of the card `more` is on, kept in the insets.
+    fn menu(&self, more: Aabb) -> [(CardAction, Aabb); 3] {
+        let height = 3.0 * ROW;
+        let below = more.max.y;
+        let y = if below + height <= self.safe.max.y {
+            below
+        } else {
+            more.min.y - height
+        };
+        let y = y.min(self.safe.max.y - height).max(self.safe.min.y);
+        let x = (more.max.x - MENU_WIDTH)
+            .min(self.safe.max.x - MENU_WIDTH)
+            .max(self.safe.min.x);
+        let row = |number: f32| area(x, y + number * ROW, MENU_WIDTH, ROW);
+        [
+            (CardAction::Rename, row(0.0)),
+            (CardAction::Duplicate, row(1.0)),
+            (CardAction::Delete, row(2.0)),
+        ]
+    }
+
+    fn rename(&self) -> RenameLayout {
+        let width = PANEL_WIDTH.min((self.safe.width() - 2.0 * PADDING).max(0.0));
+        let x = self.safe.center().x - width * 0.5;
+        let panel = area(x, self.safe.min.y + PADDING, width, PANEL_HEIGHT);
+        let field = area(x + GAP, panel.min.y + ROW, width - 2.0 * GAP, ROW);
+        let y = panel.max.y - GAP - ROW;
+        let confirm = area(panel.max.x - GAP - PANEL_BUTTON, y, PANEL_BUTTON, ROW);
+        let cancel = area(confirm.min.x - 8.0 - PANEL_BUTTON, y, PANEL_BUTTON, ROW);
+        RenameLayout {
+            panel,
+            field,
+            cancel,
+            confirm,
+        }
     }
 }
 
@@ -175,13 +502,58 @@ pub struct ScreenLayout {
 /// The layout of `screen` in `viewport`.
 #[must_use]
 pub fn layout(screen: &DrawingsScreen, viewport: Vec2, insets: SafeInsets) -> ScreenLayout {
-    todo!()
+    let count = screen.entries.len();
+    let grid = Grid::new(count, viewport, insets);
+    let is_open = |index: usize| {
+        let entry = screen.entries.get(index);
+        entry.is_some_and(|entry| screen.open.as_ref() == Some(&entry.path))
+    };
+    let cards = (0..count)
+        .map(|index| grid.card(index, screen.scroll, is_open(index)))
+        .filter(|found| found.card.max.y > grid.clip.min.y && found.card.min.y < grid.clip.max.y)
+        .collect();
+    let menu = screen
+        .menu
+        .filter(|&index| index < count)
+        .map(|index| grid.menu(grid.card(index, screen.scroll, false).more));
+    ScreenLayout {
+        new_button: grid.new_button,
+        clip: grid.clip,
+        columns: grid.columns,
+        max_scroll: grid.max_scroll,
+        cards,
+        menu,
+        rename: screen.rename.as_ref().map(|_| grid.rename()),
+    }
 }
 
 /// The date of a card: `Today`, `Yesterday`, `18 Dec` or `18 Dec 2025`.
 #[must_use]
 pub fn date_label(modified: SystemTime, now: SystemTime) -> String {
-    todo!()
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let secs = |time: SystemTime| time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (modified, now) = (secs(modified), secs(now));
+    let (day, today) = (modified / 86_400, now / 86_400);
+    if day >= today {
+        return "Today".to_owned();
+    }
+    if day + 1 == today {
+        return "Yesterday".to_owned();
+    }
+    // `YYYYMMDD…`
+    let (date, present) = (utc_stamp(modified), utc_stamp(now));
+    let number = |from: usize, to: usize| {
+        let digits = date.get(from..to).and_then(|text| text.parse::<usize>().ok());
+        digits.unwrap_or(1)
+    };
+    let month = MONTHS.get(number(4, 6).saturating_sub(1)).unwrap_or(&"");
+    let short = format!("{} {month}", number(6, 8));
+    match date.get(..4) {
+        Some(year) if present.get(..4) != Some(year) => format!("{short} {year}"),
+        _ => short,
+    }
 }
 
 /// Does `request` and says how it went through `shell`.
@@ -194,7 +566,89 @@ pub fn serve(
     unix_secs: u64,
     now: Instant,
 ) {
-    todo!()
+    let done = match request {
+        ScreenRequest::Open(path) => store.switch(editor, Some(&path)).map(|()| {
+            shell.drawings = None;
+        }),
+        ScreenRequest::New => store.switch(editor, None).map(|()| {
+            editor.apply(Command::SetTool(Tool::Pen));
+            shell.drawings = None;
+        }),
+        ScreenRequest::Rename { path, typed } => {
+            let renamed = if store.path() == Some(path.as_path()) {
+                store.rename_open(editor, &typed)
+            } else {
+                drawings::rename(&path, &typed).map(|_| ())
+            };
+            let field = shell.drawings.as_mut().and_then(|screen| {
+                if renamed.is_ok() {
+                    screen.rename = None;
+                }
+                screen.rename.as_mut()
+            });
+            match (renamed, field) {
+                (Err(error), Some(field)) => {
+                    field.error = Some(error.to_string());
+                    Ok(())
+                }
+                (renamed, _) => renamed,
+            }
+        }
+        ScreenRequest::Duplicate(path) => duplicate(&path, store, editor),
+        ScreenRequest::Delete(path) => {
+            delete(&path, store, editor, files_dir, unix_secs).map(|trashed| {
+                let text = format!("{} deleted", drawings::name_of(&path));
+                let message = Message::done(text).with_action(MessageAction::RestoreDrawing);
+                shell.messages.show(message, now);
+                shell.trashed = Some(trashed);
+            })
+        }
+        ScreenRequest::Restore(trashed) => drawings::restore(&trashed).map(|_| ()),
+    };
+    if let Err(error) = done {
+        shell.messages.show(Message::failed(error.to_string()), now);
+    }
+    if let Some(screen) = shell.drawings.as_mut() {
+        screen.refresh(files_dir, store.path());
+    }
+}
+
+/// Copies the drawing at `path`, with the last change if it is the open one.
+fn duplicate(path: &Path, store: &mut DrawingStore, editor: &Editor) -> Result<(), DrawingError> {
+    if store.path() == Some(path) {
+        store.flush(editor);
+        if let Some(failure) = store.failure() {
+            return Err(DrawingError::NotSaved(failure.to_owned()));
+        }
+    }
+    drawings::duplicate(path).map(|_| ())
+}
+
+/// Moves the drawing at `path` to the trash. The open one is left first, so
+/// that no save brings it back.
+fn delete(
+    path: &Path,
+    store: &mut DrawingStore,
+    editor: &mut Editor,
+    files_dir: &Path,
+    unix_secs: u64,
+) -> Result<Trashed, DrawingError> {
+    if store.path() == Some(path) {
+        let others = drawings::list(files_dir);
+        let mut others = others
+            .iter()
+            .filter(|entry| entry.path != path && entry.pages.is_ok());
+        loop {
+            let next = others.next().map(|entry| entry.path.as_path());
+            match store.switch(editor, next) {
+                Ok(()) => break,
+                // Damaged past its head: try the one after it.
+                Err(DrawingError::NotOpened(_)) if next.is_some() => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    drawings::delete(path, unix_secs)
 }
 
 /// The preview textures of the cards, and the folder that keeps them.
@@ -209,38 +663,221 @@ impl<G: Gpu> Previews<G> {
     /// Previews kept in `dir`, or only in memory.
     #[must_use]
     pub fn new(dir: Option<PathBuf>) -> Self {
-        todo!()
+        Self {
+            dir,
+            textures: HashMap::new(),
+            rendered: 0,
+        }
     }
 
     /// Makes or loads at most one missing preview of `cards`; drops the
     /// textures of the others. True when one was missing: draw, then call
     /// again.
     pub fn step(&mut self, ctx: &mut RenderCtx<G>, cards: &[&DrawingEntry], samples: u8) -> bool {
-        todo!()
+        let keys: Vec<String> = cards.iter().map(|entry| preview_file(entry)).collect();
+        self.textures
+            .retain(|key, texture| texture.is_none() || keys.contains(key));
+        let missing = keys
+            .into_iter()
+            .zip(cards)
+            .find(|(key, _)| !self.textures.contains_key(key));
+        let Some((key, entry)) = missing else {
+            return false;
+        };
+        let texture = self
+            .load(ctx, &key)
+            .or_else(|| self.render(ctx, entry, &key, samples));
+        self.textures.insert(key, texture);
+        true
     }
 
     /// The preview of `entry`, if it is made.
     #[must_use]
     pub fn texture(&self, entry: &DrawingEntry) -> Option<&G::Texture> {
-        todo!()
+        self.textures.get(&preview_file(entry))?.as_ref()
     }
 
     /// How many were rendered from a drawing, not read from the folder.
     #[must_use]
     pub fn rendered(&self) -> u32 {
-        todo!()
+        self.rendered
     }
 
     /// Removes the files in the folder that no entry names.
     pub fn prune(&self, entries: &[DrawingEntry]) {
-        todo!()
+        let Some(folder) = self.dir.as_ref().and_then(|dir| fs::read_dir(dir).ok()) else {
+            return;
+        };
+        let kept: HashSet<String> = entries.iter().map(preview_file).collect();
+        for file in folder.flatten() {
+            let name = file.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.ends_with(".png") && !kept.contains(name) {
+                // A file that stays only takes space.
+                let _ = fs::remove_file(file.path());
+            }
+        }
     }
+
+    /// The preview kept in the folder, if it decodes.
+    fn load(&self, ctx: &mut RenderCtx<G>, key: &str) -> Option<G::Texture> {
+        let bytes = fs::read(self.dir.as_ref()?.join(key)).ok()?;
+        upload(ctx, &decode(&bytes)?)
+    }
+
+    /// The preview made from the drawing, kept in the folder if it can be.
+    fn render(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        entry: &DrawingEntry,
+        key: &str,
+        samples: u8,
+    ) -> Option<G::Texture> {
+        entry.pages.as_ref().ok()?;
+        let Opened::Loaded(loaded) = file::open(&entry.path) else {
+            return None;
+        };
+        let mut editor = Editor::new();
+        editor.apply_file(*loaded);
+        let page = (0..PAGE_COUNT)
+            .find(|&page| page_image::content_box(&editor, Content::Page(page)).is_some())?;
+        let image = page_image::thumbnail(ctx, &editor, page, PREVIEW_SIZE, samples).ok()?;
+        self.rendered += 1;
+        let (width, height) = image.size;
+        if let Some(dir) = &self.dir
+            && let Ok(png) = export::encode_png(width, height, &image.rgba)
+            && fs::create_dir_all(dir).is_ok()
+        {
+            // Without the file it is made again on the next run.
+            let _ = fs::write(dir.join(key), png);
+        }
+        upload(ctx, &image.rgba)
+    }
+}
+
+/// The pixels of a kept preview: RGBA of [`PREVIEW_SIZE`], else `None`.
+fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().ok()?;
+    let info = reader.info();
+    let expected = (info.width, info.height) == PREVIEW_SIZE
+        && info.color_type == png::ColorType::Rgba
+        && info.bit_depth == png::BitDepth::Eight;
+    if !expected {
+        return None;
+    }
+    let mut rgba = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut rgba).ok()?;
+    Some(rgba)
+}
+
+fn upload<G: Gpu>(ctx: &mut RenderCtx<G>, rgba: &[u8]) -> Option<G::Texture> {
+    let desc = TextureDesc {
+        width: PREVIEW_SIZE.0,
+        height: PREVIEW_SIZE.1,
+        filter: Filter::Linear,
+    };
+    ctx.gpu_mut().create_texture(desc, rgba).ok()
 }
 
 /// The file name of the preview of `entry`.
 #[must_use]
 pub fn preview_file(entry: &DrawingEntry) -> String {
-    todo!()
+    let mut hasher = DefaultHasher::new();
+    (&entry.path, entry.modified, entry.bytes).hash(&mut hasher);
+    format!("{:016x}.png", hasher.finish())
+}
+
+/// `text`, cut with `…` to fit `width`.
+fn cut(text: &str, px: u16, width: f32) -> String {
+    if ui_text::measure(text, px).width <= width {
+        return text.to_owned();
+    }
+    let mut kept = text.to_owned();
+    while kept.pop().is_some() {
+        let cut = format!("{kept}…");
+        if ui_text::measure(&cut, px).width <= width {
+            return cut;
+        }
+    }
+    "…".to_owned()
+}
+
+/// `text` with its left end at `x`, centred on the height `middle`.
+fn label<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, x: f32, middle: f32, px: u16, color: Color) {
+    let y = middle + ui_text::measure("A", px).offset_y * 0.5;
+    ctx.draw_menu_label(text, x, y, px, color);
+}
+
+fn centred<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, rect: Aabb, color: Color) {
+    let x = rect.center().x - ui_text::measure(text, TEXT_PX).width * 0.5;
+    label(ctx, text, x, rect.center().y, TEXT_PX, color);
+}
+
+/// A rounded box with a border.
+fn boxed<G: Gpu>(ctx: &mut RenderCtx<G>, rect: Aabb) {
+    ui_shapes::fill(ctx, rect, RADIUS, hex_color(theme::MENU_ISLAND));
+    ui_shapes::ring(ctx, rect, RADIUS, 1.0, hex_color(theme::MENU_BORDER));
+}
+
+fn draw_card<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    card: &CardLayout,
+    entry: &DrawingEntry,
+    preview: Option<&G::Texture>,
+    now: SystemTime,
+) {
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    boxed(ctx, card.card);
+    if let Some(texture) = preview {
+        ctx.draw_texture_quad(texture, card.preview, false);
+    }
+    if card.open {
+        let accent = hex_color(theme::TOOLBAR_ACTIVE);
+        ui_shapes::ring(ctx, card.card, RADIUS, 3.0, accent);
+    }
+    let x = card.card.min.x + 12.0;
+    let width = card.more.min.x - x;
+    let name = cut(&entry.name, TEXT_PX, width);
+    label(ctx, &name, x, card.preview.max.y + 22.0, TEXT_PX, text);
+    let detail = match entry.pages {
+        Ok(1) => format!("{} · 1 page", date_label(entry.modified, now)),
+        Ok(pages) => format!("{} · {pages} pages", date_label(entry.modified, now)),
+        Err(_) => "Damaged".to_owned(),
+    };
+    let detail = cut(&detail, SMALL_PX, width);
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    label(ctx, &detail, x, card.preview.max.y + 44.0, SMALL_PX, dim);
+    let half = Vec2::new(12.0, 12.0);
+    let dots = Aabb {
+        min: card.more.center() - half,
+        max: card.more.center() + half,
+    };
+    ui_shapes::icon(ctx, Icon::Overflow, dots, 2.0, text);
+}
+
+fn draw_rename<G: Gpu>(ctx: &mut RenderCtx<G>, panel: &RenameLayout, field: &RenameField) {
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    boxed(ctx, panel.panel);
+    let x = panel.field.min.x;
+    let title = panel.panel.min.y + 24.0;
+    label(ctx, "Rename drawing", x, title, TEXT_PX, text);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    ui_shapes::ring(ctx, panel.field, 8.0, 2.0, accent);
+    // The end of a long name stays in sight, with the caret.
+    let mut shown = format!("{}|", field.text);
+    while shown.len() > 1 && ui_text::measure(&shown, TEXT_PX).width > panel.field.width() - 24.0 {
+        shown.remove(0);
+    }
+    label(ctx, &shown, x + 12.0, panel.field.center().y, TEXT_PX, text);
+    if let Some(error) = &field.error {
+        let error = cut(error, SMALL_PX, panel.field.width());
+        let red = hex_color(theme::RED);
+        label(ctx, &error, x, panel.field.max.y + 14.0, SMALL_PX, red);
+    }
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    centred(ctx, "Cancel", panel.cancel, dim);
+    boxed(ctx, panel.confirm);
+    centred(ctx, "Rename", panel.confirm, text);
 }
 
 /// Draws the screen.
@@ -252,7 +889,47 @@ pub fn draw<G: Gpu>(
     insets: SafeInsets,
     now: SystemTime,
 ) {
-    todo!()
+    let found = layout(screen, viewport, insets);
+    let background = hex_color(theme::CANVAS);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    ui_shapes::fill(ctx, area(0.0, 0.0, viewport.x, viewport.y), 0.0, background);
+    for card in &found.cards {
+        if let Some(entry) = screen.entries.get(card.index) {
+            draw_card(ctx, card, entry, previews.texture(entry), now);
+        }
+    }
+
+    // The header covers the cards that are scrolled under it.
+    let header = area(0.0, 0.0, viewport.x, found.clip.min.y);
+    ui_shapes::fill(ctx, header, 0.0, background);
+    let new = found.new_button;
+    let x = found.clip.min.x + PADDING;
+    label(ctx, "Drawings", x, new.center().y, TITLE_PX, text);
+    boxed(ctx, new);
+    let plus = area(new.min.x + 16.0, new.center().y - 10.0, 20.0, 20.0);
+    ui_shapes::icon(ctx, Icon::Plus, plus, 2.0, text);
+    let x = plus.max.x + 10.0;
+    label(ctx, "New drawing", x, new.center().y, TEXT_PX, text);
+
+    if let Some(items) = found.menu {
+        let whole = Aabb {
+            min: items[0].1.min,
+            max: items[2].1.max,
+        };
+        boxed(ctx, whole);
+        for (action, row) in items {
+            let (name, color) = match action {
+                CardAction::Rename => ("Rename", text),
+                CardAction::Duplicate => ("Duplicate", text),
+                CardAction::Delete => ("Delete", hex_color(theme::RED)),
+            };
+            label(ctx, name, row.min.x + 16.0, row.center().y, TEXT_PX, color);
+        }
+    }
+
+    if let Some((panel, field)) = found.rename.zip(screen.rename.as_ref()) {
+        draw_rename(ctx, &panel, field);
+    }
 }
 
 #[cfg(test)]

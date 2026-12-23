@@ -119,6 +119,18 @@ pub fn render<G: Gpu>(
     let plan = content_box(editor, content)
         .and_then(plan)
         .ok_or(ExportError::Empty)?;
+    paint(ctx, editor, content, backdrop, samples, &plan)
+}
+
+/// Draws `content` as `plan` says and reads the pixels back.
+fn paint<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    content: Content,
+    backdrop: Backdrop,
+    samples: u8,
+    plan: &ImagePlan,
+) -> Result<PageImage, ExportError> {
     let (width, height) = plan.size;
     // Start from an atlas with room, so no glyph is dropped.
     let _ = render::begin_text_frame();
@@ -199,7 +211,28 @@ pub fn thumbnail<G: Gpu>(
     size: (u32, u32),
     samples: u8,
 ) -> Result<PageImage, ExportError> {
-    todo!()
+    let content = Content::Page(page);
+    let framed = content_box(editor, content)
+        .and_then(plan)
+        .ok_or(ExportError::Empty)?
+        .world;
+    let pixels = Vec2::new(size.0 as f32, size.1 as f32);
+    let shown = framed.max - framed.min;
+    let scale = PIXELS_PER_UNIT
+        .min(pixels.x / shown.x)
+        .min(pixels.y / shown.y);
+    let middle = (framed.min + framed.max) * 0.5;
+    let half = pixels * (0.5 / scale);
+    let plan = ImagePlan {
+        world: Aabb {
+            min: middle - half,
+            max: middle + half,
+        },
+        scale,
+        size,
+        scaled_down: scale < PIXELS_PER_UNIT,
+    };
+    paint(ctx, editor, content, Backdrop::Canvas, samples, &plan)
 }
 
 #[cfg(test)]
