@@ -1665,6 +1665,12 @@ impl Editor {
         })
     }
 
+    /// Shows the active page's background image as dark paper, or as it is,
+    /// as an undoable edit (ADR-T252-1). Returns whether that changed.
+    pub fn set_dark_paper(&mut self, dark: bool) -> bool {
+        todo!("dark paper: {dark}")
+    }
+
     /// Sets an initial background image on the active page without adding an
     /// undo entry (T228, ADR-T228-1).
     pub fn load_background(&mut self, background: BackgroundImage) {

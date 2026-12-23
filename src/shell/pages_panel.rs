@@ -589,6 +589,18 @@ impl<G: Gpu> PagePreviews<G> {
         true
     }
 
+    /// The first of `pages` whose preview waits for its background image.
+    #[must_use]
+    pub fn wants_image(
+        &self,
+        ctx: &RenderCtx<G>,
+        editor: &Editor,
+        pages: &[usize],
+    ) -> Option<usize> {
+        let _ = (ctx, editor);
+        todo!("which of {pages:?} waits")
+    }
+
     /// The preview of the content with `stamp`.
     #[must_use]
     pub fn texture(&self, stamp: PageStamp) -> Option<&G::Texture> {

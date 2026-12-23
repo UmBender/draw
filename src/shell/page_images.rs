@@ -1,6 +1,76 @@
 //! The images of the pages near the current one, decoded on a worker thread
 //! (ADR-T252-1).
 
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
+
+use draw_gfx::gpu::Gpu;
+
+use crate::core::background::{BackgroundImage, DecodedImage, ImageKey};
+use crate::core::editor::Editor;
+use crate::shell::render_ctx::RenderCtx;
+
+/// What one [`PageImages::step`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImagesTurn {
+    /// The image of the page shown arrived.
+    pub changed: bool,
+    /// How soon to step again: while a decode runs, or waits for the extra
+    /// texture to go.
+    pub wake: Option<Duration>,
+}
+
+/// Keeps the images of the current page and its neighbours ready, one decode
+/// at a time on a thread of its own.
+#[derive(Debug)]
+pub struct PageImages {
+    /// The images to decode. The worker ends when this is dropped.
+    jobs: Sender<BackgroundImage>,
+    /// What the worker made: `None` for an image that failed.
+    done: Receiver<Option<DecodedImage>>,
+    /// The image being decoded.
+    running: Option<ImageKey>,
+    /// The images that failed, which are not tried again.
+    failed: Vec<ImageKey>,
+}
+
+impl PageImages {
+    /// Decodes with [`BackgroundImage::decode`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_decoder(|image| image.decode().ok())
+    }
+
+    /// Decodes with `decode`, on the worker thread.
+    #[must_use]
+    pub fn with_decoder<D>(decode: D) -> Self
+    where
+        D: Fn(&BackgroundImage) -> Option<DecodedImage> + Send + 'static,
+    {
+        let _ = decode;
+        todo!("start the worker")
+    }
+
+    /// One loop turn, before the frame: takes in a finished decode, drops the
+    /// textures that are not wanted and starts the next decode. `extra` is
+    /// one more page whose image is wanted, after the pages nearby.
+    pub fn step<G: Gpu>(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        editor: &Editor,
+        extra: Option<usize>,
+    ) -> ImagesTurn {
+        let _ = (ctx, editor, extra);
+        todo!("step {self:?}")
+    }
+}
+
+impl Default for PageImages {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, Sender, channel};

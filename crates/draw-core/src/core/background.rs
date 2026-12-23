@@ -54,20 +54,83 @@ impl fmt::Display for BackgroundError {
 
 impl std::error::Error for BackgroundError {}
 
+/// The file and the page an image was made from (T252).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageSource {
+    /// Name of the source file.
+    pub name: String,
+    /// Page of the source file, from 1.
+    pub page: u32,
+}
+
+/// Which pixels an image has: its PNG in memory and the dark paper flag
+/// (ADR-T252-1). Equal bytes that were loaded apart have different keys.
+#[derive(Debug, Clone)]
+pub struct ImageKey {
+    png: Arc<[u8]>,
+    dark: bool,
+}
+
+impl PartialEq for ImageKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.dark == other.dark && Arc::ptr_eq(&self.png, &other.png)
+    }
+}
+
+impl Eq for ImageKey {}
+
+/// The pixels of a [`BackgroundImage`], ready for a texture (T252).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedImage {
+    /// The key of the image.
+    pub key: ImageKey,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// 8-bit RGBA pixels in top-down row-major order, with dark paper
+    /// applied.
+    pub rgba: Vec<u8>,
+}
+
+/// The colour of `rgba` on dark paper: lightness inverted, hue and alpha
+/// kept.
+#[must_use]
+pub fn dark_pixel(rgba: [u8; 4]) -> [u8; 4] {
+    todo!("dark paper of {rgba:?}")
+}
+
+/// The pages whose images are kept ready, the most wanted first: `current`,
+/// the next and the previous one, of `count` pages.
+pub fn nearby_pages(current: usize, count: usize) -> impl Iterator<Item = usize> {
+    [
+        Some(current),
+        current.checked_add(1),
+        current.checked_sub(1),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(move |&page| page < count)
+}
+
 /// A per-page image drawn beneath all shapes (T228, ADR-T228-1).
 ///
-/// Both the original validated PNG bytes and the decoded RGBA8 pixels are
-/// reference-counted so cloning a [`crate::core::document::Document`] or an
-/// undo transaction is O(1) and the GPU layer can cache textures by
-/// [`Arc::ptr_eq`].
+/// It holds the validated PNG bytes and no pixels: [`BackgroundImage::decode`]
+/// makes them when they are drawn (ADR-T252-1). The bytes are
+/// reference-counted, so cloning a [`crate::core::document::Document`] or an
+/// undo transaction is cheap, and [`BackgroundImage::key`] tells the GPU
+/// layer which texture is that of the image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackgroundImage {
     /// Validated PNG bytes, preserved verbatim for canonical `.draw` and SVG
     /// output.
     png: Arc<[u8]>,
-    /// Decoded 8-bit RGBA pixels in top-down row-major order
-    /// (`width * height * 4` bytes).
-    rgba: Arc<[u8]>,
+    /// Whether the image is shown as dark paper.
+    dark: bool,
+    /// Whether every pixel is opaque.
+    opaque: bool,
+    /// The file and page the image was made from, if known.
+    source: Option<PageSource>,
     /// Image width in pixels (`1..=MAX_BACKGROUND_SIDE`).
     width: u32,
     /// Image height in pixels (`1..=MAX_BACKGROUND_SIDE`).
@@ -107,26 +170,7 @@ impl BackgroundImage {
         if !(origin.is_finite() && scale.is_finite() && scale > 0.0) {
             return Err(BackgroundError::NonFiniteGeometry);
         }
-        let mut decoder = png::Decoder::new(std::io::Cursor::new(&png));
-        decoder.set_limits(png::Limits {
-            bytes: 128 * 1024 * 1024,
-        });
-        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut reader = decoder
-            .read_info()
-            .map_err(|err| BackgroundError::InvalidPng(err.to_string()))?;
-        let info = reader.info();
-        let width = info.width;
-        let height = info.height;
-        if width == 0 || height == 0 {
-            return Err(BackgroundError::ZeroSize);
-        }
-        if width > MAX_BACKGROUND_SIDE
-            || height > MAX_BACKGROUND_SIDE
-            || u64::from(width).saturating_mul(u64::from(height)) > MAX_BACKGROUND_PIXELS
-        {
-            return Err(BackgroundError::TooLarge { width, height });
-        }
+        let (width, height, rgba) = decode_png(&png)?;
         let max_x = origin.x + (width as f32) * scale;
         let max_y = origin.y + (height as f32) * scale;
         if !(max_x.is_finite()
@@ -136,20 +180,12 @@ impl BackgroundImage {
         {
             return Err(BackgroundError::NonFiniteGeometry);
         }
-        let mut buf = vec![0u8; reader.output_buffer_size()];
-        let frame = reader
-            .next_frame(&mut buf)
-            .map_err(|err| BackgroundError::InvalidPng(err.to_string()))?;
-        if frame.bit_depth != png::BitDepth::Eight {
-            return Err(BackgroundError::InvalidPng(format!(
-                "unsupported bit depth {:?}",
-                frame.bit_depth
-            )));
-        }
-        let rgba = expand_to_rgba(&buf[..frame.buffer_size()], frame.color_type, width, height)?;
+        let opaque = rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
         Ok(Self {
             png: Arc::from(png),
-            rgba: Arc::from(rgba),
+            dark: false,
+            opaque,
+            source: None,
             width,
             height,
             origin,
@@ -218,23 +254,73 @@ impl BackgroundImage {
         &self.png
     }
 
-    /// Decoded 8-bit RGBA pixels in top-down row-major order.
+    /// The same image shown as dark paper, or as it is.
     #[must_use]
-    pub fn rgba(&self) -> &[u8] {
-        &self.rgba
+    pub fn with_dark(self, dark: bool) -> Self {
+        Self { dark, ..self }
     }
 
-    /// Shared handle to the decoded RGBA pixels for `Arc::ptr_eq` texture
-    /// cache keys.
+    /// Whether the image is shown as dark paper.
     #[must_use]
-    pub fn rgba_arc(&self) -> Arc<[u8]> {
-        Arc::clone(&self.rgba)
+    pub const fn is_dark(&self) -> bool {
+        self.dark
     }
 
-    /// Estimated heap bytes held by the PNG and RGBA buffers.
+    /// The same image made from `source`; a page 0 gives none.
+    #[must_use]
+    pub fn with_source(self, source: Option<PageSource>) -> Self {
+        let source = source.filter(|source| source.page > 0);
+        Self { source, ..self }
+    }
+
+    /// The file and page the image was made from, if known.
+    #[must_use]
+    pub const fn source(&self) -> Option<&PageSource> {
+        self.source.as_ref()
+    }
+
+    /// The colour of the page while its image is not ready; `None` when the
+    /// image has pixels that are not opaque.
+    #[must_use]
+    pub fn paper(&self) -> Option<[u8; 4]> {
+        todo!("paper: opaque {}, dark {}", self.opaque, self.dark)
+    }
+
+    /// Which pixels the image has.
+    #[must_use]
+    pub fn key(&self) -> ImageKey {
+        ImageKey {
+            png: Arc::clone(&self.png),
+            dark: self.dark,
+        }
+    }
+
+    /// The pixels of the image, with dark paper applied.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if the PNG cannot be decoded, which
+    /// [`BackgroundImage::from_png`] has checked.
+    pub fn decode(&self) -> Result<DecodedImage, BackgroundError> {
+        let (width, height, mut rgba) = decode_png(&self.png)?;
+        if self.dark {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
+                *pixel = dark_pixel(*pixel);
+            }
+        }
+        Ok(DecodedImage {
+            key: self.key(),
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    /// Estimated heap bytes held by the PNG and the name of the source.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        self.png.len().saturating_add(self.rgba.len())
+        let name = self.source.as_ref().map_or(0, |source| source.name.len());
+        self.png.len().saturating_add(name)
     }
 
     /// Test helper to construct a copy with unchecked (e.g. non-finite)
@@ -243,15 +329,47 @@ impl BackgroundImage {
     #[must_use]
     pub(crate) fn with_geometry_unchecked(&self, origin: Vec2, scale: f32) -> Self {
         Self {
-            png: Arc::clone(&self.png),
-            rgba: Arc::clone(&self.rgba),
-            width: self.width,
-            height: self.height,
             origin,
             scale,
-            locked: self.locked,
+            ..self.clone()
         }
     }
+}
+
+/// Decodes `png` within the limits: its width, height and RGBA8 pixels.
+fn decode_png(png: &[u8]) -> Result<(u32, u32, Vec<u8>), BackgroundError> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_limits(png::Limits {
+        bytes: 128 * 1024 * 1024,
+    });
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|err| BackgroundError::InvalidPng(err.to_string()))?;
+    let info = reader.info();
+    let width = info.width;
+    let height = info.height;
+    if width == 0 || height == 0 {
+        return Err(BackgroundError::ZeroSize);
+    }
+    if width > MAX_BACKGROUND_SIDE
+        || height > MAX_BACKGROUND_SIDE
+        || u64::from(width).saturating_mul(u64::from(height)) > MAX_BACKGROUND_PIXELS
+    {
+        return Err(BackgroundError::TooLarge { width, height });
+    }
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let frame = reader
+        .next_frame(&mut buf)
+        .map_err(|err| BackgroundError::InvalidPng(err.to_string()))?;
+    if frame.bit_depth != png::BitDepth::Eight {
+        return Err(BackgroundError::InvalidPng(format!(
+            "unsupported bit depth {:?}",
+            frame.bit_depth
+        )));
+    }
+    let rgba = expand_to_rgba(&buf[..frame.buffer_size()], frame.color_type, width, height)?;
+    Ok((width, height, rgba))
 }
 
 /// Expands a decoded 8-bit PNG frame into tightly packed RGBA8 pixels.

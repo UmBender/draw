@@ -1,6 +1,7 @@
 //! Keeps the open drawing in a file without a Save press: when to write,
 //! the write itself and the pointer to the last drawing (T240, ADR-T240-1).
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::thread::{Builder, JoinHandle, ThreadId};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,6 +23,28 @@ pub const WRITING_WAKE: Duration = Duration::from_millis(100);
 /// The file of the state folder that names the last drawing.
 pub const LAST_FILE: &str = "last-drawing";
 
+/// What is remembered of a text on disk, to tell whether another is the same
+/// (ADR-T252-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TextMark {
+    len: usize,
+    hash: u64,
+}
+
+impl TextMark {
+    fn of(text: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        Self {
+            len: text.len(),
+            hash: hasher.finish(),
+        }
+    }
+}
+
+/// How a write went: the file and the mark of its text.
+type Written = Result<(PathBuf, TextMark), String>;
+
 /// The open drawing's file: when it is written, and how that went.
 #[derive(Debug)]
 pub struct DrawingStore {
@@ -33,10 +56,11 @@ pub struct DrawingStore {
     seen_revision: Option<u64>,
     /// When the change that waits is due.
     due: Option<Instant>,
-    /// The text that is on disk, or that the running writer writes.
-    on_disk: Option<String>,
-    /// The running write; it answers the path it wrote.
-    writer: Option<JoinHandle<Result<PathBuf, String>>>,
+    /// The mark of the text on disk; `None` when it is not known, as while
+    /// the writer runs.
+    on_disk: Option<TextMark>,
+    /// The running write.
+    writer: Option<JoinHandle<Written>>,
     failure: Option<String>,
     /// How many writes failed since the start.
     failed_writes: u32,
@@ -62,7 +86,7 @@ impl DrawingStore {
             path,
             seen_revision: Some(editor.document_revision()),
             due: None,
-            on_disk: Some(editor.file().to_text()),
+            on_disk: Some(TextMark::of(&editor.file().to_text())),
             writer: None,
             failure: None,
             failed_writes: 0,
@@ -114,7 +138,7 @@ impl DrawingStore {
             return;
         }
         let text = editor.file().to_text();
-        if self.on_disk.as_deref() == Some(text.as_str()) {
+        if self.on_disk == Some(TextMark::of(&text)) {
             return;
         }
         let result = write_drawing(
@@ -123,7 +147,7 @@ impl DrawingStore {
             self.state_dir.as_deref(),
             &text,
         );
-        self.taken(editor, text);
+        self.taken(editor);
         self.finish(result);
     }
 
@@ -201,7 +225,7 @@ impl DrawingStore {
         }
         let text = editor.file().to_text();
         let result = write_drawing(Some(path), None, self.state_dir.as_deref(), &text);
-        self.taken(editor, text);
+        self.taken(editor);
         self.finish(result);
         match &self.failure {
             Some(failure) => Err(not_saved(failure.clone())),
@@ -248,7 +272,7 @@ impl DrawingStore {
         self.path = to.map(Path::to_path_buf);
         self.seen_revision = Some(editor.document_revision());
         self.due = None;
-        self.on_disk = Some(editor.file().to_text());
+        self.on_disk = Some(TextMark::of(&editor.file().to_text()));
         self.failure = None;
         if let Some(to) = to {
             point_to(self.state_dir.as_deref(), to);
@@ -263,17 +287,17 @@ impl DrawingStore {
             && !(0..editor.page_count()).any(|page| editor.page_has_shapes(page))
     }
 
-    /// Notes that `text`, the whole of `editor`, is on its way to disk.
-    fn taken(&mut self, editor: &Editor, text: String) {
+    /// Notes that the whole of `editor` is on its way to disk.
+    fn taken(&mut self, editor: &Editor) {
         self.seen_revision = Some(editor.document_revision());
         self.due = None;
-        self.on_disk = Some(text);
+        self.on_disk = None;
     }
 
     /// Writes the drawing on a thread of its own.
     fn start(&mut self, editor: &Editor) {
         let text = editor.file().to_text();
-        self.taken(editor, text.clone());
+        self.taken(editor);
         let path = self.path.clone();
         let files_dir = self.files_dir.clone();
         let state_dir = self.state_dir.clone();
@@ -287,10 +311,11 @@ impl DrawingStore {
     }
 
     /// Takes in how a write went.
-    fn finish(&mut self, result: Result<PathBuf, String>) {
+    fn finish(&mut self, result: Written) {
         match result {
-            Ok(path) => {
+            Ok((path, mark)) => {
                 self.path = Some(path);
+                self.on_disk = Some(mark);
                 self.failure = None;
             }
             Err(failure) => {
@@ -305,20 +330,20 @@ impl DrawingStore {
 }
 
 /// Writes `text` to `path`, or to a new file of `files_dir`, then the
-/// pointer to it in `state_dir`. Answers the file written.
+/// pointer to it in `state_dir`.
 fn write_drawing(
     path: Option<PathBuf>,
     files_dir: Option<&Path>,
     state_dir: Option<&Path>,
     text: &str,
-) -> Result<PathBuf, String> {
+) -> Written {
     let path = match path {
         Some(path) => path,
         None => new_path(files_dir.ok_or_else(|| NO_FILES_DIR.to_owned())?)?,
     };
     file::write_atomic(&path, text).map_err(|err| format!("{}: {err}", path.display()))?;
     point_to(state_dir, &path);
-    Ok(path)
+    Ok((path, TextMark::of(text)))
 }
 
 /// Makes the pointer of `state_dir` name `path`.

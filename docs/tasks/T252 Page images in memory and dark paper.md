@@ -104,7 +104,7 @@ Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead"
 - [x] spec — `docs(T252): …`
 - [x] tests of `draw-core` and `draw-gfx` — `test(T252): …`
 - [x] tests of the shell and `tests/` — `test(T252): …`
-- [ ] models — `feat(T252): …`
+- [x] models — `feat(T252): …`
 - [ ] behaviour — `feat(T252): …`
 - [ ] quality — `chore(T252): …`
 - [ ] docs — `docs(T252): …`

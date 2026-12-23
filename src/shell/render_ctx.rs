@@ -15,7 +15,7 @@ use draw_gfx::gpu::{
 use draw_gfx::tessellate::Mesh;
 use draw_sys::platform::WindowMetrics;
 
-use crate::core::background::BackgroundImage;
+use crate::core::background::{BackgroundImage, DecodedImage, ImageKey};
 use crate::core::camera::Camera;
 use crate::core::geom::Aabb;
 use crate::shell::glyphs::{GlyphAtlas, GlyphTextures};
@@ -28,8 +28,10 @@ pub struct RenderCtx<G: Gpu> {
     pub(crate) gpu: G,
     /// The glyph atlas pages of the canvas text on `gpu`.
     textures: GlyphTextures<G>,
-    /// The cached texture for the active page's background image (T228).
+    /// The textures of the background images of the pages nearby (T228, T252).
     background: BackgroundLayer<G>,
+    /// Whether the images are decoded ahead, off the frame (ADR-T252-1).
+    decode_ahead: bool,
     /// The alpha-blend pipeline, made on first use.
     pipeline: Option<G::Pipeline>,
     /// The feathered pipeline of the retained path, made on first use.
@@ -77,6 +79,7 @@ impl<G: Gpu> RenderCtx<G> {
             gpu,
             textures: GlyphTextures::default(),
             background: BackgroundLayer::new(),
+            decode_ahead: false,
             pipeline: None,
             feathered: None,
             scope: None,
@@ -336,6 +339,47 @@ impl<G: Gpu> RenderCtx<G> {
     pub fn draw_texture_quad(&mut self, texture: &G::Texture, dest: Aabb, flip_y: bool) {
         let (vertices, indices) = texture_quad(dest, flip_y, [255; 4]);
         self.draw_inline(&vertices, &indices, Some(texture.clone()));
+    }
+
+    /// Makes the background images come from
+    /// [`crate::shell::page_images::PageImages`]: one that is not ready is
+    /// drawn as its paper. Otherwise the image is decoded when it is drawn.
+    pub fn set_decode_ahead(&mut self, ahead: bool) {
+        self.decode_ahead = ahead;
+    }
+
+    /// Whether drawing `background` shows its image, not its paper.
+    #[must_use]
+    pub fn background_ready(&self, background: Option<&BackgroundImage>) -> bool {
+        !self.decode_ahead || background.is_none_or(|bg| self.background.get(&bg.key()).is_some())
+    }
+
+    /// Uploads `image` and keeps its texture; whether it is there now.
+    pub fn put_background(&mut self, image: &DecodedImage) -> bool {
+        match self.background.put(&mut self.gpu, image) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("background texture: {err}");
+                false
+            }
+        }
+    }
+
+    /// Drops the textures of the images that are not among `keys`.
+    pub fn retain_backgrounds(&mut self, keys: &[ImageKey]) {
+        self.background.retain(keys);
+    }
+
+    /// How many textures of background images are kept.
+    #[must_use]
+    pub fn background_count(&self) -> usize {
+        self.background.len()
+    }
+
+    /// Like [`RenderCtx::draw_background`], but always with the image: one
+    /// that is not ready is decoded here, and its texture is not kept.
+    pub fn draw_background_now(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
+        todo!("draw {background:?} through {camera:?}")
     }
 
     /// Draws `background` in screen space through `camera` into the current

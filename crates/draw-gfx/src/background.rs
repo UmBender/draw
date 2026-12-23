@@ -1,30 +1,28 @@
 //! GPU texture cache and textured quad helpers for the per-page background
-//! image layer (T228, ADR-T228-1).
+//! image layer (T228, ADR-T228-1, ADR-T252-1).
 
-use std::sync::Arc;
-
-use draw_core::core::background::BackgroundImage;
+use draw_core::core::background::{BackgroundImage, DecodedImage, ImageKey};
 use draw_core::core::camera::Camera;
 use draw_core::core::geom::Aabb;
 
 use crate::gpu::{Command, CommandOf, Filter, Geometry, Gpu, GpuError, TextureDesc, Vertex};
 
-/// One uploaded background texture and the RGBA buffer pointer that keyed it.
+/// One uploaded background texture and the key of its image.
 struct CachedBackground<G: Gpu> {
-    /// Keyed by [`Arc::ptr_eq`] so clones of the same background never
+    /// Clones of the same background have the same key, so they never
     /// re-upload.
-    rgba: Arc<[u8]>,
+    key: ImageKey,
     /// GPU texture uploaded with [`crate::gpu::Filter::Linear`].
     texture: G::Texture,
 }
 
-/// GPU texture cache for the active page's locked background image (T228,
-/// ADR-T228-1).
+/// GPU texture cache for the background images of the active page and of the
+/// pages nearby (T228, ADR-T228-1, ADR-T252-1).
 ///
-/// Steady-state pan, zoom, stroke and overlay frames perform zero GPU uploads;
-/// replacing or clearing the background drops the previous texture.
+/// Steady-state pan, zoom, stroke and overlay frames perform zero GPU uploads.
+/// The pixels are not kept: only the textures are.
 pub struct BackgroundLayer<G: Gpu> {
-    cached: Option<CachedBackground<G>>,
+    cached: Vec<CachedBackground<G>>,
     uploads: usize,
 }
 
@@ -39,48 +37,90 @@ impl<G: Gpu> BackgroundLayer<G> {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            cached: None,
+            cached: Vec::new(),
             uploads: 0,
         }
     }
 
-    /// Ensures `background` is uploaded to `gpu`, reusing the cached texture
-    /// when its RGBA buffer matches by [`Arc::ptr_eq`], and drops the previous
-    /// texture when replaced or cleared.
+    /// Ensures `background` is uploaded to `gpu`, decoding it when its key has
+    /// no texture yet, and drops every other texture.
     ///
     /// # Errors
     ///
-    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`].
+    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`], and
+    /// answers [`GpuError::Backend`] when the image cannot be decoded.
     pub fn sync(
         &mut self,
         gpu: &mut G,
         background: Option<&BackgroundImage>,
     ) -> Result<Option<&G::Texture>, GpuError> {
         let Some(bg) = background else {
-            self.cached = None;
+            self.clear();
             return Ok(None);
         };
-        let rgba = bg.rgba_arc();
-        let reuse = self
-            .cached
-            .as_ref()
-            .is_some_and(|entry| Arc::ptr_eq(&entry.rgba, &rgba));
-        if !reuse {
-            let desc = TextureDesc {
-                width: bg.width(),
-                height: bg.height(),
-                filter: Filter::Linear,
-            };
-            let texture = gpu.create_texture(desc, bg.rgba())?;
-            self.uploads += 1;
-            self.cached = Some(CachedBackground { rgba, texture });
+        let key = bg.key();
+        if self.get(&key).is_none() {
+            let image = bg
+                .decode()
+                .map_err(|err| GpuError::Backend(err.to_string()))?;
+            self.put(gpu, &image)?;
         }
-        Ok(self.cached.as_ref().map(|entry| &entry.texture))
+        self.cached.retain(|entry| entry.key == key);
+        Ok(self.get(&key))
     }
 
-    /// Drops the cached GPU texture, if any.
+    /// The texture of the image with `key`, if it is there.
+    #[must_use]
+    pub fn get(&self, key: &ImageKey) -> Option<&G::Texture> {
+        self.cached
+            .iter()
+            .find(|entry| entry.key == *key)
+            .map(|entry| &entry.texture)
+    }
+
+    /// Uploads `image` and keeps its texture; nothing when it is there.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`].
+    pub fn put(&mut self, gpu: &mut G, image: &DecodedImage) -> Result<(), GpuError> {
+        if self.get(&image.key).is_some() {
+            return Ok(());
+        }
+        let desc = TextureDesc {
+            width: image.width,
+            height: image.height,
+            filter: Filter::Linear,
+        };
+        let texture = gpu.create_texture(desc, &image.rgba)?;
+        self.uploads += 1;
+        self.cached.push(CachedBackground {
+            key: image.key.clone(),
+            texture,
+        });
+        Ok(())
+    }
+
+    /// Drops the textures of the images that are not among `keys`.
+    pub fn retain(&mut self, keys: &[ImageKey]) {
+        self.cached.retain(|entry| keys.contains(&entry.key));
+    }
+
+    /// Drops every texture.
     pub fn clear(&mut self) {
-        self.cached = None;
+        self.cached.clear();
+    }
+
+    /// How many textures are kept.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.cached.len()
+    }
+
+    /// Whether no texture is kept.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.cached.is_empty()
     }
 
     /// Number of textures uploaded since this cache was created.
