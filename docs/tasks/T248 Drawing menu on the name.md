@@ -1,7 +1,7 @@
 ---
 id: T248
 title: Drawing menu on the name
-status: in-progress
+status: review
 wave: 118
 branch: task/T248-drawing-menu-on-the-name
 depends_on: [T247]
@@ -168,7 +168,7 @@ They pin what this task changes on purpose; the rest must pass untouched.
 - [x] models — `feat(T248): …`
 - [x] behaviour — `feat(T248): …`
 - [x] quality — `chore(T248): …`
-- [ ] docs — `docs(T248): …`
+- [x] docs — `docs(T248): …`
 
 ## Learning path
 
@@ -190,3 +190,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — Behaviour step, uncommitted in the tree, builds. Left: in `tablet_ui.rs`, draw the name in the dock button with `dock_name` and draw the drawing menu rows (icon, label, name and save state, *Try again*, *Duplicate* dimmed without a file); then run `cargo test` (886 lib tests passed, 1 failed on the empty quick-action grid, fixed but not re-run), clippy, commit. Some edits were first made with `python3` heredocs, against the batch rule; use Edit.
 - 2026-12-23 — Behaviour done: all tests pass, clippy is clean outside the tests. Quality step: two lints are left in committed test code (`too_many_lines` on `app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_page_drawer` in `app.rs`, `map_unwrap_or` in the tests of `drawing_menu.rs`). Fix them with no change to what is asserted (an `allow` with its reason, or the equivalent call) and record it here.
 - 2026-12-23 — Quality done, `scripts/check.sh` green. Two edits to committed test code, neither changes what is asserted: an `allow(clippy::too_many_lines)` with its reason on the end-to-end test of `app.rs`, and `map_or_else(Vec::new, …)` for `map(…).unwrap_or_default()` in the `tap` helper of `drawing_menu.rs`. Left: docs.
+- 2026-12-23 — Docs: [[Touch interface]] updated; status `review`. To check by hand on the tablet: the name button in landscape, portrait and split screen, the rename field with the soft keyboard, and Back over it.
