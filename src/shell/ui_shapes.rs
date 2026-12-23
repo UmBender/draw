@@ -293,6 +293,18 @@ pub enum Icon {
     ClearBackground,
     /// Export button: an arrow up out of a tray.
     Export,
+    /// The name button of the dock without its name (T248).
+    Drawing,
+    /// All drawings (T248).
+    Drawings,
+    /// Rename the drawing (T248).
+    Rename,
+    /// Settings (T248).
+    Settings,
+    /// The command list (T248).
+    Commands,
+    /// Clear the active page (T248).
+    ClearPage,
 }
 
 impl Icon {
@@ -1015,6 +1027,12 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
             c.rect_fill(&mut out, 13.0, 11.5, 18.5, 16.5, 1.0);
         }
         Icon::ClearBackground => build_clear_background(c, &mut out),
+        Icon::Drawing
+        | Icon::Drawings
+        | Icon::Rename
+        | Icon::Settings
+        | Icon::Commands
+        | Icon::ClearPage => todo!(),
     }
     out
 }

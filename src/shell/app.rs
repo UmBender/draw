@@ -53,9 +53,10 @@ use crate::shell::command_palette::{self, QuickAction, TouchPaletteRoute, TouchP
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
+use crate::shell::drawing_menu::OpenDrawing;
 use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
 use crate::shell::drawings::Trashed;
-use crate::shell::drawings_screen::{self, DrawingsScreen, Previews, ScreenRequest};
+use crate::shell::drawings_screen::{self, DrawingsScreen, Previews, RenameField, ScreenRequest};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
@@ -2376,6 +2377,14 @@ pub struct TabletShell {
     pub trashed: Option<Trashed>,
     /// What the screen asked for, until the loop does it (T247).
     pub drawing_asked: Option<ScreenRequest>,
+    /// The open drawing as the dock and its menu show it (T248).
+    pub open_drawing: OpenDrawing,
+    /// The rename field of the canvas, while it is open (T248).
+    pub renaming: Option<RenameField>,
+    /// *All drawings* was asked for, until the loop does it (T248).
+    pub drawings_asked: bool,
+    /// What waits has to be written, until the loop does it (T248).
+    pub save_asked: bool,
 }
 
 /// An export handed to the platform, until its result arrives (T244).
@@ -2514,6 +2523,10 @@ impl TabletShell {
             drawings: None,
             trashed: None,
             drawing_asked: None,
+            open_drawing: OpenDrawing::default(),
+            renaming: None,
+            drawings_asked: false,
+            save_asked: false,
         }
     }
 
@@ -2745,6 +2758,7 @@ pub fn dispatch_with_shell(
             shell.export_asked = Some(request);
             true
         }
+        TabletRoute::DrawingMenu(action) => todo!("{action:?}"),
         TabletRoute::OpenPalette => {
             shell.palette.reset();
             step_editor(
@@ -3544,6 +3558,7 @@ fn draw_tablet_chrome<G: Gpu>(
             tablet_shell.insets,
             TouchMetrics::for_dpi(tablet_shell.dpi),
             &tablet_shell.ui,
+            &tablet_shell.open_drawing,
         );
     }
     if let Some(message) = tablet_shell.messages.message() {

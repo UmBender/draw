@@ -165,7 +165,7 @@ They pin what this task changes on purpose; the rest must pass untouched.
 
 - [x] spec — `docs(T248): …`
 - [x] tests — `test(T248): …`
-- [ ] models — `feat(T248): …`
+- [x] models — `feat(T248): …`
 - [ ] behaviour — `feat(T248): …`
 - [ ] quality — `chore(T248): …`
 - [ ] docs — `docs(T248): …`
@@ -186,3 +186,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: the rename field on the canvas acts on the press, and the palette goes back to the commands when it closes.
 - 2026-12-23 — Tests read again against the helpers and the dock sizes; an unneeded `mut` that clippy would refuse was removed from an `app` test.
 - 2026-12-23 — An empty branch `task/T248-drawing-menu` was created with a mistyped name and could not be renamed (`git branch -m` is not allowed). It has no commits of its own and can be deleted.
+- 2026-12-23 — Models added; the build and the tests compile. Behaviour step: replace the `todo!()` bodies and arms (also `_drawing` in `tablet_ui::draw`, the new icons in `Icon::ALL`, `cut` as `pub(crate)`) and remove `OpenPalette` and the old quick actions.

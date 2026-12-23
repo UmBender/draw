@@ -317,12 +317,24 @@ pub enum QuickAction {
     ToggleHandedness,
 }
 
+/// Which part of the touch palette panel is shown (T248).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PaletteView {
+    /// The command list.
+    #[default]
+    Commands,
+    /// The settings.
+    Settings,
+}
+
 /// Interactive scroll, drag, and filter state for the touch command palette
 /// (M3, ADR-T231-1).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TouchPaletteState {
     /// Active category filter chip.
     pub category: PaletteCategory,
+    /// Which part of the panel is shown, kept by [`Self::reset`] (T248).
+    pub view: PaletteView,
     /// Vertical scroll offset of the command list in logical dp (`0.0..=max_scroll`).
     pub scroll_px: f32,
     /// Whether an active finger gesture has crossed [`TOUCH_DRAG_THRESHOLD_DP`]

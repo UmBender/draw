@@ -51,6 +51,11 @@ pub enum ScreenRequest {
         /// The name as typed.
         typed: String,
     },
+    /// Give the open drawing the name typed on the canvas (T248).
+    RenameOpen {
+        /// The name as typed.
+        typed: String,
+    },
     /// Copy a drawing.
     Duplicate(PathBuf),
     /// Move a drawing to the trash.
@@ -79,6 +84,24 @@ pub struct RenameField {
     pub text: String,
     /// Why the name was refused, until the next edit.
     pub error: Option<String>,
+}
+
+impl RenameField {
+    /// Adds a typed character. True when the field changed.
+    pub fn type_char(&mut self, ch: char) -> bool {
+        todo!("{ch}")
+    }
+
+    /// Removes the last character.
+    pub fn backspace(&mut self) {
+        todo!()
+    }
+}
+
+/// Where the rename panel of the canvas is (T248).
+#[must_use]
+pub fn rename_layout(viewport: Vec2, insets: SafeInsets) -> RenameLayout {
+    todo!("{viewport:?} {insets:?}")
 }
 
 /// A pointer that is down on the screen.
@@ -603,6 +626,7 @@ pub fn serve(
                 (renamed, _) => renamed,
             }
         }
+        ScreenRequest::RenameOpen { typed } => todo!("{typed}"),
         ScreenRequest::Duplicate(path) => duplicate(&path, store, editor),
         ScreenRequest::Delete(path) => {
             delete(&path, store, editor, files_dir, unix_secs).map(|trashed| {
@@ -865,7 +889,11 @@ fn draw_card<G: Gpu>(
     ui_shapes::icon(ctx, Icon::Overflow, dots, 2.0, text);
 }
 
-fn draw_rename<G: Gpu>(ctx: &mut RenderCtx<G>, panel: &RenameLayout, field: &RenameField) {
+pub(crate) fn draw_rename<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    panel: &RenameLayout,
+    field: &RenameField,
+) {
     let text = hex_color(theme::TOOLBAR_TEXT);
     boxed(ctx, panel.panel);
     let x = panel.field.min.x;

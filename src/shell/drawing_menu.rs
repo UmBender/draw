@@ -1,5 +1,137 @@
 //! The menu on the name of the drawing (T248).
 
+use std::path::PathBuf;
+
+use draw_core::machine::Effect;
+
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::shell::app::TabletShell;
+use crate::shell::drawing_store::DrawingStore;
+use crate::shell::tablet_ui::DockControl;
+use crate::shell::ui_shapes::Icon;
+
+/// Whether the open drawing is on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SaveState {
+    /// Everything is written.
+    #[default]
+    Saved,
+    /// Not written, with the reason.
+    NotSaved(String),
+}
+
+impl SaveState {
+    /// `NotSaved` with the failure of the store, or with "there is no folder
+    /// for drawings" when there is no store.
+    #[must_use]
+    pub fn of(store: Option<&DrawingStore>) -> Self {
+        todo!("{store:?}")
+    }
+
+    /// `Saved`, or `Not saved: <reason>`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        todo!()
+    }
+}
+
+/// The open drawing as the dock and the menu show it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OpenDrawing {
+    /// The name of the drawing.
+    pub name: String,
+    /// Its file, once it has one.
+    pub path: Option<PathBuf>,
+    /// Whether it is on disk.
+    pub save: SaveState,
+}
+
+/// What a control of the drawing menu does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawingMenuAction {
+    /// Open the rename field.
+    Rename,
+    /// Start an empty drawing.
+    New,
+    /// Show the drawings screen.
+    AllDrawings,
+    /// Copy the drawing.
+    Duplicate,
+    /// Fit all content in view.
+    FitToScreen,
+    /// Open the settings.
+    Settings,
+    /// Open the command list.
+    AllCommands,
+    /// Write the drawing again.
+    TryAgain,
+}
+
+impl DrawingMenuAction {
+    /// The rows of the menu, in order.
+    pub const ALL: [Self; 7] = [
+        Self::Rename,
+        Self::New,
+        Self::AllDrawings,
+        Self::Duplicate,
+        Self::FitToScreen,
+        Self::Settings,
+        Self::AllCommands,
+    ];
+
+    /// The fixed label; `Rename` for the first row, whose drawn text is the
+    /// name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        todo!()
+    }
+
+    /// The icon of the control.
+    #[must_use]
+    pub const fn icon(self) -> Icon {
+        todo!()
+    }
+}
+
+/// Controls local to the popover, and its size.
+#[must_use]
+pub fn layout(safe: Aabb, save_failed: bool) -> (Vec2, Vec<DockControl>) {
+    todo!("{safe:?} {save_failed}")
+}
+
+/// Does a row. `Command`s go through `effects` like the rest of the shell.
+pub fn choose(
+    action: DrawingMenuAction,
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    todo!(
+        "{action:?} {editor:?} {} {}",
+        shell.save_asked,
+        effects.len()
+    )
+}
+
+/// Writes what waits when the menu was opened or *Try again* was tapped
+/// (`shell.save_asked`), then refreshes `shell.open_drawing` and
+/// `shell.ui.save_failed`. True when what is shown changed.
+pub fn refresh(
+    shell: &mut TabletShell,
+    store: Option<&mut DrawingStore>,
+    editor: &Editor,
+    name: String,
+) -> bool {
+    todo!("{} {store:?} {editor:?} {name}", shell.save_asked)
+}
+
+/// An event while the rename field is open on the canvas.
+pub fn handle_rename(shell: &mut TabletShell, event: &InputEvent, viewport: Vec2) -> bool {
+    todo!("{} {event:?} {viewport:?}", shell.save_asked)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
