@@ -1,7 +1,7 @@
 ---
 id: T240
 title: Storage and autosave on Android
-status: in-progress
+status: review
 wave: 110
 branch: task/T240-storage-and-autosave-on-android
 depends_on: [T236]
@@ -186,7 +186,7 @@ store, else to `save_file` as today. `run_android` sets the folders before `run`
 - [x] models — `feat(T240): …`
 - [x] behaviour — `feat(T240): …`
 - [x] quality — `chore(T240): …`
-- [ ] docs — `docs(T240): …`
+- [x] docs — `docs(T240): …`
 
 ## Learning path
 
@@ -222,3 +222,6 @@ Settled in the spec step.
   code change. The Android-target clippy lints left are all in `draw-sys`: three in
   `ffi.rs`, which this task did not edit, and `too_many_lines` on `pump_native`
   (132 of 100, of which this task added few), not split here. Left: docs.
+- 2026-12-22 — Docs: *Limits* of [[Touch interface]]; no tutorial. Status `review`.
+  Manual check on the tablet: draw, swipe the app away at once, open it again; the
+  drawing is there.
