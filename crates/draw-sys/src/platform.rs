@@ -544,6 +544,29 @@ mod tests {
         platform.set_ime_visible(false);
     }
 
+    /// T242 AC-1: a desktop platform refuses file requests and has no results.
+    #[test]
+    fn platform_file_request_defaults_are_no_ops() {
+        use crate::android::storage::{FileRequest, FileRequestError, FileTarget, SafMimeType};
+
+        for target in [FileTarget::Gallery, FileTarget::Folder, FileTarget::Share] {
+            // Arrange
+            let mut platform = Bare;
+
+            // Act
+            let answer = platform.request_file(FileRequest {
+                target,
+                name: "graph.png".to_owned(),
+                mime_type: SafMimeType::PngImage,
+                bytes: vec![1, 2, 3],
+            });
+
+            // Assert
+            assert_eq!(answer, Err(FileRequestError::Unsupported));
+            assert_eq!(platform.poll_file_result(), None);
+        }
+    }
+
     #[test]
     fn idle_timeout_covers_every_wake() {
         // Arrange: scheduled, limit, timeout in milliseconds.

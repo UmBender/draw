@@ -1348,6 +1348,9 @@ mod tests {
     use std::path::Path;
 
     use super::lifecycle::{AppCmd, ContentRect, SafeInsets, SurfaceAction};
+    use super::storage::{
+        FileOutcome, FileRequest, FileRequestError, FileResult, FileTarget, SafMimeType,
+    };
     use super::*;
     use crate::platform::{CloseState, Platform, RawEvent};
 
@@ -1574,6 +1577,160 @@ mod tests {
         platform.push_ime(ImeEvent::Commit("çã".to_owned()));
         platform.poll(&mut events);
         assert_eq!(typed(&events), "çã");
+    }
+
+    /// An empty folder for one test, removed when the value goes away.
+    struct TempRoot(std::path::PathBuf);
+
+    impl TempRoot {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("draw-T242-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap_or_else(|err| panic!("{}: {err}", root.display()));
+            Self(root)
+        }
+
+        /// Storage paths with `root` as the files folder of the app.
+        fn paths(root: &Path) -> AndroidPaths {
+            AndroidPaths::from_activity_dirs(Some(root), None)
+                .unwrap_or_else(|err| panic!("{}: {err}", root.display()))
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn png_request(target: FileTarget, bytes: &[u8]) -> FileRequest {
+        FileRequest {
+            target,
+            name: "graph.png".to_owned(),
+            mime_type: SafMimeType::PngImage,
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    /// The names of the files in `dir`; none when it does not exist.
+    fn names_in(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir).map_or_else(
+            |_| Vec::new(),
+            |entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            },
+        )
+    }
+
+    /// T242 AC-1: the bytes wait in the outbox until the result arrives.
+    #[test]
+    fn file_request_writes_the_outbox_file_and_removes_it() {
+        // Arrange: a file left there by an earlier run.
+        let root = TempRoot::new("outbox");
+        let outbox = root.0.join("cache").join("outbox");
+        let paths = TempRoot::paths(&root.0);
+        assert_eq!(paths.outbox_dir(), outbox);
+        fs::create_dir_all(&outbox).unwrap_or_else(|err| panic!("{}: {err}", outbox.display()));
+        fs::write(outbox.join("leftover"), b"old")
+            .unwrap_or_else(|err| panic!("{}: {err}", outbox.display()));
+        let mut platform = AndroidPlatform::new();
+        platform.set_paths(paths);
+
+        for (target, outcome) in [
+            (
+                FileTarget::Gallery,
+                FileOutcome::Done {
+                    place: "Pictures/draw".to_owned(),
+                },
+            ),
+            (FileTarget::Folder, FileOutcome::Cancelled),
+            (
+                FileTarget::Share,
+                FileOutcome::Failed {
+                    reason: "no app".to_owned(),
+                },
+            ),
+        ] {
+            // Act
+            let id = platform
+                .request_file(png_request(target, b"png bytes"))
+                .unwrap_or_else(|err| panic!("{target:?} was refused: {err}"));
+
+            // Assert: only this request is there, with its bytes.
+            let file = outbox.join(id.get().to_string());
+            assert_eq!(names_in(&outbox), [id.get().to_string()]);
+            assert_eq!(fs::read(&file).ok().as_deref(), Some(&b"png bytes"[..]));
+            assert_eq!(platform.poll_file_result(), None);
+
+            // A refused request leaves the file of the running one alone.
+            assert_eq!(
+                platform.request_file(png_request(FileTarget::Share, b"other")),
+                Err(FileRequestError::Busy)
+            );
+            assert_eq!(fs::read(&file).ok().as_deref(), Some(&b"png bytes"[..]));
+
+            // So does a result nobody asked for, which wakes nobody.
+            platform.update_scheduled = false;
+            platform.deliver_file_result(id.get() + 1, FileOutcome::Cancelled);
+            assert!(file.exists());
+            assert!(!platform.update_scheduled);
+            assert_eq!(platform.poll_file_result(), None);
+
+            // The result removes the file and wakes the shell.
+            platform.deliver_file_result(id.get(), outcome.clone());
+            assert!(!file.exists());
+            assert!(platform.update_scheduled);
+            assert_eq!(
+                platform.poll_file_result(),
+                Some(FileResult { id, outcome })
+            );
+            assert_eq!(platform.poll_file_result(), None);
+        }
+    }
+
+    /// T242 AC-5: a request that cannot start says so and blocks nothing.
+    #[test]
+    fn file_request_that_cannot_be_written_is_refused() {
+        // Arrange: a root that is a file, so no folder fits in it.
+        let root = TempRoot::new("refused");
+        let blocked = root.0.join("not-a-folder");
+        fs::write(&blocked, b"").unwrap_or_else(|err| panic!("{}: {err}", blocked.display()));
+        let mut platform = AndroidPlatform::new();
+
+        // Act
+        let without_paths = platform.request_file(png_request(FileTarget::Folder, b"a"));
+        platform.set_paths(TempRoot::paths(&blocked));
+        let without_folder = platform.request_file(png_request(FileTarget::Folder, b"a"));
+
+        // Assert
+        assert!(
+            matches!(without_paths, Err(FileRequestError::Write(_))),
+            "{without_paths:?}"
+        );
+        assert!(
+            matches!(without_folder, Err(FileRequestError::Write(_))),
+            "{without_folder:?}"
+        );
+        assert_eq!(platform.poll_file_result(), None);
+
+        // A wrong type writes nothing, and the next good request starts.
+        platform.set_paths(TempRoot::paths(&root.0));
+        let mut wrong_type = png_request(FileTarget::Gallery, b"a");
+        wrong_type.mime_type = SafMimeType::SvgImage;
+        assert_eq!(
+            platform.request_file(wrong_type),
+            Err(FileRequestError::GalleryNeedsPng)
+        );
+        assert!(names_in(&root.0.join("cache").join("outbox")).is_empty());
+        assert!(
+            platform
+                .request_file(png_request(FileTarget::Folder, b"a"))
+                .is_ok()
+        );
     }
 
     #[test]

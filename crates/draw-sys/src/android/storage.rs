@@ -408,4 +408,249 @@ mod tests {
         assert!(matches!(file_scheme, Err(StorageError::InvalidSafUri(_))));
         assert!(matches!(with_space, Err(StorageError::InvalidSafUri(_))));
     }
+
+    const TARGETS: [FileTarget; 3] = [FileTarget::Gallery, FileTarget::Folder, FileTarget::Share];
+
+    /// Starts a PNG request, which every target takes.
+    fn begin_png(requests: &mut FileRequests, target: FileTarget) -> FileRequestId {
+        requests
+            .begin(target, SafMimeType::PngImage)
+            .unwrap_or_else(|err| panic!("{target:?} was refused: {err}"))
+    }
+
+    /// T242 AC-1: every result carries the id of its request, in order.
+    #[test]
+    fn file_request_results_match_their_ids() {
+        // Arrange
+        let mut requests = FileRequests::new();
+        let mut other = FileRequests::new();
+        assert_eq!(requests.poll(), None);
+        assert_eq!(requests.pending(), None);
+
+        // Act: the second request starts before the first result is read.
+        let first = begin_png(&mut requests, FileTarget::Gallery);
+        assert_eq!(requests.pending(), Some(first));
+        assert_eq!(requests.poll(), None);
+        let done = FileOutcome::Done {
+            place: "Pictures/draw".to_owned(),
+        };
+        assert!(requests.deliver(first.get(), done.clone()));
+        assert_eq!(requests.pending(), None);
+        let second = begin_png(&mut requests, FileTarget::Folder);
+        assert!(requests.deliver(second.get(), FileOutcome::Cancelled));
+        let elsewhere = begin_png(&mut other, FileTarget::Share);
+
+        // Assert
+        assert!(first.get() >= 1);
+        assert_ne!(first, second);
+        assert_ne!(first, elsewhere);
+        assert_ne!(second, elsewhere);
+        assert_eq!(
+            requests.poll(),
+            Some(FileResult {
+                id: first,
+                outcome: done,
+            })
+        );
+        assert_eq!(
+            requests.poll(),
+            Some(FileResult {
+                id: second,
+                outcome: FileOutcome::Cancelled,
+            })
+        );
+        assert_eq!(requests.poll(), None);
+        assert_eq!(other.poll(), None);
+    }
+
+    /// T242 AC-1: the codes of `FileBridge.java`; a failure always has a reason.
+    #[test]
+    fn file_outcome_from_code_maps_every_code() {
+        // Act, Assert
+        assert_eq!(
+            FileOutcome::from_code(0, "graph.png".to_owned()),
+            FileOutcome::Done {
+                place: "graph.png".to_owned(),
+            }
+        );
+        assert_eq!(
+            FileOutcome::from_code(0, String::new()),
+            FileOutcome::Done {
+                place: String::new(),
+            }
+        );
+        assert_eq!(
+            FileOutcome::from_code(1, "ignored".to_owned()),
+            FileOutcome::Cancelled
+        );
+        assert_eq!(
+            FileOutcome::from_code(2, "disk full".to_owned()),
+            FileOutcome::Failed {
+                reason: "disk full".to_owned(),
+            }
+        );
+        for (code, text) in [(2, ""), (3, ""), (3, "odd"), (-1, ""), (i32::MAX, "")] {
+            let outcome = FileOutcome::from_code(code, text.to_owned());
+            let FileOutcome::Failed { reason } = outcome else {
+                panic!("code {code} gave {outcome:?}");
+            };
+            assert!(!reason.trim().is_empty(), "code {code} has no reason");
+        }
+    }
+
+    /// T242 AC-2: the gallery holds images only; the type is checked first.
+    #[test]
+    fn gallery_requests_take_only_png() {
+        // Arrange
+        let others = [
+            SafMimeType::DrawDocument,
+            SafMimeType::SvgImage,
+            SafMimeType::PdfDocument,
+        ];
+
+        for mime_type in others {
+            // Act, Assert: refused, with nothing left pending.
+            let mut requests = FileRequests::new();
+            assert_eq!(
+                requests.begin(FileTarget::Gallery, mime_type),
+                Err(FileRequestError::GalleryNeedsPng)
+            );
+            assert_eq!(requests.pending(), None);
+
+            // The wrong type is the reason even while another request runs.
+            let pending = begin_png(&mut requests, FileTarget::Gallery);
+            assert_eq!(
+                requests.begin(FileTarget::Gallery, mime_type),
+                Err(FileRequestError::GalleryNeedsPng)
+            );
+            assert_eq!(requests.pending(), Some(pending));
+
+            // The other targets take every type.
+            for target in [FileTarget::Folder, FileTarget::Share] {
+                assert!(
+                    FileRequests::new().begin(target, mime_type).is_ok(),
+                    "{target:?} refused {mime_type:?}"
+                );
+            }
+        }
+    }
+
+    /// T242 AC-3: whatever the drawing is called, the name is one plain name.
+    #[test]
+    fn clean_file_name_is_always_a_plain_name() {
+        // Arrange
+        let cases = [
+            ("graph.png".to_owned(), "graph.png".to_owned()),
+            ("Ação 1.png".to_owned(), "Ação 1.png".to_owned()),
+            (
+                "a/b\\c:d*e?f\"g<h>i|j.png".to_owned(),
+                "a_b_c_d_e_f_g_h_i_j.png".to_owned(),
+            ),
+            (
+                "tab\there\n\u{7f}.png".to_owned(),
+                "tab_here__.png".to_owned(),
+            ),
+            ("../../etc/passwd".to_owned(), "_.._etc_passwd".to_owned()),
+            (" . notes .draw. ".to_owned(), "notes .draw".to_owned()),
+            (".png".to_owned(), "png".to_owned()),
+            (String::new(), "draw".to_owned()),
+            ("   ".to_owned(), "draw".to_owned()),
+            (". ..".to_owned(), "draw".to_owned()),
+            // 120 bytes at most, with a short extension kept.
+            ("x".repeat(120), "x".repeat(120)),
+            ("x".repeat(200), "x".repeat(120)),
+            (
+                format!("{}.draw", "x".repeat(200)),
+                format!("{}.draw", "x".repeat(115)),
+            ),
+            (
+                format!("{}.png", "é".repeat(100)),
+                format!("{}.png", "é".repeat(58)),
+            ),
+            // The cut never splits a character.
+            (
+                format!("a{}.png", "é".repeat(100)),
+                format!("a{}.png", "é".repeat(57)),
+            ),
+            // Too long to be an extension.
+            (
+                format!("{}.{}", "x".repeat(200), "y".repeat(30)),
+                "x".repeat(120),
+            ),
+            // The cut leaves no space at the end.
+            (
+                format!("{} {}", "x".repeat(119), "y".repeat(50)),
+                "x".repeat(119),
+            ),
+        ];
+
+        for (raw, expected) in cases {
+            // Act
+            let name = clean_file_name(&raw);
+
+            // Assert
+            assert_eq!(name, expected, "from {raw:?}");
+            assert!(name.len() <= 120, "{name:?} is too long");
+            assert_eq!(clean_file_name(&name), name, "not stable for {raw:?}");
+        }
+    }
+
+    /// T242 AC-5: one request at a time, and only its own result counts.
+    #[test]
+    fn unknown_and_repeated_requests_are_refused() {
+        for first in TARGETS {
+            // Arrange
+            let mut requests = FileRequests::new();
+            assert!(!requests.deliver(1, FileOutcome::Cancelled));
+            let id = begin_png(&mut requests, first);
+
+            // Act, Assert: a second request is refused for every target.
+            for second in TARGETS {
+                assert_eq!(
+                    requests.begin(second, SafMimeType::PngImage),
+                    Err(FileRequestError::Busy),
+                    "{second:?} during {first:?}"
+                );
+            }
+
+            // An unknown id changes nothing.
+            for unknown in [0, id.get() + 1, u64::MAX] {
+                assert!(!requests.deliver(unknown, FileOutcome::Cancelled));
+            }
+            assert_eq!(requests.pending(), Some(id));
+            assert_eq!(requests.poll(), None);
+
+            // The same id counts once.
+            assert!(requests.deliver(id.get(), FileOutcome::Cancelled));
+            assert!(!requests.deliver(id.get(), FileOutcome::Cancelled));
+            assert!(requests.poll().is_some());
+            assert_eq!(requests.poll(), None);
+
+            // An aborted request gives no result and makes room for the next.
+            let aborted = begin_png(&mut requests, first);
+            requests.abort(id);
+            assert_eq!(requests.pending(), Some(aborted));
+            requests.abort(aborted);
+            assert_eq!(requests.pending(), None);
+            let next = begin_png(&mut requests, first);
+            assert!(!requests.deliver(aborted.get(), FileOutcome::Cancelled));
+            assert_eq!(requests.pending(), Some(next));
+            assert_eq!(requests.poll(), None);
+        }
+
+        for error in [
+            FileRequestError::Unsupported,
+            FileRequestError::Busy,
+            FileRequestError::GalleryNeedsPng,
+            FileRequestError::Write(String::new()),
+            FileRequestError::Launch,
+        ] {
+            assert!(!error.to_string().trim().is_empty(), "{error:?}");
+        }
+        assert!(
+            FileRequestError::Write("disk full".to_owned())
+                .to_string()
+                .contains("disk full")
+        );
+    }
 }

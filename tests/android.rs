@@ -877,3 +877,266 @@ fn android_script_supports_all_subcommands_and_reports_missing_tools() {
         assert_script_happy_paths(&tmp, &auto_home, &full_bin);
     }
 }
+
+/// The code of a Java class of the app, without its comment lines, so that a
+/// comment can neither satisfy nor break a check.
+fn java_code(class: &str) -> String {
+    read(&format!(
+        "packaging/android/app/src/main/java/io/github/umbender/draw/{class}.java"
+    ))
+    .lines()
+    .filter(|line| {
+        let line = line.trim_start();
+        !["//", "/*", "*"].iter().any(|mark| line.starts_with(mark))
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// The body of the Java method declared as `<type> name(…)`, by its braces.
+fn java_method<'a>(code: &'a str, name: &str) -> &'a str {
+    let start = code
+        .find(&format!(" {name}("))
+        .unwrap_or_else(|| panic!("no method `{name}`"));
+    let rest = &code[start..];
+    let open = rest
+        .find('{')
+        .unwrap_or_else(|| panic!("`{name}` has no body"));
+    let mut depth = 0usize;
+    for (at, ch) in rest[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return &rest[open..=open + at];
+        }
+    }
+    panic!("`{name}` is not closed")
+}
+
+fn assert_contains_all(what: &str, text: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(text.contains(needle), "{what}: missing `{needle}`:\n{text}");
+    }
+}
+
+fn assert_contains_none(what: &str, text: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(!text.contains(needle), "{what}: must not use `{needle}`");
+    }
+}
+
+/// T242 AC-2: a PNG goes to `Pictures/draw` through `MediaStore` from Android
+/// 10 on, hidden until it is complete, and no permission is asked for.
+#[test]
+fn android_gallery_uses_media_store_without_permissions() {
+    // Act
+    let bridge = java_code("FileBridge");
+
+    // Assert
+    assert_contains_all(
+        "FileBridge.java",
+        &bridge,
+        &[
+            "Build.VERSION_CODES.Q",
+            "MediaStore",
+            "RELATIVE_PATH",
+            "DIRECTORY_PICTURES",
+            "/draw\"",
+            "IS_PENDING",
+        ],
+    );
+    assert_contains_none(
+        "FileBridge.java",
+        &bridge,
+        &["requestPermissions", "EXTERNAL_STORAGE"],
+    );
+}
+
+/// T242 AC-3: the folder picker suggests name and type, and the copy runs on
+/// the worker thread with a stream that shortens an existing file.
+#[test]
+fn android_activity_creates_documents_off_the_main_thread() {
+    // Act
+    let bridge = java_code("FileBridge");
+    let activity = java_code("DrawActivity");
+
+    // Assert
+    assert_contains_all(
+        "FileBridge.java",
+        &bridge,
+        &[
+            "ACTION_CREATE_DOCUMENT",
+            "CATEGORY_OPENABLE",
+            "EXTRA_TITLE",
+            "setType(",
+            "\"wt\"",
+            "startActivityForResult(",
+            "newSingleThreadExecutor(",
+            "shutdown()",
+        ],
+    );
+    let result = java_method(&bridge, "onActivityResult");
+    assert_contains_all(
+        "FileBridge.onActivityResult",
+        result,
+        &["worker.execute(", "CANCELLED"],
+    );
+    let forward = java_method(&activity, "onActivityResult").replace("super.onActivityResult(", "");
+    assert_contains_all(
+        "DrawActivity.onActivityResult",
+        &forward,
+        &[".onActivityResult("],
+    );
+}
+
+/// T242 AC-4: other apps read a shared file only through a private provider
+/// that serves one folder, read-only, one granted address at a time.
+#[test]
+fn android_share_provider_is_private_and_scoped() {
+    // Arrange
+    let path = "packaging/android/app/src/main/AndroidManifest.xml";
+    let manifest = read(path);
+
+    // Act
+    let providers: Vec<&str> = manifest
+        .split("<provider")
+        .skip(1)
+        .map(|rest| rest.split('>').next().unwrap_or(rest))
+        .collect();
+    let provider = java_code("ShareProvider");
+    let bridge = java_code("FileBridge");
+
+    // Assert: the manifest.
+    assert_well_formed_xml(path, &manifest);
+    assert_eq!(providers.len(), 1, "{path}: expected one provider");
+    assert_contains_all(
+        path,
+        providers[0],
+        &[
+            "android:name=\".ShareProvider\"",
+            "android:authorities=\"${applicationId}.share\"",
+            "android:exported=\"false\"",
+            "android:grantUriPermissions=\"true\"",
+        ],
+    );
+
+    // Assert: the provider.
+    assert!(
+        provider.contains("getCanonicalFile") || provider.contains("getCanonicalPath"),
+        "ShareProvider.java must compare canonical paths:\n{provider}"
+    );
+    assert_contains_all(
+        "ShareProvider.java",
+        &provider,
+        &[
+            "extends ContentProvider",
+            "getCacheDir()",
+            "\"share\"",
+            "MODE_READ_ONLY",
+            "OpenableColumns",
+            "UnsupportedOperationException",
+        ],
+    );
+    assert_contains_none(
+        "ShareProvider.java",
+        &provider,
+        &[
+            "MODE_READ_WRITE",
+            "MODE_WRITE_ONLY",
+            "MODE_CREATE",
+            "MODE_TRUNCATE",
+            "MODE_APPEND",
+            "parseMode",
+        ],
+    );
+
+    // Assert: the share screen.
+    assert_contains_all(
+        "FileBridge.java",
+        &bridge,
+        &[
+            "ACTION_SEND",
+            "createChooser",
+            "ClipData",
+            "EXTRA_STREAM",
+            "FLAG_GRANT_READ_URI_PERMISSION",
+        ],
+    );
+    assert_contains_none(
+        "FileBridge.java",
+        &bridge,
+        &["FLAG_GRANT_WRITE_URI_PERMISSION"],
+    );
+}
+
+/// T242 AC-5: whatever goes wrong in Java becomes a failed result, with the
+/// codes that `FileOutcome::from_code` reads.
+#[test]
+fn android_file_bridge_reports_exceptions_as_failures() {
+    // Act
+    let bridge = java_code("FileBridge");
+    let activity = java_code("DrawActivity");
+
+    // Assert
+    assert_contains_all(
+        "FileBridge.java",
+        &bridge,
+        &[
+            "catch (Exception ",
+            "DONE = 0",
+            "CANCELLED = 1",
+            "FAILED = 2",
+            "nativeFileResult(",
+        ],
+    );
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &["native void nativeFileResult(long", "void sendFile(long"],
+    );
+}
+
+/// T242 AC-6: the APK asks for no permission and is stock SDK Java only.
+#[test]
+fn android_manifest_requests_no_permissions() {
+    // Arrange
+    let manifest = read("packaging/android/app/src/main/AndroidManifest.xml");
+    let mut files = Vec::new();
+    collect_android_source_files(&repo_root().join("packaging/android/app/src"), &mut files);
+    let with_extension = |wanted: &str| -> Vec<&std::path::PathBuf> {
+        files
+            .iter()
+            .filter(|file| file.extension().is_some_and(|ext| ext == wanted))
+            .collect()
+    };
+
+    // Act
+    let java = with_extension("java");
+    let kotlin = with_extension("kt");
+
+    // Assert
+    assert!(
+        !manifest.contains("uses-permission"),
+        "the app must not request a permission:\n{manifest}"
+    );
+    assert!(kotlin.is_empty(), "Kotlin sources: {kotlin:?}");
+    assert!(!java.is_empty(), "no Java sources found");
+    for file in java {
+        let source =
+            std::fs::read_to_string(file).unwrap_or_else(|err| panic!("{}: {err}", file.display()));
+        for import in source
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("import "))
+        {
+            let import = import.trim_start_matches("static ");
+            assert!(
+                import.starts_with("android.") || import.starts_with("java."),
+                "{}: not a stock SDK import: {import}",
+                file.display()
+            );
+        }
+    }
+}
