@@ -194,6 +194,7 @@ mod tests {
     use crate::shell::drawing_store::DrawingStore;
     use crate::shell::drawings_screen::{DrawingsScreen, RenameField};
     use crate::shell::message::Message;
+    use crate::shell::pages_panel::PagesPanel;
     use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
 
     /// A platform with Backs waiting, that looks at the files folder when the
@@ -427,6 +428,33 @@ mod tests {
     }
 
     #[test]
+    fn back_closes_the_page_menu_then_the_panel() {
+        // Arrange: the panel, with the menu of page 1, over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        let selected = rig.open();
+        let mut panel = PagesPanel::open(
+            &rig.editor,
+            rig.editor.viewport(),
+            rig.shell.insets,
+            rig.shell.ui.handedness,
+        );
+        panel.menu = Some(0);
+        rig.shell.pages = Some(panel);
+
+        for (layer, left) in [(BackLayer::SubMenu, Some(None)), (BackLayer::Menu, None)] {
+            // Act, Assert
+            assert_eq!(rig.topmost(), layer);
+            assert_eq!(rig.back(), BackOutcome::Closed, "{layer:?}");
+            let menu = rig.shell.pages.as_ref().map(|panel| panel.menu);
+            assert_eq!(menu, left, "{layer:?}");
+            assert_eq!(rig.open(), selected, "{layer:?}");
+        }
+        assert_eq!(rig.topmost(), BackLayer::Selection);
+        assert_eq!(rig.editor.document().len(), 1);
+    }
+
+    #[test]
     fn back_closes_the_rename_field_and_the_card_menu_first() {
         // Arrange
         let mut rig = Rig::new();
@@ -547,7 +575,7 @@ mod tests {
         // Arrange
         let mut rig = Rig::new();
         rig.select_all();
-        rig.shell.ui.popover = ActivePopover::Pages;
+        rig.shell.ui.popover = ActivePopover::Zoom;
         let mut platform = BackPlatform {
             backs: 2,
             ..BackPlatform::default()

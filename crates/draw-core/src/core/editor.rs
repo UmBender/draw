@@ -11112,6 +11112,102 @@ mod tests {
         assert!(!ed.can_undo() && !ed.can_redo());
     }
 
+    // ---- T251 page stamps ----------------------------------------------------
+
+    #[test]
+    fn page_stamp_follows_the_content() {
+        // Arrange: a rectangle on pages 1 and 2, nothing on page 3.
+        let mut ed = Editor::new();
+        for page in 0..2 {
+            go(&mut ed, page);
+            draw_rect(&mut ed);
+        }
+        go(&mut ed, 2);
+        let (first, second) = (ed.page_stamp(0), ed.page_stamp(1));
+        assert!(first.is_some() && second.is_some() && first != second);
+        assert_eq!((ed.page_stamp(2), ed.page_stamp(9)), (None, None));
+
+        // Act, Assert: a selection, a pan and another page shown are no change.
+        go(&mut ed, 0);
+        ed.apply(Command::Cancel);
+        ed.apply(Command::SelectAll);
+        ed.handle(InputEvent::Scroll {
+            pos: Vec2::new(10.0, 10.0),
+            delta: 3.0,
+        });
+        assert_eq!((ed.page_stamp(0), ed.page_stamp(1)), (first, second));
+
+        // Act, Assert: the stamp moves with the page, and a copy has the same.
+        assert!(act(&mut ed, PageAction::MoveLater, Some(0)));
+        assert_eq!((ed.page_stamp(0), ed.page_stamp(1)), (second, first));
+        assert!(act(&mut ed, PageAction::Duplicate, Some(0)));
+        let stamps = [0, 1, 2, 3].map(|page| ed.page_stamp(page));
+        assert_eq!(stamps, [second, second, first, None]);
+
+        // Act, Assert: an edit, its undo and its redo each give a new one.
+        go(&mut ed, 1);
+        let mut seen = vec![second];
+        for command in [None, Some(Command::Undo), Some(Command::Redo)] {
+            match command {
+                None => draw_rect(&mut ed),
+                Some(command) => assert!(ed.apply(command)),
+            }
+            let stamp = ed.page_stamp(1);
+            assert!(stamp.is_some() && !seen.contains(&stamp), "{command:?}");
+            seen.push(stamp);
+        }
+        assert_eq!((ed.page_stamp(0), ed.page_stamp(2)), (second, first));
+
+        // Act, Assert: a clear of another page, and its undo there.
+        assert!(act(&mut ed, PageAction::Clear, Some(0)));
+        assert_eq!(ed.page_stamp(0), None);
+        go(&mut ed, 0);
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.page_stamp(0).is_some() && ed.page_stamp(0) != second);
+
+        // Act, Assert: a background is content, with shapes or without.
+        for page in [2, 3] {
+            go(&mut ed, page);
+            let before = ed.page_stamp(page);
+            let image = background_image(8, 8, Vec2::ZERO, 1.0, [9; 4]);
+            assert!(ed.set_background(Some(image)));
+            let after = ed.page_stamp(page);
+            assert!(after.is_some() && after != before, "{page}");
+        }
+        assert!(ed.set_background(None));
+        assert_eq!(ed.page_stamp(3), None);
+
+        // Act, Assert: an opened file has new pages.
+        let old = [0, 1, 2].map(|page| ed.page_stamp(page));
+        let file = ed.file();
+        ed.apply_file(file);
+        for page in 0..3 {
+            let stamp = ed.page_stamp(page);
+            assert!(stamp.is_some() && !old.contains(&stamp), "{page}");
+        }
+    }
+
+    #[test]
+    fn page_stamp_is_not_compared() {
+        // Arrange: the same steps twice; page 1 is stored, page 2 is shown.
+        let drawn = || {
+            let mut ed = Editor::new();
+            for page in 0..2 {
+                go(&mut ed, page);
+                draw_rect(&mut ed);
+            }
+            ed
+        };
+        let (one, other) = (drawn(), drawn());
+
+        // Assert
+        for page in 0..2 {
+            assert_ne!(one.page_stamp(page), other.page_stamp(page));
+        }
+        assert!(one == other);
+        assert!(one.snapshot() == other.snapshot());
+    }
+
     #[test]
     fn page_undo_is_not_saved() {
         let mut ed = paged_editor(&[1, 0], 0);

@@ -6559,14 +6559,15 @@ mod tests {
         clippy::too_many_lines,
         reason = "one walk through the whole tablet UI, each step on the state of the last"
     )]
-    fn app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_page_drawer() {
+    fn app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_pages_panel() {
         // Arrange
         use crate::core::command::Command;
         use crate::core::input::{Modifiers, PointerButton};
         use crate::shell::command_palette::{QuickAction, touch_layout};
+        use crate::shell::pages_panel;
         use crate::shell::tablet_ui::{
-            ActivePopover, DockControlKind, SelectionControlKind, layout_dock, layout_popover,
-            layout_selection_bar,
+            ActivePopover, DockControlKind, SelectionControlKind, layout_dock, layout_page_buttons,
+            layout_popover, layout_selection_bar,
         };
         use draw_sys::android::lifecycle::SafeInsets;
 
@@ -6629,20 +6630,23 @@ mod tests {
         dispatch_with_shell(&mut editor, &mut shell, down(dup_pos), &mut effects);
         assert_eq!(editor.document().len(), 2);
 
-        // Act 3: open Pages drawer and switch to page 1
-        let pages_pos = dock_control_center(
-            &dock,
-            DockControlKind::OpenPopover(ActivePopover::Pages),
-            "Pages pill",
-        );
-        dispatch_with_shell(&mut editor, &mut shell, down(pages_pos), &mut effects);
-        assert_eq!(shell.ui.popover, ActivePopover::Pages);
-        let pop = must(layout_popover(&dock, &shell.ui, &editor), "Pages popover");
-        let tile1_pos = must(pop.page_drawer.as_ref(), "page drawer").tiles[1]
-            .rect
-            .center();
-        dispatch_with_shell(&mut editor, &mut shell, down(tile1_pos), &mut effects);
-        assert_eq!(editor.page(), 1);
+        // Act 3: open the Pages panel and add a blank page
+        let buttons = layout_page_buttons(viewport, shell.insets, &shell.ui, &editor);
+        let number_pos = must(buttons, "page buttons").number.center();
+        dispatch_with_shell(&mut editor, &mut shell, down(number_pos), &mut effects);
+        let panel = must(shell.pages.as_ref(), "Pages panel");
+        let hand = shell.ui.handedness;
+        let found = pages_panel::layout(panel, &editor, viewport, shell.insets, hand);
+        let add_pos = must(found.add, "Blank page card").center();
+        let lift = InputEvent::PointerUp {
+            pos: add_pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        };
+        dispatch_with_shell(&mut editor, &mut shell, down(add_pos), &mut effects);
+        dispatch_with_shell(&mut editor, &mut shell, lift, &mut effects);
+        assert_eq!(shell.pages, None);
+        assert_eq!((editor.page_count(), editor.page()), (2, 1));
         assert!(editor.page_has_shapes(0));
         assert!(!editor.page_has_shapes(1));
 
@@ -7435,28 +7439,242 @@ mod tests {
         )
     }
 
-    /// Clears the page with the button of the Pages panel.
-    fn clear_from_pages(rig: &mut ImeRig) {
-        use crate::shell::tablet_ui::{ActivePopover, DockControlKind};
+    /// Presses and lifts at `pos`.
+    fn tap_at(rig: &mut ImeRig, pos: Vec2) {
+        send(rig, press_at(pos));
+        let lift = InputEvent::PointerUp {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        };
+        send(rig, lift);
+    }
 
-        let shell = &mut rig.state.tablet_shell;
-        shell.ui.popover = ActivePopover::Pages;
-        let dock =
-            tablet_ui::layout_dock(rig.editor.viewport(), shell.insets, &shell.ui, &rig.editor);
-        let panel = tablet_ui::layout_popover(&dock, &shell.ui, &rig.editor);
-        let panel = must(panel, "Pages panel");
-        let clear = |c: &&tablet_ui::DockControl| c.kind == DockControlKind::ClearPage;
-        let pos = must(panel.controls.iter().find(clear), "ClearPage")
-            .rect
-            .center();
-        let state = &mut rig.state;
-        dispatch_with_shell(
-            &mut rig.editor,
-            &mut state.tablet_shell,
-            press_at(pos),
-            &mut state.effects,
-        );
-        state.tablet_shell.ui.popover = ActivePopover::None;
+    /// Opens the Pages panel with the page number in the corner.
+    fn open_pages(rig: &mut ImeRig) {
+        let shell = &rig.state.tablet_shell;
+        let viewport = rig.editor.viewport();
+        let buttons =
+            tablet_ui::layout_page_buttons(viewport, shell.insets, &shell.ui, &rig.editor);
+        tap_at(rig, must(buttons, "page buttons").number.center());
+        assert!(rig.state.tablet_shell.pages.is_some());
+    }
+
+    /// The open Pages panel as it is on the screen.
+    fn pages_layout(rig: &ImeRig) -> PanelLayout {
+        let shell = &rig.state.tablet_shell;
+        let panel = must(shell.pages.as_ref(), "Pages panel");
+        let hand = shell.ui.handedness;
+        pages_panel::layout(
+            panel,
+            &rig.editor,
+            rig.editor.viewport(),
+            shell.insets,
+            hand,
+        )
+    }
+
+    /// Taps `action` in the menu of `page`; the panel is open.
+    fn choose_for_page(rig: &mut ImeRig, page: usize, action: PageMenuAction) {
+        let cards = pages_layout(rig).cards;
+        let card = must(cards.into_iter().find(|card| card.page == page), "card");
+        tap_at(rig, card.more.center());
+        let menu = must(pages_layout(rig).menu, "page menu");
+        let row = menu.into_iter().find(|(found, _)| *found == action);
+        tap_at(rig, must(row, "row").1.center());
+    }
+
+    /// Clears the page shown with the menu of the Pages panel.
+    fn clear_from_pages(rig: &mut ImeRig) {
+        open_pages(rig);
+        let page = rig.editor.page();
+        choose_for_page(rig, page, PageMenuAction::Clear);
+    }
+
+    /// Three pages with 1, 2 and 3 shapes, showing `page`.
+    fn three_pages(page: usize) -> ImeRig {
+        let mut rig = ImeRig::new(true);
+        for at in 0..3 {
+            rig.editor.apply(Command::GoToPage(at));
+            for _ in 0..=at {
+                draw_rect(&mut rig.editor);
+            }
+        }
+        rig.editor.apply(Command::GoToPage(page));
+        assert_eq!(shape_counts(&rig), [1, 2, 3]);
+        rig
+    }
+
+    /// How many shapes each page has.
+    fn shape_counts(rig: &ImeRig) -> Vec<usize> {
+        let count = |page| rig.editor.page_document(page).map_or(0, |doc| doc.len());
+        (0..rig.editor.page_count()).map(count).collect()
+    }
+
+    // ---- T251 pages panel ----------------------------------------------------
+
+    use crate::shell::pages_panel::{self, PageMenuAction, PanelLayout};
+
+    #[test]
+    fn pages_panel_runs_what_was_asked() {
+        use crate::core::command::PageAction;
+        use crate::shell::export_menu::ExportWhat;
+        use crate::shell::tablet_ui::ActivePopover;
+
+        for (action, commands, counts) in [
+            (
+                PageMenuAction::AddAfter,
+                vec![Command::Page(PageAction::Add, Some(1))],
+                vec![1, 2, 0, 3],
+            ),
+            (
+                PageMenuAction::Duplicate,
+                vec![Command::Page(PageAction::Duplicate, Some(1))],
+                vec![1, 2, 2, 3],
+            ),
+            (
+                PageMenuAction::MoveEarlier,
+                vec![Command::Page(PageAction::MoveEarlier, Some(1))],
+                vec![2, 1, 3],
+            ),
+            (
+                PageMenuAction::MoveLater,
+                vec![Command::Page(PageAction::MoveLater, Some(1))],
+                vec![1, 3, 2],
+            ),
+            (
+                PageMenuAction::Export,
+                vec![Command::GoToPage(1)],
+                vec![1, 2, 3],
+            ),
+            (
+                PageMenuAction::Clear,
+                vec![Command::GoToPage(1), Command::ClearAll],
+                vec![1, 0, 3],
+            ),
+            (
+                PageMenuAction::Delete,
+                vec![Command::Page(PageAction::Delete, Some(1))],
+                vec![1, 3],
+            ),
+        ] {
+            // Arrange: the same drawing, changed by the commands alone.
+            let mut wanted = three_pages(0);
+            for command in commands {
+                wanted.editor.apply(command);
+            }
+            let mut rig = three_pages(0);
+            rig.state.tablet_shell.ui.export.what = ExportWhat::Selection;
+            open_pages(&mut rig);
+
+            // Act
+            choose_for_page(&mut rig, 1, action);
+
+            // Assert
+            assert_eq!(shape_counts(&rig), counts, "{action:?}");
+            assert_eq!(rig.editor.page(), wanted.editor.page(), "{action:?}");
+            let shell = &rig.state.tablet_shell;
+            let moves = matches!(
+                action,
+                PageMenuAction::MoveEarlier | PageMenuAction::MoveLater
+            );
+            let menu = shell.pages.as_ref().map(|panel| panel.menu);
+            assert_eq!(menu, moves.then_some(None), "{action:?}");
+            let exports = action == PageMenuAction::Export;
+            assert_eq!(shell.ui.popover == ActivePopover::Export, exports);
+            assert_eq!(shell.ui.export.what == ExportWhat::Page, exports);
+            let speaks = matches!(action, PageMenuAction::Clear | PageMenuAction::Delete);
+            assert_eq!(said(&rig).is_some(), speaks, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn pages_panel_shows_a_page_or_closes() {
+        // Act, Assert: a card shows its page.
+        let mut rig = three_pages(0);
+        open_pages(&mut rig);
+        let preview = pages_layout(&rig).cards[2].preview.center();
+        tap_at(&mut rig, preview);
+        assert_eq!(rig.editor.page(), 2);
+        assert_eq!(rig.state.tablet_shell.pages, None);
+
+        // Act, Assert: the dots leave it open, a tap beside it only closes it.
+        open_pages(&mut rig);
+        let dots = pages_layout(&rig).dots.center();
+        tap_at(&mut rig, dots);
+        assert!(rig.state.tablet_shell.pages.is_some());
+        let frame = pages_layout(&rig).frame;
+        tap_at(&mut rig, frame.min - Vec2::new(4.0, 4.0));
+        assert_eq!(rig.state.tablet_shell.pages, None);
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(rig.editor.page(), 2);
+        assert_eq!(shape_counts(&rig), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_moved_page_stays_in_view() {
+        // Arrange: the last page that is wholly in view, of 40.
+        let mut rig = ImeRig::new(true);
+        rig.editor.apply(Command::GoToPage(39));
+        rig.editor.apply(Command::GoToPage(0));
+        open_pages(&mut rig);
+        let whole = |found: &PanelLayout, page: usize| {
+            let clip = found.clip;
+            found.cards.iter().any(|c| {
+                c.page == page
+                    && c.card.min.y >= clip.min.y - 0.1
+                    && c.card.max.y <= clip.max.y + 0.1
+            })
+        };
+        let found = pages_layout(&rig);
+        let page = must((0..39).rev().find(|page| whole(&found, *page)), "card");
+
+        // Act
+        choose_for_page(&mut rig, page, PageMenuAction::MoveLater);
+
+        // Assert
+        assert!(whole(&pages_layout(&rig), page + 1), "{page}");
+    }
+
+    #[test]
+    fn clear_and_delete_of_a_page_offer_undo() {
+        for shown in 0..3 {
+            for (action, text, counts) in [
+                (PageMenuAction::Clear, "Page 2 cleared", vec![1, 0, 3]),
+                (PageMenuAction::Delete, "Page 2 deleted", vec![1, 3]),
+            ] {
+                // Arrange
+                let mut rig = three_pages(shown);
+                open_pages(&mut rig);
+
+                // Act
+                choose_for_page(&mut rig, 1, action);
+
+                // Assert
+                assert_eq!(shape_counts(&rig), counts, "{shown} {action:?}");
+                assert_eq!(said(&rig), Some(text), "{shown}");
+                let message = must(rig.state.tablet_shell.messages.message(), "message");
+                let undo = MessageAction::Undo {
+                    revision: rig.editor.document_revision(),
+                    page: rig.editor.page(),
+                };
+                assert_eq!(message.action, Some(undo), "{shown} {action:?}");
+
+                // Act, Assert: the button brings all of it back.
+                let (button, _) = message_spots(&rig);
+                tap_at(&mut rig, button);
+                assert_eq!(shape_counts(&rig), [1, 2, 3], "{shown} {action:?}");
+                assert_eq!(said(&rig), None);
+            }
+        }
+
+        // Act, Assert: with only locked shapes nothing changes or is said.
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+        rig.editor.apply(Command::SelectAll);
+        rig.editor.apply(Command::LockSelection);
+        clear_from_pages(&mut rig);
+        assert_eq!((shape_counts(&rig), said(&rig)), (vec![1], None));
     }
 
     /// Centres of the button and of the text of the message on the screen.
