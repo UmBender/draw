@@ -3820,25 +3820,36 @@ mod tests {
         let low = Vec2::new(540.0, 360.0);
         let editor = editor_with_pages(low, 3, 1);
         let mut covered = 0;
-        for popover in [
-            ActivePopover::Style,
-            ActivePopover::Export,
-            ActivePopover::Drawing,
+        for (dock_edge, handedness, popover) in [
+            (
+                DockEdge::Left,
+                Handedness::RightHanded,
+                ActivePopover::Export,
+            ),
+            (
+                DockEdge::Right,
+                Handedness::RightHanded,
+                ActivePopover::Export,
+            ),
+            (
+                DockEdge::Right,
+                Handedness::LeftHanded,
+                ActivePopover::Drawing,
+            ),
         ] {
-            for handedness in HANDS {
-                let mut state = TabletUiState {
-                    popover,
-                    handedness,
-                    ..TabletUiState::default()
-                };
-                let pos = page_corner(low, &state, &editor).number.center();
-                let dock = layout_dock(low, SafeInsets::default(), &state, &editor);
-                let over = must(layout_popover(&dock, &state, &editor), "popover");
-                if over.frame.contains(pos) {
-                    covered += 1;
-                    let routed = press_at(low, &mut state, &editor, pos);
-                    assert_ne!(routed, TabletRoute::OpenPages, "{popover:?}");
-                }
+            let mut state = TabletUiState {
+                popover,
+                handedness,
+                dock_edge,
+                ..TabletUiState::default()
+            };
+            let pos = page_corner(low, &state, &editor).number.center();
+            let dock = layout_dock(low, SafeInsets::default(), &state, &editor);
+            let over = must(layout_popover(&dock, &state, &editor), "popover");
+            if over.frame.contains(pos) {
+                covered += 1;
+                let routed = press_at(low, &mut state, &editor, pos);
+                assert_ne!(routed, TabletRoute::OpenPages, "{dock_edge:?}");
             }
         }
         assert!(covered > 0, "no popover is over the corner");

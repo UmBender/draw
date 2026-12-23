@@ -7598,11 +7598,23 @@ mod tests {
         assert_eq!(rig.editor.page(), 2);
         assert_eq!(rig.state.tablet_shell.pages, None);
 
-        // Act, Assert: the dots leave it open, a tap beside it only closes it.
+        // Act, Assert: the footer changes the canvas and leaves it open.
+        let png = crate::shell::export::encode_png(64, 32, &[200; 64 * 32 * 4]);
+        let png = must(png.ok(), "PNG");
+        let image = crate::core::background::BackgroundImage::from_png(png, Vec2::ZERO, 1.0);
+        rig.editor.load_background(must(image.ok(), "background"));
         open_pages(&mut rig);
+        let dotted = rig.editor.helpers().grid_snap;
         let dots = pages_layout(&rig).dots.center();
         tap_at(&mut rig, dots);
+        assert_eq!(rig.editor.helpers().grid_snap, !dotted);
         assert!(rig.state.tablet_shell.pages.is_some());
+        let clear = must(pages_layout(&rig).clear_background, "remove the background");
+        tap_at(&mut rig, clear.center());
+        assert!(rig.editor.background().is_none());
+        assert!(rig.state.tablet_shell.pages.is_some());
+
+        // Act, Assert: a tap beside it only closes it.
         let frame = pages_layout(&rig).frame;
         tap_at(&mut rig, frame.min - Vec2::new(4.0, 4.0));
         assert_eq!(rig.state.tablet_shell.pages, None);
