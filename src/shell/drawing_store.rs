@@ -36,6 +36,8 @@ pub struct DrawingStore {
     /// The running write; it answers the path it wrote.
     writer: Option<JoinHandle<Result<PathBuf, String>>>,
     failure: Option<String>,
+    /// How many writes failed since the start.
+    failed_writes: u32,
 }
 
 impl DrawingStore {
@@ -57,6 +59,7 @@ impl DrawingStore {
             on_disk: Some(editor.file().to_text()),
             writer: None,
             failure: None,
+            failed_writes: 0,
         }
     }
 
@@ -151,7 +154,7 @@ impl DrawingStore {
     /// How many writes failed since the start.
     #[must_use]
     pub fn failed_writes(&self) -> u32 {
-        todo!()
+        self.failed_writes
     }
 
     /// The thread of the running write, if any.
@@ -202,6 +205,7 @@ impl DrawingStore {
                 diag::log(level, &line);
                 self.on_disk = None;
                 self.failure = Some(failure);
+                self.failed_writes = self.failed_writes.saturating_add(1);
             }
         }
     }

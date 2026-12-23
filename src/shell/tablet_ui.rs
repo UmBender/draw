@@ -11,7 +11,7 @@ use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
-use crate::shell::message::{Message, MessageTap};
+use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::ui_shapes::Icon;
@@ -711,18 +711,155 @@ pub fn layout_message(
     editor: &Editor,
     message: &Message,
 ) -> MessageLayout {
-    todo!()
+    let safe = safe_rect(viewport, insets);
+    let mut limit = safe
+        .max
+        .y
+        .min(sanitize_non_neg(viewport.y) - f32::from(state.ime_bottom_dp));
+    if let Some(bar) = layout_tex_bar(viewport, insets, state, editor) {
+        limit = limit.min(bar.frame.min.y);
+    }
+    let bottom = limit - FLOAT_GAP_DP;
+    let left = safe.min.x + FLOAT_GAP_DP;
+    let right = safe.max.x - FLOAT_GAP_DP;
+
+    let centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    let dock = layout_dock(viewport, insets, state, editor).frame;
+    let gap = Vec2::new(FLOAT_GAP_DP, FLOAT_GAP_DP);
+    let kept_clear = Aabb::from_corners(dock.min - gap, dock.max + gap);
+    if disjoint(centred.frame, kept_clear) {
+        return centred;
+    }
+    let before = (left, kept_clear.min.x);
+    let after = (kept_clear.max.x, right);
+    let side = if before.1 - before.0 >= after.1 - after.0 {
+        before
+    } else {
+        after
+    };
+    if side.1 - side.0 >= MESSAGE_SIDE_MIN_DP {
+        let middle = f32::midpoint(side.0, side.1);
+        place_message(message, side, middle, bottom, safe)
+    } else {
+        let above = bottom.min(kept_clear.min.y);
+        place_message(message, (left, right), safe.center().x, above, safe)
+    }
+}
+
+/// Lays `message` out at most as wide as `span`, centred on `middle`, with
+/// its lower edge at `bottom`.
+fn place_message(
+    message: &Message,
+    span: (f32, f32),
+    middle: f32,
+    bottom: f32,
+    safe: Aabb,
+) -> MessageLayout {
+    let width = (span.1 - span.0).clamp(0.0, MESSAGE_MAX_WIDTH_DP);
+    let button_width = message.action.map(|action| {
+        let label = ui_text::measure(action.label(), LABEL_TEXT_PX).width;
+        (label + 2.0 * MESSAGE_PAD_DP).max(MIN_TARGET_DP)
+    });
+    // What the frame holds besides the text.
+    let around = MESSAGE_PAD_DP
+        + button_width.map_or(MESSAGE_PAD_DP, |button| FLOAT_GAP_DP + button + DOCK_PAD_DP);
+    let lines = wrap_message(&message.text, width - around);
+    let text_width = lines
+        .iter()
+        .map(|line| ui_text::measure(line, LABEL_TEXT_PX).width)
+        .fold(0.0, f32::max);
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a message has a handful of lines"
+    )]
+    let text_height = lines.len() as f32 * MESSAGE_LINE_DP;
+    let size = Vec2::new(
+        text_width + around,
+        (text_height + 2.0 * MESSAGE_PAD_Y_DP).max(MESSAGE_MIN_HEIGHT_DP),
+    );
+    let origin = clamp_origin_in_safe(
+        Vec2::new(middle - size.x * 0.5, bottom - size.y),
+        size,
+        safe,
+    );
+    let frame = Aabb::from_corners(origin, origin + size);
+    let text_min = Vec2::new(
+        frame.min.x + MESSAGE_PAD_DP,
+        frame.center().y - text_height * 0.5,
+    );
+    let text = Aabb::from_corners(text_min, text_min + Vec2::new(text_width, text_height));
+    let button = button_width.map(|button| {
+        let min = Vec2::new(
+            frame.max.x - DOCK_PAD_DP - button,
+            frame.center().y - MIN_TARGET_DP * 0.5,
+        );
+        Aabb::from_corners(min, min + Vec2::new(button, MIN_TARGET_DP))
+    });
+    MessageLayout {
+        frame,
+        text,
+        lines,
+        button,
+    }
+}
+
+/// Breaks `text` on spaces into lines at most `width` wide; a word longer
+/// than a line is broken where it fills one.
+fn wrap_message(text: &str, width: f32) -> Vec<String> {
+    let fits = |line: &str| ui_text::measure(line, LABEL_TEXT_PX).width <= width;
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            let joined = format!("{line} {word}");
+            if fits(&joined) {
+                line = joined;
+                continue;
+            }
+            lines.push(std::mem::take(&mut line));
+        }
+        for ch in word.chars() {
+            line.push(ch);
+            // A line holds one character at least.
+            if !fits(&line) && line.chars().count() > 1 {
+                line.pop();
+                lines.push(std::mem::replace(&mut line, ch.to_string()));
+            }
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 /// What a tap at `pos` hits; `None` outside the message.
 #[must_use]
 pub fn message_tap(layout: &MessageLayout, pos: Vec2) -> Option<MessageTap> {
-    todo!()
+    if layout.button.is_some_and(|button| button.contains(pos)) {
+        Some(MessageTap::Action)
+    } else {
+        layout.frame.contains(pos).then_some(MessageTap::Body)
+    }
 }
 
 /// Draws the message.
 pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, message: &Message) {
-    todo!()
+    let (background, text, button) = match message.kind {
+        MessageKind::Done => (theme::INK, MESSAGE_TEXT, MESSAGE_BUTTON_TEXT),
+        MessageKind::Failed => (MESSAGE_FAILED_BG, MESSAGE_TEXT, MESSAGE_TEXT),
+    };
+    ui_shapes::fill(ctx, layout.frame, CARD_RADIUS_DP, hex_color(background));
+    let offset = ui_text::measure("A", LABEL_TEXT_PX).offset_y;
+    let mut middle = layout.text.min.y + MESSAGE_LINE_DP * 0.5;
+    for line in &layout.lines {
+        let y = middle + offset * 0.5;
+        ctx.draw_menu_label(line, layout.text.min.x, y, LABEL_TEXT_PX, hex_color(text));
+        middle += MESSAGE_LINE_DP;
+    }
+    if let Some((rect, action)) = layout.button.zip(message.action) {
+        draw_centered_text(ctx, action.label(), rect, hex_color(button));
+    }
 }
 
 /// Text `key` inserts and how many characters the caret then steps back;
@@ -1060,6 +1197,24 @@ const FLOAT_GAP_DP: f32 = 8.0;
 const SELECTION_CLEARANCE_DP: f32 = 16.0;
 /// Text size for dock and popover labels in logical pixels.
 const LABEL_TEXT_PX: u16 = 13;
+/// Widest a result message gets in dp (T241).
+const MESSAGE_MAX_WIDTH_DP: f32 = 480.0;
+/// Lowest a result message gets in dp.
+const MESSAGE_MIN_HEIGHT_DP: f32 = 56.0;
+/// A free side of the dock narrower than this takes no message.
+const MESSAGE_SIDE_MIN_DP: f32 = 240.0;
+/// Horizontal padding of a message in dp.
+const MESSAGE_PAD_DP: f32 = 16.0;
+/// Vertical padding of a message in dp.
+const MESSAGE_PAD_Y_DP: f32 = 8.0;
+/// Height of one line of a message in dp.
+const MESSAGE_LINE_DP: f32 = 18.0;
+/// Text of a done message.
+const MESSAGE_TEXT: u32 = 0x0018_1616;
+/// Button text of a done message.
+const MESSAGE_BUTTON_TEXT: u32 = 0x001c_4a63;
+/// Background of a failed message.
+const MESSAGE_FAILED_BG: u32 = 0x00f0_b9b3;
 
 /// Sanitizes a non-negative dimension or inset value; non-finite or negative
 /// values become `0.0`.

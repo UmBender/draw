@@ -202,7 +202,7 @@ pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, mess
 - [x] spec — `docs(T241): …`
 - [x] tests — `test(T241): …`
 - [x] models — `feat(T241): …`
-- [ ] behaviour — `feat(T241): …`
+- [x] behaviour — `feat(T241): …`
 - [ ] quality — `chore(T241): …`
 - [ ] docs — `docs(T241): …`
 

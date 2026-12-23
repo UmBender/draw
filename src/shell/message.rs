@@ -1,7 +1,7 @@
 //! Result messages of the tablet interface: what an action did, with at most
 //! one button for the next step (T241).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::core::command::Command;
@@ -11,6 +11,8 @@ use crate::shell::export::ExportError;
 pub const SHOWN: Duration = Duration::from_secs(4);
 /// How long a message with an action stays.
 pub const SHOWN_WITH_ACTION: Duration = Duration::from_secs(8);
+/// How the reason of a failure names a full storage (`ENOSPC`).
+const STORAGE_FULL: &str = "(os error 28)";
 
 /// Whether the message reports work done or a failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,13 +45,21 @@ impl MessageAction {
     /// The text of the button.
     #[must_use]
     pub const fn label(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Undo { .. } => "Undo",
+            Self::SaveAgain | Self::ExportPngAgain | Self::ExportSvgAgain => "Try again",
+        }
     }
 
     /// The command the button runs.
     #[must_use]
     pub const fn command(self) -> Command {
-        todo!()
+        match self {
+            Self::Undo { .. } => Command::Undo,
+            Self::SaveAgain => Command::SaveFile,
+            Self::ExportPngAgain => Command::ExportView,
+            Self::ExportSvgAgain => Command::ExportSvg,
+        }
     }
 }
 
@@ -68,49 +78,103 @@ impl Message {
     /// A message of work done, with no button.
     #[must_use]
     pub fn done(text: impl Into<String>) -> Self {
-        todo!()
+        Self {
+            text: text.into(),
+            kind: MessageKind::Done,
+            action: None,
+        }
     }
 
     /// A message of a failure, with no button.
     #[must_use]
     pub fn failed(text: impl Into<String>) -> Self {
-        todo!()
+        Self {
+            text: text.into(),
+            kind: MessageKind::Failed,
+            action: None,
+        }
     }
 
     /// The same message with a button for `action`.
     #[must_use]
     pub fn with_action(self, action: MessageAction) -> Self {
-        todo!()
+        Self {
+            action: Some(action),
+            ..self
+        }
     }
 
     /// How long it is shown; `None` stays until tapped or replaced.
     #[must_use]
     pub fn lifetime(&self) -> Option<Duration> {
-        todo!()
+        match (self.kind, self.action) {
+            (MessageKind::Failed, _) => None,
+            (MessageKind::Done, Some(_)) => Some(SHOWN_WITH_ACTION),
+            (MessageKind::Done, None) => Some(SHOWN),
+        }
     }
 
     /// Page `page` (from 0) was cleared, which made revision `revision`.
     #[must_use]
     pub fn page_cleared(page: usize, locked_left: bool, revision: u64) -> Self {
-        todo!()
+        let number = page.saturating_add(1);
+        let locked = if locked_left {
+            ". What is locked stayed"
+        } else {
+            ""
+        };
+        Self::done(format!("Page {number} cleared{locked}"))
+            .with_action(MessageAction::Undo { revision, page })
     }
 
     /// How a PNG export went.
     #[must_use]
     pub fn png_exported(result: &Result<PathBuf, ExportError>) -> Self {
-        todo!()
+        Self::exported(result, "PNG", MessageAction::ExportPngAgain)
     }
 
     /// How an SVG export went.
     #[must_use]
     pub fn svg_exported(result: &Result<PathBuf, ExportError>) -> Self {
-        todo!()
+        Self::exported(result, "SVG", MessageAction::ExportSvgAgain)
     }
 
     /// A save failed for `reason`.
     #[must_use]
     pub fn save_failed(reason: &str) -> Self {
-        todo!()
+        Self::failure("Could not save", reason).with_action(MessageAction::SaveAgain)
+    }
+
+    /// How the export of a `format` file went; `again` retries it.
+    fn exported(
+        result: &Result<PathBuf, ExportError>,
+        format: &str,
+        again: MessageAction,
+    ) -> Self {
+        match result {
+            Ok(path) => Self::done(saved_to(path)),
+            Err(err) => Self::failure(&format!("Could not export the {format}"), &err.to_string())
+                .with_action(again),
+        }
+    }
+
+    /// `what` failed; of the `reason` only a full storage is said, the rest
+    /// is in the log.
+    fn failure(what: &str, reason: &str) -> Self {
+        if reason.contains(STORAGE_FULL) {
+            Self::failed(format!("{what}: the storage is full"))
+        } else {
+            Self::failed(what)
+        }
+    }
+}
+
+/// Names the folder and the file of `path`, never the whole path.
+fn saved_to(path: &Path) -> String {
+    let file = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    match path.parent().and_then(Path::file_name) {
+        Some(folder) => format!("Saved to {}: {file}", folder.to_string_lossy()),
+        None => format!("Saved: {file}"),
     }
 }
 
@@ -136,36 +200,65 @@ pub struct MessageBoard {
 impl MessageBoard {
     /// Shows `message` instead of any other, with its own full time.
     pub fn show(&mut self, message: Message, now: Instant) {
-        todo!()
+        self.until = message
+            .lifetime()
+            .and_then(|life| now.checked_add(life));
+        self.message = Some(message);
+        self.changed = true;
     }
 
     /// The message on the screen.
     #[must_use]
     pub fn message(&self) -> Option<&Message> {
-        todo!()
+        self.message.as_ref()
     }
 
     /// Hides a message whose time is over. True once after every change of
     /// what is shown (`show`, `tap`, `drop_stale`, the end): redraw.
     pub fn tick(&mut self, now: Instant) -> bool {
-        todo!()
+        if self.until.is_some_and(|until| now >= until) {
+            self.close();
+        }
+        std::mem::take(&mut self.changed)
     }
 
     /// Time left until `tick` hides the message; `None` when nothing waits.
     #[must_use]
     pub fn wake_in(&self, now: Instant) -> Option<Duration> {
-        todo!()
+        self.until
+            .map(|until| until.saturating_duration_since(now))
     }
 
     /// `Action` closes the message and answers its action. `Body` closes a
     /// failure, leaves a done message and answers `None`.
     pub fn tap(&mut self, tap: MessageTap) -> Option<MessageAction> {
-        todo!()
+        let message = self.message.as_ref()?;
+        let (action, closes) = match tap {
+            MessageTap::Action => (message.action, message.action.is_some()),
+            MessageTap::Body => (None, message.kind == MessageKind::Failed),
+        };
+        if closes {
+            self.close();
+        }
+        action
     }
 
     /// Closes an Undo message made for another revision or page.
     pub fn drop_stale(&mut self, revision: u64, page: usize) {
-        todo!()
+        let stale = matches!(
+            self.message.as_ref().and_then(|message| message.action),
+            Some(MessageAction::Undo { revision: made, page: on }) if (made, on) != (revision, page)
+        );
+        if stale {
+            self.close();
+        }
+    }
+
+    /// Takes the message off the screen.
+    fn close(&mut self) {
+        self.message = None;
+        self.until = None;
+        self.changed = true;
     }
 }
 
@@ -183,7 +276,19 @@ impl SaveWatch {
     /// [`Message::save_failed`]. Else, failing before and `failure` is `None`
     /// now: "Saved". Else `None`.
     pub fn turn(&mut self, failed_writes: u32, failure: Option<&str>) -> Option<Message> {
-        todo!()
+        let failed_again = failed_writes > self.seen;
+        self.seen = failed_writes;
+        match failure {
+            Some(reason) if failed_again => {
+                self.failing = true;
+                Some(Message::save_failed(reason))
+            }
+            None if self.failing => {
+                self.failing = false;
+                Some(Message::done("Saved"))
+            }
+            _ => None,
+        }
     }
 }
 
