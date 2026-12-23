@@ -7403,7 +7403,16 @@ mod tests {
         let mut rig = ImeRig::new(true);
         rig.platform.backs = 1;
 
-        // Act, Assert: a Back on the bare canvas asks to leave, once.
+        // Act, Assert: a Back on the bare canvas asks for the drawings, once.
+        let gathered = rig.gather();
+        assert!(gathered.open_drawings && !gathered.leave);
+        let gathered = rig.gather();
+        assert!(!gathered.open_drawings && !gathered.leave);
+
+        // Act, Assert: a Back on the drawings asks to leave, once.
+        let screen = DrawingsScreen::new(Path::new("no-such-folder"), None);
+        rig.state.tablet_shell.drawings = Some(screen);
+        rig.platform.backs = 1;
         assert!(rig.gather().leave);
         assert!(!rig.gather().leave);
 
@@ -7420,6 +7429,124 @@ mod tests {
         assert!(at("tick_store(&mut platform") < at("gathered.leave"));
         assert!(at("gathered.leave") < at("back::leave("));
         assert!(at("back::leave(") < at("should_exit(platform.close_state()"));
+
+        // Assert: the loop opens the drawings, serves them and makes previews.
+        for call in [
+            "gathered.open_drawings",
+            "drawings_screen::serve(",
+            "drawings_screen::draw(",
+            ".prune(",
+        ] {
+            assert!(code.contains(call), "app.rs does not use {call}");
+        }
+    }
+
+    // ---- drawings screen (T247) ----------------------------------------------
+
+    use crate::shell::drawings::DrawingEntry;
+    use crate::shell::drawings_screen::{self, DrawingsScreen, RenameField, ScreenRequest};
+
+    /// A rig with the drawings screen open over one drawing, and the middle
+    /// of its preview.
+    fn drawings_rig() -> (ImeRig, Vec2) {
+        let mut rig = ImeRig::new(true);
+        let mut screen = DrawingsScreen::new(Path::new("no-such-folder"), None);
+        screen.entries.push(DrawingEntry {
+            path: PathBuf::from("A.draw"),
+            name: "A".to_owned(),
+            modified: std::time::SystemTime::UNIX_EPOCH,
+            bytes: 1,
+            pages: Ok(1),
+        });
+        let insets = rig.state.tablet_shell.insets;
+        let layout = drawings_screen::layout(&screen, rig.editor.viewport(), insets);
+        let card = must(layout.cards.first(), "card").preview.center();
+        rig.state.tablet_shell.drawings = Some(screen);
+        (rig, card)
+    }
+
+    #[test]
+    fn the_drawings_screen_takes_every_touch() {
+        use draw_sys::android::input::MotionAction;
+
+        let open = Some(ScreenRequest::Open(PathBuf::from("A.draw")));
+        for tool in [None, Some(ToolType::Finger), Some(ToolType::Stylus)] {
+            // Arrange: the Text tool opens a text wherever the canvas is hit.
+            let (mut rig, card) = drawings_rig();
+            let camera = *rig.editor.camera();
+            for (pos, asked) in [(ImeRig::TEXT_POS, None), (card, open.clone())] {
+                // Act
+                match tool {
+                    Some(tool) => rig.tap(tool, pos, 1_000),
+                    None => rig.click(pos),
+                }
+
+                // Assert
+                assert_eq!(rig.state.tablet_shell.drawing_asked, asked, "{tool:?}");
+                assert!(rig.editor.text_edit().is_none(), "{tool:?}");
+            }
+            assert_eq!(rig.editor.document().len(), 0, "{tool:?}");
+            assert_eq!(*rig.editor.camera(), camera, "{tool:?}");
+        }
+
+        // Act: a second finger, while the first one rests on the card.
+        let (mut rig, card) = drawings_rig();
+        let camera = *rig.editor.camera();
+        rig.queue_touch(MotionAction::Down, ToolType::Finger, card, 1_000);
+        rig.frame();
+        for (action, x, time_ms) in [
+            (MotionAction::PointerDown, 640.0, 1_010),
+            (MotionAction::Move, 900.0, 1_020),
+            (MotionAction::PointerUp, 900.0, 1_030),
+        ] {
+            rig.queue_touch(action, ToolType::Finger, card, time_ms);
+            let batch = must(rig.platform.batches.last_mut(), "batch");
+            let mut second = batch.current[0].clone();
+            second.pointer_id = 1;
+            (second.x, second.y) = (x, 600.0);
+            batch.current.push(second);
+            batch.action_index = 1;
+            rig.frame();
+        }
+
+        // Assert: it reaches neither the canvas nor the card.
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(*rig.editor.camera(), camera);
+        assert_eq!(rig.state.tablet_shell.drawing_asked, None);
+
+        // Act, Assert: a cancelled finger opens nothing.
+        rig.queue_touch(MotionAction::Cancel, ToolType::Finger, card, 1_040);
+        rig.frame();
+        assert_eq!(rig.state.tablet_shell.drawing_asked, None);
+        assert!(rig.state.tablet_shell.drawings.is_some());
+    }
+
+    #[test]
+    fn the_keyboard_follows_the_rename_field() {
+        // Arrange
+        let (mut rig, _) = drawings_rig();
+        rig.frame();
+        assert_eq!(rig.platform.ime_calls, [] as [bool; 0]);
+
+        // Act, Assert: it opens with the field, once.
+        let screen = must(rig.state.tablet_shell.drawings.as_mut(), "screen");
+        screen.rename = Some(RenameField {
+            path: PathBuf::from("A.draw"),
+            text: "A".to_owned(),
+            error: None,
+        });
+        rig.settle();
+        assert_eq!(rig.platform.ime_calls, [true]);
+
+        // Act, Assert: the keys go to the field.
+        rig.type_char('b');
+        let screen = must(rig.state.tablet_shell.drawings.as_ref(), "screen");
+        assert_eq!(must(screen.rename.as_ref(), "field").text, "Ab");
+
+        // Act, Assert: Back closes the field and the keyboard in one turn.
+        rig.platform.backs = 1;
+        assert!(!rig.gather().leave);
+        assert_eq!(rig.platform.ime_calls, [true, false]);
     }
 
     // ---- export menu (T244) --------------------------------------------------

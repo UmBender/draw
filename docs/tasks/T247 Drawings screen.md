@@ -53,7 +53,7 @@ Decisions: [[ADR-T247-1 The drawings screen is a layer of the tablet shell]].
   `pi::thumbnail_fits_the_page_in_the_size`
 - **AC-6** — **Back.** On the canvas, Back opens this screen; Back here leaves draw (decision 7).
   *Tests:* `bk::back_goes_to_the_drawings_then_leaves`; `bk::back_closes_the_rename_field_and_the_card_menu_first`.
-  The tests of T245 that expect `Leave` on the bare canvas (`bk::back_on_the_canvas_saves_and_leaves`, `bk::two_backs_in_one_turn_close_two_layers`, the Back test of `app.rs`) are changed in the tests step to expect `OpenDrawings`, and to leave from the screen.
+  The tests of T245 that expect `Leave` on the bare canvas (five in `back.rs`, and `ap::loop_serves_back_and_leaves`) are changed in the tests step to expect `OpenDrawings`, and to leave from the screen.
 
 ### `src/shell/drawings_screen.rs` (new; module line in `src/shell/mod.rs`)
 
@@ -130,8 +130,8 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, screen: &DrawingsScreen, previews: &
     viewport: Vec2, insets: SafeInsets, now: SystemTime);
 ```
 
-- **Layout.** Padding 24 and gap 16. `columns = floor((width + 16) / (240 + 16))` clamped to `2..=4`, `width` being the safe width less 48. The header has the title *Drawings* and *New drawing* (`Icon::Plus`) and does not scroll. Preview 16:10, below it a footer of 64 with the name (cut with `…`), `<date> · <n> page(s)` or `Damaged`, and `⋯` (`Icon::Overflow`, 48 × 48). The open card has an accent ring. The menu is anchored to `⋯` and the rename panel centred at the top; both stay in the insets.
-- **Input.** Things happen on the left `PointerUp`, when it and the `PointerDown` hit the same target and the pointer never left `TAP_SLOP_DP`; past that a drag scrolls, and so does the wheel. With the menu or the field open, a tap outside closes it and does nothing else. In the field: `Char` adds at the end (no control characters, at most `MAX_NAME_CHARS`), Backspace removes the last, Enter confirms, Escape closes; each edit clears `error`. Escape closes the menu. On the bare screen Escape does nothing.
+- **Layout.** Padding 24 and gap 16. The header is 48 high at the top padding, *New drawing* at its right end; `clip` starts 16 below it and ends at the bottom inset. The menu is three rows of 48. `columns = floor((width + 16) / (240 + 16))` clamped to `2..=4`, `width` being the safe width less 48. The header has the title *Drawings* and *New drawing* (`Icon::Plus`) and does not scroll. Preview 16:10, below it a footer of 64 with the name (cut with `…`), `<date> · <n> page(s)` or `Damaged`, and `⋯` (`Icon::Overflow`, 48 × 48). The open card has an accent ring. The menu is anchored to `⋯` and the rename panel centred at the top; both stay in the insets.
+- **Input.** Things happen on the left `PointerUp`, when it and the `PointerDown` hit the same target and the pointer never left `TAP_SLOP_DP`; past that a drag scrolls, and so does the wheel: 60 for each notch of `delta`, a positive one towards the top. With the menu or the field open, a tap outside closes it and does nothing else. In the field: `Char` adds at the end (no control characters, at most `MAX_NAME_CHARS`), Backspace removes the last, Enter confirms, Escape closes; each edit clears `error`. Escape closes the menu. On the bare screen Escape does nothing.
 - **`date_label`.** `Today`, `Yesterday`, `18 Dec`, or `18 Dec 2025` in another year; UTC, as `default_name`. A date in the future is `Today`.
 - **`serve`.** `Open`: `switch(Some)`, then the screen closes. `New`: `switch(None)`, `SetTool(Pen)`, then it closes. `Rename`: `rename_open` for the open drawing, else `drawings::rename`; an error goes to `RenameField::error` and the field stays. `Duplicate`: the open drawing is flushed first, and a failed flush stops it. `Delete`: for the open drawing first `switch` to the newest other that is not damaged, else to a blank one; then `drawings::delete`, `shell.trashed = Some(..)` and `Message::done("<name> deleted")` with `MessageAction::RestoreDrawing`. `Restore`: `drawings::restore`. Other errors: `Message::failed(error)`, and the screen stays as it was. After each one the list is read again if the screen is open.
 - **`Previews`.** The first page with content, over the canvas colour, by `page_image::thumbnail`. `preview_file` is `<hash>.png` of path, date and size. No content, a damaged file or a failed render: remembered as `None` and not tried again. With no folder, or one that cannot be written, previews live in memory only. A PNG that does not decode is made again.
@@ -141,7 +141,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, screen: &DrawingsScreen, previews: &
 - `page_image.rs`: `pub fn thumbnail<G: Gpu>(ctx: &mut RenderCtx<G>, editor: &Editor, page: usize, size: (u32, u32), samples: u8) -> Result<PageImage, ExportError>` — exactly `size`, content and margin centred and never above `PIXELS_PER_UNIT`; shares its body with `render`.
 - `message.rs` (widened: a `match` on a new variant): `MessageAction::RestoreDrawing`, label `Undo`, `command()` is `None`.
 - `back.rs`: `BackLayer::Drawings` and `BackOutcome::OpenDrawings`; `BackTurn::open_drawings: bool`. With the screen open: field or menu is `Menu`, then `Message`, then `Drawings`, which leaves. After `Leave` or `OpenDrawings` the other Backs of the turn are dropped.
-- `app.rs`: `TabletShell` gets `pub drawings: Option<DrawingsScreen>`, `pub trashed: Option<Trashed>` and `pub drawing_asked: Option<ScreenRequest>`. `dispatch_with_shell` gives an event to the message first, then to the screen, before the palette and the dock. `try_route_finger_to_tablet_ui` takes every sample, of any tool, while the screen is open; `Cancel` calls `cancel_press`. `sync_ime` counts an open field as editing. The loop opens the screen (after `store.flush`, with `prune`), serves `drawing_asked`, and steps the previews, with `schedule_update` while `step` is true. `CachedFrame` holds the `Previews`, so a lost device drops them. The screen is drawn in place of the dock, under the message.
+- `app.rs`: `TabletShell` gets `pub drawings: Option<DrawingsScreen>`, `pub trashed: Option<Trashed>` and `pub drawing_asked: Option<ScreenRequest>`. `dispatch_with_shell` gives an event to the message first, then to the screen, before the palette and the dock. `try_route_finger_to_tablet_ui` takes every sample, of any tool, while the screen is open; only the pointer that came down first (`ui_finger_id`) sends events to it, the others are swallowed, and `Cancel` calls `cancel_press` with no `PointerUp`. `Gathered` gets `open_drawings: bool`, from `BackTurn`. `RestoreDrawing` moves `trashed` into `drawing_asked` as `Restore`. `sync_ime` counts an open field as editing. The loop opens the screen (after `store.flush`, with `prune`), serves `drawing_asked`, and steps the previews, with `schedule_update` while `step` is true. `CachedFrame` holds the `Previews`, so a lost device drops them. The screen is drawn in place of the dock, under the message.
 - `ui_shapes.rs`: no new icon.
 
 ## Out of scope
@@ -164,7 +164,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, screen: &DrawingsScreen, previews: &
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T247): …`
-- [ ] tests — `test(T247): …`
+- [x] tests — `test(T247): …`
 - [ ] models — `feat(T247): …`
 - [ ] behaviour — `feat(T247): …`
 - [ ] quality — `chore(T247): …`
@@ -182,3 +182,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: on the desktop with `--tablet-ui` there is no Back key, so nothing opens the screen until *All drawings* of T248. The tests drive it.
 - 2026-12-23 — UNATTENDED CHOICE: the last drawing can be deleted; a blank one opens.
 - 2026-12-23 — UNATTENDED CHOICE: the rename field follows the palette's key handling but keeps its own text, since the palette belongs to the editor.
+- 2026-12-23 — Tests written. They were compiled once against empty stubs of the signatures above, which are not committed; without them the crate's tests do not compile.
