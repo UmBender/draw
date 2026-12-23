@@ -6,9 +6,10 @@ use std::thread::{Builder, JoinHandle, ThreadId};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::core::editor::{Editor, PAGE_COUNT};
+use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::shell::autosave::Launch;
 use crate::shell::diag::{self, Level};
-use crate::shell::drawings::DrawingError;
+use crate::shell::drawings::{self, DrawingError};
 use crate::shell::file::{self, Opened};
 use crate::shell::paths::NO_FILES_DIR;
 
@@ -51,6 +52,10 @@ impl DrawingStore {
         path: Option<PathBuf>,
         editor: &Editor,
     ) -> Self {
+        // Made once, at the start: the time to drop old deleted drawings.
+        if let Some(files_dir) = &files_dir {
+            drawings::empty_trash(files_dir, unix_now());
+        }
         Self {
             files_dir,
             state_dir,
@@ -170,11 +175,38 @@ impl DrawingStore {
     ///
     /// A [`DrawingError`]; the store then keeps the file it had.
     pub fn rename_open(&mut self, editor: &Editor, typed: &str) -> Result<(), DrawingError> {
-        todo!(
-            "rename {:?} at revision {} to {typed}",
-            self.path,
-            editor.document_revision()
-        )
+        self.wait();
+        let Some(path) = self.path.as_deref() else {
+            return self.name_blank(editor, typed);
+        };
+        let renamed = drawings::rename(path, typed)?;
+        point_to(self.state_dir.as_deref(), &renamed);
+        self.path = Some(renamed);
+        Ok(())
+    }
+
+    /// Writes the drawing that has no file under the name `typed`.
+    fn name_blank(&mut self, editor: &Editor, typed: &str) -> Result<(), DrawingError> {
+        let name = drawings::safe_name(typed).ok_or(DrawingError::EmptyName)?;
+        let not_saved = DrawingError::NotSaved;
+        let files_dir = self
+            .files_dir
+            .as_deref()
+            .ok_or_else(|| not_saved(NO_FILES_DIR.to_owned()))?;
+        std::fs::create_dir_all(files_dir)
+            .map_err(|err| not_saved(format!("{}: {err}", files_dir.display())))?;
+        let path = files_dir.join(format!("{name}.draw"));
+        if drawings::taken(&path) {
+            return Err(DrawingError::Taken(name));
+        }
+        let text = editor.file().to_text();
+        let result = write_drawing(Some(path), None, self.state_dir.as_deref(), &text);
+        self.taken(editor, text);
+        self.finish(result);
+        match &self.failure {
+            Some(failure) => Err(not_saved(failure.clone())),
+            None => Ok(()),
+        }
     }
 
     /// Saves the open drawing, then opens `to`, or a new blank drawing.
@@ -184,11 +216,44 @@ impl DrawingStore {
     /// [`DrawingError::NotSaved`] or [`DrawingError::NotOpened`]; the
     /// editor and the store then keep what they had.
     pub fn switch(&mut self, editor: &mut Editor, to: Option<&Path>) -> Result<(), DrawingError> {
-        todo!(
-            "switch {:?} at revision {} to {to:?}",
-            self.path,
-            editor.document_revision()
-        )
+        if editor.text_edit().is_some() {
+            editor.handle(InputEvent::KeyDown {
+                key: Key::Escape,
+                mods: Modifiers::NONE,
+            });
+        }
+        self.flush(editor);
+        if !self.stays_unwritten(editor)
+            && let Some(failure) = &self.failure
+        {
+            return Err(DrawingError::NotSaved(failure.clone()));
+        }
+        if to.is_some() && to == self.path.as_deref() {
+            return Ok(());
+        }
+        let file = match to.map(|to| (to, file::open(to))) {
+            Some((_, Opened::Loaded(loaded))) => *loaded,
+            None | Some((_, Opened::Empty)) => Editor::new().file(),
+            Some((to, Opened::Missing)) => {
+                return Err(DrawingError::NotOpened(format!(
+                    "{} not opened: no such file",
+                    to.display()
+                )));
+            }
+            Some((_, Opened::Refused(message))) => {
+                return Err(DrawingError::NotOpened(message));
+            }
+        };
+        editor.apply_file(file);
+        self.path = to.map(Path::to_path_buf);
+        self.seen_revision = Some(editor.document_revision());
+        self.due = None;
+        self.on_disk = Some(editor.file().to_text());
+        self.failure = None;
+        if let Some(to) = to {
+            point_to(self.state_dir.as_deref(), to);
+        }
+        Ok(())
     }
 
     /// A blank drawing that has no file is never written.
@@ -252,28 +317,36 @@ fn write_drawing(
         None => new_path(files_dir.ok_or_else(|| NO_FILES_DIR.to_owned())?)?,
     };
     file::write_atomic(&path, text).map_err(|err| format!("{}: {err}", path.display()))?;
-    if let Some(state_dir) = state_dir {
-        // The drawing is safe; only the next start would miss it.
-        let pointed = std::fs::create_dir_all(state_dir).and_then(|()| {
-            file::write_atomic(&state_dir.join(LAST_FILE), &path.display().to_string())
-        });
-        if let Err(err) = pointed {
-            diag::log(Level::Warn, &format!("last drawing not remembered: {err}"));
-        }
-    }
+    point_to(state_dir, &path);
     Ok(path)
+}
+
+/// Makes the pointer of `state_dir` name `path`.
+fn point_to(state_dir: Option<&Path>, path: &Path) {
+    let Some(state_dir) = state_dir else {
+        return;
+    };
+    // The drawing is safe; only the next start would miss it.
+    let pointed = std::fs::create_dir_all(state_dir).and_then(|()| {
+        file::write_atomic(&state_dir.join(LAST_FILE), &path.display().to_string())
+    });
+    if let Err(err) = pointed {
+        diag::log(Level::Warn, &format!("last drawing not remembered: {err}"));
+    }
 }
 
 /// The first free default name in `files_dir`, which is created.
 fn new_path(files_dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(files_dir).map_err(|err| format!("{}: {err}", files_dir.display()))?;
-    let unix = SystemTime::now()
+    let name = drawings::default_name(unix_now());
+    Ok(drawings::free_path(files_dir, &name))
+}
+
+/// Seconds since the epoch.
+fn unix_now() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    (0..100)
-        .map(|attempt| file::default_path(files_dir, unix, attempt))
-        .find(|path| !path.exists())
-        .ok_or_else(|| format!("{}: no free file name", files_dir.display()))
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Loads the last open drawing into `editor` and answers its file. `None`,

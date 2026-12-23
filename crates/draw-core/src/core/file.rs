@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use crate::core::editor::Editor;
+use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::snapshot::{Reader, SnapshotError, Writer};
 
 /// First word of the first line of a document file.
@@ -29,7 +29,22 @@ impl DocFile {
     ///
     /// A [`SnapshotError`], as [`DocFile::parse`] gives for the same lines.
     pub fn page_count(head: &str) -> Result<usize, SnapshotError> {
-        todo!("read the page count of {} bytes", head.len())
+        let mut r = Reader::new(head);
+        read_header(&mut r)?;
+        r.section("pages")?;
+        let mut t = r.record("current")?;
+        let current: usize = t.number("current page")?;
+        t.end()?;
+        if current >= PAGE_COUNT {
+            return Err(t.error(format!("page {current} out of range")));
+        }
+        let mut t = r.record("count")?;
+        let count: usize = t.number("page count")?;
+        t.end()?;
+        if count > PAGE_COUNT {
+            return Err(t.error(format!("{count} pages")));
+        }
+        Ok(count.max(1))
     }
 
     /// The canonical text of this file.
@@ -52,18 +67,24 @@ impl DocFile {
     /// an invariant.
     pub fn parse(text: &str) -> Result<Self, SnapshotError> {
         let mut r = Reader::new(text);
-        let mut header = r.record(HEADER)?;
-        let version: u32 = header.number("version")?;
-        if !(1..=VERSION).contains(&version) {
-            return Err(header.error(format!(
-                "unsupported file version {version} (this build reads up to version {VERSION})"
-            )));
-        }
-        header.end()?;
+        let version = read_header(&mut r)?;
         let editor = Editor::read_file(&mut r, version)?;
         r.finish()?;
         Ok(Self(editor))
     }
+}
+
+/// Reads the first line and answers its version, one this build reads.
+fn read_header(r: &mut Reader<'_>) -> Result<u32, SnapshotError> {
+    let mut header = r.record(HEADER)?;
+    let version: u32 = header.number("version")?;
+    if !(1..=VERSION).contains(&version) {
+        return Err(header.error(format!(
+            "unsupported file version {version} (this build reads up to version {VERSION})"
+        )));
+    }
+    header.end()?;
+    Ok(version)
 }
 
 #[cfg(test)]
