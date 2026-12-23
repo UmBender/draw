@@ -34,7 +34,10 @@ pub struct AndroidDirs {
 /// The folders for the activity's `paths`. Nothing is created.
 #[must_use]
 pub fn android_dirs(paths: &AndroidPaths) -> AndroidDirs {
-    todo!()
+    AndroidDirs {
+        files: paths.documents_dir(),
+        state: paths.autosave_dir(),
+    }
 }
 
 /// The folders of this run, set once by `run_android`.
@@ -45,7 +48,8 @@ static ANDROID_DIRS: OnceLock<AndroidDirs> = OnceLock::new();
 /// call wins; call it before anything asks.
 #[cfg(target_os = "android")]
 pub fn set_android_dirs(dirs: AndroidDirs) {
-    todo!()
+    // A second call finds the folders already set.
+    let _ = ANDROID_DIRS.set(dirs);
 }
 
 /// draw's state directory: the autosave, the snapshots, the diagnostics
@@ -64,7 +68,11 @@ pub fn state_dir() -> Option<PathBuf> {
     {
         draw_sys::win32::folders::local_app_data().map(|dir| dir.join("draw"))
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "android")]
+    {
+        ANDROID_DIRS.get().map(|dirs| dirs.state.clone())
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
     {
         None
     }
@@ -109,7 +117,14 @@ pub fn files_dir() -> Option<PathBuf> {
         std::fs::create_dir_all(&dir).ok()?;
         Some(dir)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "android")]
+    {
+        let dir = ANDROID_DIRS.get()?.files.clone();
+        // As on Linux, a failure shows later as the write's own error.
+        let _ = std::fs::create_dir_all(&dir);
+        Some(dir)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
     {
         None
     }

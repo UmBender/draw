@@ -184,7 +184,7 @@ store, else to `save_file` as today. `run_android` sets the folders before `run`
 - [x] spec — `docs(T240): …`
 - [x] tests — `test(T240): …`
 - [x] models — `feat(T240): …`
-- [ ] behaviour — `feat(T240): …`
+- [x] behaviour — `feat(T240): …`
 - [ ] quality — `chore(T240): …`
 - [ ] docs — `docs(T240): …`
 
@@ -212,3 +212,9 @@ Settled in the spec step.
 - 2026-12-22 — Models added with `todo!()` bodies; all test targets compile. Left:
   behaviour (bodies, `wake_within` on the three platforms, `on_pause` and
   `pump_native`, `app.rs` wiring), quality, docs.
+- 2026-12-22 — Behaviour done; `scripts/check.sh` green and
+  `cargo check --target aarch64-linux-android --lib` builds. `onPause` itself runs
+  only on the tablet, so it needs a check by hand: draw, leave the app at once, kill
+  it and reopen. Android-target clippy reports lints, `too_many_lines` on
+  `pump_native` among them; `check.sh` does not run it. Left: quality, docs
+  (*Limits* of `Touch interface`).

@@ -1,14 +1,15 @@
 //! Keeps the open drawing in a file without a Save press: when to write,
 //! the write itself and the pointer to the last drawing (T240, ADR-T240-1).
 
-use std::io;
 use std::path::{Path, PathBuf};
-use std::thread::{JoinHandle, ThreadId};
-use std::time::{Duration, Instant};
+use std::thread::{Builder, JoinHandle, ThreadId};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::core::editor::Editor;
+use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::shell::autosave::Launch;
-use crate::shell::diag::Level;
+use crate::shell::diag::{self, Level};
+use crate::shell::file::{self, Opened};
+use crate::shell::paths::NO_FILES_DIR;
 
 /// How long after the last change the drawing is written.
 pub const SETTLE: Duration = Duration::from_secs(2);
@@ -25,15 +26,15 @@ pub struct DrawingStore {
     files_dir: Option<PathBuf>,
     state_dir: Option<PathBuf>,
     path: Option<PathBuf>,
-    /// The document revision of the last call.
-    seen_revision: u64,
+    /// The document revision of the last call; `None` makes the next tick
+    /// take the document as changed.
+    seen_revision: Option<u64>,
     /// When the change that waits is due.
     due: Option<Instant>,
     /// The text that is on disk, or that the running writer writes.
-    on_disk: String,
+    on_disk: Option<String>,
     /// The running write; it answers the path it wrote.
-    writer: Option<JoinHandle<io::Result<PathBuf>>>,
-    writer_thread: Option<ThreadId>,
+    writer: Option<JoinHandle<Result<PathBuf, String>>>,
     failure: Option<String>,
 }
 
@@ -47,54 +48,194 @@ impl DrawingStore {
         path: Option<PathBuf>,
         editor: &Editor,
     ) -> Self {
-        todo!()
+        Self {
+            files_dir,
+            state_dir,
+            path,
+            seen_revision: Some(editor.document_revision()),
+            due: None,
+            on_disk: Some(editor.file().to_text()),
+            writer: None,
+            failure: None,
+        }
     }
 
     /// One loop turn at `now`: collects a finished write and starts a due
     /// one. The answer is how soon it must run again, `None` when nothing
     /// waits.
     pub fn tick(&mut self, editor: &Editor, now: Instant) -> Option<Duration> {
-        todo!()
+        if self.writer.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.wait();
+        }
+        let revision = editor.document_revision();
+        if self.seen_revision != Some(revision) {
+            self.seen_revision = Some(revision);
+            self.due = Some(now + SETTLE);
+        }
+        if self.writer.is_some() {
+            return Some(WRITING_WAKE);
+        }
+        let due = self.due?;
+        if self.stays_unwritten(editor)
+            || editor.active_gesture().is_some()
+            || editor.text_edit().is_some()
+        {
+            return None;
+        }
+        let left = due.saturating_duration_since(now);
+        if !left.is_zero() {
+            return Some(left);
+        }
+        self.start(editor);
+        self.writer.is_some().then_some(WRITING_WAKE)
     }
 
     /// Starts writing without waiting for the change to settle.
     pub fn save_now(&mut self, editor: &Editor) {
-        todo!()
+        self.wait();
+        if !self.stays_unwritten(editor) {
+            self.start(editor);
+        }
     }
 
     /// Writes on this thread what is not on disk yet, the view included.
     pub fn flush(&mut self, editor: &Editor) {
-        todo!()
+        self.wait();
+        if self.stays_unwritten(editor) {
+            return;
+        }
+        let text = editor.file().to_text();
+        if self.on_disk.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        let result = write_drawing(
+            self.path.clone(),
+            self.files_dir.as_deref(),
+            self.state_dir.as_deref(),
+            &text,
+        );
+        self.taken(editor, text);
+        self.finish(result);
     }
 
     /// Waits for the running write, if any.
     pub fn wait(&mut self) {
-        todo!()
+        let Some(writer) = self.writer.take() else {
+            return;
+        };
+        let result = writer
+            .join()
+            .unwrap_or_else(|_| Err("the writer stopped".to_owned()));
+        self.finish(result);
     }
 
     /// Makes the whole document wait to be written.
     pub fn mark_unsaved(&mut self) {
-        todo!()
+        self.seen_revision = None;
+        self.on_disk = None;
     }
 
     /// The drawing's file: the one given to [`DrawingStore::new`], or the
     /// one its first successful write made.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
-        todo!()
+        self.path.as_deref()
     }
 
     /// Why the last write failed, until one succeeds.
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
-        todo!()
+        self.failure.as_deref()
     }
 
-    /// The thread of the last write that was started.
+    /// The thread of the running write, if any.
     #[must_use]
     pub fn writer_thread(&self) -> Option<ThreadId> {
-        todo!()
+        self.writer.as_ref().map(|writer| writer.thread().id())
     }
+
+    /// A blank drawing that has no file is never written.
+    fn stays_unwritten(&self, editor: &Editor) -> bool {
+        self.path.is_none()
+            && editor.background().is_none()
+            && !(0..PAGE_COUNT).any(|page| editor.page_has_shapes(page))
+    }
+
+    /// Notes that `text`, the whole of `editor`, is on its way to disk.
+    fn taken(&mut self, editor: &Editor, text: String) {
+        self.seen_revision = Some(editor.document_revision());
+        self.due = None;
+        self.on_disk = Some(text);
+    }
+
+    /// Writes the drawing on a thread of its own.
+    fn start(&mut self, editor: &Editor) {
+        let text = editor.file().to_text();
+        self.taken(editor, text.clone());
+        let path = self.path.clone();
+        let files_dir = self.files_dir.clone();
+        let state_dir = self.state_dir.clone();
+        let spawned = Builder::new()
+            .name("draw-store".to_owned())
+            .spawn(move || write_drawing(path, files_dir.as_deref(), state_dir.as_deref(), &text));
+        match spawned {
+            Ok(writer) => self.writer = Some(writer),
+            Err(err) => self.finish(Err(format!("no thread: {err}"))),
+        }
+    }
+
+    /// Takes in how a write went.
+    fn finish(&mut self, result: Result<PathBuf, String>) {
+        match result {
+            Ok(path) => {
+                self.path = Some(path);
+                self.failure = None;
+            }
+            Err(failure) => {
+                let (level, line) = file::save_log_line(&Err(failure.clone()));
+                diag::log(level, &line);
+                self.on_disk = None;
+                self.failure = Some(failure);
+            }
+        }
+    }
+}
+
+/// Writes `text` to `path`, or to a new file of `files_dir`, then the
+/// pointer to it in `state_dir`. Answers the file written.
+fn write_drawing(
+    path: Option<PathBuf>,
+    files_dir: Option<&Path>,
+    state_dir: Option<&Path>,
+    text: &str,
+) -> Result<PathBuf, String> {
+    let path = match path {
+        Some(path) => path,
+        None => new_path(files_dir.ok_or_else(|| NO_FILES_DIR.to_owned())?)?,
+    };
+    file::write_atomic(&path, text).map_err(|err| format!("{}: {err}", path.display()))?;
+    if let Some(state_dir) = state_dir {
+        // The drawing is safe; only the next start would miss it.
+        let pointed = std::fs::create_dir_all(state_dir).and_then(|()| {
+            file::write_atomic(&state_dir.join(LAST_FILE), &path.display().to_string())
+        });
+        if let Err(err) = pointed {
+            diag::log(Level::Warn, &format!("last drawing not remembered: {err}"));
+        }
+    }
+    Ok(path)
+}
+
+/// The first free default name in `files_dir`, which is created.
+fn new_path(files_dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(files_dir).map_err(|err| format!("{}: {err}", files_dir.display()))?;
+    let unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    (0..100)
+        .map(|attempt| file::default_path(files_dir, unix, attempt))
+        .find(|path| !path.exists())
+        .ok_or_else(|| format!("{}: no free file name", files_dir.display()))
 }
 
 /// Loads the last open drawing into `editor` and answers its file. `None`,
@@ -105,7 +246,25 @@ pub fn open_last(
     state_dir: Option<&Path>,
     report: &mut impl FnMut(Level, &str),
 ) -> Option<PathBuf> {
-    todo!()
+    let pointer = std::fs::read_to_string(state_dir?.join(LAST_FILE)).ok()?;
+    let pointer = pointer.trim_end_matches(['\r', '\n']);
+    if pointer.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(pointer);
+    match file::open(&path) {
+        Opened::Loaded(loaded) => {
+            editor.apply_file(*loaded);
+            report(Level::Info, &format!("opened {}", path.display()));
+            Some(path)
+        }
+        Opened::Empty => Some(path),
+        Opened::Missing => None,
+        Opened::Refused(message) => {
+            report(Level::Error, &message);
+            None
+        }
+    }
 }
 
 /// Whether the start opens the last drawing: a normal launch with no
@@ -117,7 +276,7 @@ pub fn starts_from_last(
     file: Option<&Path>,
     background: Option<&Path>,
 ) -> bool {
-    todo!()
+    *launch == Launch::Normal && snapshot.is_none() && file.is_none() && background.is_none()
 }
 
 #[cfg(test)]

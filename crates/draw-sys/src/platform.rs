@@ -314,7 +314,12 @@ pub enum CloseState {
 /// at most [`i32::MAX`].
 #[must_use]
 pub fn idle_timeout_ms(scheduled: bool, wait: Option<Duration>) -> i32 {
-    todo!()
+    if scheduled {
+        return 0;
+    }
+    wait.map_or(-1, |wait| {
+        i32::try_from(wait.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+    })
 }
 
 /// A window and its input (ADR-T140-1). The shell is generic over it: no

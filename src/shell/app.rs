@@ -52,6 +52,7 @@ use crate::shell::command_palette::{self, QuickAction, TouchPaletteRoute, TouchP
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
+use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
 use crate::shell::export::{self, ExportError};
 use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
@@ -61,6 +62,8 @@ use crate::shell::input_map::{
 };
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
+#[cfg(target_os = "android")]
+use crate::shell::paths::{android_dirs, set_android_dirs};
 use crate::shell::render::{
     self, Batch, CtxSink, TextStats, hex_color, hex_color_alpha, rgba_color,
 };
@@ -962,11 +965,8 @@ pub async fn run<P: Platform, G: Gpu>(
     backend: Backend,
     tablet: tablet::Choice,
 ) {
+    let inputs = StartupInputs::of(&options);
     let Options {
-        launch,
-        file: file_arg,
-        background: background_arg,
-        snapshot,
         msaa_samples,
         frame_times,
         e2e: e2e_files,
@@ -979,14 +979,15 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut collector = input_collector(backend, &tablet);
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
     let state_dir = crate::shell::paths::state_dir();
-    editor = restored_editor(editor, &launch, snapshot.as_deref(), state_dir.as_deref());
-    let mut save_path = open_startup_inputs(&mut editor, file_arg, background_arg);
+    let tablet_ui = tablet_ui_enabled(tablet_ui);
+    let (mut save_path, mut store) =
+        open_drawing(&mut editor, inputs, tablet_ui, state_dir.as_deref());
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
     let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = InputState {
         hooks: e2e::Hooks::from_files(&e2e_files),
-        tablet_shell: TabletShell::new(tablet_ui_enabled(tablet_ui)),
+        tablet_shell: TabletShell::new(tablet_ui),
         ..InputState::default()
     };
     let mut export_pending = ViewWanted::default();
@@ -1013,6 +1014,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut laser,
             &mut input,
             &mut autosaver,
+            &mut store,
         );
         export_pending = arm_export(export_pending, &gathered.effects, &editor, &mut frame);
         ctx.sync_window(gathered.metrics);
@@ -1025,7 +1027,9 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut frame,
             &mut svg_writes,
             &mut save_path,
+            &mut store,
         );
+        tick_store(&mut platform, &mut store, &editor);
         let _ = present_turn(
             &mut platform,
             &mut ctx,
@@ -1047,7 +1051,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &input.tablet_shell,
         )
         .await;
-        if should_exit(platform.close_state(), &mut autosaver, &editor) {
+        if should_exit(platform.close_state(), &mut autosaver, &mut store, &editor) {
             return;
         }
         ctx = output.recover(&mut platform, ctx, &mut frame);
@@ -1061,10 +1065,14 @@ fn sync_touch_overlay<P: Platform, G: Gpu>(
     input: &mut InputState,
     frame: &mut CachedFrame<G>,
     autosaver: &mut Autosaver,
+    store: &mut Option<DrawingStore>,
     editor: &Editor,
 ) -> bool {
     if platform.take_flush_autosave() {
         autosaver.flush(editor);
+        if let Some(store) = store {
+            store.flush(editor);
+        }
     }
     let now = Instant::now();
     let mut dirty = false;
@@ -1101,6 +1109,11 @@ pub fn run_android(platform: draw_sys::android::AndroidPlatform) {
     let Ok(gpu) = crate::shell::gpu_native::AndroidGpu::new(shared_gl) else {
         return;
     };
+
+    // Before `run`, which asks where the drawings and the autosave go.
+    if let Some(paths) = platform.paths() {
+        set_android_dirs(android_dirs(paths));
+    }
 
     let mut options = Options::default();
     options.tablet_ui = true;
@@ -1143,8 +1156,9 @@ fn tick_turn_overlays<P: Platform, G: Gpu>(
     laser: &mut LaserLayer,
     input: &mut InputState,
     autosaver: &mut Autosaver,
+    store: &mut Option<DrawingStore>,
 ) -> bool {
-    let mut dirty = sync_touch_overlay(platform, input, frame, autosaver, editor);
+    let mut dirty = sync_touch_overlay(platform, input, frame, autosaver, store, editor);
     if mark_asked && let Some(number) = recorder.mark(collector, editor) {
         frame.badge.show(number, Instant::now());
         dirty = true;
@@ -1156,6 +1170,80 @@ fn tick_turn_overlays<P: Platform, G: Gpu>(
         platform.schedule_update();
     }
     dirty
+}
+
+/// What the command line asks to start with.
+struct StartupInputs {
+    launch: Launch,
+    snapshot: Option<PathBuf>,
+    file: Option<PathBuf>,
+    background: Option<PathBuf>,
+}
+
+impl StartupInputs {
+    fn of(options: &Options) -> Self {
+        Self {
+            launch: options.launch.clone(),
+            snapshot: options.snapshot.clone(),
+            file: options.file.clone(),
+            background: options.background.clone(),
+        }
+    }
+}
+
+/// Loads what `inputs` name into `editor` and answers the `Ctrl+S` target
+/// and, with the tablet interface, the drawing store (ADR-T240-1), which
+/// opens the last drawing when nothing else was asked for.
+fn open_drawing(
+    editor: &mut Editor,
+    inputs: StartupInputs,
+    tablet_ui: bool,
+    state_dir: Option<&Path>,
+) -> (Option<PathBuf>, Option<DrawingStore>) {
+    let StartupInputs {
+        launch,
+        snapshot,
+        file,
+        background,
+    } = inputs;
+    let start = std::mem::take(editor);
+    *editor = restored_editor(start, &launch, snapshot.as_deref(), state_dir);
+    let from_last = starts_from_last(
+        &launch,
+        snapshot.as_deref(),
+        file.as_deref(),
+        background.as_deref(),
+    );
+    // What was recovered or loaded is in no drawing file yet.
+    let unsaved = launch != Launch::Normal || snapshot.is_some() || background.is_some();
+    let save_path = open_startup_inputs(editor, file, background);
+    let store = tablet_ui.then(|| {
+        let last = if from_last {
+            open_last(editor, state_dir, &mut report_to_terminal_and_log)
+        } else {
+            None
+        };
+        let mut store = DrawingStore::new(
+            crate::shell::paths::files_dir(),
+            state_dir.map(Path::to_path_buf),
+            last.or_else(|| save_path.clone()),
+            editor,
+        );
+        if unsaved {
+            store.mark_unsaved();
+        }
+        store
+    });
+    (save_path, store)
+}
+
+/// One turn of the drawing store: starts a due save and says when the loop
+/// must wake for the next one.
+fn tick_store<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, editor: &Editor) {
+    let wake = store
+        .as_mut()
+        .and_then(|store| store.tick(editor, Instant::now()));
+    platform.wake_within(wake);
 }
 
 /// Opens the startup file and optional `--background` PNG arguments, returning
@@ -1184,8 +1272,14 @@ fn open_startup_inputs(
 fn should_exit(
     state: draw_sys::platform::CloseState,
     autosaver: &mut Autosaver,
+    store: &mut Option<DrawingStore>,
     editor: &Editor,
 ) -> bool {
+    if state != draw_sys::platform::CloseState::Open
+        && let Some(store) = store
+    {
+        store.flush(editor);
+    }
     match state {
         draw_sys::platform::CloseState::Open => false,
         draw_sys::platform::CloseState::Requested => {
@@ -1476,7 +1570,8 @@ fn arm_export<G: Gpu>(
 /// of the selection as an image and a save (ADR-T114-2, ADR-T115-1,
 /// ADR-T108-1, ADR-T137-1). The PNG export is answered by the frame loop,
 /// which waits for a fresh layer; the other effects are not the editor's to
-/// queue.
+/// queue. With a `store`, a save goes to the drawing's own file.
+#[allow(clippy::too_many_arguments)]
 fn serve_effects<P: Platform, G: Gpu>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
@@ -1485,6 +1580,7 @@ fn serve_effects<P: Platform, G: Gpu>(
     frame: &mut CachedFrame<G>,
     svg_writes: &mut Vec<mpsc::Receiver<Result<PathBuf, ExportError>>>,
     save_path: &mut Option<PathBuf>,
+    store: &mut Option<DrawingStore>,
 ) {
     // Fixed order, as before: SVG, copy, save.
     if effects.contains(&Effect::ExportSvg) {
@@ -1497,7 +1593,10 @@ fn serve_effects<P: Platform, G: Gpu>(
         }
     }
     if effects.contains(&Effect::Save) {
-        save_file(editor, save_path);
+        match store {
+            Some(store) => store.save_now(editor),
+            None => save_file(editor, save_path),
+        }
     }
 }
 

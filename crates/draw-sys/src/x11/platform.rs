@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::egl::{ContextError, EglContext, GlContext};
 use crate::glx::GlxContext;
-use crate::platform::{Platform, RawEvent, WindowMetrics};
+use crate::platform::{Platform, RawEvent, WindowMetrics, idle_timeout_ms};
 
 use super::dpi::{resolve_dpi, scale_from_dpi, window_metrics};
 use super::event::{CloseAtoms, XEvent, decode, is_close};
@@ -141,6 +141,8 @@ pub struct X11Platform {
     close: bool,
     visibility: Visibility,
     update_scheduled: bool,
+    /// The limit of the next idle wait, used once.
+    wake: Option<Duration>,
     keys: KeyTracker,
     pen: PenTracker,
     axes: HashMap<i32, Option<PressureAxis>>,
@@ -211,6 +213,7 @@ impl X11Platform {
                 obscured: false,
             },
             update_scheduled: false,
+            wake: None,
         })
     }
 
@@ -711,14 +714,20 @@ impl Platform for X11Platform {
         ready(())
     }
 
+    fn wake_within(&mut self, wait: Option<Duration>) {
+        self.wake = wait;
+    }
+
     fn next_idle(&mut self) -> impl Future<Output = ()> {
+        let wait = self.wake.take();
         if !std::mem::take(&mut self.update_scheduled)
             && self.stash.is_empty()
             && self.outgoing.is_empty()
             && !self.window.has_pending()
             && signal::peek().is_none()
         {
-            self.window.wait_events(-1, signal::wake_fd());
+            self.window
+                .wait_events(idle_timeout_ms(false, wait), signal::wake_fd());
         }
         ready(())
     }
