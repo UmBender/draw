@@ -84,6 +84,7 @@ pub struct AndroidPlatform {
     #[cfg(target_os = "android")]
     pause_ack: PauseAck,
     ime: ImeState,
+    back: keymap::BackKey,
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
     file_requests: FileRequests,
@@ -153,6 +154,9 @@ impl AndroidPlatform {
 
     /// Decodes an Android key event into queued [`RawEvent`]s.
     pub fn push_key(&mut self, action: i32, keycode: i32, meta_state: i32, repeat_count: i32) {
+        if self.back.apply(action, keycode, 0) {
+            return;
+        }
         let mut decoded = Vec::new();
         keymap::decode_key_event(action, keycode, meta_state, repeat_count, &mut decoded);
         self.events.extend(decoded);
@@ -441,6 +445,17 @@ impl Platform for AndroidPlatform {
         #[cfg(target_os = "android")]
         if let Some(java) = self.runtime.as_ref().and_then(|rt| rt.java.as_ref()) {
             java.restart_ime();
+        }
+    }
+
+    fn take_back(&mut self) -> bool {
+        self.back.take()
+    }
+
+    fn leave(&mut self) {
+        #[cfg(target_os = "android")]
+        if let Some(java) = self.runtime.as_ref().and_then(|rt| rt.java.as_ref()) {
+            java.leave();
         }
     }
 
@@ -927,6 +942,7 @@ mod native_entry {
                         rt.active_input_queue,
                         &mut raw_events,
                         &mut batches,
+                        &mut self.back,
                     );
                 }
                 self.events.extend(raw_events);

@@ -47,6 +47,7 @@ use crate::core::tools::Overlay;
 use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
+use crate::shell::back;
 use crate::shell::backend::{self, Backend};
 use crate::shell::command_palette::{self, QuickAction, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
@@ -636,6 +637,8 @@ struct Gathered {
     mark_asked: bool,
     /// Input reached the editor (the idle frames have none).
     had_input: bool,
+    /// Back was pressed on the bare canvas (T245).
+    leave: bool,
     /// Effects queued by the control automaton during this frame's input.
     effects: Vec<Effect>,
 }
@@ -966,6 +969,16 @@ fn gather_input<P: Platform>(
         process_android_motion_batches(platform, editor, state, dpi);
     dirty |= touch_dirty;
     had_input |= touch_had_input;
+    // After the touches: a Back gesture cancels its touch first (T245).
+    let backs = back::serve(
+        platform,
+        editor,
+        &mut state.tablet_shell,
+        state.ui_finger_id.is_some(),
+        &mut state.effects,
+    );
+    dirty |= backs.dirty;
+    had_input |= backs.dirty;
     dirty |= sync_ime(platform, editor, state);
     Gathered {
         metrics,
@@ -976,6 +989,7 @@ fn gather_input<P: Platform>(
         dump_asked,
         mark_asked,
         had_input,
+        leave: backs.leave,
         effects: std::mem::take(&mut state.effects),
     }
 }
@@ -1057,6 +1071,9 @@ pub async fn run<P: Platform, G: Gpu>(
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
         gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input);
+        if gathered.leave {
+            back::leave(&mut platform, &mut store, &editor);
+        }
         let drawing = open_drawing_name(store.as_ref(), save_path.as_deref());
         let _ = present_turn(
             &mut platform,
@@ -2110,7 +2127,7 @@ fn drain_machine_effects(step_effects: Vec<Effect>, out: &mut Vec<Effect>) -> bo
 }
 
 /// Steps the control automaton with one `InputEvent`.
-fn step_editor(editor: &mut Editor, event: InputEvent, out: &mut Vec<Effect>) -> bool {
+pub(crate) fn step_editor(editor: &mut Editor, event: InputEvent, out: &mut Vec<Effect>) -> bool {
     let machine = Machine::from_editor(std::mem::take(editor));
     let (next, effects) = machine::step(machine, Input::from_event(event));
     *editor = next.into_editor();

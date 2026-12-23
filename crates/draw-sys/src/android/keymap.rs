@@ -110,12 +110,29 @@ pub struct BackKey {
 impl BackKey {
     /// Takes a key event. True when it is Back, which must not be decoded.
     pub fn apply(&mut self, action: i32, keycode: i32, flags: i32) -> bool {
-        todo!()
+        if keycode != AKEYCODE_BACK {
+            return false;
+        }
+        match action {
+            AKEY_EVENT_ACTION_DOWN => self.held = true,
+            AKEY_EVENT_ACTION_UP => {
+                if self.held && flags & AKEY_EVENT_FLAG_CANCELED == 0 {
+                    self.requests = self.requests.saturating_add(1);
+                }
+                self.held = false;
+            }
+            _ => {}
+        }
+        true
     }
 
     /// True once for each request, oldest first.
     pub fn take(&mut self) -> bool {
-        todo!()
+        let Some(left) = self.requests.checked_sub(1) else {
+            return false;
+        };
+        self.requests = left;
+        true
     }
 }
 
@@ -207,6 +224,10 @@ pub fn decode_key_event(
     repeat_count: i32,
     out: &mut Vec<RawEvent>,
 ) {
+    // Back is a request to the app (`BackKey`), from any source.
+    if keycode == AKEYCODE_BACK {
+        return;
+    }
     let down = match action {
         AKEY_EVENT_ACTION_DOWN => true,
         AKEY_EVENT_ACTION_UP => false,

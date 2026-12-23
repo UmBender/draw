@@ -4,9 +4,13 @@
 use draw_core::machine::Effect;
 use draw_sys::platform::Platform;
 
+use crate::core::command::Command;
 use crate::core::editor::Editor;
-use crate::shell::app::TabletShell;
+use crate::core::input::{InputEvent, Key, Modifiers};
+use crate::shell::app::{TabletShell, step_editor};
 use crate::shell::drawing_store::DrawingStore;
+use crate::shell::message::MessageTap;
+use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
 
 /// What is on top, the thing one Back acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +53,30 @@ pub struct BackTurn {
 
 /// What one Back would act on. `touching`: a finger is down on the interface.
 pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLayer {
-    todo!()
+    let offers_choice = || {
+        shell
+            .messages
+            .message()
+            .is_some_and(|message| message.action.is_some())
+    };
+    if editor.active_gesture().is_some() || shell.ui.dragging_grip || touching {
+        BackLayer::Gesture
+    } else if editor.palette().is_some() || editor.sheet().is_some() {
+        // They cover everything and take the keys, an open text included.
+        BackLayer::Menu
+    } else if editor.text_edit().is_some() {
+        BackLayer::Text
+    } else if shell.ui.selection_popover != SelectionSubPopover::None {
+        BackLayer::SubMenu
+    } else if shell.ui.popover != ActivePopover::None {
+        BackLayer::Menu
+    } else if offers_choice() {
+        BackLayer::Message
+    } else if !editor.selection().is_empty() {
+        BackLayer::Selection
+    } else {
+        BackLayer::Canvas
+    }
 }
 
 /// Serves one Back.
@@ -59,7 +86,33 @@ pub fn back(
     touching: bool,
     effects: &mut Vec<Effect>,
 ) -> BackOutcome {
-    todo!()
+    shell
+        .messages
+        .drop_stale(editor.document_revision(), editor.page());
+    let escape = InputEvent::KeyDown {
+        key: Key::Escape,
+        mods: Modifiers::NONE,
+    };
+    match topmost(editor, shell, touching) {
+        BackLayer::Gesture => return BackOutcome::Ignored,
+        BackLayer::Text => {
+            step_editor(editor, escape, effects);
+        }
+        BackLayer::SubMenu => shell.ui.selection_popover = SelectionSubPopover::None,
+        BackLayer::Menu if editor.palette().is_some() || editor.sheet().is_some() => {
+            step_editor(editor, escape, effects);
+        }
+        BackLayer::Menu => shell.ui.popover = ActivePopover::None,
+        BackLayer::Message => {
+            // The choice is dropped, so its action does not run.
+            let _ = shell.messages.tap(MessageTap::Action);
+        }
+        BackLayer::Selection => {
+            editor.apply(Command::Cancel);
+        }
+        BackLayer::Canvas => return BackOutcome::Leave,
+    }
+    BackOutcome::Closed
 }
 
 /// Serves every Back that waits; after [`BackOutcome::Leave`] the rest are
@@ -71,12 +124,27 @@ pub fn serve<P: Platform>(
     touching: bool,
     effects: &mut Vec<Effect>,
 ) -> BackTurn {
-    todo!()
+    let mut turn = BackTurn::default();
+    while platform.take_back() {
+        if turn.leave {
+            continue;
+        }
+        match back(editor, shell, touching, effects) {
+            BackOutcome::Ignored => {}
+            BackOutcome::Closed => turn.dirty = true,
+            BackOutcome::Leave => turn.leave = true,
+        }
+    }
+    turn
 }
 
 /// Flushes the drawing, then [`Platform::leave`].
 pub fn leave<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, editor: &Editor) {
-    todo!()
+    // The system may end a task in the background without another turn.
+    if let Some(store) = store {
+        store.flush(editor);
+    }
+    platform.leave();
 }
 
 #[cfg(test)]
