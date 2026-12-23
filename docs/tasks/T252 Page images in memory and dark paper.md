@@ -1,7 +1,7 @@
 ---
 id: T252
 title: Page images in memory and dark paper
-status: in-progress
+status: review
 wave: 122
 branch: task/T252-page-images-in-memory-and-dark-paper
 depends_on: [T251]
@@ -107,7 +107,7 @@ Decisions: [[ADR-T252-1 Page images are decoded near the current page]]. "Ahead"
 - [x] models — `feat(T252): …`
 - [x] behaviour — `feat(T252): …`
 - [x] quality — `chore(T252): …`
-- [ ] docs — `docs(T252): …`
+- [x] docs — `docs(T252): …`
 
 ## Learning path
 
@@ -128,3 +128,4 @@ No tutorial: channels and threads are already in the code. The docs step updates
 - 2026-12-23 — Behaviour done, second commit: the writer thread builds the text; `app.rs` steps the images before `tick_store`, which has the only `wake_within` of the loop, and not while the window is paused. Added `page_images_are_decoded_ahead_with_the_tablet_interface_only` for that wiring. Every test of the workspace is green. The start of a save with 40 images of 2.4 MB takes 44 µs (median, release; budget 2 ms). Left: `scripts/check.sh` (clippy and docs not run yet), then the docs step.
 - 2026-12-23 — Quality done: `scripts/check.sh` and `scripts/android.sh check` are green. `draw_command` of `draw_gfx::background` takes an optional texture, so that `RenderCtx` uses it again; its old test wraps the argument in `Some`. Clippy also asked for changes of form in three tests; no assertion is weaker. Left: the docs step.
 - 2026-12-23 — Known limit: a page in view in the pages panel whose image cannot be uploaded keeps the pages after it, which are not near the current one, without a preview. The load already refuses a damaged image, so only the graphics side can cause it.
+- 2026-12-23 — Docs done: [[Background image layer]] updated; no tutorial. For the integrator, outside the files owned: [[Editor snapshots]] lists what file version 2 and snapshot version 4 add, and does not name `background-dark`, `background-source` and `set-background-with` yet.
