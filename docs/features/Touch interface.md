@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -35,9 +35,11 @@ desktop UI unchanged when tablet mode is off.
 | Read what an action did | A message at the bottom reports a failed save, a cleared page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the command palette & document menu | Tap `⋯` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `⋯` menu |
-| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list or shortcut sheet, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas `draw` goes to the background with the drawing saved |
+| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list or shortcut sheet, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
 | Insert TeX symbols while typing | Use the bar above the keyboard: `$`, `$$`, `\`, `{ }`, `^`, `_`, `\frac`, `\sum`, `\int`, `αβ` (more symbols, and the keys that do not fit), `A−` / `A+`, Paste, **Cancel** and **Done** |
+| Find, open or start a drawing (Android) | Press **Back** on the canvas: cards show preview, name, date and pages, newest first, the open one ringed. Tap a card to open it, or **New drawing** for an empty one with the pen; drag to scroll |
+| Rename, duplicate or delete a drawing | Tap `⋯` on its card. **Rename** opens a text field (`Enter` confirms, `Escape` cancels; empty and taken names are refused); the message after **Delete** has **Undo** |
 | Collapse the dock out of the way | Tap the collapse toggle on the dock to shrink it to a floating corner pill inside the safe area |
 
 ## How it works
@@ -117,7 +119,15 @@ desktop UI unchanged when tablet mode is off.
   Back key into one `Platform::take_back` request and keeps it out of the typed
   keys. `back::topmost` names the layer on top and `back::back` closes it; a
   stroke, a grip drag or a finger on the interface makes Back do nothing. On the
-  canvas the drawing is flushed and `Platform::leave` calls `moveTaskToBack`.
+  canvas the drawing is flushed and the drawings screen opens; Back on that
+  screen calls `Platform::leave`, which calls `moveTaskToBack`.
+- **Drawings screen (`src/shell/drawings_screen.rs`, `src/shell/app.rs`):**
+  while open it takes every event, so no finger or pen reaches the canvas.
+  Input only leaves a `ScreenRequest`, which the loop serves with the
+  `DrawingStore` afterwards. `Previews` makes at most one card preview per
+  frame with `page_image::thumbnail` and keeps it as a PNG in
+  `<state folder>/previews`, named by path, date and size, so it is made again
+  only when the file changes.
 
 See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 [[ADR-T234-1 Android rotation and EGL surface resize]] and
@@ -146,10 +156,11 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   change and when the app is paused, and it opens again at the next start
   ([[ADR-T240-1 The open drawing is always in a file]]). A pan or zoom alone is
   written only on pause and on exit.
-- The drawings have names, and can be listed, renamed, duplicated, deleted to a
-  trash folder kept for 30 days, and switched (`src/shell/drawings.rs`,
-  `DrawingStore::switch`), but no screen offers it yet: [[T247 Drawings screen]]
-  is the first caller. A new drawing is called by the UTC day, as in
+- The **Drawings** screen has no search or sorting, and the desktop interface
+  has none. With `--tablet-ui` there is no Back key, so nothing opens it until
+  [[T248 Drawing menu on the name]].
+- Deleted drawings stay in a trash folder for 30 days, but only the **Undo** of
+  the message brings one back. A new drawing is called by the UTC day, as in
   `Drawing 22 Dec.draw`. See
   [[ADR-T246-1 A drawing is named by its file and deleted to a trash folder]].
 - A message does not offer **Share** yet, and clipboard copies show none

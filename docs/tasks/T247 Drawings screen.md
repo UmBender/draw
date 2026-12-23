@@ -1,12 +1,12 @@
 ---
 id: T247
 title: Drawings screen
-status: in-progress
+status: review
 wave: 117
 branch: task/T247-drawings-screen
 depends_on: [T246]
 adrs: [ADR-T247-1]
-feature: ""
+feature: "[[Touch interface]]"
 tutorial: ""
 tags: [task, android, ui]
 ---
@@ -168,7 +168,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, screen: &DrawingsScreen, previews: &
 - [x] models — `feat(T247): …`
 - [x] behaviour — `feat(T247): …`
 - [x] quality — `chore(T247): …`
-- [ ] docs — `docs(T247): …`
+- [x] docs — `docs(T247): …`
 
 ## Learning path
 
@@ -186,3 +186,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — Behaviour written; the tests of `drawings_screen`, `back`, `page_image` and `app` pass. The whole gate runs in the quality step.
 - 2026-12-23 — UNATTENDED CHOICE: with no folder for drawings, Back on the canvas leaves draw, as before this task.
 - 2026-12-23 — Quality: `scripts/check.sh` is green. Three lints were in the committed tests, so they were rewritten with the same meaning (a `Copy` value no longer cloned, an empty list compared with `assert_eq!`, the `.png` check done on the extension); no assertion was removed or weakened.
+- 2026-12-23 — Docs: feature note updated; no tutorial. `scripts/android.sh check` is green. Not checked on a device: the look of the screen and of the previews, touch scrolling, the rename field with the soft keyboard, and Back on the tablet.
