@@ -359,11 +359,28 @@ impl Editor {
     /// (ADR-T249-1).
     pub(crate) fn snapshot_version(&self) -> u32 {
         let last_stored = matches!(self.pages.slots.last(), Some(Some(_)));
-        if self.fits_without_total(last_stored) {
+        if self.fits_without_total(last_stored) && !self.has_background_extras(true) {
             3
         } else {
             snapshot::VERSION
         }
+    }
+
+    /// Whether an image of a page, or with `edits` one in the undo and redo
+    /// entries, has a flag or a source (ADR-T252-1).
+    fn has_background_extras(&self, edits: bool) -> bool {
+        let in_edits = |history: &History| {
+            let (undo, redo, ..) = history.parts();
+            undo.iter()
+                .chain(redo)
+                .any(|tx| tx.edits().iter().any(snapshot::has_background_extras))
+        };
+        let used = |doc: &Document, history: &History| {
+            doc.background().is_some_and(BackgroundImage::has_extras)
+                || (edits && in_edits(history))
+        };
+        used(&self.doc, &self.history)
+            || (self.pages.slots.iter().flatten()).any(|page| used(&page.doc, &page.history))
     }
 
     /// Whether a format that does not say how many pages there are holds
@@ -465,6 +482,7 @@ impl Editor {
     /// invariants (ADR-T74-1).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn read_snapshot(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
+        r.set_background_extras(version >= 4);
         r.section("editor")?;
         let mut t = r.record("tool")?;
         let tool = t.get()?;
@@ -681,7 +699,7 @@ impl Editor {
             .last()
             .and_then(Option::as_ref)
             .is_some_and(|page| !page.is_blank());
-        if self.fits_without_total(last_written) {
+        if self.fits_without_total(last_written) && !self.has_background_extras(false) {
             1
         } else {
             file::VERSION
@@ -746,6 +764,7 @@ impl Editor {
     /// last one written or current (ADR-T249-1).
     pub(crate) fn read_file(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
         r.set_shape_text(true);
+        r.set_background_extras(version >= 2);
         let head = file::read_pages_head(r, version)?;
         let current = head.current;
         let limit = head.total.unwrap_or(FIXED_PAGES);
@@ -1668,7 +1687,11 @@ impl Editor {
     /// Shows the active page's background image as dark paper, or as it is,
     /// as an undoable edit (ADR-T252-1). Returns whether that changed.
     pub fn set_dark_paper(&mut self, dark: bool) -> bool {
-        todo!("dark paper: {dark}")
+        let Some(image) = self.background().filter(|image| image.is_dark() != dark) else {
+            return false;
+        };
+        let image = image.clone().with_dark(dark);
+        self.set_background(Some(image))
     }
 
     /// Sets an initial background image on the active page without adding an

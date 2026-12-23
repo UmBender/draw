@@ -529,6 +529,12 @@ struct Kept<G: Gpu> {
     used: u64,
 }
 
+/// Whether `page` can be drawn with its image.
+fn image_ready<G: Gpu>(ctx: &RenderCtx<G>, editor: &Editor, page: usize) -> bool {
+    let document = editor.page_document(page);
+    ctx.background_ready(document.and_then(|document| document.background()))
+}
+
 /// The previews of the pages, by the stamp of their content.
 pub struct PagePreviews<G: Gpu> {
     kept: HashMap<PageStamp, Kept<G>>,
@@ -564,7 +570,10 @@ impl<G: Gpu> PagePreviews<G> {
             };
             match self.kept.get_mut(&stamp) {
                 Some(kept) => kept.used = self.clock,
-                None => missing = missing.or(Some((page, stamp))),
+                None if missing.is_none() && image_ready(ctx, editor, page) => {
+                    missing = Some((page, stamp));
+                }
+                None => {}
             }
         }
         let Some((page, stamp)) = missing else {
@@ -597,8 +606,12 @@ impl<G: Gpu> PagePreviews<G> {
         editor: &Editor,
         pages: &[usize],
     ) -> Option<usize> {
-        let _ = (ctx, editor);
-        todo!("which of {pages:?} waits")
+        pages.iter().copied().find(|&page| {
+            editor
+                .page_stamp(page)
+                .is_some_and(|stamp| !self.kept.contains_key(&stamp))
+                && !image_ready(ctx, editor, page)
+        })
     }
 
     /// The preview of the content with `stamp`.

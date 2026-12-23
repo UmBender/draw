@@ -97,7 +97,16 @@ pub struct DecodedImage {
 /// kept.
 #[must_use]
 pub fn dark_pixel(rgba: [u8; 4]) -> [u8; 4] {
-    todo!("dark paper of {rgba:?}")
+    // The CSS filters `invert(0.9)` and then `hue-rotate(180deg)`.
+    let [r, g, b, alpha] = rgba;
+    let [r, g, b] = [r, g, b].map(|value| 229.5 - 0.8 * f32::from(value));
+    let byte = |value: f32| value.round().clamp(0.0, 255.0) as u8;
+    [
+        byte(-0.574 * r + 1.43 * g + 0.144 * b),
+        byte(0.426 * r + 0.43 * g + 0.144 * b),
+        byte(0.426 * r + 1.43 * g - 0.856 * b),
+        alpha,
+    ]
 }
 
 /// The pages whose images are kept ready, the most wanted first: `current`,
@@ -283,7 +292,15 @@ impl BackgroundImage {
     /// image has pixels that are not opaque.
     #[must_use]
     pub fn paper(&self) -> Option<[u8; 4]> {
-        todo!("paper: opaque {}, dark {}", self.opaque, self.dark)
+        let white = [255; 4];
+        let paper = if self.dark { dark_pixel(white) } else { white };
+        self.opaque.then_some(paper)
+    }
+
+    /// Whether the image has a flag or a source, which only the newer file
+    /// and snapshot versions hold (ADR-T252-1).
+    pub(crate) const fn has_extras(&self) -> bool {
+        self.dark || self.source.is_some()
     }
 
     /// Which pixels the image has.

@@ -164,7 +164,7 @@ fn paint<G: Gpu>(
     ctx.render_to(&target, view, Some(clear), |ctx| match content {
         Content::Page(page) => {
             if let Some(doc) = editor.page_document(page) {
-                ctx.draw_background(doc.background(), &camera);
+                ctx.draw_background_now(doc.background(), &camera);
                 ctx.draw_shapes(doc.shapes().map(|(_, shape)| shape), &camera, viewport);
             }
         }

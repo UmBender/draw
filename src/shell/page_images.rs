@@ -1,14 +1,17 @@
 //! The images of the pages near the current one, decoded on a worker thread
 //! (ADR-T252-1).
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use draw_gfx::gpu::Gpu;
 
-use crate::core::background::{BackgroundImage, DecodedImage, ImageKey};
+use crate::core::background::{BackgroundImage, DecodedImage, ImageKey, nearby_pages};
 use crate::core::editor::Editor;
 use crate::shell::render_ctx::RenderCtx;
+
+/// How soon to look again for a decode that runs.
+const POLL: Duration = Duration::from_millis(16);
 
 /// What one [`PageImages::step`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,8 +50,27 @@ impl PageImages {
     where
         D: Fn(&BackgroundImage) -> Option<DecodedImage> + Send + 'static,
     {
-        let _ = decode;
-        todo!("start the worker")
+        let (jobs, todo) = channel::<BackgroundImage>();
+        let (finished, done) = channel();
+        let worker = std::thread::Builder::new().name("page-images".to_owned());
+        // It ends when either channel closes. Nobody waits for it.
+        let started = worker.spawn(move || {
+            for image in todo {
+                if finished.send(decode(&image)).is_err() {
+                    break;
+                }
+            }
+        });
+        if let Err(err) = started {
+            // The channels are closed: every image stays its paper.
+            eprintln!("page images: {err}");
+        }
+        Self {
+            jobs,
+            done,
+            running: None,
+            failed: Vec::new(),
+        }
     }
 
     /// One loop turn, before the frame: takes in a finished decode, drops the
@@ -60,8 +82,89 @@ impl PageImages {
         editor: &Editor,
         extra: Option<usize>,
     ) -> ImagesTurn {
-        let _ = (ctx, editor, extra);
-        todo!("step {self:?}")
+        let image_of = |page| {
+            let document = editor.page_document(page);
+            document.and_then(|document| document.background())
+        };
+        let near: Vec<&BackgroundImage> = nearby_pages(editor.page(), editor.page_count())
+            .filter_map(image_of)
+            .collect();
+        let mut keep: Vec<ImageKey> = near.iter().map(|image| image.key()).collect();
+        let extra = extra
+            .and_then(image_of)
+            .filter(|image| !keep.contains(&image.key()));
+
+        // An extra texture of an earlier turn goes before the pages nearby
+        // are decoded.
+        let arrived = self.take_done();
+        if self.first_missing(ctx, &near).is_none() {
+            keep.extend(extra.map(BackgroundImage::key));
+        }
+        ctx.retain_backgrounds(&keep);
+
+        let mut turn = ImagesTurn::default();
+        let mut extra_arrived = false;
+        if let Some(image) = arrived {
+            let is_extra = extra.is_some_and(|extra| extra.key() == image.key);
+            if is_extra || keep.contains(&image.key) {
+                if ctx.put_background(&image) {
+                    extra_arrived = is_extra;
+                    turn.changed = editor
+                        .background()
+                        .is_some_and(|shown| shown.key() == image.key);
+                } else {
+                    self.failed.push(image.key);
+                }
+            }
+        }
+
+        let next = self
+            .first_missing(ctx, &near)
+            .or_else(|| self.first_missing(ctx, extra.as_slice()));
+        if let Some(image) = next
+            && self.running.is_none()
+            && !extra_arrived
+        {
+            self.start(image);
+        }
+        turn.wake = (self.running.is_some() || next.is_some()).then_some(POLL);
+        turn
+    }
+
+    /// The first of `images` that has no texture and did not fail.
+    fn first_missing<'a, G: Gpu>(
+        &self,
+        ctx: &RenderCtx<G>,
+        images: &[&'a BackgroundImage],
+    ) -> Option<&'a BackgroundImage> {
+        images
+            .iter()
+            .copied()
+            .find(|image| !ctx.background_ready(Some(image)) && !self.failed.contains(&image.key()))
+    }
+
+    /// Hands `image` to the worker.
+    fn start(&mut self, image: &BackgroundImage) {
+        if self.jobs.send(image.clone()).is_ok() {
+            self.running = Some(image.key());
+        } else {
+            self.failed.push(image.key());
+        }
+    }
+
+    /// The decode that ended since the last turn, if it went well.
+    fn take_done(&mut self) -> Option<DecodedImage> {
+        let image = match self.done.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Ok(image) => image,
+            // The worker is gone.
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let key = self.running.take();
+        if image.is_none() {
+            self.failed.extend(key);
+        }
+        image
     }
 }
 
