@@ -296,6 +296,7 @@ mod tests {
     use crate::core::geom::Vec2;
     use crate::core::input::{InputEvent, Modifiers, PointerButton};
     use crate::shell::autosave::Which;
+    use crate::shell::drawings::{self, DrawingError};
     use std::fs;
     use std::io;
     use std::time::Duration;
@@ -1031,6 +1032,488 @@ mod tests {
         // Assert
         assert_eq!(store.failure(), None);
         assert_eq!(only_file(&dirs)?.1, text(&ed));
+        Ok(())
+    }
+
+    // ---- T246 ---------------------------------------------------------------
+
+    fn unix_now() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+    }
+
+    /// Writes a drawing of `lines` lines at `path`: its text.
+    fn drawing_at(path: &Path, lines: usize) -> io::Result<String> {
+        let mut ed = Editor::new();
+        for _ in 0..lines {
+            draw_line(&mut ed);
+        }
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(path, text(&ed))?;
+        Ok(text(&ed))
+    }
+
+    /// Opens a drawing of one line, saved as `A.draw`: the editor, its
+    /// store and the path. The editor can undo the line.
+    fn open_a(dirs: &Dirs) -> io::Result<(Editor, DrawingStore, PathBuf)> {
+        let path = dirs.files.join("A.draw");
+        fs::create_dir_all(&dirs.files)?;
+        let mut ed = Editor::new();
+        let mut store = dirs.store_of(Some(path.clone()), &ed);
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(fs::read_to_string(&path)?, text(&ed));
+        assert_eq!(dirs.pointer(), Some(path.clone()));
+        assert!(ed.can_undo());
+        Ok((ed, store, path))
+    }
+
+    fn set_test_background(ed: &mut Editor) -> io::Result<()> {
+        let png = crate::shell::export::encode_png(2, 2, &[200; 16])
+            .map_err(|err| io::Error::other(err.to_string()))?;
+        let image = crate::core::background::BackgroundImage::from_png(png, Vec2::ZERO, 1.0)
+            .map_err(|err| io::Error::other(err.to_string()))?;
+        ed.set_background(Some(image));
+        assert!(ed.background().is_some());
+        Ok(())
+    }
+
+    // ---- T246 AC-2 names ----------------------------------------------------
+
+    #[test]
+    fn new_drawing_is_named_by_the_day() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("by-day")?;
+        let day = drawings::default_name(unix_now());
+
+        // Act: two new drawings.
+        let mut paths = Vec::new();
+        for _ in 0..2 {
+            let mut ed = Editor::new();
+            let mut store = dirs.store(&ed);
+            draw_line(&mut ed);
+            store.flush(&ed);
+            assert_eq!(store.failure(), None);
+            paths.extend(store.path().map(Path::to_path_buf));
+        }
+
+        // Assert, unless midnight passed meanwhile.
+        if drawings::default_name(unix_now()) == day {
+            assert_eq!(
+                paths,
+                [
+                    dirs.files.join(format!("{day}.draw")),
+                    dirs.files.join(format!("{day} (2).draw")),
+                ]
+            );
+        }
+        assert_eq!(dirs.drawings().len(), 2);
+        Ok(())
+    }
+
+    // ---- T246 AC-3 rename the open drawing ----------------------------------
+
+    #[test]
+    fn renamed_open_drawing_keeps_saving_to_the_new_file() -> io::Result<()> {
+        // Arrange: one write that runs, and a change that waits.
+        let dirs = Dirs::new("rename-open")?;
+        let start = Instant::now();
+        let (mut ed, mut store, _) = open_a(&dirs)?;
+        draw_line(&mut ed);
+        store.save_now(&ed);
+        let written = text(&ed);
+        draw_line(&mut ed);
+        store.tick(&ed, start);
+
+        // Act
+        let renamed = store.rename_open(&ed, "Graph v1.2");
+
+        // Assert: only the name changed.
+        let graph = dirs.files.join("Graph v1.2.draw");
+        assert_eq!(renamed, Ok(()));
+        assert_eq!(store.path(), Some(graph.as_path()));
+        assert_eq!(dirs.pointer(), Some(graph.clone()));
+        assert_eq!(only_file(&dirs)?, (graph.clone(), written));
+
+        // Act: the change that waited is due.
+        store.tick(&ed, start + SETTLE);
+        store.wait();
+
+        // Assert: in the new file, and the old one did not come back.
+        assert_eq!(only_file(&dirs)?, (graph.clone(), text(&ed)));
+
+        // Act: a later change.
+        draw_line(&mut ed);
+        store.flush(&ed);
+
+        // Assert
+        assert_eq!(only_file(&dirs)?, (graph, text(&ed)));
+        assert_eq!(store.failure(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn rename_open_that_fails_keeps_the_file() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("rename-open-fails")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let b = dirs.files.join("B.draw");
+        let b_text = drawing_at(&b, 3)?;
+
+        // Act, Assert
+        assert_eq!(
+            store.rename_open(&ed, "B"),
+            Err(DrawingError::Taken("B".to_owned()))
+        );
+        assert_eq!(store.rename_open(&ed, " . "), Err(DrawingError::EmptyName));
+        assert_eq!(store.path(), Some(a.as_path()));
+        assert_eq!(dirs.pointer(), Some(a.clone()));
+
+        // Act, Assert: later changes still go to the first file.
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(fs::read_to_string(&a)?, text(&ed));
+        assert_eq!(fs::read_to_string(&b)?, b_text);
+        Ok(())
+    }
+
+    #[test]
+    fn rename_open_gives_a_blank_drawing_a_file() -> io::Result<()> {
+        // Arrange: nothing drawn, no file and no files folder.
+        let dirs = Dirs::new("rename-blank")?;
+        let mut ed = Editor::new();
+        let mut store = dirs.store(&ed);
+
+        // Act, Assert: a write that fails leaves the drawing with no file.
+        dirs.block_files()?;
+        let refused = store.rename_open(&ed, "Ideas");
+        assert!(
+            matches!(&refused, Err(DrawingError::NotSaved(why)) if !why.is_empty()),
+            "{refused:?}"
+        );
+        assert_eq!(store.path(), None);
+        assert_eq!(dirs.pointer(), None);
+        dirs.unblock_files()?;
+
+        // Act, Assert
+        assert_eq!(store.rename_open(&ed, "  "), Err(DrawingError::EmptyName));
+        assert_eq!(dirs.drawings(), Vec::<PathBuf>::new());
+        assert_eq!(store.rename_open(&ed, "Ideas"), Ok(()));
+        let ideas = dirs.files.join("Ideas.draw");
+        assert_eq!(only_file(&dirs)?, (ideas.clone(), text(&ed)));
+        assert_eq!(store.path(), Some(ideas.as_path()));
+        assert_eq!(dirs.pointer(), Some(ideas.clone()));
+        assert_eq!(store.failure(), None);
+
+        // Act, Assert: it saves there from now on.
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(only_file(&dirs)?, (ideas.clone(), text(&ed)));
+
+        // Act, Assert: another new drawing cannot take the name.
+        let other = Editor::new();
+        let mut store = dirs.store(&other);
+        assert_eq!(
+            store.rename_open(&other, "Ideas"),
+            Err(DrawingError::Taken("Ideas".to_owned()))
+        );
+        assert_eq!(store.path(), None);
+        assert_eq!(only_file(&dirs)?, (ideas, text(&ed)));
+
+        // Act, Assert: no files folder at all.
+        let mut store = DrawingStore::new(None, None, None, &other);
+        assert_eq!(
+            store.rename_open(&other, "Ideas"),
+            Err(DrawingError::NotSaved(NO_FILES_DIR.to_owned()))
+        );
+        assert_eq!(store.path(), None);
+        Ok(())
+    }
+
+    // ---- T246 AC-4 the trash ------------------------------------------------
+
+    #[test]
+    fn start_empties_the_trash() -> io::Result<()> {
+        // Arrange: one drawing deleted 31 days ago and one deleted now.
+        let dirs = Dirs::new("trash")?;
+        let now = unix_now();
+        let mut trashed = Vec::new();
+        for (name, deleted) in [("Old", now - 31 * 86_400), ("Recent", now)] {
+            let path = dirs.files.join(format!("{name}.draw"));
+            drawing_at(&path, 1)?;
+            let entry = drawings::delete(&path, deleted).map_err(io::Error::other)?;
+            trashed.push(entry.trashed);
+        }
+
+        // Act
+        let store = dirs.store(&Editor::new());
+
+        // Assert
+        assert!(!trashed[0].exists());
+        assert!(trashed[1].exists());
+        assert_eq!(store.failure(), None);
+        Ok(())
+    }
+
+    // ---- T246 AC-5 switch ---------------------------------------------------
+
+    #[test]
+    fn switch_saves_first() -> io::Result<()> {
+        // Arrange: a change that is not on disk yet.
+        let dirs = Dirs::new("switch")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let b = dirs.files.join("B.draw");
+        let b_text = drawing_at(&b, 3)?;
+        draw_line(&mut ed);
+        let a_text = text(&ed);
+        assert_ne!(fs::read_to_string(&a)?, a_text);
+
+        // Act
+        let switched = store.switch(&mut ed, Some(&b));
+
+        // Assert: the first drawing is saved and the second is open.
+        assert_eq!(switched, Ok(()));
+        assert_eq!(fs::read_to_string(&a)?, a_text);
+        assert_eq!(text(&ed), b_text);
+        assert!(!ed.can_undo());
+        assert_eq!(store.path(), Some(b.as_path()));
+        assert_eq!(dirs.pointer(), Some(b.clone()));
+        assert_eq!(store.failure(), None);
+        assert_eq!(store.tick(&ed, Instant::now()), None);
+
+        // Act: a change goes to the second file only.
+        draw_line(&mut ed);
+        store.flush(&ed);
+
+        // Assert
+        assert_eq!(fs::read_to_string(&b)?, text(&ed));
+        assert_eq!(fs::read_to_string(&a)?, a_text);
+        Ok(())
+    }
+
+    #[test]
+    fn switch_is_refused_when_the_save_fails() -> io::Result<()> {
+        // Arrange: the files folder is gone, the other drawing is elsewhere.
+        let dirs = Dirs::new("switch-refused")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let other = dirs.files.with_file_name("Other.draw");
+        let other_text = drawing_at(&other, 3)?;
+        draw_line(&mut ed);
+        let a_text = text(&ed);
+        fs::remove_dir_all(&dirs.files)?;
+        dirs.block_files()?;
+
+        // Act, Assert: neither another drawing nor a new one opens.
+        for to in [Some(other.as_path()), None] {
+            let refused = store.switch(&mut ed, to);
+            let why = store.failure().unwrap_or_default().to_owned();
+            assert!(!why.is_empty());
+            assert_eq!(refused, Err(DrawingError::NotSaved(why)));
+            assert_eq!(text(&ed), a_text);
+            assert!(ed.can_undo());
+            assert_eq!(store.path(), Some(a.as_path()));
+            assert_eq!(dirs.pointer(), Some(a.clone()));
+        }
+
+        // Act: the folder is back.
+        dirs.unblock_files()?;
+        fs::create_dir_all(&dirs.files)?;
+        let switched = store.switch(&mut ed, Some(&other));
+
+        // Assert
+        assert_eq!(switched, Ok(()));
+        assert_eq!(fs::read_to_string(&a)?, a_text);
+        assert_eq!(text(&ed), other_text);
+        assert_eq!(store.failure(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn switch_to_a_damaged_or_missing_drawing_is_refused() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("switch-damaged")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        set_test_background(&mut ed)?;
+        let damaged = dirs.files.join("Damaged.draw");
+        fs::write(&damaged, "draw-file 1\n[pages]\ncurr")?;
+        let a_text = text(&ed);
+
+        // Act, Assert
+        for (to, name) in [
+            (damaged.clone(), "Damaged.draw"),
+            (dirs.files.join("Gone.draw"), "Gone.draw"),
+        ] {
+            let refused = store.switch(&mut ed, Some(&to));
+            assert!(
+                matches!(&refused, Err(DrawingError::NotOpened(why)) if why.contains(name)),
+                "{refused:?}"
+            );
+            assert_eq!(text(&ed), a_text);
+            assert!(ed.can_undo());
+            assert!(ed.background().is_some());
+            assert_eq!(store.path(), Some(a.as_path()));
+            assert_eq!(dirs.pointer(), Some(a.clone()));
+        }
+
+        // Act, Assert: later changes still go to the open drawing.
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(fs::read_to_string(&a)?, text(&ed));
+        assert_eq!(fs::read_to_string(&damaged)?, "draw-file 1\n[pages]\ncurr");
+        assert_eq!(dirs.drawings().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn switch_to_a_new_drawing_starts_blank() -> io::Result<()> {
+        // Arrange: on another page, zoomed, with a background.
+        let dirs = Dirs::new("switch-new")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        ed.apply(Command::GoToPage(1));
+        draw_line(&mut ed);
+        zoom(&mut ed);
+        set_test_background(&mut ed)?;
+        let a_text = text(&ed);
+
+        // Act
+        let switched = store.switch(&mut ed, None);
+
+        // Assert: blank, with no file, and nothing waits.
+        assert_eq!(switched, Ok(()));
+        assert_eq!(text(&ed), text(&Editor::new()));
+        assert!(ed.background().is_none());
+        assert!(!ed.can_undo());
+        assert_eq!(store.path(), None);
+        assert_eq!(store.tick(&ed, Instant::now()), None);
+        store.flush(&ed);
+        assert_eq!(only_file(&dirs)?, (a.clone(), a_text.clone()));
+        assert_eq!(dirs.pointer(), Some(a.clone()));
+
+        // Act: the first change gives it a file.
+        draw_line(&mut ed);
+        store.flush(&ed);
+
+        // Assert
+        let new = store.path().map(Path::to_path_buf);
+        assert!(new.as_ref().is_some_and(|new| *new != a));
+        assert_eq!(dirs.pointer(), new);
+        assert_eq!(dirs.drawings().len(), 2);
+        assert_eq!(fs::read_to_string(&a)?, a_text);
+
+        // Act, Assert: a background does not follow into a file either.
+        set_test_background(&mut ed)?;
+        assert_eq!(store.switch(&mut ed, Some(&a)), Ok(()));
+        assert!(ed.background().is_none());
+        assert_eq!(text(&ed), a_text);
+        assert_eq!(store.tick(&ed, Instant::now()), None);
+        Ok(())
+    }
+
+    #[test]
+    fn switch_to_an_empty_file_keeps_its_file() -> io::Result<()> {
+        // Arrange: a file with no bytes is a blank drawing (ADR-T216-1).
+        let dirs = Dirs::new("switch-empty")?;
+        let (mut ed, mut store, _) = open_a(&dirs)?;
+        let empty = dirs.files.join("Empty.draw");
+        fs::write(&empty, "")?;
+
+        // Act
+        let switched = store.switch(&mut ed, Some(&empty));
+
+        // Assert
+        assert_eq!(switched, Ok(()));
+        assert_eq!(text(&ed), text(&Editor::new()));
+        assert_eq!(store.path(), Some(empty.as_path()));
+        assert_eq!(dirs.pointer(), Some(empty.clone()));
+
+        // Act, Assert
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(fs::read_to_string(&empty)?, text(&ed));
+        Ok(())
+    }
+
+    #[test]
+    fn switch_to_the_open_drawing_keeps_the_undo() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("switch-same")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        draw_line(&mut ed);
+        set_test_background(&mut ed)?;
+        let a_text = text(&ed);
+
+        // Act
+        let switched = store.switch(&mut ed, Some(&a));
+
+        // Assert: saved, and still the same drawing.
+        assert_eq!(switched, Ok(()));
+        assert_eq!(only_file(&dirs)?, (a.clone(), a_text.clone()));
+        assert_eq!(text(&ed), a_text);
+        assert!(ed.can_undo());
+        assert!(ed.background().is_some());
+        assert_eq!(store.path(), Some(a.as_path()));
+        assert_eq!(dirs.pointer(), Some(a));
+        Ok(())
+    }
+
+    #[test]
+    fn switch_keeps_an_open_text() -> io::Result<()> {
+        // Arrange: a text that is still being typed.
+        let dirs = Dirs::new("switch-text")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let b = dirs.files.join("B.draw");
+        let b_text = drawing_at(&b, 3)?;
+        ed.apply(Command::SetTool(Tool::Text));
+        let at = Vec2::new(300.0, 300.0);
+        pointer_down(&mut ed, at);
+        pointer_up(&mut ed, at);
+        for ch in "hello".chars() {
+            ed.handle(InputEvent::Char {
+                ch,
+                mods: Modifiers::NONE,
+            });
+        }
+        assert!(ed.text_edit().is_some());
+
+        // Act
+        let switched = store.switch(&mut ed, Some(&b));
+
+        // Assert
+        assert_eq!(switched, Ok(()));
+        assert!(fs::read_to_string(&a)?.contains("hello"));
+        assert!(ed.text_edit().is_none());
+        assert_eq!(text(&ed), b_text);
+        Ok(())
+    }
+
+    #[test]
+    fn switch_from_a_blank_drawing_forgets_an_old_failure() -> io::Result<()> {
+        // Arrange: a save that failed, then the only line undone.
+        let dirs = Dirs::new("switch-blank")?;
+        let other = dirs.files.with_file_name("Other.draw");
+        let other_text = drawing_at(&other, 3)?;
+        dirs.block_files()?;
+        let mut ed = Editor::new();
+        let mut store = dirs.store(&ed);
+        draw_line(&mut ed);
+        store.flush(&ed);
+        ed.apply(Command::Undo);
+        assert!(ed.document().is_empty());
+        assert!(store.failure().is_some());
+        assert_eq!(store.failed_writes(), 1);
+
+        // Act: there is nothing to save, so nothing to lose.
+        let switched = store.switch(&mut ed, Some(&other));
+
+        // Assert: the count stays, since the messages compare it.
+        assert_eq!(switched, Ok(()));
+        assert_eq!(text(&ed), other_text);
+        assert_eq!(store.path(), Some(other.as_path()));
+        assert_eq!(store.failure(), None);
+        assert_eq!(store.failed_writes(), 1);
         Ok(())
     }
 

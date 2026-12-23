@@ -40,13 +40,13 @@ Decisions: [[ADR-T246-1 A drawing is named by its file and deleted to a trash fo
   *Tests:* `dr::names_are_safe_and_unique`; `dr::safe_name_limits_characters_and_bytes`; `dr::default_name_has_the_day_and_month`; `dr::numbered_names_stay_within_the_limit`;
   `ds::new_drawing_is_named_by_the_day` — the first save writes `Drawing <day> <month>.draw`, a second new drawing `… (2).draw`
 - **AC-3** — **Rename and duplicate.** Neither overwrites another drawing. Renaming the open drawing keeps saving to the new file.
-  *Tests:* `dr::rename_never_overwrites` — `Taken`, and both files keep their bytes; `dr::rename_refuses_an_empty_name`; `dr::rename_to_the_same_name_changes_nothing`; `dr::rename_can_change_only_the_case`; `dr::duplicate_never_overwrites` — `A copy`, then `A copy (2)`;
+  *Tests:* `dr::rename_never_overwrites` — `Taken`, and both files keep their bytes; `dr::rename_refuses_an_empty_name`; `dr::rename_to_the_same_name_changes_nothing`; `dr::rename_can_change_only_the_case`; `dr::duplicate_never_overwrites` — `A copy`, then `A copy (2)`; `dr::errors_say_what_happened`;
   `ds::renamed_open_drawing_keeps_saving_to_the_new_file` — the pointer names it too, and the old file does not come back; `ds::rename_open_that_fails_keeps_the_file`; `ds::rename_open_gives_a_blank_drawing_a_file`
 - **AC-4** — **Delete.** Moves the file to a trash folder, from which it can be restored; the trash is emptied of files older than 30 days at start.
   *Tests:* `dr::delete_can_be_undone` — same path, bytes and date; `dr::restore_never_overwrites`; `dr::two_deleted_drawings_with_one_name_are_both_kept`; `dr::empty_trash_removes_only_old_files` — 30 days exactly stays, one second more goes; counted from the delete, not from the last edit; a file with no time in its name stays;
   `ds::start_empties_the_trash`
 - **AC-5** — **Switch.** Opening another drawing saves the current one first; if that fails, the switch is refused with the reason.
-  *Tests:* `ds::switch_saves_first`; `ds::switch_is_refused_when_the_save_fails` — `NotSaved`; editor and path unchanged; `ds::switch_to_a_damaged_or_missing_drawing_is_refused`; `ds::switch_to_a_new_drawing_starts_blank` — no file and the pointer unchanged until the first change, and no background; `ds::switch_to_the_open_drawing_keeps_the_undo`; `ds::switch_keeps_an_open_text`; `ds::switch_from_a_blank_drawing_forgets_an_old_failure`
+  *Tests:* `ds::switch_saves_first`; `ds::switch_is_refused_when_the_save_fails` — `NotSaved`; editor and path unchanged; `ds::switch_to_a_damaged_or_missing_drawing_is_refused`; `ds::switch_to_a_new_drawing_starts_blank` — no file and the pointer unchanged until the first change, and no background; `ds::switch_to_an_empty_file_keeps_its_file`; `ds::switch_to_the_open_drawing_keeps_the_undo`; `ds::switch_keeps_an_open_text`; `ds::switch_from_a_blank_drawing_forgets_an_old_failure`
   (`switch_saves_first` moved from `drawings` to `drawing_store`, where the open file is.)
 - **AC-6** — **Number of pages.** The list gives the number of pages without loading images.
   *Tests:* `cf::page_count_is_read_from_the_head` — a text cut right after the `count` line; `0` counts as one page; `cf::page_count_refuses_a_bad_head`;
@@ -143,7 +143,7 @@ impl DrawingStore {
 - `new_path` answers `free_path(files_dir, &default_name(now))`.
 - `DrawingStore::new` calls `empty_trash` when there is a files folder: it runs once, at start, only with the tablet interface.
 - The pointer is written by one function, shared by `write_drawing`, `rename_open` and `switch`. A pointer that fails is only logged, as today.
-- `rename_open`: `wait()`, then `drawings::rename` of the file, the new path and the pointer. A change that waits stays waiting. Without a file: the name must be safe and free in the files folder, and the drawing is written there now, blank or not; if that fails, `NotSaved` and the store has no file again.
+- `rename_open`: `wait()`, then `drawings::rename` of the file, the new path and the pointer. A change that waits stays waiting. Without a file: the name must be safe and free in the files folder, and the drawing is written there now, blank or not; if that fails, `NotSaved` and the store has no file again. The files folder is created first, since it may not exist; with no files folder at all it is `NotSaved(NO_FILES_DIR)`.
 - `switch`, in this order:
   1. An open text edit is kept by sending the editor the `Key::Escape` event, as Back does (`back.rs`).
   2. `flush`. If the drawing does not `stays_unwritten` and `failure()` is some: `NotSaved(failure)`.
@@ -168,7 +168,7 @@ impl DrawingStore {
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T246): …`
-- [ ] tests — `test(T246): …`
+- [x] tests — `test(T246): …`
 - [ ] models — `feat(T246): …`
 - [ ] behaviour — `feat(T246): …`
 - [ ] quality — `chore(T246): …`
