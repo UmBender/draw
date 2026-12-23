@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::shell::autosave::Launch;
 use crate::shell::diag::{self, Level};
+use crate::shell::drawings::DrawingError;
 use crate::shell::file::{self, Opened};
 use crate::shell::paths::NO_FILES_DIR;
 
@@ -161,6 +162,33 @@ impl DrawingStore {
     #[must_use]
     pub fn writer_thread(&self) -> Option<ThreadId> {
         self.writer.as_ref().map(|writer| writer.thread().id())
+    }
+
+    /// Renames the open drawing and keeps saving to the new file.
+    ///
+    /// # Errors
+    ///
+    /// A [`DrawingError`]; the store then keeps the file it had.
+    pub fn rename_open(&mut self, editor: &Editor, typed: &str) -> Result<(), DrawingError> {
+        todo!(
+            "rename {:?} at revision {} to {typed}",
+            self.path,
+            editor.document_revision()
+        )
+    }
+
+    /// Saves the open drawing, then opens `to`, or a new blank drawing.
+    ///
+    /// # Errors
+    ///
+    /// [`DrawingError::NotSaved`] or [`DrawingError::NotOpened`]; the
+    /// editor and the store then keep what they had.
+    pub fn switch(&mut self, editor: &mut Editor, to: Option<&Path>) -> Result<(), DrawingError> {
+        todo!(
+            "switch {:?} at revision {} to {to:?}",
+            self.path,
+            editor.document_revision()
+        )
     }
 
     /// A blank drawing that has no file is never written.

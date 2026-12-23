@@ -22,6 +22,16 @@ pub const VERSION: u32 = 1;
 pub struct DocFile(pub(crate) Editor);
 
 impl DocFile {
+    /// The number of pages that the start of a document file gives. `head`
+    /// may end anywhere after the `count` line.
+    ///
+    /// # Errors
+    ///
+    /// A [`SnapshotError`], as [`DocFile::parse`] gives for the same lines.
+    pub fn page_count(head: &str) -> Result<usize, SnapshotError> {
+        todo!("read the page count of {} bytes", head.len())
+    }
+
     /// The canonical text of this file.
     #[must_use]
     pub fn to_text(&self) -> String {

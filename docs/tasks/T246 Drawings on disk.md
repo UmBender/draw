@@ -169,7 +169,7 @@ impl DrawingStore {
 
 - [x] spec — `docs(T246): …`
 - [x] tests — `test(T246): …`
-- [ ] models — `feat(T246): …`
+- [x] models — `feat(T246): …`
 - [ ] behaviour — `feat(T246): …`
 - [ ] quality — `chore(T246): …`
 - [ ] docs — `docs(T246): …`

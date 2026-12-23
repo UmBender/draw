@@ -2,6 +2,141 @@
 //! their files: rename, duplicate, delete and undo of the delete (T246,
 //! ADR-T246-1). Pure of the window: tested on its own.
 
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// The folder of the files folder that holds the deleted drawings.
+pub const TRASH_DIR: &str = ".trash";
+
+/// How long a deleted drawing is kept.
+pub const TRASH_KEEP: Duration = Duration::from_secs(30 * 86_400);
+
+/// The most characters of a drawing's name.
+pub const MAX_NAME_CHARS: usize = 80;
+
+/// The most bytes of a drawing's name.
+pub const MAX_NAME_BYTES: usize = 200;
+
+/// How much of a file the list reads.
+pub const HEAD_BYTES: u64 = 4096;
+
+/// One drawing of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawingEntry {
+    pub path: PathBuf,
+    pub name: String,
+    pub modified: SystemTime,
+    pub bytes: u64,
+    /// The number of pages, or why the file is damaged.
+    pub pages: Result<usize, String>,
+}
+
+/// A deleted drawing: what [`restore`] needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trashed {
+    /// Where the drawing was.
+    pub from: PathBuf,
+    /// Where it is in the trash.
+    pub trashed: PathBuf,
+}
+
+/// Why an operation on a drawing failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawingError {
+    /// Nothing is left of the typed name.
+    EmptyName,
+    /// Another drawing has this name.
+    Taken(String),
+    /// The open drawing could not be saved, and why.
+    NotSaved(String),
+    /// The drawing to open is missing or damaged; the message names it.
+    NotOpened(String),
+    /// A file operation failed; the message names the file.
+    Io(String),
+}
+
+impl fmt::Display for DrawingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!("show {self:?} with a width of {:?}", f.width())
+    }
+}
+
+impl std::error::Error for DrawingError {}
+
+/// The drawings of `files_dir`, newest first.
+#[must_use]
+pub fn list(files_dir: &Path) -> Vec<DrawingEntry> {
+    todo!("list {}", files_dir.display())
+}
+
+/// The name of the drawing at `path`: its file stem.
+#[must_use]
+pub fn name_of(path: &Path) -> String {
+    todo!("name {}", path.display())
+}
+
+/// `typed` as a name that a file can have, `None` when nothing is left.
+#[must_use]
+pub fn safe_name(typed: &str) -> Option<String> {
+    todo!("make {typed} safe")
+}
+
+/// The name of a new drawing made at `unix_secs`.
+#[must_use]
+pub fn default_name(unix_secs: u64) -> String {
+    todo!("name the day of {unix_secs}")
+}
+
+/// The first file of `dir` that is free for `name`.
+#[must_use]
+pub fn free_path(dir: &Path, name: &str) -> PathBuf {
+    todo!("find {name} in {}", dir.display())
+}
+
+/// Renames the drawing at `path` to `typed` and answers the new path.
+///
+/// # Errors
+///
+/// [`DrawingError::EmptyName`], [`DrawingError::Taken`] or
+/// [`DrawingError::Io`].
+pub fn rename(path: &Path, typed: &str) -> Result<PathBuf, DrawingError> {
+    todo!("rename {} to {typed}", path.display())
+}
+
+/// Copies the drawing at `path` to a free name and answers the copy.
+///
+/// # Errors
+///
+/// [`DrawingError::Io`].
+pub fn duplicate(path: &Path) -> Result<PathBuf, DrawingError> {
+    todo!("duplicate {}", path.display())
+}
+
+/// Moves the drawing at `path` to the trash.
+///
+/// # Errors
+///
+/// [`DrawingError::Io`].
+pub fn delete(path: &Path, unix_secs: u64) -> Result<Trashed, DrawingError> {
+    todo!("delete {} at {unix_secs}", path.display())
+}
+
+/// Takes a deleted drawing out of the trash and answers where it is now.
+///
+/// # Errors
+///
+/// [`DrawingError::Io`].
+pub fn restore(trashed: &Trashed) -> Result<PathBuf, DrawingError> {
+    todo!("restore {}", trashed.from.display())
+}
+
+/// Removes the drawings that were deleted more than [`TRASH_KEEP`] before
+/// `unix_secs` and answers how many.
+pub fn empty_trash(files_dir: &Path, unix_secs: u64) -> usize {
+    todo!("empty {} at {unix_secs}", files_dir.display())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
