@@ -167,7 +167,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, screen: &DrawingsScreen, previews: &
 - [x] tests — `test(T247): …`
 - [x] models — `feat(T247): …`
 - [x] behaviour — `feat(T247): …`
-- [ ] quality — `chore(T247): …`
+- [x] quality — `chore(T247): …`
 - [ ] docs — `docs(T247): …`
 
 ## Learning path
@@ -185,3 +185,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — Tests written. They were compiled once against empty stubs of the signatures above, which are not committed; without them the crate's tests do not compile.
 - 2026-12-23 — Behaviour written; the tests of `drawings_screen`, `back`, `page_image` and `app` pass. The whole gate runs in the quality step.
 - 2026-12-23 — UNATTENDED CHOICE: with no folder for drawings, Back on the canvas leaves draw, as before this task.
+- 2026-12-23 — Quality: `scripts/check.sh` is green. Three lints were in the committed tests, so they were rewritten with the same meaning (a `Copy` value no longer cloned, an empty list compared with `assert_eq!`, the `.png` check done on the extension); no assertion was removed or weakened.

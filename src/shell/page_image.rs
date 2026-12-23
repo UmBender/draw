@@ -203,7 +203,7 @@ fn paint<G: Gpu>(
 ///
 /// # Errors
 ///
-/// As [`render`].
+/// As [`render()`].
 pub fn thumbnail<G: Gpu>(
     ctx: &mut RenderCtx<G>,
     editor: &Editor,

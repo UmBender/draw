@@ -164,7 +164,14 @@ impl DrawingsScreen {
             }
             InputEvent::Char { ch, .. } => (self.type_char(ch), None),
             InputEvent::KeyDown { key, .. } => self.key(key),
-            _ => (false, None),
+            InputEvent::PointerDown { .. }
+            | InputEvent::PointerUp { .. }
+            | InputEvent::Scroll { .. }
+            | InputEvent::KeyUp { .. }
+            | InputEvent::Pressure { .. }
+            | InputEvent::Paste(_)
+            | InputEvent::PasteGrid(_)
+            | InputEvent::Resize { .. } => (false, None),
         };
         (changed || clamped, request)
     }
@@ -182,7 +189,7 @@ impl DrawingsScreen {
 
     fn scroll_to(&mut self, to: f32, max: f32) -> bool {
         let to = to.clamp(0.0, max);
-        let moved = to < self.scroll || to > self.scroll;
+        let moved = (to - self.scroll).abs() > 0.0;
         self.scroll = to;
         moved
     }
@@ -309,18 +316,18 @@ impl DrawingsScreen {
     }
 
     fn key(&mut self, key: Key) -> (bool, Option<ScreenRequest>) {
-        match key {
-            Key::Escape => (self.close_top(), None),
-            Key::Enter => (false, self.confirm()),
-            Key::Backspace => {
-                let Some(field) = self.rename.as_mut() else {
-                    return (false, None);
-                };
-                field.text.pop();
-                field.error = None;
-                (true, None)
-            }
-            _ => (false, None),
+        if key == Key::Escape {
+            (self.close_top(), None)
+        } else if key == Key::Enter {
+            (false, self.confirm())
+        } else if key == Key::Backspace
+            && let Some(field) = self.rename.as_mut()
+        {
+            field.text.pop();
+            field.error = None;
+            (true, None)
+        } else {
+            (false, None)
         }
     }
 }
@@ -545,7 +552,9 @@ pub fn date_label(modified: SystemTime, now: SystemTime) -> String {
     // `YYYYMMDD…`
     let (date, present) = (utc_stamp(modified), utc_stamp(now));
     let number = |from: usize, to: usize| {
-        let digits = date.get(from..to).and_then(|text| text.parse::<usize>().ok());
+        let digits = date
+            .get(from..to)
+            .and_then(|text| text.parse::<usize>().ok());
         digits.unwrap_or(1)
     };
     let month = MONTHS.get(number(4, 6).saturating_sub(1)).unwrap_or(&"");
@@ -712,7 +721,8 @@ impl<G: Gpu> Previews<G> {
         for file in folder.flatten() {
             let name = file.file_name();
             let Some(name) = name.to_str() else { continue };
-            if name.ends_with(".png") && !kept.contains(name) {
+            let png = Path::new(name).extension().is_some_and(|ext| ext == "png");
+            if png && !kept.contains(name) {
                 // A file that stays only takes space.
                 let _ = fs::remove_file(file.path());
             }
@@ -1580,7 +1590,7 @@ mod tests {
         rig.serve(ScreenRequest::Delete(a.clone()));
         assert_eq!(rig.store.path(), None);
         assert_eq!(rig.editor.document().len(), 0);
-        assert!(rig.names().is_empty());
+        assert_eq!(rig.names(), Vec::<String>::new());
         draw(&mut rig.editor);
         rig.store.flush(&rig.editor);
         assert!(!a.exists());
@@ -1765,7 +1775,10 @@ mod tests {
         assert_eq!(first.rendered(), 2);
         for entry in &entries {
             assert!(first.texture(entry).is_some());
-            assert!(preview_file(entry).ends_with(".png"));
+            assert_eq!(
+                Path::new(&preview_file(entry)).extension(),
+                Some("png".as_ref())
+            );
             assert!(fs::read(dir.join(preview_file(entry)))?.starts_with(b"\x89PNG"));
         }
 
