@@ -113,10 +113,11 @@ impl Snapshot {
     /// The canonical text of this state.
     #[must_use]
     pub fn to_text(&self) -> String {
+        let version = self.0.snapshot_version();
         let mut w = Writer::default();
         w.out.push_str(HEADER);
-        let _ = writeln!(w.out, " {VERSION}");
-        self.0.write_snapshot(&mut w);
+        let _ = writeln!(w.out, " {version}");
+        self.0.write_snapshot(&mut w, version);
         w.out
     }
 

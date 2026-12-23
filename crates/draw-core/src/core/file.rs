@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use crate::core::editor::{Editor, PAGE_COUNT};
+use crate::core::editor::{Editor, FIXED_PAGES};
 use crate::core::snapshot::{Reader, SnapshotError, Writer};
 
 /// First word of the first line of a document file.
@@ -35,13 +35,13 @@ impl DocFile {
         let mut t = r.record("current")?;
         let current: usize = t.number("current page")?;
         t.end()?;
-        if current >= PAGE_COUNT {
+        if current >= FIXED_PAGES {
             return Err(t.error(format!("page {current} out of range")));
         }
         let mut t = r.record("count")?;
         let count: usize = t.number("page count")?;
         t.end()?;
-        if count > PAGE_COUNT {
+        if count > FIXED_PAGES {
             return Err(t.error(format!("{count} pages")));
         }
         Ok(count.max(1))
@@ -50,10 +50,11 @@ impl DocFile {
     /// The canonical text of this file.
     #[must_use]
     pub fn to_text(&self) -> String {
+        let version = self.0.file_version();
         let mut w = Writer::default();
         w.out.push_str(HEADER);
-        let _ = writeln!(w.out, " {VERSION}");
-        self.0.write_file(&mut w);
+        let _ = writeln!(w.out, " {version}");
+        self.0.write_file(&mut w, version);
         w.out
     }
 

@@ -1,30 +1,30 @@
 //! Ids that cannot dangle: a generational [`Arena`] hands out [`Id`]s that have
-//! no public constructor, and [`PageIx`] is always below [`PAGE_COUNT`].
+//! no public constructor, and [`PageIx`] is always below [`PAGE_LIMIT`].
 
 use std::marker::PhantomData;
 
-/// Number of pages in the editor.
-pub const PAGE_COUNT: usize = 6;
+/// The most pages a drawing can have (ADR-T249-1).
+pub const PAGE_LIMIT: usize = 500;
 
-/// A page number, always `< PAGE_COUNT`.
+/// A page number, always `< PAGE_LIMIT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PageIx(u8);
+pub struct PageIx(u16);
 
 impl PageIx {
     /// The first page.
     pub const FIRST: Self = Self(0);
 
-    /// The page at `index`, or `None` if `index >= PAGE_COUNT`.
+    /// The page at `index`, or `None` if `index >= PAGE_LIMIT`.
     #[must_use]
     pub fn new(index: usize) -> Option<Self> {
-        if index < PAGE_COUNT {
-            u8::try_from(index).ok().map(Self)
+        if index < PAGE_LIMIT {
+            u16::try_from(index).ok().map(Self)
         } else {
             None
         }
     }
 
-    /// The index, `< PAGE_COUNT`.
+    /// The index, `< PAGE_LIMIT`.
     #[must_use]
     pub const fn index(self) -> usize {
         self.0 as usize

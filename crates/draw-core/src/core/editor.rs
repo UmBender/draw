@@ -25,7 +25,7 @@ use crate::core::document::{
     Document, Edit, IdSet, ShapeId, tx_clear, tx_insert, tx_lock, tx_remove, tx_replace,
     tx_restack, tx_unlock_all,
 };
-use crate::core::file::DocFile;
+use crate::core::file::{self, DocFile};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::history::History;
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
@@ -141,8 +141,17 @@ pub enum ActiveGesture {
     Tool(Tool),
 }
 
-/// How many pages there are (ADR-T116-1).
-pub const PAGE_COUNT: usize = draw_types::ids::PAGE_COUNT;
+/// The most pages a drawing can have (ADR-T249-1).
+pub const PAGE_LIMIT: usize = draw_types::ids::PAGE_LIMIT;
+
+/// How many pages have a button and a key of their own: the strip of the
+/// desktop, the tiles of the tablet drawer and `Alt+1` to `Alt+6`
+/// (ADR-T125-1, ADR-T249-1).
+pub const PAGE_BUTTONS: usize = 6;
+
+/// The most pages that version 1 of the file and versions 2 and 3 of the
+/// snapshot can hold (ADR-T249-1).
+pub(crate) const FIXED_PAGES: usize = 6;
 
 /// What one page owns besides the shapes: the state of a page that is not
 /// the current one (ADR-T116-1).
@@ -276,8 +285,17 @@ impl Editor {
         }
     }
 
-    /// Writes every section after the header (ADR-T74-1).
-    pub(crate) fn write_snapshot(&self, w: &mut Writer) {
+    /// The smallest snapshot version that holds this state exactly
+    /// (ADR-T249-1).
+    #[allow(clippy::unused_self)]
+    pub(crate) fn snapshot_version(&self) -> u32 {
+        // The behaviour step picks the version by the pages.
+        snapshot::VERSION
+    }
+
+    /// Writes every section after the header of `version`, one that holds
+    /// this state (ADR-T74-1).
+    pub(crate) fn write_snapshot(&self, w: &mut Writer, version: u32) {
         let helpers = self.style.helpers;
         w.section("editor");
         w.record("tool", |l| {
@@ -359,7 +377,7 @@ impl Editor {
         snapshot::write_transactions(w, "redo", redo);
         snapshot::write_clipboard(w, self.clipboard.shapes());
         self.tools.write_snapshot(w);
-        self.write_pages(w);
+        self.write_pages(w, version);
     }
 
     /// Reads every section after the header and checks the editor's
@@ -569,12 +587,22 @@ impl Editor {
         std::mem::take(&mut self.effects)
     }
 
-    /// Writes the pages for a document file (ADR-T108-1).
+    /// The smallest file version that holds this drawing exactly
+    /// (ADR-T249-1).
+    #[allow(clippy::unused_self)]
+    pub(crate) fn file_version(&self) -> u32 {
+        // The behaviour step picks the version by the pages.
+        file::VERSION
+    }
+
+    /// Writes the pages for a document file of `version`, one that holds
+    /// this drawing (ADR-T108-1).
     ///
     /// A page that is still empty at the default view is left out; the
     /// numbers are at least 1 so the text does not depend on the
     /// zero-based setting of the writer.
-    pub(crate) fn write_file(&self, w: &mut Writer) {
+    pub(crate) fn write_file(&self, w: &mut Writer, version: u32) {
+        debug_assert!(version >= 1);
         let current = Page {
             doc: self.doc.clone(),
             history: History::new(),
@@ -583,7 +611,7 @@ impl Editor {
             next_number: self.style.helpers.next_number,
         };
         let blank = Page::fresh(FIRST_NUMBER);
-        let written: Vec<(usize, &Page)> = (0..PAGE_COUNT)
+        let written: Vec<(usize, &Page)> = (0..self.page_count())
             .filter_map(|index| {
                 let page = if index == self.pages.current {
                     &current
@@ -629,13 +657,13 @@ impl Editor {
         let mut t = r.record("current")?;
         let current: usize = t.number("current page")?;
         t.end()?;
-        if current >= PAGE_COUNT {
+        if current >= FIXED_PAGES {
             return Err(t.error(format!("page {current} out of range")));
         }
         let mut t = r.record("count")?;
         let count: usize = t.number("page count")?;
         t.end()?;
-        if count > PAGE_COUNT {
+        if count > FIXED_PAGES {
             return Err(t.error(format!("{count} pages")));
         }
         let mut ed = Self::new();
@@ -646,7 +674,7 @@ impl Editor {
             let mut t = r.record("index")?;
             let index: usize = t.number("page index")?;
             t.end()?;
-            if index >= PAGE_COUNT || last.is_some_and(|l| index <= l) {
+            if index >= FIXED_PAGES || last.is_some_and(|l| index <= l) {
                 return Err(t.error(format!("page {index} out of place")));
             }
             last = Some(index);
@@ -707,11 +735,18 @@ impl Editor {
         self.pages.current
     }
 
-    /// Shows page `page` (`0..PAGE_COUNT`): cancels the gesture, closes an
+    /// How many pages the drawing has, blank ones included: 1 to
+    /// [`PAGE_LIMIT`], always above [`Editor::page`] (ADR-T249-1).
+    #[must_use]
+    pub fn page_count(&self) -> usize {
+        self.pages.count()
+    }
+
+    /// Shows page `page` (`0` is page 1): cancels the gesture, closes an
     /// open text edit and swaps the page states (ADR-T116-1). Returns
     /// whether the view needs a redraw.
     fn go_to_page(&mut self, page: usize) -> bool {
-        if page >= PAGE_COUNT || page == self.pages.current {
+        if page >= self.page_count() || page == self.pages.current {
             return false;
         }
         self.cancel_gesture();
@@ -744,7 +779,8 @@ impl Editor {
 
     /// Writes the `[pages]` section and one `[page]` per stored page
     /// (ADR-T116-1).
-    fn write_pages(&self, w: &mut Writer) {
+    fn write_pages(&self, w: &mut Writer, version: u32) {
+        debug_assert!(version >= 3);
         w.section("pages");
         w.record("current", |l| {
             l.word(self.pages.current);
@@ -788,13 +824,13 @@ impl Editor {
         let mut t = r.record("current")?;
         let current: usize = t.number("current page")?;
         t.end()?;
-        if current >= PAGE_COUNT {
+        if current >= FIXED_PAGES {
             return Err(t.error(format!("page {current} out of range")));
         }
         let mut t = r.record("stored")?;
         let stored: usize = t.number("stored pages")?;
         t.end()?;
-        if stored >= PAGE_COUNT {
+        if stored >= FIXED_PAGES {
             return Err(t.error(format!("{stored} stored pages")));
         }
         let mut pages = empty_pages();
@@ -804,7 +840,7 @@ impl Editor {
             let mut t = r.record("index")?;
             let index: usize = t.number("page index")?;
             t.end()?;
-            if index >= PAGE_COUNT || index == current || last.is_some_and(|l| index <= l) {
+            if index >= FIXED_PAGES || index == current || last.is_some_and(|l| index <= l) {
                 return Err(t.error(format!("page {index} out of place")));
             }
             last = Some(index);
@@ -2281,7 +2317,7 @@ fn read_camera(r: &mut Reader<'_>) -> Result<Camera, SnapshotError> {
 
 /// Slots for the pages that are not current: all untouched.
 fn empty_pages() -> PageSlots {
-    vec![None; PAGE_COUNT]
+    vec![None; FIXED_PAGES]
 }
 
 /// Whether `tool` commits only new shapes on top, on pointer up.

@@ -104,7 +104,7 @@ The format and the rules are in
 
 - [x] spec — `docs(T249): …`
 - [x] tests — `test(T249): …`
-- [ ] models — `feat(T249): …`
+- [x] models — `feat(T249): …`
 - [ ] behaviour — `feat(T249): …`
 - [ ] quality — `chore(T249): …`
 - [ ] docs — `docs(T249): …`
@@ -122,3 +122,4 @@ No tutorial: the task teaches no new Rust idea. The docs step updates
 - 2026-12-23 — UNATTENDED CHOICE: in the list of drawings, a version 1 file counts as the larger of its `count` and its current page; the head does not say more.
 - 2026-12-23 — For the owner to know: on the desktop, looking at a blank page after the last used one and going back makes the saved file version 2, which older builds refuse. It follows from the decisions in the plan; see *Consequences* in the ADR.
 - 2026-12-23 — Failing tests committed. They do not compile until the models step adds `PAGE_LIMIT`, `PAGE_BUTTONS`, `page_count`, `file_version` and `snapshot_version`; with temporary stubs of those they compiled and failed on the missing behaviour. `drawing_on_a_far_page_gets_a_file` passed with the stubs, because page 8 was refused and the line went to page 1: it guards the `0..PAGE_COUNT` loop of `drawing_store.rs` once the pages grow.
+- 2026-12-23 — Models committed; every caller uses the new names, so the shell files are done. Left for the behaviour step, all in `draw-core`: `Pages::new` and `empty_pages` still make `FIXED_PAGES` slots and `go_to_page` does not grow them; `file_version` and `snapshot_version` are stubs that give `VERSION`, still 1 and 3; `total` is neither written nor read (`write_file`, `read_file`, `write_pages`, `read_pages`, `DocFile::page_count`); the module comments of `file.rs` and `snapshot.rs`. Remove the two `allow(clippy::unused_self)` with the stubs.

@@ -4,14 +4,14 @@
 //! (ADR-T222-1): headings get distinct text sizes; emphasis, inline code,
 //! fenced code blocks and `$…$` / `$$…$$` TeX math are kept for
 //! [`text_layout`] to draw; thematic breaks split pages (up to
-//! [`PAGE_COUNT`]); HTML tags and comments are dropped. Quotes get a line on
+//! [`PAGE_BUTTONS`]); HTML tags and comments are dropped. Quotes get a line on
 //! their left, lists become indented text blocks, links show their target,
 //! images become rectangles and tables grids (ADR-T225-1).
 
 use std::collections::HashMap;
 
 use crate::core::command::Command;
-use crate::core::editor::{Editor, PAGE_COUNT};
+use crate::core::editor::{Editor, PAGE_BUTTONS};
 use crate::core::file::DocFile;
 use crate::core::geom::Vec2;
 use crate::core::palette::ColorId;
@@ -544,7 +544,7 @@ impl Layout {
         if top_level && !self.page_has_content {
             return;
         }
-        if top_level && self.page + 1 < PAGE_COUNT {
+        if top_level && self.page + 1 < PAGE_BUTTONS {
             self.page += 1;
             self.editor.apply(Command::GoToPage(self.page));
             self.y = MARGIN_Y;

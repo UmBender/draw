@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::thread::{Builder, JoinHandle, ThreadId};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::core::editor::{Editor, PAGE_COUNT};
+use crate::core::editor::Editor;
 use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::shell::autosave::Launch;
 use crate::shell::diag::{self, Level};
@@ -260,7 +260,7 @@ impl DrawingStore {
     fn stays_unwritten(&self, editor: &Editor) -> bool {
         self.path.is_none()
             && editor.background().is_none()
-            && !(0..PAGE_COUNT).any(|page| editor.page_has_shapes(page))
+            && !(0..editor.page_count()).any(|page| editor.page_has_shapes(page))
     }
 
     /// Notes that `text`, the whole of `editor`, is on its way to disk.
