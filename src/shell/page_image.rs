@@ -1,13 +1,20 @@
 //! A whole page, or the selection, as an image, whatever the view shows
 //! (ADR-T243-1).
 
-use draw_gfx::gpu::Gpu;
+use std::collections::HashSet;
 
+use draw_gfx::gpu::{Color, Filter, Gpu, TargetDesc, View};
+
+use crate::core::camera::Camera;
+use crate::core::document::ShapeId;
 use crate::core::editor::Editor;
-use crate::core::geom::Aabb;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::minimap::content_bounds;
 use crate::core::snapshot_image::ImagePlan;
-use crate::shell::export::ExportError;
+use crate::shell::export::{self, ExportError};
+use crate::shell::render::{self, hex_color};
 use crate::shell::render_ctx::RenderCtx;
+use crate::theme;
 
 /// Margin around the content's box, in canvas units.
 pub const MARGIN: f32 = 32.0;
@@ -53,14 +60,46 @@ pub struct PageImage {
 /// Box of the content, without the margin; `None` if there is nothing.
 #[must_use]
 pub fn content_box(editor: &Editor, content: Content) -> Option<Aabb> {
-    todo!()
+    match content {
+        Content::Page(page) => editor.page_document(page).and_then(content_bounds),
+        Content::Selection => editor.selection_bounds(),
+    }
 }
 
 /// Where and how large the image of `bounds` is; its `world` has the
 /// margin. `None` if a side of `bounds` is not finite.
 #[must_use]
 pub fn plan(bounds: Aabb) -> Option<ImagePlan> {
-    todo!()
+    let Aabb { min, max } = bounds;
+    if ![min.x, min.y, max.x, max.y].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // In `f64`, so a huge box neither overflows nor loses the margin.
+    let margin = f64::from(MARGIN);
+    let width = f64::from(max.x) - f64::from(min.x) + 2.0 * margin;
+    let height = f64::from(max.y) - f64::from(min.y) + 2.0 * margin;
+    let full = f64::from(PIXELS_PER_UNIT);
+    let scale = full
+        .min(f64::from(MAX_SIDE_PX) / width.max(height))
+        .min((MAX_PIXELS as f64 / (width * height)).sqrt());
+    let scaled_down = scale < full;
+    let side =
+        |units: f64, round: fn(f64) -> f64| (round(units * scale) as u32).clamp(1, MAX_SIDE_PX);
+    let mut size = (side(width, f64::ceil), side(height, f64::ceil));
+    // Rounding up may pass the pixel limit even where the box fits in it.
+    if scaled_down || u64::from(size.0) * u64::from(size.1) > MAX_PIXELS {
+        size = (side(width, f64::floor), side(height, f64::floor));
+    }
+    let margin = Vec2::new(MARGIN, MARGIN);
+    Some(ImagePlan {
+        world: Aabb {
+            min: min - margin,
+            max: max + margin,
+        },
+        scale: scale as f32,
+        size,
+        scaled_down,
+    })
 }
 
 /// The image of `content`, rendered off screen whatever the view shows.
@@ -77,7 +116,74 @@ pub fn render<G: Gpu>(
     backdrop: Backdrop,
     samples: u8,
 ) -> Result<PageImage, ExportError> {
-    todo!()
+    let plan = content_box(editor, content)
+        .and_then(plan)
+        .ok_or(ExportError::Empty)?;
+    let (width, height) = plan.size;
+    // Start from an atlas with room, so no glyph is dropped.
+    let _ = render::begin_text_frame();
+    let target = ctx
+        .gpu_mut()
+        .create_target(TargetDesc {
+            width,
+            height,
+            samples,
+            filter: Filter::Linear,
+        })
+        .map_err(|_| ExportError::Pixels)?;
+
+    // Below the smallest zoom of the camera, the view grows instead; it never
+    // is smaller than the box, also where a pixel side was rounded down.
+    let camera = Camera::new(plan.world.min, plan.scale);
+    let grow = camera.zoom() / plan.scale;
+    let extent = (plan.world.max - plan.world.min) * camera.zoom();
+    let viewport = Vec2::new(
+        (width as f32 * grow).max(extent.x),
+        (height as f32 * grow).max(extent.y),
+    );
+    let view = View {
+        width: viewport.x,
+        height: viewport.y,
+    };
+    let clear = match backdrop {
+        Backdrop::Canvas => hex_color(theme::CANVAS),
+        Backdrop::Transparent => Color::from_rgba(0, 0, 0, 0),
+    };
+    ctx.render_to(&target, view, Some(clear), |ctx| match content {
+        Content::Page(page) => {
+            if let Some(doc) = editor.page_document(page) {
+                ctx.draw_background(doc.background(), &camera);
+                ctx.draw_shapes(doc.shapes().map(|(_, shape)| shape), &camera, viewport);
+            }
+        }
+        Content::Selection => {
+            let selected: HashSet<ShapeId> = editor.selection().iter().copied().collect();
+            let shapes = editor
+                .document()
+                .shapes()
+                .filter(|(id, _)| selected.contains(id))
+                .map(|(_, shape)| shape);
+            ctx.draw_shapes(shapes, &camera, viewport);
+        }
+    });
+    if render::text_overflowed() {
+        return Err(ExportError::Pixels);
+    }
+
+    let texture = ctx.gpu_mut().target_texture(&target);
+    let bytes = ctx
+        .gpu_mut()
+        .read_texture(&texture)
+        .map_err(|_| ExportError::Pixels)?;
+    let rgba = match backdrop {
+        Backdrop::Canvas => export::view_pixels(&bytes, plan.size, plan.size, 0),
+        Backdrop::Transparent => export::transparent_pixels(&bytes, plan.size),
+    }?;
+    Ok(PageImage {
+        rgba,
+        size: plan.size,
+        scaled_down: plan.scaled_down,
+    })
 }
 
 #[cfg(test)]

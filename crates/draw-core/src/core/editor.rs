@@ -677,7 +677,14 @@ impl Editor {
     /// `Some`.
     #[must_use]
     pub fn page_document(&self, page: usize) -> Option<&Document> {
-        todo!()
+        if page == self.pages.current {
+            return Some(&self.doc);
+        }
+        self.pages
+            .slots
+            .get(page)
+            .and_then(Option::as_ref)
+            .map(|stored| &stored.doc)
     }
 
     /// Whether page `page` (`0` is page 1) holds a shape; `false` for a

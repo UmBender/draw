@@ -119,7 +119,31 @@ pub fn view_pixels(
 ///
 /// [`ExportError::Pixels`] if `layer` is not `size` long.
 pub fn transparent_pixels(layer: &[u8], size: (u32, u32)) -> Result<Vec<u8>, ExportError> {
-    todo!()
+    let [width, height] = [size.0, size.1].map(|side| side as usize);
+    if rgba_len(width, height) != Some(layer.len()) {
+        return Err(ExportError::Pixels);
+    }
+    let mut pixels = Vec::with_capacity(layer.len());
+    // An empty layer has no rows, and `chunks_exact` refuses a stride of 0.
+    let stride = (width * BYTES_PER_PIXEL).max(1);
+    // Read-back gives the bottom row first.
+    for row in layer.chunks_exact(stride).rev() {
+        let (row, _) = row.as_chunks::<BYTES_PER_PIXEL>();
+        for &[red, green, blue, alpha] in row {
+            let [red, green, blue] = [red, green, blue].map(|c| straight(c, alpha));
+            pixels.extend([red, green, blue, alpha]);
+        }
+    }
+    Ok(pixels)
+}
+
+/// A colour channel premultiplied by `alpha`, divided by it again (rounded);
+/// 0 without alpha.
+fn straight(channel: u8, alpha: u8) -> u8 {
+    let alpha = u32::from(alpha);
+    (u32::from(channel) * 255 + alpha / 2)
+        .checked_div(alpha)
+        .map_or(0, |value| u8::try_from(value).unwrap_or(u8::MAX))
 }
 
 /// `rgba` as the bytes of a PNG file of `width` × `height` pixels.

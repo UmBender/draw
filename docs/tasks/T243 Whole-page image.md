@@ -147,7 +147,7 @@ pub fn render<G: Gpu>(
 - [x] spec — `docs(T243): …`
 - [x] tests — `test(T243): …`
 - [x] models — `feat(T243): …`
-- [ ] behaviour — `feat(T243): …`
+- [x] behaviour — `feat(T243): …`
 - [ ] quality — `chore(T243): …`
 - [ ] docs — `docs(T243): …`
 
@@ -169,3 +169,7 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — Spec corrected with the tests: the logical view is never smaller
   than the box. With `size` alone, a side rounded down lost up to one pixel, which
   at a small scale is more canvas than the margin.
+- 2026-12-23 — UNATTENDED CHOICE: a box just inside 16 000 000 px at full scale
+  can pass the limit once both sides are rounded up. The sides are then rounded
+  down (the view still holds the whole box), so the limit of AC-3 holds;
+  `scaled_down` stays false. No test covers this corner.
