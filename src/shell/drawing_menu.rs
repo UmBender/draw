@@ -882,23 +882,15 @@ mod tests {
             assert!(found, "{action:?}");
         }
 
-        // Assert: the dock still leads to the pages and to the exports.
+        // Assert: the dock still leads to the exports.
         let mut editor = Editor::new();
         editor.handle(InputEvent::Resize { size: VIEW });
-        for (popover, inside) in [
-            (ActivePopover::Pages, Some(DockControlKind::ClearPage)),
-            (ActivePopover::Export, None),
-        ] {
-            let ui = TabletUiState {
-                popover,
-                ..TabletUiState::default()
-            };
-            let dock = layout_dock(VIEW, SafeInsets::default(), &ui, &editor);
-            let panel = must(layout_popover(&dock, &ui, &editor), "panel");
-            assert!(!panel.controls.is_empty(), "{popover:?}");
-            if let Some(kind) = inside {
-                assert!(panel.controls.iter().any(|c| c.kind == kind), "{kind:?}");
-            }
-        }
+        let ui = TabletUiState {
+            popover: ActivePopover::Export,
+            ..TabletUiState::default()
+        };
+        let dock = layout_dock(VIEW, SafeInsets::default(), &ui, &editor);
+        let panel = must(layout_popover(&dock, &ui, &editor), "panel");
+        assert!(!panel.controls.is_empty());
     }
 }

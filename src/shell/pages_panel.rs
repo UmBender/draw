@@ -278,10 +278,7 @@ mod tests {
             send(&mut panel, &editor, &events),
             Some(PagesRequest::Show(1))
         );
-        assert_eq!(
-            tap(&mut panel, &editor, first),
-            Some(PagesRequest::Show(0))
-        );
+        assert_eq!(tap(&mut panel, &editor, first), Some(PagesRequest::Show(0)));
 
         // Act, Assert: up on another card is no tap.
         let slid = [down(first), up(second)];
@@ -299,10 +296,7 @@ mod tests {
         assert_eq!(panel.menu, Some(1));
         assert_eq!(tap(&mut panel, &editor, outside), None);
         assert_eq!(panel.menu, None);
-        assert_eq!(
-            tap(&mut panel, &editor, outside),
-            Some(PagesRequest::Close)
-        );
+        assert_eq!(tap(&mut panel, &editor, outside), Some(PagesRequest::Close));
 
         panel.menu = Some(1);
         assert!(panel.close_top());
@@ -413,7 +407,11 @@ mod tests {
             assert_eq!(menu.map(|(action, _)| action), order);
             for action in order {
                 let enabled = !off.contains(&action);
-                assert_eq!(action.is_enabled(page, editor), enabled, "{page} {action:?}");
+                assert_eq!(
+                    action.is_enabled(page, editor),
+                    enabled,
+                    "{page} {action:?}"
+                );
 
                 // Act, Assert: a row that is off does nothing.
                 let mut panel = panel.clone();
@@ -447,11 +445,7 @@ mod tests {
         RenderCtx::new(RecordingGpu::new())
     }
 
-    fn has_texture(
-        previews: &PagePreviews<RecordingGpu>,
-        editor: &Editor,
-        page: usize,
-    ) -> bool {
+    fn has_texture(previews: &PagePreviews<RecordingGpu>, editor: &Editor, page: usize) -> bool {
         let stamp = must(editor.page_stamp(page), "stamp");
         previews.texture(stamp).is_some()
     }
@@ -488,7 +482,10 @@ mod tests {
         ctx.gpu_mut().take_calls();
         assert!(!previews.step(&mut ctx, &editor, &view, SAMPLES));
         assert_eq!(ctx.gpu_mut().take_calls().len(), 0);
-        assert!(view.iter().all(|&page| has_texture(&previews, &editor, page)));
+        assert!(
+            view.iter()
+                .all(|&page| has_texture(&previews, &editor, page))
+        );
         assert!(!has_texture(&previews, &editor, 6));
 
         // Act, Assert: a blank page and a missing one ask for nothing.

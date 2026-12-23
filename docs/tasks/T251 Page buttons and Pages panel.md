@@ -65,7 +65,7 @@ The panel is built like `shell::drawings_screen` (press, drag past `TAP_SLOP_DP`
   - `pub fn Editor::page_stamp(&self, page: usize) -> Option<PageStamp>`. Kept in `Page` for stored pages and in `Editor` for the current one, moved by `park_page` and `show_page`, left out of both `PartialEq` and of the snapshot. New wherever the content of that page changes: `track_document`, `set_background`, `UndoIn`, `RedoIn`, clear; and for each page made from a file or a snapshot.
 - `shell::tablet_ui`:
   - `pub enum PageButton { Previous, Number, Next }`; `pub struct PageButtonsLayout { pub frame: Aabb, pub previous: Aabb, pub number: Aabb, pub next: Aabb }`, with `hit(&self, pos: Vec2) -> Option<PageButton>`.
-  - `pub fn layout_page_buttons(viewport: Vec2, insets: SafeInsets, state: &TabletUiState, editor: &Editor) -> Option<PageButtonsLayout>`: `None` while `layout_tex_bar` gives a bar. Where the dock is in the way, the frame moves inward beside it.
+  - `pub fn layout_page_buttons(viewport: Vec2, insets: SafeInsets, state: &TabletUiState, editor: &Editor) -> Option<PageButtonsLayout>`: `None` while `layout_tex_bar` gives a bar. Where the dock is in the way, the frame moves inward beside it. The frame ends at most 16 dp above the bottom of the safe area, unless a minimap is under it. `PageButton` is `Debug, Clone, Copy, PartialEq, Eq`, the layout `Debug, Clone, Copy, PartialEq`; `hits_ui` counts the frame as UI.
   - `pub fn page_button_enabled(button: PageButton, editor: &Editor) -> bool`; `pub fn page_label(editor: &Editor) -> String`.
   - `TabletRoute::OpenPages`.
   - Removed: `ActivePopover::Pages`, `DockControlKind::{PagePrev, PageNext, PageTile, ClearPage, ClearBackground}`, `TabletRoute::ClearBackground`, `PageDrawerLayout`, `PageTile`, `PageTileState`, `BackgroundSummary`, `PopoverLayout::page_drawer`, `shown_pages`, and their tests.
@@ -111,7 +111,8 @@ The panel is built like `shell::drawings_screen` (press, drag past `TAP_SLOP_DP`
 
 - [x] spec — `docs(T251): …`
 - [x] tests, part 1 (`pages_panel.rs`) — `test(T251): …`
-- [ ] tests, part 2 (every other place, see *Log*) — `test(T251): …`
+- [x] tests, part 2 (`tablet_ui.rs`, `drawing_menu.rs`) — `test(T251): …`
+- [ ] tests, part 3 (every other place and the type-check, see *Log*) — `test(T251): …`
 - [ ] models — `feat(T251): …`
 - [ ] behaviour — `feat(T251): …`
 - [ ] quality — `chore(T251): …`
@@ -132,9 +133,9 @@ No tutorial: the task teaches no new Rust idea. The docs step updates [[Touch in
 - 2026-12-23 — UNATTENDED CHOICE: while a minimap shows (`state.minimap_pinned` or `editor.minimap()`), page buttons that would meet `panel_rect` go above it, `FLOAT_GAP_DP` away. To test: `shell::tablet_ui::tests::page_buttons_clear_the_minimap`.
 - 2026-12-23 — The tests step is in two commits, because it does not fit in one session. Part 1 is the tests of `pages_panel.rs`; nothing compiled them yet. With a menu open, a tap that is not on the menu only closes it; a row that is off leaves it open.
 - 2026-12-23 — `ToggleDots` is taken to be `Command::ToggleGridSnap` (the *Grid* button of the old drawer). Not checked that it is what draws the dots.
-- 2026-12-23 — What is left for part 2, tests only:
-  - New tests of the *Spec*: `tablet_ui` (AC-1, AC-2, minimap), `app` and `message` and `back` (AC-4), `core::editor` (AC-5).
+- 2026-12-23 — Part 2 is the new tests of `tablet_ui` (AC-1, AC-2, minimap) and the edits to its old ones and to the last test of `drawing_menu` (outside *Files owned*; it named `ActivePopover::Pages`). `cargo check --tests` gives errors only for names that do not exist yet, but types behind those names are not checked and nothing ran. To see in the type-check: `page_number_opens_the_panel` needs a popover that covers the corner at 540×360 (`covered > 0`), which was not measured; run it against a stub of `layout_page_buttons` and pick another window if none does.
+- 2026-12-23 — What is left for part 3, tests only:
+  - New tests of the *Spec*: `app` and `message` and `back` (AC-4), `core::editor` (AC-5).
   - `tablet_ui` tests to remove: `page_pill_steps_pages_and_opens_drawer_with_current_used_empty_tiles`, `page_step_and_label_follow_a_long_drawing`, `pages_panel_clears_the_page`, `page_drawer_wires_background_image_metadata_and_clear_action`; then the imports only they use.
-  - Tests that name what is removed, to edit: `dock_has_export_and_one_shapes_button` and the lists and icons further down in `tablet_ui` (search `Page` in its tests); `app_tablet_ui_end_to_end_routes_…` (act 3) and `clear_from_pages` in `app`; the last test of `drawing_menu` (`ActivePopover::Pages`), which is outside *Files owned*; `two_backs_in_one_turn_close_two_layers` in `back`.
-  - `message_layout_clears_the_dock_and_insets` asks for a fixed gap to the bottom, against AC-1: it has to accept the gap above the page buttons too.
+  - Tests that name what is removed, to edit: `app_tablet_ui_end_to_end_routes_…` (act 3) and `clear_from_pages` in `app`; `two_backs_in_one_turn_close_two_layers` in `back`.
   - Type-check all new tests, `pages_panel.rs` included, against stubs that are not committed: phase 2 may not change a test.
