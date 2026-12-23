@@ -1,7 +1,7 @@
 ---
 id: T242
 title: Files out of the app on Android
-status: in-progress
+status: review
 wave: 112
 branch: task/T242-files-out-of-the-app-on-android
 depends_on: [T241]
@@ -157,7 +157,7 @@ missing `JavaActivity` or an exception in `sendFile` aborts it with `Launch`.
 - [x] models — `feat(T242): …`
 - [x] behaviour — `feat(T242): …`
 - [x] quality — `chore(T242): …`
-- [ ] docs — `docs(T242): …`
+- [x] docs — `docs(T242): …`
 
 ## Learning path
 
@@ -175,3 +175,4 @@ No feature note: nothing is visible until [[T244 Export menu]], which documents 
 - 2026-12-23 — Models written: the types of `storage.rs`, the two `Platform` methods and `JNI_NEW_STRING`. Seven unit tests of `draw-sys` are still red.
 - 2026-12-23 — Left for the behaviour step: the `todo!()` bodies in `storage.rs` and `android/mod.rs`, `send_file` in `jni.rs`, `nativeFileResult` in `mod.rs`, `FileBridge.java`, `ShareProvider.java`, `DrawActivity.java` and the manifest.
 - 2026-12-23 — Quality: `scripts/check.sh`, `scripts/android.sh check` and `scripts/android.sh build` pass. One assertion of `file_request_that_cannot_be_written_is_refused` became an `assert_eq!` with an empty list, as clippy asks; it checks the same thing.
+- 2026-12-23 — Docs: no tutorial and no feature note (see *Learning path*), `scripts/check.sh` green, status `review`. Nothing in the app calls `request_file` yet, so the three destinations can be checked on the tablet only from [[T244 Export menu]] on: gallery, folder (also cancelled), share, and a second request while the picker is open.
