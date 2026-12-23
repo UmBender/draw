@@ -4,7 +4,7 @@
 use crate::core::camera::Camera;
 use crate::core::command_palette::CommandPalette;
 use crate::core::document::ShapeId;
-use crate::core::editor::{FIXED_PAGES, Page};
+use crate::core::editor::Page;
 use crate::core::sheet::Sheet;
 
 /// Which modal overlay is open: an [`Interaction`](super::Interaction) that
@@ -104,12 +104,30 @@ pub struct Pages {
 }
 
 impl Pages {
-    /// The first page current, every slot empty.
+    /// One blank page.
     #[must_use]
     pub fn new() -> Self {
         Self {
             current: 0,
-            slots: vec![None; FIXED_PAGES],
+            slots: vec![None],
+        }
+    }
+
+    /// `total` blank pages, or as many as it takes to reach `current`, with
+    /// `current` shown.
+    pub(crate) fn with_current(current: usize, total: Option<usize>) -> Self {
+        let mut pages = Self {
+            current,
+            slots: vec![None; total.unwrap_or(0)],
+        };
+        pages.reach(current);
+        pages
+    }
+
+    /// Adds the blank pages that are missing up to `page`.
+    pub(crate) fn reach(&mut self, page: usize) {
+        if page >= self.slots.len() {
+            self.slots.resize(page + 1, None);
         }
     }
 

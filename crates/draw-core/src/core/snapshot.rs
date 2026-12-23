@@ -17,7 +17,9 @@
 //! Version 2 added the optional `locked` record and the `lock` and
 //! `unlock` edits (ADR-T107-1). Version 3 added the final `[pages]`
 //! section and a `[page]` section per stored page (ADR-T116-1); version 2
-//! still loads, as one page.
+//! still loads, as one page. Version 4 added the `total` record, the number
+//! of pages with the blank ones; a state that version 3 holds exactly is
+//! still written as version 3 (ADR-T249-1).
 //!
 //! [`Editor::snapshot`] captures a state, [`Snapshot::to_text`] writes it,
 //! [`Snapshot::parse`] reads and validates text, and
@@ -30,7 +32,7 @@ use std::str::FromStr;
 
 use crate::core::command::Tool;
 use crate::core::document::{Document, Edit, IdSet, ShapeId, Transaction};
-use crate::core::editor::Editor;
+use crate::core::editor::{Editor, FIXED_PAGES, PAGE_LIMIT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{Modifiers, PointerButton};
 use crate::core::palette::ColorId;
@@ -40,9 +42,9 @@ use crate::core::smoothing::SmoothingLevel;
 /// First token of a snapshot's first line.
 pub const HEADER: &str = "draw-snapshot";
 
-/// Version of the format this build writes and reads. Bumped, with an ADR,
+/// The newest version this build reads and writes. Bumped, with an ADR,
 /// whenever the text changes (ADR-T74-1).
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Oldest version this build still reads: version 2 has no `[pages]`
 /// section, so it loads as a single page (ADR-T116-1).
@@ -142,6 +144,35 @@ impl Snapshot {
         r.finish()?;
         Ok(Self(editor))
     }
+}
+
+/// Reads the `current` record of a `[pages]` section and, when the format
+/// has it, `total`: the current page and the number of pages, always above
+/// it. Without `total` the page is one of the first [`FIXED_PAGES`]
+/// (ADR-T249-1).
+pub(crate) fn read_page_range(
+    r: &mut Reader<'_>,
+    has_total: bool,
+) -> Result<(usize, Option<usize>), SnapshotError> {
+    let limit = if has_total { PAGE_LIMIT } else { FIXED_PAGES };
+    let mut t = r.record("current")?;
+    let current: usize = t.number("current page")?;
+    t.end()?;
+    if current >= limit {
+        return Err(t.error(format!("page {current} out of range")));
+    }
+    if !has_total {
+        return Ok((current, None));
+    }
+    let mut t = r.record("total")?;
+    let total: usize = t.number("number of pages")?;
+    t.end()?;
+    if total > limit || total <= current {
+        return Err(t.error(format!(
+            "{total} pages with page {current} as the current one"
+        )));
+    }
+    Ok((current, Some(total)))
 }
 
 /// Builds snapshot text section by section.

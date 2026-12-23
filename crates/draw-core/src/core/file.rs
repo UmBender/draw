@@ -4,17 +4,21 @@
 //! Unlike a [`crate::core::snapshot::Snapshot`] it holds the document only:
 //! every page's shapes, locks and view. Every later build reads every
 //! version from 1 up; `tests/files/v1.draw` must keep loading.
+//!
+//! Version 2 added the `total` record, the number of pages with the blank
+//! ones. A drawing that version 1 holds exactly is still written as version
+//! 1, so older builds keep reading it (ADR-T249-1).
 
 use std::fmt::Write as _;
 
 use crate::core::editor::{Editor, FIXED_PAGES};
-use crate::core::snapshot::{Reader, SnapshotError, Writer};
+use crate::core::snapshot::{self, Reader, SnapshotError, Writer};
 
 /// First word of the first line of a document file.
 pub const HEADER: &str = "draw-file";
 
-/// The version this build writes and the newest it reads.
-pub const VERSION: u32 = 1;
+/// The newest version this build reads and writes.
+pub const VERSION: u32 = 2;
 
 /// A validated document file: what [`Editor::file`] captures and
 /// [`DocFile::parse`] accepts. Applying it cannot fail.
@@ -30,21 +34,9 @@ impl DocFile {
     /// A [`SnapshotError`], as [`DocFile::parse`] gives for the same lines.
     pub fn page_count(head: &str) -> Result<usize, SnapshotError> {
         let mut r = Reader::new(head);
-        read_header(&mut r)?;
-        r.section("pages")?;
-        let mut t = r.record("current")?;
-        let current: usize = t.number("current page")?;
-        t.end()?;
-        if current >= FIXED_PAGES {
-            return Err(t.error(format!("page {current} out of range")));
-        }
-        let mut t = r.record("count")?;
-        let count: usize = t.number("page count")?;
-        t.end()?;
-        if count > FIXED_PAGES {
-            return Err(t.error(format!("{count} pages")));
-        }
-        Ok(count.max(1))
+        let version = read_header(&mut r)?;
+        let head = read_pages_head(&mut r, version)?;
+        Ok(head.total.unwrap_or(head.count.max(head.current + 1)))
     }
 
     /// The canonical text of this file.
@@ -86,6 +78,38 @@ fn read_header(r: &mut Reader<'_>) -> Result<u32, SnapshotError> {
     }
     header.end()?;
     Ok(version)
+}
+
+/// The start of the `[pages]` section of a document file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PagesHead {
+    /// The current page, `0` for page 1.
+    pub(crate) current: usize,
+    /// How many pages there are, above `current`; `None` in version 1.
+    pub(crate) total: Option<usize>,
+    /// How many `[page]` sections follow.
+    pub(crate) count: usize,
+}
+
+/// Reads the `[pages]` section of a file of `version` up to its `count`
+/// line (ADR-T249-1).
+pub(crate) fn read_pages_head(
+    r: &mut Reader<'_>,
+    version: u32,
+) -> Result<PagesHead, SnapshotError> {
+    r.section("pages")?;
+    let (current, total) = snapshot::read_page_range(r, version >= 2)?;
+    let mut t = r.record("count")?;
+    let count: usize = t.number("page count")?;
+    t.end()?;
+    if count > total.unwrap_or(FIXED_PAGES) {
+        return Err(t.error(format!("{count} pages")));
+    }
+    Ok(PagesHead {
+        current,
+        total,
+        count,
+    })
 }
 
 #[cfg(test)]

@@ -176,7 +176,16 @@ impl Page {
             next_number: first_number,
         }
     }
+
+    /// Whether a document file leaves this page out: nothing on it, the
+    /// default view and the first number (ADR-T108-1).
+    fn is_blank(&self) -> bool {
+        self.doc == Document::new()
+            && self.camera == Camera::default()
+            && self.next_number <= FIRST_NUMBER
+    }
 }
+
 /// All editor state: document, history, view, tools and settings.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)]
@@ -287,10 +296,21 @@ impl Editor {
 
     /// The smallest snapshot version that holds this state exactly
     /// (ADR-T249-1).
-    #[allow(clippy::unused_self)]
     pub(crate) fn snapshot_version(&self) -> u32 {
-        // The behaviour step picks the version by the pages.
-        snapshot::VERSION
+        let last_stored = matches!(self.pages.slots.last(), Some(Some(_)));
+        if self.fits_without_total(last_stored) {
+            3
+        } else {
+            snapshot::VERSION
+        }
+    }
+
+    /// Whether a format that does not say how many pages there are holds
+    /// this state: at most [`FIXED_PAGES`], the last one written or current
+    /// (ADR-T249-1).
+    fn fits_without_total(&self, last_written: bool) -> bool {
+        let count = self.page_count();
+        count <= FIXED_PAGES && (last_written || self.pages.current + 1 == count)
     }
 
     /// Writes every section after the header of `version`, one that holds
@@ -445,17 +465,14 @@ impl Editor {
         let clipboard = Clipboard::from_shapes(snapshot::read_clipboard(r)?);
         let tools = ToolStates::read_snapshot(r, &doc)?;
         // Version 2 has one page.
-        let (page, pages) = if version >= 3 {
-            Self::read_pages(r)?
+        let pages = if version >= 3 {
+            Self::read_pages(r, version)?
         } else {
-            (0, empty_pages())
+            Pages::new()
         };
 
         Ok(Self {
-            pages: Pages {
-                current: page,
-                slots: pages,
-            },
+            pages,
             doc,
             history,
             view: View { camera, selection },
@@ -589,10 +606,18 @@ impl Editor {
 
     /// The smallest file version that holds this drawing exactly
     /// (ADR-T249-1).
-    #[allow(clippy::unused_self)]
     pub(crate) fn file_version(&self) -> u32 {
-        // The behaviour step picks the version by the pages.
-        file::VERSION
+        let last_written = self
+            .pages
+            .slots
+            .last()
+            .and_then(Option::as_ref)
+            .is_some_and(|page| !page.is_blank());
+        if self.fits_without_total(last_written) {
+            1
+        } else {
+            file::VERSION
+        }
     }
 
     /// Writes the pages for a document file of `version`, one that holds
@@ -602,7 +627,6 @@ impl Editor {
     /// numbers are at least 1 so the text does not depend on the
     /// zero-based setting of the writer.
     pub(crate) fn write_file(&self, w: &mut Writer, version: u32) {
-        debug_assert!(version >= 1);
         let current = Page {
             doc: self.doc.clone(),
             history: History::new(),
@@ -610,7 +634,6 @@ impl Editor {
             selection: Vec::new(),
             next_number: self.style.helpers.next_number,
         };
-        let blank = Page::fresh(FIRST_NUMBER);
         let written: Vec<(usize, &Page)> = (0..self.page_count())
             .filter_map(|index| {
                 let page = if index == self.pages.current {
@@ -618,16 +641,18 @@ impl Editor {
                 } else {
                     self.pages.slots.get(index)?.as_deref()?
                 };
-                let empty = page.doc == blank.doc
-                    && page.camera == blank.camera
-                    && page.next_number <= FIRST_NUMBER;
-                (!empty).then_some((index, page))
+                (!page.is_blank()).then_some((index, page))
             })
             .collect();
         w.section("pages");
         w.record("current", |l| {
             l.word(self.pages.current);
         });
+        if version >= 2 {
+            w.record("total", |l| {
+                l.word(self.page_count());
+            });
+        }
         w.record("count", |l| {
             l.word(written.len());
         });
@@ -648,36 +673,26 @@ impl Editor {
 
     /// Reads the pages of a document file of `version` (ADR-T108-1).
     ///
-    /// Version 1 is the only one so far; a later version keeps a branch
-    /// here for every older one.
+    /// Version 1 does not say how many pages there are: they end at the
+    /// last one written or current (ADR-T249-1).
     pub(crate) fn read_file(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
-        debug_assert!(version >= 1);
         r.set_shape_text(true);
-        r.section("pages")?;
-        let mut t = r.record("current")?;
-        let current: usize = t.number("current page")?;
-        t.end()?;
-        if current >= FIXED_PAGES {
-            return Err(t.error(format!("page {current} out of range")));
-        }
-        let mut t = r.record("count")?;
-        let count: usize = t.number("page count")?;
-        t.end()?;
-        if count > FIXED_PAGES {
-            return Err(t.error(format!("{count} pages")));
-        }
+        let head = file::read_pages_head(r, version)?;
+        let current = head.current;
+        let limit = head.total.unwrap_or(FIXED_PAGES);
         let mut ed = Self::new();
-        ed.pages.current = current;
+        ed.pages = Pages::with_current(current, head.total);
         let mut last: Option<usize> = None;
-        for _ in 0..count {
+        for _ in 0..head.count {
             r.section("page")?;
             let mut t = r.record("index")?;
             let index: usize = t.number("page index")?;
             t.end()?;
-            if index >= FIXED_PAGES || last.is_some_and(|l| index <= l) {
+            if index >= limit || last.is_some_and(|l| index <= l) {
                 return Err(t.error(format!("page {index} out of place")));
             }
             last = Some(index);
+            ed.pages.reach(index);
             let camera = read_camera(r)?;
             let mut t = r.record("number")?;
             let next_number: u32 = t.number("next number")?;
@@ -743,12 +758,15 @@ impl Editor {
     }
 
     /// Shows page `page` (`0` is page 1): cancels the gesture, closes an
-    /// open text edit and swaps the page states (ADR-T116-1). Returns
-    /// whether the view needs a redraw.
+    /// open text edit and swaps the page states (ADR-T116-1). Adds the
+    /// blank pages up to `page`, which is not an undo step; from
+    /// [`PAGE_LIMIT`] on it does nothing (ADR-T249-1). Returns whether the
+    /// view needs a redraw.
     fn go_to_page(&mut self, page: usize) -> bool {
-        if page >= self.page_count() || page == self.pages.current {
+        if page >= PAGE_LIMIT || page == self.pages.current {
             return false;
         }
+        self.pages.reach(page);
         self.cancel_gesture();
         let first = self.style.helpers.first_number();
         let incoming = match self.pages.slots[page].take() {
@@ -780,11 +798,15 @@ impl Editor {
     /// Writes the `[pages]` section and one `[page]` per stored page
     /// (ADR-T116-1).
     fn write_pages(&self, w: &mut Writer, version: u32) {
-        debug_assert!(version >= 3);
         w.section("pages");
         w.record("current", |l| {
             l.word(self.pages.current);
         });
+        if version >= 4 {
+            w.record("total", |l| {
+                l.word(self.page_count());
+            });
+        }
         let stored = self.pages.slots.iter().flatten().count();
         w.record("stored", |l| {
             l.word(stored);
@@ -817,33 +839,30 @@ impl Editor {
         }
     }
 
-    /// Reads what [`Editor::write_pages`] wrote: the current page and the
-    /// stored ones, each checked like the current page.
-    fn read_pages(r: &mut Reader<'_>) -> Result<(usize, PageSlots), SnapshotError> {
+    /// Reads what [`Editor::write_pages`] wrote in `version`: the current
+    /// page and the stored ones, each checked like the current page.
+    fn read_pages(r: &mut Reader<'_>, version: u32) -> Result<Pages, SnapshotError> {
         r.section("pages")?;
-        let mut t = r.record("current")?;
-        let current: usize = t.number("current page")?;
-        t.end()?;
-        if current >= FIXED_PAGES {
-            return Err(t.error(format!("page {current} out of range")));
-        }
+        let (current, total) = snapshot::read_page_range(r, version >= 4)?;
+        let limit = total.unwrap_or(FIXED_PAGES);
         let mut t = r.record("stored")?;
         let stored: usize = t.number("stored pages")?;
         t.end()?;
-        if stored >= FIXED_PAGES {
+        if stored >= limit {
             return Err(t.error(format!("{stored} stored pages")));
         }
-        let mut pages = empty_pages();
+        let mut pages = Pages::with_current(current, total);
         let mut last: Option<usize> = None;
         for _ in 0..stored {
             r.section("page")?;
             let mut t = r.record("index")?;
             let index: usize = t.number("page index")?;
             t.end()?;
-            if index >= FIXED_PAGES || index == current || last.is_some_and(|l| index <= l) {
+            if index >= limit || index == current || last.is_some_and(|l| index <= l) {
                 return Err(t.error(format!("page {index} out of place")));
             }
             last = Some(index);
+            pages.reach(index);
             let camera = read_camera(r)?;
             let mut t = r.record("number")?;
             // May sit below the first number: the switch clamps it.
@@ -857,7 +876,7 @@ impl Editor {
             let doc = read_numbered_document(r)?;
             snapshot::check_unlocked_ids(&selection_tokens, &doc, &selection)?;
             let history = read_history(r)?;
-            pages[index] = Some(Box::new(Page {
+            pages.slots[index] = Some(Box::new(Page {
                 doc,
                 history,
                 camera,
@@ -865,7 +884,7 @@ impl Editor {
                 next_number,
             }));
         }
-        Ok((current, pages))
+        Ok(pages)
     }
 
     /// Sets the tap slop in screen pixels: a press released within it is a
@@ -2300,9 +2319,6 @@ impl Editor {
     }
 }
 
-/// One slot per page (see [`Editor`]).
-type PageSlots = Vec<Option<Box<Page>>>;
-
 /// Reads a `camera` record: offset and a zoom inside the zoom range.
 fn read_camera(r: &mut Reader<'_>) -> Result<Camera, SnapshotError> {
     let mut t = r.record("camera")?;
@@ -2313,11 +2329,6 @@ fn read_camera(r: &mut Reader<'_>) -> Result<Camera, SnapshotError> {
         return Err(t.error(format!("zoom {zoom} outside [{ZOOM_MIN}, {ZOOM_MAX}]")));
     }
     Ok(Camera::new(offset, zoom))
-}
-
-/// Slots for the pages that are not current: all untouched.
-fn empty_pages() -> PageSlots {
-    vec![None; FIXED_PAGES]
 }
 
 /// Whether `tool` commits only new shapes on top, on pointer up.
