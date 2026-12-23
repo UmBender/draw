@@ -4,7 +4,7 @@ title: PDF pages as backgrounds
 status: todo
 wave: 106
 branch: task/T233-pdf-pages-as-backgrounds
-depends_on: [T228, T227]
+depends_on: [T228, T227, T254]
 adrs: []
 feature: ""
 tutorial: ""
@@ -14,6 +14,11 @@ tags: [task, pdf, android, format]
 # T233 PDF pages as backgrounds
 
 ## Goal
+
+**Reduced on 2026-12-22 to the desktop** ([[T239 Plan the tablet flow tasks]]): on
+Android the system draws the pages, without a library ([[T253 PDF pages from Android]],
+[[T254 Solve a list in PDF]]). What is left here is a renderer for Linux and Windows
+behind the same page chooser.
 
 draw opens a PDF and uses each page as a background ([[T228 Background image layer]]), one page per document page, behind the `pdf` feature. Exports and the session mode accept a PDF page.
 
@@ -29,7 +34,7 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 
 - Renderer chosen in the spec, with an ADR under [[ADR-0014 Minimal dependencies and no unsafe]]. Candidate: pdfium (`pdfium-render` with a prebuilt `libpdfium.so`), which runs on Android and Linux and is BSD/Apache licensed; MuPDF is AGPL and draw is MIT, so it is out.
 - Pages rendered at the screen density and cached; zoom renders again.
-- Feature off by default on the desktop; on in the Android build.
+- Feature off by default.
 
 ## Out of scope
 
@@ -38,7 +43,6 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 ## Files owned
 
 - the module behind the `pdf` feature
-- `packaging/android/` (library)
 
 ## Subtasks (one commit each)
 
@@ -54,3 +58,5 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 Settled in the spec step.
 
 ## Log
+
+- 2026-12-22 — Reduced to the desktop; the Android library and `packaging/android/` leave the scope.
