@@ -202,7 +202,7 @@ pub fn write_named(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Expo
 - [x] tests — `test(T244): …`
 - [x] models — `feat(T244): …`
 - [x] behaviour — `feat(T244): …`
-- [ ] quality — `chore(T244): …`
+- [x] quality — `chore(T244): …`
 - [ ] docs — `docs(T244): …`
 
 ## Learning path
@@ -221,3 +221,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: a share says *Sent to the share screen*, because Android does not report whether the file was sent.
 - 2026-12-23 — Models added; tests compile. Left for the behaviour step: every `todo!()` (`grep -rn 'todo!' src/shell`), the dock layouts and labels, `route` (`last_shape`, `Shape`, `Export`), and the `app.rs` wiring of AC-5.
 - 2026-12-23 — Behaviour done; all tests pass. Left: quality (clippy, fmt, `scripts/check.sh`), then docs (`docs/features/Touch interface.md`, status `review`).
+- 2026-12-23 — Quality done: `scripts/check.sh` and `scripts/android.sh check` green. Four assertions of the committed tests (three in `app.rs`, one in `export_menu.rs`) were rewritten only to satisfy clippy (`manual_assert_eq`, `assert_is_empty`, case-sensitive extension); they check the same things. Left: docs.

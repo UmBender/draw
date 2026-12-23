@@ -245,8 +245,8 @@ pub fn result_message(
     outcome: &FileOutcome,
 ) -> Option<Message> {
     match outcome {
-        FileOutcome::Done { place } => Some(Message::done(
-            if request.to == ExportDestination::Share {
+        FileOutcome::Done { place } => {
+            Some(Message::done(if request.to == ExportDestination::Share {
                 format!("Sent to the share screen: {name}")
             } else if place.contains('/') {
                 format!("Saved to {place}: {name}")
@@ -254,8 +254,8 @@ pub fn result_message(
                 format!("Saved: {name}")
             } else {
                 format!("Saved: {place}")
-            },
-        )),
+            }))
+        }
         FileOutcome::Cancelled => None,
         FileOutcome::Failed { reason } => {
             let reason = if reason.contains("(os error 28)") {
@@ -520,7 +520,11 @@ mod tests {
             "a_b-p2.png"
         );
         let long = named(&"x".repeat(200), ExportWhat::Page, ExportFormat::Png);
-        assert!(long.len() <= 120 && long.ends_with(".png"), "{long}");
+        let extension = std::path::Path::new(&long).extension();
+        assert!(
+            long.len() <= 120 && extension == Some("png".as_ref()),
+            "{long}"
+        );
     }
 
     // ---- AC-5 result ---------------------------------------------------------

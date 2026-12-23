@@ -55,7 +55,6 @@ use crate::shell::diag::{self, Level, e2e};
 use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
-use crate::shell::page_image::{self, Backdrop, Content};
 use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
 use crate::shell::input_map::{
@@ -65,6 +64,7 @@ use crate::shell::input_map::{
 use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap, SaveWatch};
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
+use crate::shell::page_image::{self, Backdrop, Content};
 #[cfg(target_os = "android")]
 use crate::shell::paths::{android_dirs, set_android_dirs};
 use crate::shell::render::{
@@ -1057,12 +1057,7 @@ pub async fn run<P: Platform, G: Gpu>(
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
         gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input);
-        let drawing = drawing_name(
-            store
-                .as_ref()
-                .and_then(DrawingStore::path)
-                .or(save_path.as_deref()),
-        );
+        let drawing = open_drawing_name(store.as_ref(), save_path.as_deref());
         let _ = present_turn(
             &mut platform,
             &mut ctx,
@@ -1851,6 +1846,12 @@ fn drawing_name(path: Option<&Path>) -> String {
     )
 }
 
+/// The name of the open drawing: of the file the store keeps, else of the
+/// save path.
+fn open_drawing_name(store: Option<&DrawingStore>, save_path: Option<&Path>) -> String {
+    drawing_name(store.and_then(DrawingStore::path).or(save_path))
+}
+
 /// The fonts an SVG export outlines its text with.
 fn svg_outlines() -> Result<FontOutlines<'static>, String> {
     FontOutlines::new(TEXT_FONT, MATH_FONT).and_then(|outlines| {
@@ -2278,12 +2279,7 @@ fn send_export<P: Platform>(
 }
 
 /// Logs how the export of `name` ended and says it.
-fn end_export(
-    shell: &mut TabletShell,
-    request: ExportRequest,
-    name: &str,
-    outcome: &FileOutcome,
-) {
+fn end_export(shell: &mut TabletShell, request: ExportRequest, name: &str, outcome: &FileOutcome) {
     let level = if matches!(outcome, FileOutcome::Failed { .. }) {
         Level::Error
     } else {
@@ -7462,7 +7458,7 @@ mod tests {
             .unwrap_or_else(|err| panic!("{err}"));
         let request = export_of(ExportWhat::Screen, ExportFormat::Png, to);
         let bytes = export_bytes(&mut ctx, &frame, &editor, request);
-        assert!(bytes.ok() == export::encode_png(view.0, view.1, &rgba).ok());
+        assert_eq!(bytes.ok(), export::encode_png(view.0, view.1, &rgba).ok());
 
         // Act, Assert: SVG and the drawing itself.
         let svg = export_of(ExportWhat::Page, ExportFormat::Svg, to);
@@ -7484,7 +7480,7 @@ mod tests {
         editor.apply(Command::GoToPage(0));
         assert!(export_bytes(&mut ctx, &frame, &editor, png).is_ok());
         let bytes = export_bytes(&mut ctx, &frame, &editor, svg).ok();
-        assert!(bytes == Some(of_page_2));
+        assert_eq!(bytes, Some(of_page_2));
     }
 
     #[test]
@@ -7618,7 +7614,7 @@ mod tests {
         assert_eq!(rig.state.tablet_shell.export_asked.take(), Some(request));
         assert_eq!(said(&rig), None);
         assert_eq!(rig.editor.document_revision(), revision);
-        assert!(rig.state.effects.is_empty());
+        assert_eq!(rig.state.effects, []);
         send(&mut rig, press_at(button));
         assert_eq!(rig.state.tablet_shell.export_asked, None);
 

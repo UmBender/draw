@@ -2778,11 +2778,7 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
 }
 
 /// Whether a dock or popover control is currently disabled.
-fn dock_control_is_disabled(
-    kind: DockControlKind,
-    editor: &Editor,
-    state: TabletUiState,
-) -> bool {
+fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: TabletUiState) -> bool {
     match kind {
         DockControlKind::Undo => !editor.can_undo(),
         DockControlKind::Redo => !editor.can_redo(),
@@ -2943,11 +2939,10 @@ fn draw_dock_control<G: Gpu>(
     };
 
     let mut owned_label = String::new();
-    let label = match ctrl.kind {
-        DockControlKind::Export(control) => {
-            control_label(control, ctrl.rect.width() < EXPORT_NARROW_DP)
-        }
-        _ => dock_control_label(ctrl.kind, editor, state, &mut owned_label),
+    let label = if let DockControlKind::Export(control) = ctrl.kind {
+        control_label(control, ctrl.rect.width() < EXPORT_NARROW_DP)
+    } else {
+        dock_control_label(ctrl.kind, editor, state, &mut owned_label)
     };
 
     if let Some(icon) = dock_control_icon(ctrl.kind, edge, collapsed) {
