@@ -1,7 +1,7 @@
 ---
 id: T241
 title: Result messages
-status: in-progress
+status: review
 wave: 111
 branch: task/T241-result-messages
 depends_on: [T240]
@@ -204,7 +204,7 @@ pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, mess
 - [x] models — `feat(T241): …`
 - [x] behaviour — `feat(T241): …`
 - [x] quality — `chore(T241): …`
-- [ ] docs — `docs(T241): …`
+- [x] docs — `docs(T241): …`
 
 ## Learning path
 
@@ -219,3 +219,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: the gesture notices become the messages *Undone* and *Redone*, shown only when something changed.
 - 2026-12-23 — UNATTENDED CHOICE: *Share* waits for T242, so there is no button that does nothing.
 - 2026-12-23 — UNATTENDED CHOICE: clippy rejects a `Duration` subtraction in the committed tests of `message.rs`; the lint is expected on the test module, and no test body changed.
+- 2026-12-23 — Docs written, `scripts/check.sh` green, status `review`. To check on the tablet: the message's place in landscape, portrait and split screen, with the keyboard and TeX bar open, and its button.
