@@ -764,6 +764,61 @@ pub struct SelectionBarLayout {
     pub sub_controls: Vec<SelectionControl>,
 }
 
+/// One of the page controls in the bottom corner (T251).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageButton {
+    /// `‹`: the page before.
+    Previous,
+    /// `n/m`: opens the panel of pages.
+    Number,
+    /// `›`: the page after.
+    Next,
+}
+
+/// Where the page controls are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageButtonsLayout {
+    /// The area of the three controls, which counts as UI.
+    pub frame: Aabb,
+    /// `‹`.
+    pub previous: Aabb,
+    /// `n/m`.
+    pub number: Aabb,
+    /// `›`.
+    pub next: Aabb,
+}
+
+impl PageButtonsLayout {
+    /// The control at `pos`.
+    #[must_use]
+    pub fn hit(&self, pos: Vec2) -> Option<PageButton> {
+        todo!()
+    }
+}
+
+/// Where the page controls go; `None` while the TeX bar shows.
+#[must_use]
+pub fn layout_page_buttons(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Option<PageButtonsLayout> {
+    todo!()
+}
+
+/// Whether `button` does anything.
+#[must_use]
+pub fn page_button_enabled(button: PageButton, editor: &Editor) -> bool {
+    todo!()
+}
+
+/// The text of the page number: the current page of how many.
+#[must_use]
+pub fn page_label(editor: &Editor) -> String {
+    todo!()
+}
+
 /// Outcome of routing one [`InputEvent`] through the tablet touch interface.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabletRoute {
@@ -771,6 +826,8 @@ pub enum TabletRoute {
     Forward(InputEvent),
     /// Apply an editor [`Command`].
     Apply(Command),
+    /// Open the panel of pages (T251).
+    OpenPages,
     /// Tablet UI state changed (popover toggled, grip dragged, minimap pinned);
     /// redraw overlay without changing document state.
     Redraw,

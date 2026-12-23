@@ -15,6 +15,8 @@
 //! and editing keys go to it and no key reaches the keymap; `Esc`, a press
 //! outside the block or any applied command commits it as one undo step.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::core::background::BackgroundImage;
 use crate::core::camera::Camera;
 use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
@@ -153,6 +155,19 @@ pub const PAGE_BUTTONS: usize = 6;
 /// The most pages that version 1 of the file and versions 2 and 3 of the
 /// snapshot can hold (ADR-T249-1).
 pub(crate) const FIXED_PAGES: usize = 6;
+
+/// Stands for the content of a page: equal stamps mean equal content in the
+/// whole process (T251).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PageStamp(u64);
+
+impl PageStamp {
+    /// A stamp that was never given before.
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// What one page owns besides the shapes: the state of a page that is not
 /// the current one (ADR-T116-1).
@@ -778,6 +793,13 @@ impl Editor {
     #[must_use]
     pub fn page_count(&self) -> usize {
         self.pages.count()
+    }
+
+    /// The stamp of the content of `page`; `None` for a page with no content
+    /// and for one that does not exist.
+    #[must_use]
+    pub fn page_stamp(&self, page: usize) -> Option<PageStamp> {
+        todo!()
     }
 
     /// Does `action` on `page`, or on the current page for `None`

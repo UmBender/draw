@@ -114,7 +114,7 @@ The panel is built like `shell::drawings_screen` (press, drag past `TAP_SLOP_DP`
 - [x] tests, part 2 (`tablet_ui.rs`, `drawing_menu.rs`) — `test(T251): …`
 - [x] tests, part 3 (`app.rs`, `back.rs`, `message.rs`, `editor.rs`) — `test(T251): …`
 - [x] tests, part 4 (old tests out of `tablet_ui.rs` and the type-check, see *Log*) — `test(T251): …`
-- [ ] models — `feat(T251): …`
+- [x] models — `feat(T251): …`
 - [ ] behaviour — `feat(T251): …`
 - [ ] quality — `chore(T251): …`
 - [ ] docs — `docs(T251): …`
@@ -126,6 +126,7 @@ No tutorial: the task teaches no new Rust idea. The docs step updates [[Touch in
 ## Log
 
 - 2026-12-23 — Spec refined. Branch starts from `task/T250-page-operations` (batch).
+- 2026-12-23 — Models step: additions only, bodies `todo!()`. The removals of the *Spec* (old page drawer), the stamp fields of `core::editor` and the wiring in `app` (`TabletShell::pages`; `OpenPages` does nothing yet) come with the behaviour step.
 - 2026-12-23 — UNATTENDED CHOICE: each page has a stamp in `draw-core`, new when its content changes, so previews follow a page that moves and need no comparison of documents.
 - 2026-12-23 — UNATTENDED CHOICE: *Remove the background image* stays, in the footer of the panel, until images are shapes (T255).
 - 2026-12-23 — UNATTENDED CHOICE: at most 64 previews of 320×200 are kept (16 MB), because a drawing may have 500 pages.

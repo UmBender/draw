@@ -1,5 +1,282 @@
 //! The panel of all pages, opened from the page number (T251).
 
+use std::collections::HashMap;
+
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+
+use crate::core::editor::{Editor, PageStamp};
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::Handedness;
+use crate::shell::ui_shapes::Icon;
+
+/// The size in pixels of the preview of a page.
+pub const PREVIEW_SIZE: (u32, u32) = (320, 200);
+
+/// The most previews kept: a drawing may have hundreds of pages.
+pub const KEPT_PREVIEWS: usize = 64;
+
+/// A row of the menu of one page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageMenuAction {
+    /// A blank page after this one.
+    AddAfter,
+    /// A copy of this page after it.
+    Duplicate,
+    /// Swap with the page before.
+    MoveEarlier,
+    /// Swap with the page after.
+    MoveLater,
+    /// Export this page.
+    Export,
+    /// Remove every shape of the page.
+    Clear,
+    /// Remove the page.
+    Delete,
+}
+
+impl PageMenuAction {
+    /// Every row, in the order of the menu.
+    pub const ALL: [Self; 7] = [
+        Self::AddAfter,
+        Self::Duplicate,
+        Self::MoveEarlier,
+        Self::MoveLater,
+        Self::Export,
+        Self::Clear,
+        Self::Delete,
+    ];
+
+    /// The text of the row.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        todo!()
+    }
+
+    /// The icon of the row.
+    #[must_use]
+    pub fn icon(self) -> Icon {
+        todo!()
+    }
+
+    /// Whether the row does anything for `page`.
+    #[must_use]
+    pub fn is_enabled(self, page: usize, editor: &Editor) -> bool {
+        todo!()
+    }
+}
+
+/// What the panel asks of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PagesRequest {
+    /// Show this page and close the panel.
+    Show(usize),
+    /// Run a menu row on a page. The *Blank page* card is
+    /// `Menu(AddAfter, last)`.
+    Menu(PageMenuAction, usize),
+    /// Turn the dots on the canvas on or off.
+    ToggleDots,
+    /// Remove the background image of the current page.
+    ClearBackground,
+    /// Close the panel.
+    Close,
+}
+
+/// A finger that is down on the panel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Press {
+    start: Vec2,
+    last: Vec2,
+    scrolling: bool,
+}
+
+/// The state of the open panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PagesPanel {
+    /// How far the grid is scrolled, in dp.
+    pub scroll: f32,
+    /// The page whose menu is open.
+    pub menu: Option<usize>,
+    press: Option<Press>,
+}
+
+impl PagesPanel {
+    /// The panel, scrolled to the current page.
+    #[must_use]
+    pub fn open(editor: &Editor, viewport: Vec2, insets: SafeInsets, hand: Handedness) -> Self {
+        todo!()
+    }
+
+    /// Scrolls `page` into view.
+    pub fn show_page(
+        &mut self,
+        page: usize,
+        editor: &Editor,
+        viewport: Vec2,
+        insets: SafeInsets,
+        hand: Handedness,
+    ) {
+        todo!()
+    }
+
+    /// Takes one event, which never reaches anything below the panel.
+    /// Returns whether to draw again and what was asked.
+    pub fn handle(
+        &mut self,
+        event: &InputEvent,
+        editor: &Editor,
+        viewport: Vec2,
+        insets: SafeInsets,
+        hand: Handedness,
+    ) -> (bool, Option<PagesRequest>) {
+        todo!()
+    }
+
+    /// Closes the menu of a page; `false` when none is open.
+    pub fn close_top(&mut self) -> bool {
+        todo!()
+    }
+
+    /// Forgets the finger that is down.
+    pub fn cancel_press(&mut self) {
+        todo!()
+    }
+}
+
+/// The card of one page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageCard {
+    /// The index of the page.
+    pub page: usize,
+    /// The whole card.
+    pub card: Aabb,
+    /// Where the preview goes.
+    pub preview: Aabb,
+    /// The button that opens the menu.
+    pub more: Aabb,
+    /// Whether it is the page shown.
+    pub current: bool,
+}
+
+/// Where everything of the panel is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelLayout {
+    /// The panel.
+    pub frame: Aabb,
+    /// The part of the panel where the grid shows.
+    pub clip: Aabb,
+    /// Cards in a row.
+    pub columns: usize,
+    /// The largest scroll.
+    pub max_scroll: f32,
+    /// The cards that meet `clip`.
+    pub cards: Vec<PageCard>,
+    /// The *Blank page* card, when it meets `clip`.
+    pub add: Option<Aabb>,
+    /// The rows of the open menu.
+    pub menu: Option<[(PageMenuAction, Aabb); 7]>,
+    /// *Dots on the canvas*.
+    pub dots: Aabb,
+    /// *Remove the background image*, when the current page has one.
+    pub clear_background: Option<Aabb>,
+}
+
+/// Where `panel` puts everything.
+#[must_use]
+pub fn layout(
+    panel: &PagesPanel,
+    editor: &Editor,
+    viewport: Vec2,
+    insets: SafeInsets,
+    hand: Handedness,
+) -> PanelLayout {
+    todo!()
+}
+
+/// One preview that was asked for.
+struct Kept<G: Gpu> {
+    /// `None` when it failed: it is not tried again.
+    texture: Option<G::Texture>,
+    /// The clock of the last step that wanted it.
+    used: u64,
+}
+
+/// The previews of the pages, by the stamp of their content.
+pub struct PagePreviews<G: Gpu> {
+    kept: HashMap<PageStamp, Kept<G>>,
+    clock: u64,
+    rendered: u32,
+}
+
+impl<G: Gpu> PagePreviews<G> {
+    /// No preview yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            kept: HashMap::new(),
+            clock: 0,
+            rendered: 0,
+        }
+    }
+
+    /// Makes at most one preview that is missing among `pages`; `false` when
+    /// none was.
+    pub fn step(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        editor: &Editor,
+        pages: &[usize],
+        samples: u8,
+    ) -> bool {
+        todo!()
+    }
+
+    /// The preview of the content with `stamp`.
+    #[must_use]
+    pub fn texture(&self, stamp: PageStamp) -> Option<&G::Texture> {
+        todo!()
+    }
+
+    /// How many previews were made so far.
+    #[must_use]
+    pub fn rendered(&self) -> u32 {
+        self.rendered
+    }
+
+    /// How many previews are kept.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    /// Whether no preview is kept.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+}
+
+impl<G: Gpu> Default for PagePreviews<G> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Draws the panel.
+pub fn draw<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    panel: &PagesPanel,
+    editor: &Editor,
+    previews: &PagePreviews<G>,
+    viewport: Vec2,
+    insets: SafeInsets,
+    hand: Handedness,
+) {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

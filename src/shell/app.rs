@@ -2806,6 +2806,8 @@ pub fn dispatch_with_shell(
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
         TabletRoute::ClearBackground => editor.set_background(None),
+        // Nothing gives this route yet.
+        TabletRoute::OpenPages => false,
         TabletRoute::TexInsert { text, back } => {
             shell.ime_restart = true;
             insert_tex(editor, text, back, effects)

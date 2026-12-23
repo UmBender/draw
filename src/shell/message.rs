@@ -136,6 +136,13 @@ impl Message {
             .with_action(MessageAction::Undo { revision, page })
     }
 
+    /// Page `page` (from 0) was deleted, which made revision `revision`;
+    /// `shown` is the page shown now.
+    #[must_use]
+    pub fn page_deleted(page: usize, shown: usize, revision: u64) -> Self {
+        todo!()
+    }
+
     /// A file was written at `path`: names its folder and the file.
     #[must_use]
     pub fn saved_to(path: &Path) -> Self {
