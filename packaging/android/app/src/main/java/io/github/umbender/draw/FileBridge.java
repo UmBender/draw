@@ -107,7 +107,7 @@ final class FileBridge {
         try {
             worker.execute(() -> finish(id, () -> {
                 copy(source, uri);
-                return displayName(uri);
+                return displayName(activity, uri);
             }));
         } catch (Exception e) {
             fail(id, e);
@@ -227,7 +227,7 @@ final class FileBridge {
         }
     }
 
-    private static void pipe(InputStream in, OutputStream out) throws IOException {
+    static void pipe(InputStream in, OutputStream out) throws IOException {
         byte[] buffer = new byte[64 * 1024];
         int read;
         while ((read = in.read(buffer)) != -1) {
@@ -235,8 +235,8 @@ final class FileBridge {
         }
     }
 
-    /** The name of the saved document; empty when its provider does not say. */
-    private String displayName(Uri uri) {
+    /** The name of a document; empty when its provider does not say. */
+    static String displayName(Activity activity, Uri uri) {
         String[] columns = {OpenableColumns.DISPLAY_NAME};
         try (Cursor cursor =
                 activity.getContentResolver().query(uri, columns, null, null, null)) {
@@ -244,7 +244,7 @@ final class FileBridge {
                 return cursor.getString(0);
             }
         } catch (RuntimeException e) {
-            // The file is saved; only its name is unknown.
+            // The file is there; only its name is unknown.
         }
         return "";
     }

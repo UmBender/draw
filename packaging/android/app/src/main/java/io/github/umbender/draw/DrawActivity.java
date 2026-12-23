@@ -28,6 +28,9 @@ public final class DrawActivity extends NativeActivity {
     /** Made before Rust starts, which may send a file at any time. */
     private final FileBridge files = new FileBridge(this);
 
+    /** Made before Rust starts, as {@link #files}. */
+    private final PdfBridge pdf = new PdfBridge(this);
+
     private ImeView imeView;
     private boolean imeWanted;
     private int imeBottomPx;
@@ -46,6 +49,9 @@ public final class DrawActivity extends NativeActivity {
 
     /** How the file request {@code id} ended; from any thread. */
     static native void nativeFileResult(long id, int outcome, String text);
+
+    /** How the opening or a page of the PDF {@code doc} ended; from any thread. */
+    static native void nativePdfResult(long doc, int outcome, String text);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -98,15 +104,32 @@ public final class DrawActivity extends NativeActivity {
         files.send(id, target, path, name, mime);
     }
 
+    /** Called from Rust on the app thread; ends in nativePdfResult (ADR-T253-1). */
+    void openPdf(long doc, String folder) {
+        pdf.open(doc, folder);
+    }
+
+    /** Called from Rust on the app thread; ends in nativePdfResult (ADR-T253-1). */
+    void renderPdfPage(long doc, int page, int width, int height, String path) {
+        pdf.renderPage(doc, page, width, height, path);
+    }
+
+    /** Called from Rust on the app thread; gives no result. */
+    void closePdf(long doc) {
+        pdf.closePdf(doc);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         files.onActivityResult(requestCode, resultCode, data);
+        pdf.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override
     protected void onDestroy() {
         files.close();
+        pdf.close();
         super.onDestroy();
     }
 

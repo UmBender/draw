@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::future::Future;
+use std::path::PathBuf;
 
 use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 
@@ -25,7 +26,9 @@ use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
-use self::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest, PdfRequests};
+use self::pdf::{
+    PdfError, PdfEvent, PdfFailure, PdfId, PdfJob, PdfOpen, PdfPageRequest, PdfRequests,
+};
 use self::storage::{
     AndroidPaths, FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests,
     FileResult, SafQueue,
@@ -316,7 +319,104 @@ impl AndroidPlatform {
     /// document that is no longer open only has its folder removed
     /// (ADR-T253-1).
     pub fn deliver_pdf_result(&mut self, doc: u64, code: i32, text: &str) {
-        todo!("T253 behaviour: deliver {doc} {code} {text:?}")
+        if !self.pdf_requests.is_current(doc) {
+            self.remove_pdf_folder(doc);
+            return;
+        }
+        let delivered = if self.pdf_requests.is_opening(doc) {
+            let open = PdfOpen::from_code(code, text);
+            if !matches!(open, PdfOpen::Done(_)) {
+                self.remove_pdf_folder(doc);
+            }
+            self.pdf_requests.deliver_open(doc, open)
+        } else {
+            let path = self
+                .pdf_requests
+                .in_progress()
+                .and_then(|request| self.pdf_page_path(request));
+            let page = match path {
+                Some(path) if code == 0 => Ok(path),
+                _ => Err(PdfFailure::from_code(code, text)),
+            };
+            self.pdf_requests.deliver_page(doc, page)
+        };
+        if delivered {
+            self.send_pdf_page();
+            self.schedule_update();
+        }
+    }
+
+    /// Makes the folder of `doc`, the only one in the folder of the PDF files,
+    /// and on Android opens the picker.
+    fn start_pdf(&self, doc: PdfId) -> Result<(), PdfError> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Err(PdfError::Write("no storage folder".to_owned()));
+        };
+        let pdf_dir = paths.pdf_dir();
+        let folder = pdf_dir.join(doc.get().to_string());
+        // Usually there is nothing to remove; a real problem shows up below.
+        let _ = fs::remove_dir_all(&pdf_dir);
+        fs::create_dir_all(&folder).map_err(|err| PdfError::Write(err.to_string()))?;
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            let sent = java
+                .zip(folder.to_str())
+                .is_some_and(|(java, folder)| java.open_pdf(doc.get(), folder));
+            if !sent {
+                return Err(PdfError::Launch);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends the next page that waits, unless one is in progress. A page that
+    /// Java does not take fails, and the one after it goes.
+    fn send_pdf_page(&mut self) {
+        while let Some(job) = self.pdf_requests.next_page() {
+            if self.start_pdf_page(job) {
+                return;
+            }
+            let failure = PdfFailure::Other("Android did not draw the page".to_owned());
+            self.pdf_requests
+                .deliver_page(job.request.doc.get(), Err(failure));
+        }
+    }
+
+    /// Hands `job` to `DrawActivity`; without Java it stays in progress.
+    /// Returns whether it started.
+    fn start_pdf_page(&self, job: PdfJob) -> bool {
+        let Some(path) = self.pdf_page_path(job.request) else {
+            return false;
+        };
+        #[cfg(target_os = "android")]
+        let started = self
+            .runtime
+            .as_ref()
+            .and_then(|rt| rt.java.as_ref())
+            .zip(path.to_str())
+            .is_some_and(|(java, path)| java.render_pdf_page(job, path));
+        #[cfg(not(target_os = "android"))]
+        let started = path.file_name().is_some();
+        started
+    }
+
+    /// The file of a page; `None` without storage folders.
+    fn pdf_page_path(&self, request: PdfPageRequest) -> Option<PathBuf> {
+        let folder = self
+            .paths
+            .as_ref()?
+            .pdf_dir()
+            .join(request.doc.get().to_string());
+        Some(folder.join(request.file_name()))
+    }
+
+    /// Removes the files of the document `doc`, if there are any.
+    fn remove_pdf_folder(&self, doc: u64) {
+        if let Some(paths) = self.paths.as_ref() {
+            // A folder that stays behind goes with the next opening.
+            let _ = fs::remove_dir_all(paths.pdf_dir().join(doc.to_string()));
+        }
     }
 
     /// Writes the bytes of the request `id` to an empty outbox and, on
@@ -491,11 +591,23 @@ impl Platform for AndroidPlatform {
     }
 
     fn open_pdf(&mut self) -> Result<PdfId, PdfError> {
-        todo!("T253 behaviour: open a PDF")
+        let doc = self.pdf_requests.begin_open()?;
+        if let Err(err) = self.start_pdf(doc) {
+            self.pdf_requests.abort(doc);
+            self.remove_pdf_folder(doc.get());
+            return Err(err);
+        }
+        Ok(doc)
     }
 
     fn request_pdf_page(&mut self, request: PdfPageRequest) -> Result<(), PdfError> {
-        todo!("T253 behaviour: request {request:?}")
+        self.pdf_requests.request_page(request)?;
+        self.send_pdf_page();
+        if self.pdf_requests.in_progress().is_none() {
+            // The page failed at once, and no result will wake the shell.
+            self.schedule_update();
+        }
+        Ok(())
     }
 
     fn poll_pdf(&mut self) -> Option<PdfEvent> {
@@ -503,7 +615,15 @@ impl Platform for AndroidPlatform {
     }
 
     fn close_pdf(&mut self, doc: PdfId) {
-        todo!("T253 behaviour: close {doc:?}")
+        if !self.pdf_requests.close(doc) {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(java) = self.runtime.as_ref().and_then(|rt| rt.java.as_ref()) {
+            java.close_pdf(doc.get());
+        }
+        // A page still being drawn has its folder removed when it arrives.
+        self.remove_pdf_folder(doc.get());
     }
 }
 
@@ -631,6 +751,25 @@ mod native_entry {
         });
     }
 
+    // TEST: failures_have_a_reason
+    unsafe extern "C" fn pdf_result(
+        env: *mut JNIEnv,
+        _class: JObject,
+        doc: i64,
+        code: i32,
+        text: JObject,
+    ) {
+        // TEST: failures_have_a_reason
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let text = unsafe { jni::read_string(env, text) };
+        push_to_current(NativeCmd::PdfResult {
+            // No document has the id 0.
+            doc: u64::try_from(doc).unwrap_or(0),
+            code,
+            text,
+        });
+    }
+
     // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
     unsafe extern "C" fn ime_commit(env: *mut JNIEnv, _class: JObject, text: JObject) {
         // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
@@ -706,6 +845,11 @@ mod native_entry {
                 c"(JILjava/lang/String;)V",
                 file_result as *const c_void,
             ),
+            row(
+                c"nativePdfResult",
+                c"(JILjava/lang/String;)V",
+                pdf_result as *const c_void,
+            ),
         ];
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
         // SAFETY: caller guarantees `activity`, whose `env` is this thread's;
@@ -724,6 +868,12 @@ mod native_entry {
         FileResult {
             id: u64,
             outcome: FileOutcome,
+        },
+        /// How the opening or a page of a PDF ended (ADR-T253-1).
+        PdfResult {
+            doc: u64,
+            code: i32,
+            text: String,
         },
         RedrawNeeded,
         InitWindow {
@@ -1000,6 +1150,9 @@ mod native_entry {
                     }
                     NativeCmd::FileResult { id, outcome } => {
                         self.deliver_file_result(id, outcome);
+                    }
+                    NativeCmd::PdfResult { doc, code, text } => {
+                        self.deliver_pdf_result(doc, code, &text);
                     }
                     NativeCmd::RedrawNeeded => {
                         let _ = self.push_cmd(AppCmd::RedrawNeeded);

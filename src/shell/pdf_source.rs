@@ -1,9 +1,14 @@
 //! Where the pages of a PDF come from: the platform, or a folder of PNG files
 //! that stands in for it on the desktop (ADR-T253-1).
 
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use draw_sys::android::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest, PdfRequests};
+use draw_sys::android::pdf::{
+    PAGE_DPI, PdfError, PdfEvent, PdfFailure, PdfId, PdfInfo, PdfOpen, PdfPageRequest, PdfPageSize,
+    PdfRequests,
+};
 use draw_sys::platform::Platform;
 
 /// Name of the stand-in folder in the files folder of draw.
@@ -17,6 +22,8 @@ pub struct PdfSource {
     folder: Option<PathBuf>,
     /// The document of the stand-in; empty while the platform has its own.
     requests: PdfRequests,
+    /// The opening of the stand-in that the next poll ends.
+    opening: Option<PdfId>,
     /// The PNG file of each page of the stand-in, in order.
     pages: Vec<PathBuf>,
 }
@@ -29,6 +36,7 @@ impl PdfSource {
         Self {
             folder: files_dir.map(|dir| dir.join(STAND_IN_DIR)),
             requests: PdfRequests::new(),
+            opening: None,
             pages: Vec::new(),
         }
     }
@@ -40,8 +48,14 @@ impl PdfSource {
     /// The reason the opening did not start: [`PdfError::Busy`] while a
     /// document is open, [`PdfError::Unsupported`] with no stand-in either.
     pub fn open<P: Platform>(&mut self, platform: &mut P) -> Result<PdfId, PdfError> {
-        let _ = platform;
-        todo!("T253 behaviour: open {:?}", self.folder)
+        match platform.open_pdf() {
+            Err(PdfError::Unsupported) if self.folder.is_some() => {
+                let doc = self.requests.begin_open()?;
+                self.opening = Some(doc);
+                Ok(doc)
+            }
+            answer => answer,
+        }
     }
 
     /// Asks for one page of the open document.
@@ -54,20 +68,51 @@ impl PdfSource {
         platform: &mut P,
         request: PdfPageRequest,
     ) -> Result<(), PdfError> {
-        let _ = platform;
-        todo!("T253 behaviour: request {request:?} of {:?}", self.requests)
+        match platform.request_pdf_page(request) {
+            Err(PdfError::Unsupported) if self.folder.is_some() => {
+                self.requests.request_page(request)
+            }
+            answer => answer,
+        }
     }
 
     /// Gives the next event. The stand-in does the work of one page here.
     pub fn poll<P: Platform>(&mut self, platform: &mut P) -> Option<PdfEvent> {
-        let _ = platform;
-        todo!("T253 behaviour: poll {:?}", self.pages)
+        platform.poll_pdf().or_else(|| self.poll_stand_in())
+    }
+
+    /// Ends the opening or draws the next page of the stand-in, if one waits.
+    fn poll_stand_in(&mut self) -> Option<PdfEvent> {
+        if let Some((doc, folder)) = self.opening.take().zip(self.folder.as_deref()) {
+            let open = match png_files(folder) {
+                Ok(pages) => {
+                    self.pages = pages;
+                    PdfOpen::Done(PdfInfo {
+                        name: format!("{STAND_IN_DIR}.pdf"),
+                        pages: self.pages.iter().map(|path| page_size(path)).collect(),
+                    })
+                }
+                Err(reason) => PdfOpen::Failed(PdfFailure::Other(reason)),
+            };
+            self.requests.deliver_open(doc.get(), open);
+        } else if let Some(job) = self.requests.next_page() {
+            let page = self
+                .pages
+                .get(job.request.page)
+                .cloned()
+                .ok_or(PdfFailure::Damaged);
+            self.requests.deliver_page(job.request.doc.get(), page);
+        }
+        self.requests.poll()
     }
 
     /// Closes the document; the files of the stand-in folder stay.
     pub fn close<P: Platform>(&mut self, platform: &mut P, doc: PdfId) {
-        let _ = platform;
-        todo!("T253 behaviour: close {doc:?}")
+        platform.close_pdf(doc);
+        if self.requests.close(doc) {
+            self.opening = None;
+            self.pages.clear();
+        }
     }
 
     /// Whether the stand-in wants another [`PdfSource::poll`]. A platform
@@ -76,6 +121,46 @@ impl PdfSource {
     pub fn is_working(&self) -> bool {
         self.requests.is_working()
     }
+}
+
+/// The PNG files of `folder` in order of name, or why there are none.
+fn png_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = fs::read_dir(folder).map_err(|err| format!("{}: {err}", folder.display()))?;
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+                && path.is_file()
+        })
+        .collect();
+    if files.is_empty() {
+        return Err(format!("{}: no PNG files", folder.display()));
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// The size of the PNG file `path` in points, taken as a page drawn at
+/// [`PAGE_DPI`]. A file that is no PNG is 0 × 0, a page that fails.
+fn page_size(path: &Path) -> PdfPageSize {
+    let [width, height] = png_pixels(path)
+        .unwrap_or_default()
+        .map(|side| side as f32 * 72.0 / PAGE_DPI);
+    PdfPageSize { width, height }
+}
+
+/// Width and height from the header of a PNG file, without decoding it.
+fn png_pixels(path: &Path) -> Option<[u32; 2]> {
+    let mut header = [0; 24];
+    File::open(path).ok()?.read_exact(&mut header).ok()?;
+    let sides = header.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")?;
+    let (width, height) = sides.split_first_chunk::<4>()?;
+    Some([
+        u32::from_be_bytes(*width),
+        u32::from_be_bytes(*height.first_chunk()?),
+    ])
 }
 
 #[cfg(test)]

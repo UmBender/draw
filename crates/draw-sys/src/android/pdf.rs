@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Width in pixels of a [`PdfScale::Preview`].
 pub const PREVIEW_WIDTH: u32 = 240;
@@ -56,7 +56,11 @@ impl PdfPageRequest {
     /// `<page>-preview.png` or `<page>-page.png`.
     #[must_use]
     pub fn file_name(self) -> String {
-        todo!("T253 behaviour: name {self:?}")
+        let scale = match self.scale {
+            PdfScale::Preview => "preview",
+            PdfScale::Page => "page",
+        };
+        format!("{}-{scale}.png", self.page)
     }
 }
 
@@ -71,12 +75,46 @@ pub struct PdfPageSize {
 }
 
 impl PdfPageSize {
+    /// The size of a page that cannot be read.
+    const UNKNOWN: Self = Self {
+        width: 0.0,
+        height: 0.0,
+    };
+
+    /// Whether both sides are finite and above 0.
+    fn is_known(self) -> bool {
+        [self.width, self.height]
+            .iter()
+            .all(|side| side.is_finite() && *side > 0.0)
+    }
+
+    /// Reads `<width> <height>`; anything else is a page of 0 × 0.
+    fn parse(line: &str) -> Self {
+        let mut sides = line.split_whitespace().map(str::parse::<f32>);
+        match (sides.next(), sides.next(), sides.next()) {
+            (Some(Ok(width)), Some(Ok(height)), None) => Some(Self { width, height }),
+            _ => None,
+        }
+        .filter(|size| size.is_known())
+        .unwrap_or(Self::UNKNOWN)
+    }
+
     /// Width and height in pixels at `scale`, each from 1 to
     /// [`MAX_PAGE_SIDE`]. A page over the limit shrinks on both sides alike.
     /// `None` for a page with no size.
     #[must_use]
     pub fn pixels(self, scale: PdfScale) -> Option<(u32, u32)> {
-        todo!("T253 behaviour: pixels of {self:?} as {scale:?}")
+        if !self.is_known() {
+            return None;
+        }
+        let limit = MAX_PAGE_SIDE as f32;
+        let wanted = match scale {
+            PdfScale::Preview => PREVIEW_WIDTH as f32 / self.width,
+            PdfScale::Page => PAGE_DPI / 72.0,
+        };
+        let factor = wanted.min(limit / self.width.max(self.height));
+        let side = |points: f32| (points * factor).round().clamp(1.0, limit) as u32;
+        Some((side(self.width), side(self.height)))
     }
 }
 
@@ -95,7 +133,16 @@ impl PdfInfo {
     /// and a line that is no size a page of 0 × 0. `None` without pages.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        todo!("T253 behaviour: parse {text:?}")
+        let mut lines = text.lines();
+        let name = match lines.next()? {
+            blank if blank.trim().is_empty() => "document.pdf",
+            name => name,
+        };
+        let pages: Vec<PdfPageSize> = lines.map(PdfPageSize::parse).collect();
+        (!pages.is_empty()).then(|| Self {
+            name: name.to_owned(),
+            pages,
+        })
     }
 }
 
@@ -115,7 +162,11 @@ impl PdfFailure {
     /// them: 3 password, 4 damaged, anything else other.
     #[must_use]
     pub fn from_code(code: i32, text: &str) -> Self {
-        todo!("T253 behaviour: failure {code} {text:?}")
+        match code {
+            3 => Self::Password,
+            4 => Self::Damaged,
+            _ => Self::Other(text.to_owned()),
+        }
     }
 }
 
@@ -149,7 +200,11 @@ impl PdfOpen {
     /// with no pages is damaged.
     #[must_use]
     pub fn from_code(code: i32, text: &str) -> Self {
-        todo!("T253 behaviour: opening {code} {text:?}")
+        match code {
+            0 => PdfInfo::parse(text).map_or(Self::Failed(PdfFailure::Damaged), Self::Done),
+            1 => Self::Cancelled,
+            _ => Self::Failed(PdfFailure::from_code(code, text)),
+        }
     }
 }
 
@@ -189,6 +244,18 @@ pub enum PdfEvent {
         /// Why.
         failure: PdfFailure,
     },
+}
+
+impl PdfEvent {
+    /// The document the event is about.
+    fn doc(&self) -> PdfId {
+        match self {
+            Self::Opened { doc, .. }
+            | Self::OpenCancelled { doc }
+            | Self::OpenFailed { doc, .. } => *doc,
+            Self::PageReady { request, .. } | Self::PageFailed { request, .. } => request.doc,
+        }
+    }
 }
 
 /// Why a PDF request did not start.
@@ -269,12 +336,26 @@ impl PdfRequests {
     /// # Errors
     /// [`PdfError::Busy`] while another document is open or opening.
     pub fn begin_open(&mut self) -> Result<PdfId, PdfError> {
-        todo!("T253 behaviour: open after {NEXT_PDF:?}")
+        if self.document.is_some() {
+            return Err(PdfError::Busy);
+        }
+        let id = PdfId(NEXT_PDF.fetch_add(1, Ordering::Relaxed));
+        self.document = Some(Document { id, pages: None });
+        Ok(id)
+    }
+
+    /// Whether `doc` is the current document, open or opening.
+    pub(super) fn is_current(&self, doc: u64) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|document| document.id.get() == doc)
     }
 
     /// Forgets the opening `doc`, which gives no event.
     pub fn abort(&mut self, doc: PdfId) {
-        todo!("T253 behaviour: abort {doc:?}")
+        if self.is_opening(doc.get()) {
+            self.document = None;
+        }
     }
 
     /// Whether `doc` is the document that is opening.
@@ -288,7 +369,29 @@ impl PdfRequests {
     /// Ends the opening `doc`. Returns `false`, and changes nothing, when that
     /// document is not opening. A document with no pages is damaged.
     pub fn deliver_open(&mut self, doc: u64, open: PdfOpen) -> bool {
-        todo!("T253 behaviour: opening {doc} ended with {open:?}")
+        let Some(document) = self
+            .document
+            .take_if(|document| document.id.get() == doc && document.pages.is_none())
+        else {
+            return false;
+        };
+        let doc = document.id;
+        self.events.push_back(match open {
+            PdfOpen::Done(info) if info.pages.is_empty() => PdfEvent::OpenFailed {
+                doc,
+                failure: PdfFailure::Damaged,
+            },
+            PdfOpen::Done(info) => {
+                self.document = Some(Document {
+                    id: doc,
+                    pages: Some(info.pages.clone()),
+                });
+                PdfEvent::Opened { doc, info }
+            }
+            PdfOpen::Cancelled => PdfEvent::OpenCancelled { doc },
+            PdfOpen::Failed(failure) => PdfEvent::OpenFailed { doc, failure },
+        });
+        true
     }
 
     /// Asks for a page. A page that already waits or is in progress is not
@@ -298,14 +401,51 @@ impl PdfRequests {
     /// [`PdfError::Closed`] when the document is not open and
     /// [`PdfError::NoSuchPage`] after its last page.
     pub fn request_page(&mut self, request: PdfPageRequest) -> Result<(), PdfError> {
-        todo!("T253 behaviour: request {request:?}")
+        let pages = self
+            .document
+            .as_ref()
+            .filter(|document| document.id == request.doc)
+            .and_then(|document| document.pages.as_ref())
+            .ok_or(PdfError::Closed)?;
+        if request.page >= pages.len() {
+            return Err(PdfError::NoSuchPage);
+        }
+        if self.in_progress != Some(request) && !self.queue.contains(&request) {
+            self.queue.push_back(request);
+        }
+        Ok(())
     }
 
     /// Takes the next page to draw and marks it as in progress: the oldest
     /// [`PdfScale::Page`], else the oldest preview. `None` while a page is in
     /// progress. A page with no size fails here, without a job.
     pub fn next_page(&mut self) -> Option<PdfJob> {
-        todo!("T253 behaviour: next of {:?}", self.queue)
+        if self.in_progress.is_some() {
+            return None;
+        }
+        let pages = self.document.as_ref()?.pages.as_ref()?;
+        loop {
+            let large = self
+                .queue
+                .iter()
+                .position(|request| request.scale == PdfScale::Page);
+            let request = self.queue.remove(large.unwrap_or(0))?;
+            let pixels = pages
+                .get(request.page)
+                .and_then(|size| size.pixels(request.scale));
+            if let Some((width, height)) = pixels {
+                self.in_progress = Some(request);
+                return Some(PdfJob {
+                    request,
+                    width,
+                    height,
+                });
+            }
+            self.events.push_back(PdfEvent::PageFailed {
+                request,
+                failure: PdfFailure::Damaged,
+            });
+        }
     }
 
     /// The page being drawn, if any.
@@ -318,19 +458,38 @@ impl PdfRequests {
     /// not yet read.
     #[must_use]
     pub fn is_working(&self) -> bool {
-        todo!("T253 behaviour: is {self:?} working")
+        let opening = self
+            .document
+            .as_ref()
+            .is_some_and(|document| document.pages.is_none());
+        opening || self.in_progress.is_some() || !self.queue.is_empty() || !self.events.is_empty()
     }
 
     /// Ends the page in progress with its file or a failure. Returns `false`,
     /// and changes nothing, when `doc` has no page in progress.
     pub fn deliver_page(&mut self, doc: u64, page: Result<PathBuf, PdfFailure>) -> bool {
-        todo!("T253 behaviour: page of {doc} ended with {page:?}")
+        let Some(request) = self.in_progress.take_if(|request| request.doc.get() == doc) else {
+            return false;
+        };
+        self.events.push_back(match page {
+            Ok(path) => PdfEvent::PageReady { request, path },
+            Err(failure) => PdfEvent::PageFailed { request, failure },
+        });
+        true
     }
 
     /// Closes `doc`, open or opening, and drops its pages and events. Returns
     /// `false`, and changes nothing, when it is not the current document.
     pub fn close(&mut self, doc: PdfId) -> bool {
-        todo!("T253 behaviour: close {doc:?}")
+        if !self.is_current(doc.get()) {
+            return false;
+        }
+        self.document = None;
+        self.queue.clear();
+        self.in_progress = None;
+        // The end of an earlier opening may still wait to be read.
+        self.events.retain(|event| event.doc() != doc);
+        true
     }
 
     /// Pops the oldest event.
