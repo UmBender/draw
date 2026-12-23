@@ -1,6 +1,188 @@
 //! Export menu of the tablet interface: what is exported, in which format and
 //! where it goes, without GPU or platform calls (T244).
 
+use draw_sys::android::storage::{FileOutcome, FileTarget, SafMimeType};
+
+use crate::shell::message::Message;
+
+/// What part of the drawing is exported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportWhat {
+    /// The current page.
+    #[default]
+    Page,
+    /// What is on the screen.
+    Screen,
+    /// The selected shapes.
+    Selection,
+}
+
+/// The format of the exported file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportFormat {
+    /// PNG image.
+    #[default]
+    Png,
+    /// SVG vector drawing.
+    Svg,
+    /// Native `.draw` document.
+    Draw,
+}
+
+impl ExportFormat {
+    /// The file extension, without the dot.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        todo!()
+    }
+
+    /// The type given to the platform.
+    #[must_use]
+    pub const fn mime(self) -> SafMimeType {
+        todo!()
+    }
+}
+
+/// Where the exported file goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportDestination {
+    /// The picture gallery.
+    Gallery,
+    /// A folder the person chooses.
+    Folder,
+    /// The share screen.
+    Share,
+}
+
+impl ExportDestination {
+    /// The platform target of this destination.
+    #[must_use]
+    pub const fn target(self) -> FileTarget {
+        todo!()
+    }
+}
+
+/// One control of the export panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportControl {
+    /// Choose what is exported.
+    What(ExportWhat),
+    /// Choose the format.
+    Format(ExportFormat),
+    /// Switch the transparent background.
+    Transparent,
+    /// Export to a destination.
+    To(ExportDestination),
+}
+
+/// The choices of the export panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExportMenu {
+    /// What is exported.
+    pub what: ExportWhat,
+    /// The format.
+    pub format: ExportFormat,
+    /// Whether a PNG has a transparent background.
+    pub transparent: bool,
+}
+
+impl ExportMenu {
+    /// The menu as the panel opens: `what` is Page, the rest is kept.
+    #[must_use]
+    pub const fn opened(self) -> Self {
+        todo!()
+    }
+
+    /// `what` as it can be now: Page for SVG and .draw, and for a selection
+    /// that is gone.
+    #[must_use]
+    pub fn what_now(self, has_selection: bool) -> ExportWhat {
+        todo!()
+    }
+
+    /// Page, Screen, Selection for PNG; Page for SVG; empty for .draw.
+    #[must_use]
+    pub fn whats(self) -> &'static [ExportWhat] {
+        todo!()
+    }
+
+    /// Whether `control` can be tapped.
+    #[must_use]
+    pub fn is_enabled(self, control: ExportControl, has_selection: bool) -> bool {
+        todo!()
+    }
+
+    /// Whether `control` is drawn highlighted.
+    #[must_use]
+    pub fn is_active(self, control: ExportControl, has_selection: bool) -> bool {
+        todo!()
+    }
+
+    /// Gallery for PNG, else Folder: drawn as the main button.
+    #[must_use]
+    pub const fn main_destination(self) -> ExportDestination {
+        todo!()
+    }
+
+    /// The menu after a tap; unchanged when the control is disabled or a
+    /// destination.
+    #[must_use]
+    pub fn chosen(self, control: ExportControl, has_selection: bool) -> Self {
+        todo!()
+    }
+
+    /// What a destination asks for; `None` when it is disabled.
+    #[must_use]
+    pub fn request(
+        self,
+        to: ExportDestination,
+        page: usize,
+        has_selection: bool,
+    ) -> Option<ExportRequest> {
+        todo!()
+    }
+}
+
+/// One export to do. `what` and `transparent` are already as they can be:
+/// `transparent` is false unless the format is PNG and `what` is not Screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportRequest {
+    /// What is exported.
+    pub what: ExportWhat,
+    /// The format.
+    pub format: ExportFormat,
+    /// Whether the background is transparent.
+    pub transparent: bool,
+    /// Where it goes.
+    pub to: ExportDestination,
+    /// The page, from 0.
+    pub page: usize,
+}
+
+/// The file name of `request` for the drawing named `drawing` (no extension),
+/// cleaned with `clean_file_name`.
+#[must_use]
+pub fn file_name(drawing: &str, request: ExportRequest) -> String {
+    todo!()
+}
+
+/// What to say when the export of `name` ends with `outcome`; `None` says
+/// nothing.
+#[must_use]
+pub fn result_message(
+    request: ExportRequest,
+    name: &str,
+    outcome: &FileOutcome,
+) -> Option<Message> {
+    todo!()
+}
+
+/// The text of `control`, short when `narrow`.
+#[must_use]
+pub const fn control_label(control: ExportControl, narrow: bool) -> &'static str {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,6 +11,7 @@ use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
+use crate::shell::export_menu::{ExportControl, ExportMenu, ExportRequest};
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
@@ -163,6 +164,8 @@ pub enum ActivePopover {
     Zoom,
     /// Page switcher tiles and background layer drawer (M4).
     Pages,
+    /// The export panel (T244).
+    Export,
 }
 
 /// Sub-popover attached to the floating contextual selection bar (M2).
@@ -196,6 +199,17 @@ pub struct TabletUiState {
     pub ime_bottom_dp: u16,
     /// Whether the `αβ` popover of the TeX accessory bar is open (T236).
     pub tex_symbols_open: bool,
+    /// The choices of the export panel (T244).
+    pub export: ExportMenu,
+    /// The shape tool used last, shown on the Shapes button (T244).
+    pub last_shape: Option<Tool>,
+}
+
+/// The tool on the Shapes button: the one in use when it is a shape, else the
+/// last shape used, else Line (T244).
+#[must_use]
+pub fn shape_button_tool(state: &TabletUiState, editor: &Editor) -> Tool {
+    todo!()
 }
 
 /// Semantic action or role of a button on the tablet dock or its popovers.
@@ -247,6 +261,10 @@ pub enum DockControlKind {
     OpenPalette,
     /// Collapse or expand the floating dock (`Command::ToggleToolbar`).
     ToggleCollapse,
+    /// The one Shapes button of the landscape dock, with its shape (T244).
+    Shape(Tool),
+    /// A control of the export panel (T244).
+    Export(ExportControl),
 }
 
 /// One laid-out control inside the floating dock or a popover.
@@ -294,9 +312,9 @@ pub enum ControlChrome {
 pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
     match kind {
         DockControlKind::Grip => DockGroup::Grip,
-        DockControlKind::Tool(_) | DockControlKind::OpenPopover(ActivePopover::Shapes) => {
-            DockGroup::Tools
-        }
+        DockControlKind::Tool(_)
+        | DockControlKind::Shape(_)
+        | DockControlKind::OpenPopover(ActivePopover::Shapes) => DockGroup::Tools,
         DockControlKind::ColorDot(_)
         | DockControlKind::OpenPopover(ActivePopover::Style)
         | DockControlKind::WidthDown
@@ -318,7 +336,8 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
         | DockControlKind::ClearBackground => DockGroup::Navigation,
         DockControlKind::OpenPalette
         | DockControlKind::ToggleCollapse
-        | DockControlKind::OpenPopover(ActivePopover::None) => DockGroup::Menu,
+        | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Export)
+        | DockControlKind::Export(_) => DockGroup::Menu,
     }
 }
 
@@ -337,8 +356,13 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
         }
         DockControlKind::Grip
         | DockControlKind::Tool(_)
+        | DockControlKind::Shape(_)
+        | DockControlKind::Export(_)
         | DockControlKind::OpenPopover(
-            ActivePopover::None | ActivePopover::Style | ActivePopover::Shapes,
+            ActivePopover::None
+            | ActivePopover::Style
+            | ActivePopover::Shapes
+            | ActivePopover::Export,
         )
         | DockControlKind::Undo
         | DockControlKind::Redo
@@ -375,7 +399,8 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
 pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool) -> Option<Icon> {
     match kind {
         DockControlKind::Grip => Some(Icon::Grip),
-        DockControlKind::Tool(tool) => Some(Icon::from_tool(tool)),
+        DockControlKind::Tool(tool) | DockControlKind::Shape(tool) => Some(Icon::from_tool(tool)),
+        DockControlKind::OpenPopover(ActivePopover::Export) => Some(Icon::Export),
         DockControlKind::OpenPopover(ActivePopover::Shapes) => Some(Icon::Shapes),
         DockControlKind::OpenPopover(ActivePopover::Style) => Some(Icon::Style),
         DockControlKind::Undo => Some(Icon::Undo),
@@ -405,7 +430,8 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         | DockControlKind::PageTile(_)
         | DockControlKind::CycleSmoothing
         | DockControlKind::GridCols(_)
-        | DockControlKind::GridRows(_) => None,
+        | DockControlKind::GridRows(_)
+        | DockControlKind::Export(_) => None,
     }
 }
 
@@ -614,6 +640,8 @@ pub enum TabletRoute {
     Redraw,
     /// Event was consumed by tablet chrome with no further action.
     Swallow,
+    /// Export as the panel asked (T244).
+    Export(ExportRequest),
     /// Open the touch command palette modal.
     OpenPalette,
     /// Clear the active page's background image (`Editor::set_background(None)`).
@@ -1968,6 +1996,7 @@ pub fn layout_popover(
             let (size, ctrls) = layout_zoom_popover();
             (size, ctrls, None)
         }
+        ActivePopover::Export => todo!(),
         ActivePopover::Pages => {
             let (size, ctrls, drawer) = layout_pages_popover(editor);
             (size, ctrls, Some(drawer))
@@ -2227,6 +2256,7 @@ fn route_dock_control(
     editor: &Editor,
 ) -> TabletRoute {
     match kind {
+        DockControlKind::Shape(_) | DockControlKind::Export(_) => todo!(),
         DockControlKind::Grip => {
             state.popover = ActivePopover::None;
             state.selection_popover = SelectionSubPopover::None;
@@ -2614,6 +2644,7 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         DockControlKind::Numbering => helpers.numbering,
         DockControlKind::ToggleMinimap => state.minimap_pinned,
         DockControlKind::PageTile(p) => editor.page() == p,
+        DockControlKind::Shape(_) | DockControlKind::Export(_) => todo!(),
         DockControlKind::Grip
         | DockControlKind::ColorDot(_)
         | DockControlKind::Undo
@@ -2640,6 +2671,7 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor) -> bool {
         DockControlKind::Redo => !editor.can_redo(),
         DockControlKind::PagePrev => editor.page() == 0,
         DockControlKind::PageNext => editor.page() + 1 >= PAGE_COUNT,
+        DockControlKind::Shape(_) | DockControlKind::Export(_) => todo!(),
         DockControlKind::Grip
         | DockControlKind::Tool(_)
         | DockControlKind::ColorDot(_)
@@ -2674,8 +2706,13 @@ fn dock_control_label<'a>(
         DockControlKind::Grip
         | DockControlKind::Tool(_)
         | DockControlKind::ColorDot(_)
+        | DockControlKind::Shape(_)
+        | DockControlKind::Export(_)
         | DockControlKind::OpenPopover(
-            ActivePopover::None | ActivePopover::Style | ActivePopover::Shapes,
+            ActivePopover::None
+            | ActivePopover::Style
+            | ActivePopover::Shapes
+            | ActivePopover::Export,
         )
         | DockControlKind::Undo
         | DockControlKind::Redo

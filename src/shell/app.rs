@@ -54,6 +54,7 @@ use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
 use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
 use crate::shell::export::{self, ExportError};
+use crate::shell::export_menu::ExportRequest;
 use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
 use crate::shell::input_map::{
@@ -77,6 +78,7 @@ use crate::shell::toolbar::{self, Route};
 use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
+use draw_sys::android::storage::FileRequestId;
 
 /// Width of the text caret in pixels.
 const CARET_WIDTH_PX: f32 = 2.0;
@@ -2141,6 +2143,46 @@ pub struct TabletShell {
     paste_asked: bool,
     /// The bar changed the text under the keyboard's composition (T236).
     ime_restart: bool,
+    /// The export to do after the next frame (T244).
+    export_asked: Option<ExportRequest>,
+    /// The export the platform is doing (T244).
+    export_sent: Option<SentExport>,
+}
+
+/// An export handed to the platform, until its result arrives (T244).
+#[derive(Debug, Clone, PartialEq)]
+struct SentExport {
+    id: FileRequestId,
+    request: ExportRequest,
+    name: String,
+}
+
+/// The bytes of the file `request` asks for.
+fn export_bytes<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    frame: &CachedFrame<G>,
+    editor: &Editor,
+    request: ExportRequest,
+) -> Result<Vec<u8>, ExportError> {
+    todo!()
+}
+
+/// Hands the file to the platform, or writes it in `files_dir` when the
+/// platform takes no file requests.
+fn send_export<P: Platform>(
+    platform: &mut P,
+    shell: &mut TabletShell,
+    request: ExportRequest,
+    name: String,
+    bytes: Result<Vec<u8>, ExportError>,
+    files_dir: Option<&Path>,
+) {
+    todo!()
+}
+
+/// Takes the file results of the platform and says how the export ended.
+fn poll_exports<P: Platform>(platform: &mut P, shell: &mut TabletShell) {
+    todo!()
 }
 
 impl Default for TabletShell {
@@ -2164,6 +2206,8 @@ impl TabletShell {
             canvas_pressed: false,
             paste_asked: false,
             ime_restart: false,
+            export_asked: None,
+            export_sent: None,
         }
     }
 
@@ -2335,7 +2379,9 @@ pub fn dispatch_with_shell(
         && let Some(tap) = shell.message_at(editor, pos)
     {
         if let Some(action) = shell.messages.tap(tap) {
-            apply_editor(editor, action.command(), effects);
+            if let Some(command) = action.command() {
+                apply_editor(editor, command, effects);
+            }
         }
         return true;
     }
@@ -2374,6 +2420,7 @@ pub fn dispatch_with_shell(
         TabletRoute::Apply(cmd) => apply_and_report(editor, shell, cmd, effects),
         TabletRoute::Redraw => true,
         TabletRoute::Swallow => false,
+        TabletRoute::Export(_) => todo!(),
         TabletRoute::OpenPalette => {
             shell.palette.reset();
             step_editor(

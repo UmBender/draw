@@ -291,6 +291,8 @@ pub enum Icon {
     Minimap,
     /// Clear active page background image icon.
     ClearBackground,
+    /// Export button: an arrow up out of a tray.
+    Export,
 }
 
 impl Icon {
@@ -344,6 +346,7 @@ impl Icon {
         Self::FitView,
         Self::Minimap,
         Self::ClearBackground,
+        Self::Export,
     ];
 
     /// Maps an editor [`Tool`] to its corresponding vector [`Icon`].
@@ -986,6 +989,15 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
         Icon::AlignBottom => build_align_vertical(c, &mut out, true),
         Icon::DistributeHorizontal => build_distribute(c, &mut out, false),
         Icon::DistributeVertical => build_distribute(c, &mut out, true),
+        Icon::Export => {
+            c.seg(&mut out, (12.0, 15.0), (12.0, 4.0));
+            c.poly(&mut out, &[(7.5, 8.5), (12.0, 4.0), (16.5, 8.5)], false);
+            c.poly(
+                &mut out,
+                &[(5.0, 13.0), (5.0, 19.5), (19.0, 19.5), (19.0, 13.0)],
+                false,
+            );
+        }
         Icon::Minus => c.seg(&mut out, (5.0, 12.0), (19.0, 12.0)),
         Icon::Plus => {
             c.seg(&mut out, (5.0, 12.0), (19.0, 12.0));

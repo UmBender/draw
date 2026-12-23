@@ -210,6 +210,17 @@ pub fn write_new(home: &Path, unix_secs: u64, bytes: &[u8]) -> Result<PathBuf, E
     write_new_as(home, unix_secs, "png", bytes)
 }
 
+/// Writes `bytes` to `name` in `dir`, or to `stem-1.ext`, `stem-2.ext`, …
+/// when it exists. Never replaces a file; a failed write leaves no partial
+/// file.
+///
+/// # Errors
+///
+/// [`ExportError::Write`] if no file could be created or written.
+pub fn write_named(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ExportError> {
+    todo!()
+}
+
 /// [`write_new`] for files with the extension `extension`.
 fn write_new_as(
     home: &Path,
