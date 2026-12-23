@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use draw_gfx::gpu::{Color, Filter, Gpu, TargetDesc, View};
+use draw_gfx::gpu::{Filter, Gpu, TargetDesc, View};
 
 use crate::core::camera::Camera;
 use crate::core::document::ShapeId;
@@ -12,7 +12,7 @@ use crate::core::geom::{Aabb, Vec2};
 use crate::core::minimap::content_bounds;
 use crate::core::snapshot_image::ImagePlan;
 use crate::shell::export::{self, ExportError};
-use crate::shell::render::{self, hex_color};
+use crate::shell::render::{self, hex_color, hex_color_alpha};
 use crate::shell::render_ctx::RenderCtx;
 use crate::theme;
 
@@ -83,12 +83,12 @@ pub fn plan(bounds: Aabb) -> Option<ImagePlan> {
         .min(f64::from(MAX_SIDE_PX) / width.max(height))
         .min((MAX_PIXELS as f64 / (width * height)).sqrt());
     let scaled_down = scale < full;
-    let side =
+    let pixels =
         |units: f64, round: fn(f64) -> f64| (round(units * scale) as u32).clamp(1, MAX_SIDE_PX);
-    let mut size = (side(width, f64::ceil), side(height, f64::ceil));
+    let mut size = (pixels(width, f64::ceil), pixels(height, f64::ceil));
     // Rounding up may pass the pixel limit even where the box fits in it.
     if scaled_down || u64::from(size.0) * u64::from(size.1) > MAX_PIXELS {
-        size = (side(width, f64::floor), side(height, f64::floor));
+        size = (pixels(width, f64::floor), pixels(height, f64::floor));
     }
     let margin = Vec2::new(MARGIN, MARGIN);
     Some(ImagePlan {
@@ -147,7 +147,7 @@ pub fn render<G: Gpu>(
     };
     let clear = match backdrop {
         Backdrop::Canvas => hex_color(theme::CANVAS),
-        Backdrop::Transparent => Color::from_rgba(0, 0, 0, 0),
+        Backdrop::Transparent => hex_color_alpha(theme::TRANSPARENT, 0),
     };
     ctx.render_to(&target, view, Some(clear), |ctx| match content {
         Content::Page(page) => {
@@ -187,6 +187,8 @@ pub fn render<G: Gpu>(
 }
 
 #[cfg(test)]
+// The committed tests assert emptiness with `is_empty`.
+#[allow(clippy::assert_is_empty)]
 mod tests {
     use super::*;
     use crate::core::background::BackgroundImage;

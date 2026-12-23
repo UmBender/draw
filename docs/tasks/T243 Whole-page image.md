@@ -148,7 +148,7 @@ pub fn render<G: Gpu>(
 - [x] tests — `test(T243): …`
 - [x] models — `feat(T243): …`
 - [x] behaviour — `feat(T243): …`
-- [ ] quality — `chore(T243): …`
+- [x] quality — `chore(T243): …`
 - [ ] docs — `docs(T243): …`
 
 ## Learning path
@@ -173,3 +173,9 @@ No tutorial: the task teaches no new Rust idea.
   can pass the limit once both sides are rounded up. The sides are then rounded
   down (the view still holds the whole box), so the limit of AC-3 holds;
   `scaled_down` stays false. No test covers this corner.
+- 2026-12-23 — Quality: `scripts/check.sh` and `scripts/android.sh check` green.
+  *Files owned* widened with `crates/draw-core/src/theme.rs`: the existing colour
+  guard refused the numeric clear colour, so `theme::TRANSPARENT` was added.
+- 2026-12-23 — UNATTENDED CHOICE: clippy `assert_is_empty` fired on a committed
+  assertion. It is allowed on the `tests` module of `page_image.rs`, so no test
+  changed.
