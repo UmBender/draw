@@ -229,7 +229,10 @@ pub fn touch_chip_radius(rect: Aabb) -> f32 {
 /// should render with `theme::RED` warning tint.
 #[must_use]
 pub fn command_is_destructive(command: Command) -> bool {
-    command == Command::ClearAll
+    matches!(
+        command,
+        Command::ClearAll | Command::Page(PageAction::Clear | PageAction::Delete, _)
+    )
 }
 
 /// The page commands on the current page, rows of the touch palette after
@@ -566,8 +569,15 @@ pub fn touch_layout(
         .collect();
 
     let list_clip = Aabb::from_corners(Vec2::new(inner_x, y), Vec2::new(inner_right, inner_bottom));
-    let filtered: Vec<_> = palette
+    let keymap = palette
         .rows()
+        .map(|(chord, command, description)| (Some(chord), command, description));
+    let pages = PAGE_COMMANDS
+        .iter()
+        .filter(|(_, description)| palette.finds(description))
+        .map(|&(command, description)| (None, command, description));
+    let filtered: Vec<_> = keymap
+        .chain(pages)
         .filter(|(_, cmd, _)| !settings && state.category.matches(*cmd))
         .collect();
     let total_rows = filtered.len();
@@ -593,7 +603,7 @@ pub fn touch_layout(
         rows.push(TouchPaletteRow {
             command,
             description,
-            chord: Some(chord),
+            chord,
             rect,
         });
     }

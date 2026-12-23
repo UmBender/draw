@@ -57,7 +57,15 @@ pub(crate) enum PageEdit {
 impl PageEdit {
     /// Estimated heap bytes: the page the edit holds, else 0.
     pub(crate) fn heap_bytes(&self) -> usize {
-        todo!()
+        match self {
+            Self::Insert { page, .. } | Self::Replace { page, .. } => {
+                page.as_deref().map_or(0, Page::heap_bytes)
+            }
+            Self::Remove { .. }
+            | Self::Swap { .. }
+            | Self::UndoIn { .. }
+            | Self::RedoIn { .. } => 0,
+        }
     }
 }
 
@@ -94,53 +102,80 @@ impl PageLog {
 
     /// Adds the inverse of an operation just done and empties redo.
     pub(crate) fn record(&mut self, inverse: PageEdit) {
-        todo!()
+        self.redo.clear();
+        self.push_undo(inverse);
     }
 
     /// Takes the latest entry that reverts.
     pub(crate) fn take_undo(&mut self) -> Option<PageEdit> {
-        todo!()
+        self.undo.pop_back()
     }
 
     /// Takes the latest entry that repeats.
     pub(crate) fn take_redo(&mut self) -> Option<PageEdit> {
-        todo!()
+        self.redo.pop_back()
     }
 
     /// Adds `edit` to the undo stack, keeping redo.
     pub(crate) fn push_undo(&mut self, edit: PageEdit) {
-        todo!()
+        self.undo.push_back(edit);
+        while self.undo.len() > self.limit.max(1) {
+            self.undo.pop_front();
+        }
+        self.trim(1, 0);
     }
 
     /// Adds `edit` to the redo stack.
     pub(crate) fn push_redo(&mut self, edit: PageEdit) {
-        todo!()
+        self.redo.push_back(edit);
+        self.trim(0, 1);
     }
 
     /// Whether there is an entry that reverts.
     pub(crate) fn can_undo(&self) -> bool {
-        todo!()
+        !self.undo.is_empty()
     }
 
     /// Whether there is an entry that repeats.
     pub(crate) fn can_redo(&self) -> bool {
-        todo!()
+        !self.redo.is_empty()
     }
 
     /// Entries of the undo stack.
     #[cfg(test)]
     pub(crate) fn undo_len(&self) -> usize {
-        todo!()
+        self.undo.len()
     }
 
     /// Estimated heap bytes of both stacks.
     pub(crate) fn bytes(&self) -> usize {
-        todo!()
+        let entries = self.undo.iter().chain(&self.redo);
+        entries.map(PageEdit::heap_bytes).sum()
     }
 
     /// Empties both stacks.
     pub(crate) fn clear(&mut self) {
-        todo!()
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    /// Drops the oldest undo entries, then the oldest redo entries, until
+    /// the budget holds, keeping the newest `kept_undo` and `kept_redo`.
+    fn trim(&mut self, kept_undo: usize, kept_redo: usize) {
+        let mut bytes = self.bytes();
+        while bytes > self.budget {
+            let dropped = if self.undo.len() > kept_undo {
+                self.undo.pop_front()
+            } else if self.redo.len() > kept_redo {
+                self.redo.pop_front()
+            } else {
+                None
+            };
+            let Some(dropped) = dropped else {
+                break;
+            };
+            bytes = bytes.saturating_sub(dropped.heap_bytes());
+        }
     }
 }
 

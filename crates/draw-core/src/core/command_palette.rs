@@ -247,7 +247,7 @@ impl CommandPalette {
     /// descriptions; an empty query finds all.
     #[must_use]
     pub fn finds(&self, text: &str) -> bool {
-        todo!()
+        !rank(&self.query, &[text]).is_empty()
     }
 
     /// The highlighted row, if any matches.

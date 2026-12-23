@@ -373,7 +373,11 @@ impl Document {
     /// Estimated heap bytes of the shapes and the background.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        todo!()
+        let shapes: usize = self.shapes.iter().map(|(_, s)| s.heap_bytes()).sum();
+        let background = self.background.as_ref();
+        self.shapes.capacity() * std::mem::size_of::<(ShapeId, Shape)>()
+            + shapes
+            + background.map_or(0, BackgroundImage::heap_bytes)
     }
 
     /// The id [`Document::next_id`] hands out next, without taking it

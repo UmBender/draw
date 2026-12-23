@@ -125,7 +125,7 @@ Tests are in `core::editor::tests` unless another place is named.
 - [x] spec — `docs(T250): …`
 - [x] tests — `test(T250): …`
 - [x] models — `feat(T250): …`
-- [ ] behaviour — `feat(T250): …`
+- [x] behaviour — `feat(T250): …`
 - [ ] quality — `chore(T250): …`
 - [ ] docs — `docs(T250): …`
 
