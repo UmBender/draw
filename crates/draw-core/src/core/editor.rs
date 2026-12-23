@@ -171,7 +171,7 @@ impl PageStamp {
 
 /// What one page owns besides the shapes: the state of a page that is not
 /// the current one (ADR-T116-1).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Page {
     doc: Document,
     history: History,
@@ -179,6 +179,19 @@ pub(crate) struct Page {
     selection: Vec<ShapeId>,
     /// The auto-number counter of this page.
     next_number: u32,
+    /// The stamp of `doc`. Not saved state.
+    stamp: PageStamp,
+}
+
+impl PartialEq for Page {
+    /// Compares everything but the stamp (T251).
+    fn eq(&self, other: &Self) -> bool {
+        self.doc == other.doc
+            && self.history == other.history
+            && self.camera == other.camera
+            && self.selection == other.selection
+            && self.next_number == other.next_number
+    }
 }
 
 impl Page {
@@ -190,6 +203,7 @@ impl Page {
             camera: Camera::default(),
             selection: Vec::new(),
             next_number: first_number,
+            stamp: PageStamp::next(),
         }
     }
 
@@ -274,6 +288,8 @@ pub struct Editor {
     modal: Modal,
     /// Undo and redo of the page operations (ADR-T250-1). Not saved state.
     page_log: PageLog,
+    /// The stamp of the current page's content (T251). Not saved state.
+    stamp: PageStamp,
 }
 
 impl Default for Editor {
@@ -318,7 +334,7 @@ impl Editor {
     /// document revisions, so the shell renders everything.
     #[must_use]
     pub fn from_snapshot(snapshot: Snapshot) -> Self {
-        Self {
+        let mut editor = Self {
             keymap: keymap::resolve,
             doc_revision: 0,
             doc_base_revision: 0,
@@ -326,6 +342,16 @@ impl Editor {
             modal: Modal::default(),
             page_log: PageLog::default(),
             ..snapshot.0
+        };
+        editor.restamp();
+        editor
+    }
+
+    /// Gives every page a new stamp: its content came from elsewhere.
+    fn restamp(&mut self) {
+        self.stamp = PageStamp::next();
+        for page in self.pages.slots.iter_mut().flatten() {
+            page.stamp = PageStamp::next();
         }
     }
 
@@ -532,6 +558,7 @@ impl Editor {
             minimap_content: None,
             modal: Modal::default(),
             page_log: PageLog::default(),
+            stamp: PageStamp::next(),
         })
     }
 
@@ -564,6 +591,7 @@ impl Editor {
             minimap_content: None,
             modal: Modal::default(),
             page_log: PageLog::default(),
+            stamp: PageStamp::next(),
         }
     }
 
@@ -596,6 +624,7 @@ impl Editor {
                         camera: Camera::new(p.camera.offset(), p.camera.zoom()),
                         selection: Vec::new(),
                         next_number: p.next_number,
+                        stamp: p.stamp,
                     })
                 })
             })
@@ -624,6 +653,7 @@ impl Editor {
         self.view.selection.clear();
         self.reedit = None;
         self.style.helpers.next_number = loaded.style.helpers.next_number.max(first);
+        self.restamp();
         self.doc_revision = self.doc_revision.wrapping_add(1);
         self.doc_base_revision = self.doc_revision;
     }
@@ -671,6 +701,7 @@ impl Editor {
             camera: Camera::new(self.view.camera.offset(), self.view.camera.zoom()),
             selection: Vec::new(),
             next_number: self.style.helpers.next_number,
+            stamp: self.stamp,
         };
         let written: Vec<(usize, &Page)> = (0..self.page_count())
             .filter_map(|index| {
@@ -747,6 +778,7 @@ impl Editor {
                     camera,
                     selection: Vec::new(),
                     next_number,
+                    stamp: PageStamp::next(),
                 }));
             }
         }
@@ -799,7 +831,14 @@ impl Editor {
     /// and for one that does not exist.
     #[must_use]
     pub fn page_stamp(&self, page: usize) -> Option<PageStamp> {
-        todo!()
+        let (doc, stamp) = if page == self.pages.current {
+            (&self.doc, self.stamp)
+        } else {
+            let stored = self.pages.slots.get(page)?.as_deref()?;
+            (&stored.doc, stored.stamp)
+        };
+        // Not `== Document::new()`: ids never go back, after an undo either.
+        (!doc.is_empty() || doc.background().is_some()).then_some(stamp)
     }
 
     /// Does `action` on `page`, or on the current page for `None`
@@ -871,16 +910,24 @@ impl Editor {
     /// history and no selection; `None` for a blank page.
     fn copy_of_page(&self, page: usize) -> Option<Box<Page>> {
         let first = self.style.helpers.first_number();
-        let (doc, camera, next_number) = if page == self.pages.current {
-            (&self.doc, self.view.camera, self.style.helpers.next_number)
+        let (doc, camera, next_number, stamp) = if page == self.pages.current {
+            let next_number = self.style.helpers.next_number;
+            (&self.doc, self.view.camera, next_number, self.stamp)
         } else {
             let stored = self.pages.slots.get(page)?.as_deref()?;
-            (&stored.doc, stored.camera, stored.next_number)
+            let Page {
+                camera,
+                next_number,
+                stamp,
+                ..
+            } = *stored;
+            (&stored.doc, camera, next_number, stamp)
         };
         let copy = Page {
             doc: doc.clone(),
             camera,
             next_number,
+            stamp,
             ..Page::fresh(first)
         };
         (copy != Page::fresh(first)).then(|| Box::new(copy))
@@ -901,6 +948,7 @@ impl Editor {
             return false;
         }
         stored.selection.clear();
+        stored.stamp = PageStamp::next();
         self.cancel_gesture();
         self.page_log.record(PageEdit::UndoIn { page });
         self.redraw_document();
@@ -991,6 +1039,7 @@ impl Editor {
                     if !stored.history.undo(&mut stored.doc) {
                         return None;
                     }
+                    stored.stamp = PageStamp::next();
                     select::prune(&mut stored.selection, &stored.doc);
                 }
                 PageEdit::RedoIn { page }
@@ -1007,6 +1056,7 @@ impl Editor {
                     if !stored.history.redo(&mut stored.doc) {
                         return None;
                     }
+                    stored.stamp = PageStamp::next();
                     select::prune(&mut stored.selection, &stored.doc);
                 }
                 PageEdit::UndoIn { page }
@@ -1027,6 +1077,7 @@ impl Editor {
             camera: std::mem::take(&mut self.view.camera),
             selection: std::mem::take(&mut self.view.selection),
             next_number: self.style.helpers.next_number,
+            stamp: self.stamp,
         };
         // A page left as it was found takes no slot.
         self.pages.slots[self.pages.current] =
@@ -1045,6 +1096,7 @@ impl Editor {
         self.history = incoming.history;
         self.view.camera = incoming.camera;
         self.view.selection = incoming.selection;
+        self.stamp = incoming.stamp;
         // The first number may have changed (zero-based) while the page
         // was away.
         self.style.helpers.next_number = incoming.next_number.max(first);
@@ -1165,6 +1217,7 @@ impl Editor {
                 camera,
                 selection,
                 next_number,
+                stamp: PageStamp::next(),
             }));
         }
         Ok(pages)
@@ -1619,6 +1672,7 @@ impl Editor {
             return;
         }
         self.doc.set_background_direct(Some(background));
+        self.stamp = PageStamp::next();
         self.doc_revision = self.doc_revision.wrapping_add(1);
         self.doc_base_revision = self.doc_revision;
     }
@@ -2057,6 +2111,7 @@ impl Editor {
         if self.history.changes() != before {
             // An edit ends the undo of the page operations (ADR-T250-1).
             self.page_log.clear();
+            self.stamp = PageStamp::next();
             self.doc_revision = self.doc_revision.wrapping_add(1);
             if !(appends && self.doc.len() > len) {
                 self.doc_base_revision = self.doc_revision;

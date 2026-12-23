@@ -2,15 +2,41 @@
 
 use std::collections::HashMap;
 
-use draw_gfx::gpu::Gpu;
+use draw_gfx::gpu::{Color, Gpu};
 use draw_sys::android::lifecycle::SafeInsets;
 
 use crate::core::editor::{Editor, PageStamp};
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
+use crate::core::input::{InputEvent, PointerButton};
+use crate::shell::drawings_screen::{TAP_SLOP_DP, cut, upload};
+use crate::shell::page_image;
+use crate::shell::render::hex_color;
 use crate::shell::render_ctx::RenderCtx;
-use crate::shell::tablet_ui::Handedness;
+use crate::shell::tablet_ui::{Handedness, safe_rect};
 use crate::shell::ui_shapes::Icon;
+use crate::shell::{ui_shapes, ui_text};
+use crate::theme;
+
+const PAD_DP: f32 = 16.0;
+const GAP_DP: f32 = 12.0;
+const HEADER_DP: f32 = 56.0;
+const FOOTER_DP: f32 = 64.0;
+/// The smallest thing to tap.
+const TARGET_DP: f32 = 48.0;
+/// The row under a preview, with the number and the menu button.
+const LABEL_DP: f32 = TARGET_DP;
+/// The height of a preview by its width.
+const SHAPE: f32 = PREVIEW_SIZE.1 as f32 / PREVIEW_SIZE.0 as f32;
+/// The widest window with two columns.
+const NARROW_DP: f32 = 540.0;
+const MAX_WIDTH_DP: f32 = 760.0;
+const MENU_DP: f32 = 220.0;
+const DOTS_DP: f32 = 200.0;
+const CLEAR_DP: f32 = 250.0;
+const WHEEL_DP: f32 = 60.0;
+const RADIUS: f32 = 14.0;
+const ICON_DP: f32 = 20.0;
+const TEXT_PX: u16 = 16;
 
 /// The size in pixels of the preview of a page.
 pub const PREVIEW_SIZE: (u32, u32) = (320, 200);
@@ -52,19 +78,41 @@ impl PageMenuAction {
     /// The text of the row.
     #[must_use]
     pub fn label(self) -> &'static str {
-        todo!()
+        match self {
+            Self::AddAfter => "Blank page after",
+            Self::Duplicate => "Duplicate",
+            Self::MoveEarlier => "Move earlier",
+            Self::MoveLater => "Move later",
+            Self::Export => "Export this page",
+            Self::Clear => "Clear the page",
+            Self::Delete => "Delete page",
+        }
     }
 
     /// The icon of the row.
     #[must_use]
     pub fn icon(self) -> Icon {
-        todo!()
+        match self {
+            Self::AddAfter => Icon::Plus,
+            Self::Duplicate => Icon::Duplicate,
+            Self::MoveEarlier => Icon::ChevronLeft,
+            Self::MoveLater => Icon::ChevronRight,
+            Self::Export => Icon::Export,
+            Self::Clear => Icon::ClearPage,
+            Self::Delete => Icon::Delete,
+        }
     }
 
     /// Whether the row does anything for `page`.
     #[must_use]
     pub fn is_enabled(self, page: usize, editor: &Editor) -> bool {
-        todo!()
+        match self {
+            Self::MoveEarlier => page > 0,
+            Self::MoveLater => page + 1 < editor.page_count(),
+            Self::Clear => editor.page_has_shapes(page),
+            Self::Delete => editor.page_count() > 1,
+            Self::AddAfter | Self::Duplicate | Self::Export => true,
+        }
     }
 }
 
@@ -106,7 +154,13 @@ impl PagesPanel {
     /// The panel, scrolled to the current page.
     #[must_use]
     pub fn open(editor: &Editor, viewport: Vec2, insets: SafeInsets, hand: Handedness) -> Self {
-        todo!()
+        let mut panel = Self {
+            scroll: 0.0,
+            menu: None,
+            press: None,
+        };
+        panel.show_page(editor.page(), editor, viewport, insets, hand);
+        panel
     }
 
     /// Scrolls `page` into view.
@@ -118,7 +172,13 @@ impl PagesPanel {
         insets: SafeInsets,
         hand: Handedness,
     ) {
-        todo!()
+        let grid = Grid::new(editor, viewport, insets, hand);
+        let top = grid.row_top(page);
+        self.scroll = self
+            .scroll
+            .min(top)
+            .max(top + grid.card.y - grid.clip.height())
+            .clamp(0.0, grid.max_scroll);
     }
 
     /// Takes one event, which never reaches anything below the panel.
@@ -131,18 +191,146 @@ impl PagesPanel {
         insets: SafeInsets,
         hand: Handedness,
     ) -> (bool, Option<PagesRequest>) {
-        todo!()
+        let max = Grid::new(editor, viewport, insets, hand).max_scroll;
+        let mut changed = self.scroll_to(self.scroll, max);
+        if self.menu.is_some_and(|page| page >= editor.page_count()) {
+            self.menu = None;
+            changed = true;
+        }
+        let mut request = None;
+        match *event {
+            InputEvent::PointerDown {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => {
+                self.press = Some(Press {
+                    start: pos,
+                    last: pos,
+                    scrolling: false,
+                });
+            }
+            InputEvent::PointerMove { pos, .. } => changed |= self.drag(pos, max),
+            InputEvent::PointerUp {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => {
+                if let Some(press) = self.press.take().filter(|press| !press.scrolling) {
+                    let found = layout(self, editor, viewport, insets, hand);
+                    let target = self.target(&found, editor, press.start);
+                    if target == self.target(&found, editor, pos) {
+                        request = self.tap(target, editor);
+                        changed = true;
+                    }
+                }
+            }
+            InputEvent::Scroll { delta, .. } if self.menu.is_none() => {
+                changed |= self.scroll_to(self.scroll - delta * WHEEL_DP, max);
+            }
+            _ => {}
+        }
+        (changed, request)
+    }
+
+    /// Scrolls to `scroll`, kept within `max`; whether it moved.
+    fn scroll_to(&mut self, scroll: f32, max: f32) -> bool {
+        let scroll = scroll.clamp(0.0, max);
+        let moved = (scroll - self.scroll).abs() > f32::EPSILON;
+        self.scroll = scroll;
+        moved
+    }
+
+    /// Follows the finger: past the slop it scrolls, unless a menu is open.
+    fn drag(&mut self, pos: Vec2, max: f32) -> bool {
+        let Some(press) = &mut self.press else {
+            return false;
+        };
+        press.scrolling |= (pos - press.start).length() > TAP_SLOP_DP;
+        if !press.scrolling {
+            return false;
+        }
+        let by = press.last.y - pos.y;
+        press.last = pos;
+        self.menu.is_none() && self.scroll_to(self.scroll + by, max)
+    }
+
+    /// What is at `pos`.
+    fn target(&self, found: &PanelLayout, editor: &Editor, pos: Vec2) -> Target {
+        if let (Some(rows), Some(page)) = (found.menu, self.menu) {
+            return rows
+                .iter()
+                .find(|(_, row)| row.contains(pos))
+                .map_or(Target::CloseMenu, |&(action, _)| Target::Row(action, page));
+        }
+        if found.dots.contains(pos) {
+            return Target::Ask(PagesRequest::ToggleDots);
+        }
+        if found.clear_background.is_some_and(|r| r.contains(pos)) {
+            return Target::Ask(PagesRequest::ClearBackground);
+        }
+        if !found.frame.contains(pos) {
+            return Target::Ask(PagesRequest::Close);
+        }
+        if !found.clip.contains(pos) {
+            return Target::Nothing;
+        }
+        if found.add.is_some_and(|r| r.contains(pos)) {
+            let last = editor.page_count() - 1;
+            return Target::Ask(PagesRequest::Menu(PageMenuAction::AddAfter, last));
+        }
+        found
+            .cards
+            .iter()
+            .find(|card| card.card.contains(pos))
+            .map_or(Target::Nothing, |card| {
+                if card.more.contains(pos) {
+                    Target::More(card.page)
+                } else {
+                    Target::Ask(PagesRequest::Show(card.page))
+                }
+            })
+    }
+
+    /// Acts on a tap on `target`.
+    fn tap(&mut self, target: Target, editor: &Editor) -> Option<PagesRequest> {
+        match target {
+            Target::Nothing => None,
+            Target::CloseMenu => {
+                self.menu = None;
+                None
+            }
+            Target::More(page) => {
+                self.menu = Some(page);
+                None
+            }
+            Target::Row(action, page) => action.is_enabled(page, editor).then(|| {
+                self.menu = None;
+                PagesRequest::Menu(action, page)
+            }),
+            Target::Ask(request) => Some(request),
+        }
     }
 
     /// Closes the menu of a page; `false` when none is open.
     pub fn close_top(&mut self) -> bool {
-        todo!()
+        self.menu.take().is_some()
     }
 
     /// Forgets the finger that is down.
     pub fn cancel_press(&mut self) {
-        todo!()
+        self.press = None;
     }
+}
+
+/// What a finger is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Nothing,
+    CloseMenu,
+    More(usize),
+    Row(PageMenuAction, usize),
+    Ask(PagesRequest),
 }
 
 /// The card of one page.
@@ -192,7 +380,136 @@ pub fn layout(
     insets: SafeInsets,
     hand: Handedness,
 ) -> PanelLayout {
-    todo!()
+    let grid = Grid::new(editor, viewport, insets, hand);
+    let (frame, clip) = (grid.frame, grid.clip);
+    let scroll = panel.scroll.clamp(0.0, grid.max_scroll);
+    let count = editor.page_count();
+    let shows = |card: &Aabb| card.max.y > clip.min.y && card.min.y < clip.max.y;
+    let cards = (0..count)
+        .map(|page| (page, grid.cell(page, scroll)))
+        .filter(|(_, card)| shows(card))
+        .map(|(page, card)| {
+            let below = card.max.y - LABEL_DP;
+            PageCard {
+                page,
+                card,
+                preview: Aabb {
+                    min: card.min,
+                    max: Vec2::new(card.max.x, below),
+                },
+                more: area(card.max.x - TARGET_DP, below, TARGET_DP, TARGET_DP),
+                current: page == editor.page(),
+            }
+        })
+        .collect();
+    let add = Some(grid.cell(count, scroll)).filter(shows);
+    let menu = panel.menu.filter(|&page| page < count).map(|page| {
+        let card = grid.cell(page, scroll);
+        menu_rows(card.max, safe_rect(viewport, insets))
+    });
+    let (left, low) = (clip.min.x, frame.max.y - TARGET_DP - PAD_DP * 0.5);
+    let dots = area(left, low, DOTS_DP, TARGET_DP);
+    let clear_background = editor
+        .background()
+        .map(|_| area(left + DOTS_DP + GAP_DP, low, CLEAR_DP, TARGET_DP));
+    PanelLayout {
+        frame,
+        clip,
+        columns: grid.columns,
+        max_scroll: grid.max_scroll,
+        cards,
+        add,
+        menu,
+        dots,
+        clear_background,
+    }
+}
+
+/// The rows of the menu of the card that ends at `corner`: under its
+/// button, else above it, always inside `safe`.
+fn menu_rows(corner: Vec2, safe: Aabb) -> [(PageMenuAction, Aabb); 7] {
+    let height = TARGET_DP * PageMenuAction::ALL.len() as f32;
+    let x = (corner.x - MENU_DP)
+        .min(safe.max.x - MENU_DP)
+        .max(safe.min.x);
+    let above = corner.y - TARGET_DP - height;
+    let mut y = if corner.y + height <= safe.max.y {
+        corner.y
+    } else {
+        above
+    };
+    y = y.min(safe.max.y - height).max(safe.min.y);
+    PageMenuAction::ALL.map(|action| {
+        let row = area(x, y, MENU_DP, TARGET_DP);
+        y += TARGET_DP;
+        (action, row)
+    })
+}
+
+fn area(x: f32, y: f32, width: f32, height: f32) -> Aabb {
+    let min = Vec2::new(x, y);
+    Aabb {
+        min,
+        max: min + Vec2::new(width, height),
+    }
+}
+
+/// The measures of the grid: it does not depend on the scroll.
+struct Grid {
+    frame: Aabb,
+    clip: Aabb,
+    columns: usize,
+    card: Vec2,
+    max_scroll: f32,
+}
+
+impl Grid {
+    fn new(editor: &Editor, viewport: Vec2, insets: SafeInsets, _hand: Handedness) -> Self {
+        let safe = safe_rect(viewport, insets);
+        let width = (safe.width() - PAD_DP).min(MAX_WIDTH_DP);
+        let height = safe.height() - PAD_DP;
+        let frame = area(
+            safe.center().x - width * 0.5,
+            safe.min.y + PAD_DP * 0.5,
+            width,
+            height,
+        );
+        let clip = area(
+            frame.min.x + PAD_DP,
+            frame.min.y + HEADER_DP,
+            width - PAD_DP * 2.0,
+            (height - HEADER_DP - FOOTER_DP).max(0.0),
+        );
+        let columns: usize = if viewport.x <= NARROW_DP { 2 } else { 3 };
+        let wide = (clip.width() - GAP_DP * (columns - 1) as f32) / columns as f32;
+        let card = Vec2::new(wide, wide * SHAPE + LABEL_DP);
+        // The pages and the *Blank page* card after them.
+        let rows = editor.page_count() / columns + 1;
+        let whole = rows as f32 * (card.y + GAP_DP) - GAP_DP;
+        let max_scroll = (whole - clip.height()).max(0.0);
+        Self {
+            frame,
+            clip,
+            columns,
+            card,
+            max_scroll,
+        }
+    }
+
+    /// The top of the row of cell `index`, from the top of the grid.
+    fn row_top(&self, index: usize) -> f32 {
+        (index / self.columns) as f32 * (self.card.y + GAP_DP)
+    }
+
+    fn cell(&self, index: usize, scroll: f32) -> Aabb {
+        let column = (index % self.columns) as f32;
+        area(
+            self.clip.min.x + column * (self.card.x + GAP_DP),
+            self.clip.min.y + self.row_top(index) - scroll,
+            self.card.x,
+            self.card.y,
+        )
+    }
 }
 
 /// One preview that was asked for.
@@ -230,13 +547,43 @@ impl<G: Gpu> PagePreviews<G> {
         pages: &[usize],
         samples: u8,
     ) -> bool {
-        todo!()
+        self.clock += 1;
+        let mut missing = None;
+        for &page in pages {
+            let Some(stamp) = editor.page_stamp(page) else {
+                continue;
+            };
+            match self.kept.get_mut(&stamp) {
+                Some(kept) => kept.used = self.clock,
+                None => missing = missing.or(Some((page, stamp))),
+            }
+        }
+        let Some((page, stamp)) = missing else {
+            return false;
+        };
+        let texture = page_image::thumbnail(ctx, editor, page, PREVIEW_SIZE, samples)
+            .ok()
+            .and_then(|image| upload(ctx, PREVIEW_SIZE, &image.rgba));
+        let used = self.clock;
+        self.kept.insert(stamp, Kept { texture, used });
+        self.rendered += 1;
+        while self.kept.len() > KEPT_PREVIEWS {
+            let oldest = self
+                .kept
+                .iter()
+                .filter(|(_, kept)| kept.used < used)
+                .min_by_key(|(_, kept)| kept.used)
+                .map(|(&stamp, _)| stamp);
+            let Some(oldest) = oldest else { break };
+            self.kept.remove(&oldest);
+        }
+        true
     }
 
     /// The preview of the content with `stamp`.
     #[must_use]
     pub fn texture(&self, stamp: PageStamp) -> Option<&G::Texture> {
-        todo!()
+        self.kept.get(&stamp)?.texture.as_ref()
     }
 
     /// How many previews were made so far.
@@ -274,7 +621,122 @@ pub fn draw<G: Gpu>(
     insets: SafeInsets,
     hand: Handedness,
 ) {
-    todo!()
+    let found = layout(panel, editor, viewport, insets, hand);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let island = hex_color(theme::MENU_ISLAND);
+    let canvas = hex_color(theme::CANVAS);
+    boxed(ctx, found.frame);
+    for card in &found.cards {
+        ui_shapes::fill(ctx, card.preview, 0.0, canvas);
+        match editor.page_stamp(card.page) {
+            Some(stamp) => {
+                if let Some(texture) = previews.texture(stamp) {
+                    ctx.draw_texture_quad(texture, card.preview, false);
+                }
+            }
+            None => centred(ctx, "empty", card.preview, dim),
+        }
+        if card.current {
+            ui_shapes::ring(ctx, card.card, RADIUS, 3.0, accent);
+        } else {
+            ui_shapes::ring(ctx, card.card, RADIUS, 1.0, hex_color(theme::MENU_BORDER));
+        }
+        let number = (card.page + 1).to_string();
+        label(
+            ctx,
+            &number,
+            card.card.min.x + PAD_DP,
+            card.more.center().y,
+            text,
+        );
+        icon(ctx, Icon::Overflow, card.more.center(), text);
+    }
+    if let Some(add) = found.add {
+        boxed(ctx, add);
+        icon(ctx, Icon::Plus, add.center() - Vec2::new(0.0, 16.0), text);
+        let low = Aabb {
+            min: Vec2::new(add.min.x, add.center().y),
+            max: Vec2::new(add.max.x, add.center().y + 24.0),
+        };
+        centred(ctx, "Blank page", low, text);
+    }
+
+    // The header and the footer cover the cards scrolled under them.
+    let (frame, clip) = (found.frame, found.clip);
+    let header = Aabb {
+        min: frame.min,
+        max: Vec2::new(frame.max.x, clip.min.y),
+    };
+    let footer = Aabb {
+        min: Vec2::new(frame.min.x, clip.max.y),
+        max: frame.max,
+    };
+    ui_shapes::fill(ctx, header, 0.0, island);
+    ui_shapes::fill(ctx, footer, 0.0, island);
+    label(ctx, "Pages", clip.min.x, header.center().y, text);
+    boxed(ctx, found.dots);
+    if editor.helpers().grid_snap {
+        ui_shapes::ring(ctx, found.dots, RADIUS, 2.0, accent);
+    }
+    centred(ctx, "Dots on the canvas", found.dots, text);
+    if let Some(clear) = found.clear_background {
+        boxed(ctx, clear);
+        centred(ctx, "Remove the background image", clear, text);
+    }
+
+    if let Some((rows, page)) = found.menu.zip(panel.menu) {
+        let whole = Aabb {
+            min: rows[0].1.min,
+            max: rows[rows.len() - 1].1.max,
+        };
+        boxed(ctx, whole);
+        for (action, row) in rows {
+            let color = match action {
+                _ if !action.is_enabled(page, editor) => dim,
+                PageMenuAction::Delete => hex_color(theme::RED),
+                _ => text,
+            };
+            let middle = row.center().y;
+            icon(
+                ctx,
+                action.icon(),
+                Vec2::new(row.min.x + 24.0, middle),
+                color,
+            );
+            label(ctx, action.label(), row.min.x + 48.0, middle, color);
+        }
+    }
+}
+
+/// A rounded box with a border.
+fn boxed<G: Gpu>(ctx: &mut RenderCtx<G>, rect: Aabb) {
+    ui_shapes::fill(ctx, rect, RADIUS, hex_color(theme::MENU_ISLAND));
+    ui_shapes::ring(ctx, rect, RADIUS, 1.0, hex_color(theme::MENU_BORDER));
+}
+
+fn icon<G: Gpu>(ctx: &mut RenderCtx<G>, icon: Icon, center: Vec2, color: Color) {
+    let size = Vec2::new(ICON_DP, ICON_DP);
+    let rect = area(
+        center.x - ICON_DP * 0.5,
+        center.y - ICON_DP * 0.5,
+        size.x,
+        size.y,
+    );
+    ui_shapes::icon(ctx, icon, rect, 2.0, color);
+}
+
+/// `text` with its left end at `x`, centred on the height `middle`.
+fn label<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, x: f32, middle: f32, color: Color) {
+    let y = middle + ui_text::measure("A", TEXT_PX).offset_y * 0.5;
+    ctx.draw_menu_label(text, x, y, TEXT_PX, color);
+}
+
+fn centred<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, rect: Aabb, color: Color) {
+    let text = cut(text, TEXT_PX, rect.width());
+    let x = rect.center().x - ui_text::measure(&text, TEXT_PX).width * 0.5;
+    label(ctx, &text, x, rect.center().y, color);
 }
 
 #[cfg(test)]

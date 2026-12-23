@@ -140,7 +140,10 @@ impl Message {
     /// `shown` is the page shown now.
     #[must_use]
     pub fn page_deleted(page: usize, shown: usize, revision: u64) -> Self {
-        todo!()
+        Self::done(format!("Page {} deleted", page + 1)).with_action(MessageAction::Undo {
+            revision,
+            page: shown,
+        })
     }
 
     /// A file was written at `path`: names its folder and the file.

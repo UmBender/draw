@@ -792,9 +792,23 @@ impl PageButtonsLayout {
     /// The control at `pos`.
     #[must_use]
     pub fn hit(&self, pos: Vec2) -> Option<PageButton> {
-        todo!()
+        [
+            (PageButton::Previous, self.previous),
+            (PageButton::Number, self.number),
+            (PageButton::Next, self.next),
+        ]
+        .into_iter()
+        .find(|(_, rect)| rect.contains(pos))
+        .map(|(button, _)| button)
     }
 }
+
+/// The width of `‹` and `›`, and the height of the page controls.
+const PAGE_BUTTON_DP: f32 = 48.0;
+const PAGE_NUMBER_DP: f32 = 64.0;
+/// How far the page controls stay from the side edges of the window, past
+/// the gesture areas.
+const PAGE_SIDE_DP: f32 = 32.0;
 
 /// Where the page controls go; `None` while the TeX bar shows.
 #[must_use]
@@ -804,19 +818,72 @@ pub fn layout_page_buttons(
     state: &TabletUiState,
     editor: &Editor,
 ) -> Option<PageButtonsLayout> {
-    todo!()
+    if layout_tex_bar(viewport, insets, state, editor).is_some() {
+        return None;
+    }
+    let safe = safe_rect(viewport, insets);
+    let dock = layout_dock(viewport, insets, state, editor).frame;
+    let width = PAGE_BUTTON_DP * 2.0 + PAGE_NUMBER_DP;
+    // Opposite the writing hand.
+    let left = state.handedness == Handedness::RightHanded;
+    let mut x = if left {
+        PAGE_SIDE_DP.max(safe.min.x + FLOAT_GAP_DP)
+    } else {
+        (viewport.x - PAGE_SIDE_DP).min(safe.max.x - FLOAT_GAP_DP) - width
+    };
+    let mut bottom = safe.max.y - FLOAT_GAP_DP;
+    let frame_at = |x: f32, bottom: f32| {
+        Aabb::from_corners(
+            Vec2::new(x, bottom - PAGE_BUTTON_DP),
+            Vec2::new(x + width, bottom),
+        )
+    };
+    let beside_dock = |x: f32, bottom: f32| {
+        if disjoint(frame_at(x, bottom), dock) {
+            x
+        } else if left {
+            dock.max.x + FLOAT_GAP_DP
+        } else {
+            dock.min.x - FLOAT_GAP_DP - width
+        }
+    };
+    x = beside_dock(x, bottom);
+    if (state.minimap_pinned || editor.minimap().is_some())
+        && let Some(map) = crate::core::minimap::panel_rect(viewport)
+        && !disjoint(frame_at(x, bottom), map)
+    {
+        bottom = map.min.y - FLOAT_GAP_DP;
+        x = beside_dock(x, bottom);
+    }
+    let frame = frame_at(x, bottom);
+    let part = |from: f32, to: f32| {
+        Aabb::from_corners(
+            Vec2::new(x + from, frame.min.y),
+            Vec2::new(x + to, frame.max.y),
+        )
+    };
+    Some(PageButtonsLayout {
+        frame,
+        previous: part(0.0, PAGE_BUTTON_DP),
+        number: part(PAGE_BUTTON_DP, PAGE_BUTTON_DP + PAGE_NUMBER_DP),
+        next: part(PAGE_BUTTON_DP + PAGE_NUMBER_DP, width),
+    })
 }
 
 /// Whether `button` does anything.
 #[must_use]
 pub fn page_button_enabled(button: PageButton, editor: &Editor) -> bool {
-    todo!()
+    match button {
+        PageButton::Previous => editor.page() > 0,
+        PageButton::Number => true,
+        PageButton::Next => editor.page() + 1 < editor.page_count(),
+    }
 }
 
 /// The text of the page number: the current page of how many.
 #[must_use]
 pub fn page_label(editor: &Editor) -> String {
-    todo!()
+    format!("{}/{}", editor.page() + 1, editor.page_count())
 }
 
 /// Outcome of routing one [`InputEvent`] through the tablet touch interface.
@@ -940,11 +1007,17 @@ pub fn layout_message(
     if let Some(bar) = layout_tex_bar(viewport, insets, state, editor) {
         limit = limit.min(bar.frame.min.y);
     }
-    let bottom = limit - FLOAT_GAP_DP;
+    let mut bottom = limit - FLOAT_GAP_DP;
     let left = safe.min.x + FLOAT_GAP_DP;
     let right = safe.max.x - FLOAT_GAP_DP;
 
-    let centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    let mut centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    if let Some(pages) = layout_page_buttons(viewport, insets, state, editor)
+        && !disjoint(centred.frame, pages.frame)
+    {
+        bottom = pages.frame.min.y - FLOAT_GAP_DP;
+        centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    }
     let dock = layout_dock(viewport, insets, state, editor).frame;
     let gap = Vec2::new(FLOAT_GAP_DP, FLOAT_GAP_DP);
     let kept_clear = Aabb::from_corners(dock.min - gap, dock.max + gap);
@@ -1671,9 +1744,6 @@ fn expanded_dock_kinds(shape: Tool) -> Vec<DockControlKind> {
         DockControlKind::OpenPopover(ActivePopover::Style),
         DockControlKind::Undo,
         DockControlKind::Redo,
-        DockControlKind::PagePrev,
-        DockControlKind::OpenPopover(ActivePopover::Pages),
-        DockControlKind::PageNext,
         DockControlKind::OpenPopover(ActivePopover::Zoom),
         DockControlKind::OpenPopover(ActivePopover::Export),
         DockControlKind::ToggleCollapse,
@@ -1692,7 +1762,6 @@ fn medium_dock_kinds(editor: &Editor) -> Vec<DockControlKind> {
         DockControlKind::OpenPopover(ActivePopover::Style),
         DockControlKind::Undo,
         DockControlKind::Redo,
-        DockControlKind::OpenPopover(ActivePopover::Pages),
         DockControlKind::OpenPopover(ActivePopover::Export),
         DockControlKind::ToggleCollapse,
     ]
@@ -2704,7 +2773,10 @@ pub fn hits_ui(
         return true;
     }
     let dock = layout_dock(viewport, insets, state, editor);
-    if dock.frame.contains(pos) {
+    if dock.frame.contains(pos)
+        || layout_page_buttons(viewport, insets, state, editor)
+            .is_some_and(|pages| pages.frame.contains(pos))
+    {
         return true;
     }
     layout_selection_bar(viewport, insets, &dock, state, editor)
@@ -2799,6 +2871,26 @@ pub fn route(
         if popover.frame.contains(pos) {
             return TabletRoute::Swallow;
         }
+    }
+
+    if let Some(pages) = layout_page_buttons(viewport, insets, state, editor)
+        && pages.frame.contains(pos)
+    {
+        let page = editor.page();
+        return match pages.hit(pos) {
+            Some(PageButton::Number) => {
+                state.popover = ActivePopover::None;
+                TabletRoute::OpenPages
+            }
+            Some(button) if page_button_enabled(button, editor) => {
+                TabletRoute::Apply(Command::GoToPage(if button == PageButton::Next {
+                    page + 1
+                } else {
+                    page - 1
+                }))
+            }
+            _ => TabletRoute::Swallow,
+        };
     }
 
     // 2. Floating dock / collapsed pill.
@@ -3501,6 +3593,11 @@ pub fn draw<G: Gpu>(
         }
     }
 
+    // Below the popover, which gets a tap on the corner first.
+    if let Some(pages) = layout_page_buttons(viewport, insets, state, editor) {
+        draw_page_buttons(ctx, &pages, editor);
+    }
+
     if let Some(popover) = layout_popover(&dock, state, editor) {
         draw_popover_overlay(ctx, &popover, editor, *state, &dock, drawing);
     }
@@ -3512,6 +3609,40 @@ pub fn draw<G: Gpu>(
     if let Some(bar) = layout_tex_bar(viewport, insets, state, editor) {
         draw_tex_bar(ctx, &bar, state);
     }
+}
+
+/// `‹ n/m ›` in the bottom corner (T251).
+fn draw_page_buttons<G: Gpu>(ctx: &mut RenderCtx<G>, pages: &PageButtonsLayout, editor: &Editor) {
+    let island = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_ISLAND_ALPHA);
+    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let radius = pages.frame.height() * 0.5;
+    ui_shapes::fill(ctx, pages.frame, radius, island);
+    ui_shapes::ring(ctx, pages.frame, radius, 1.0, border);
+    for (button, rect, shape) in [
+        (PageButton::Previous, pages.previous, Icon::ChevronLeft),
+        (PageButton::Next, pages.next, Icon::ChevronRight),
+    ] {
+        let color = if page_button_enabled(button, editor) {
+            theme::TOOLBAR_TEXT
+        } else {
+            theme::MENU_DIM_TEXT
+        };
+        let half = Vec2::new(10.0, 10.0);
+        let at = Aabb {
+            min: rect.center() - half,
+            max: rect.center() + half,
+        };
+        ui_shapes::icon(ctx, shape, at, 2.0, crate::shell::render::hex_color(color));
+    }
+    let label = page_label(editor);
+    let size = crate::shell::ui_text::measure(&label, 16);
+    ctx.draw_menu_label(
+        &label,
+        pages.number.center().x - size.width * 0.5,
+        pages.number.center().y + crate::shell::ui_text::measure("A", 16).offset_y * 0.5,
+        16,
+        crate::shell::render::hex_color(theme::TOOLBAR_TEXT),
+    );
 }
 
 #[cfg(test)]

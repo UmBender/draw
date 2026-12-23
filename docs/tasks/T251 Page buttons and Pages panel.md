@@ -115,7 +115,7 @@ The panel is built like `shell::drawings_screen` (press, drag past `TAP_SLOP_DP`
 - [x] tests, part 3 (`app.rs`, `back.rs`, `message.rs`, `editor.rs`) — `test(T251): …`
 - [x] tests, part 4 (old tests out of `tablet_ui.rs` and the type-check, see *Log*) — `test(T251): …`
 - [x] models — `feat(T251): …`
-- [ ] behaviour — `feat(T251): …`
+- [x] behaviour — `feat(T251): …`
 - [ ] quality — `chore(T251): …`
 - [ ] docs — `docs(T251): …`
 
@@ -141,6 +141,8 @@ No tutorial: the task teaches no new Rust idea. The docs step updates [[Touch in
 - 2026-12-23 — What is left for part 4, tests only:
   - Type-check and run the new tests against the stubs in the stash `batch-T251-2026-12-23 stubs to run the tests, never commit`: `git stash apply`, then `cargo check --tests` and `cargo test` of the new names, with the output filtered. The stubs have not compiled yet and no test ran. Their `page_stamp` is a hash of the page and its number, so `previews_are_kept_until_the_page_changes` and both `page_stamp_*` tests fail against them; so may tests about the old page controls, which the stubs only take out of the dock. Check `cargo check --tests -p draw-core` too. Fix the tests that are wrong, put the stubs away again (`git stash push`), and commit the tests only.
   - Done 2026-12-23: with the stubs, all the new tests in `shell` pass, and so does `page_stamp_is_not_compared`. `page_stamp_follows_the_content` did not pass, because the hash of the stub is not a stamp; it was only checked by reading `track_document`, `park_page` and `show_page`. After that run, the list of cases in `page_number_opens_the_panel` was cut to three that were seen to be covered; that form was not run.
+  - 2026-12-23: behaviour step committed; `cargo test -p draw` and the `page_stamp` tests pass. Clippy, the whole workspace and Android not run.
+  - **First thing in the quality step:** the removals of the *Spec* are not done. Take out of `tablet_ui` `ActivePopover::Pages`, `DockControlKind::{PagePrev, PageNext, PageTile, ClearPage, ClearBackground}`, `TabletRoute::ClearBackground` (and its arm in `app`), `PageDrawerLayout`, `PageTile`, `PageTileState`, `BackgroundSummary`, `PopoverLayout::page_drawer`, `shown_pages` and `layout_pages_popover`; `grep` for those names. Also the module comment of `tablet_ui` ("page & background drawer").
   - `ToggleGridSnap` does draw the dots (`RenderCtx::draw_underlay`).
   - For the implementation: after page buttons go above the minimap, check the dock again and move inward beside it (dock on the right, left-handed), or `page_buttons_clear_the_minimap` fails.
   - Now pinned in `pages_panel_shows_a_page_or_closes`; before, not pinned in `app`: that `ToggleDots` changes the dots and that `ClearBackground` removes the image; the tests only see the panel ask for them (and stay open for the dots). Add both if they are cheap.

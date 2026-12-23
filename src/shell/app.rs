@@ -71,6 +71,7 @@ use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap, Sa
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
 use crate::shell::page_image::{self, Backdrop, Content};
+use crate::shell::pages_panel::{self, PageMenuAction, PagePreviews, PagesPanel, PagesRequest};
 #[cfg(target_os = "android")]
 use crate::shell::paths::{android_dirs, set_android_dirs};
 use crate::shell::render::{
@@ -1306,6 +1307,10 @@ fn show_drawings<P: Platform, G: Gpu>(
         platform.schedule_update();
         dirty = true;
     }
+    if step_page_previews(ctx, &mut frame.page_previews, shell, editor, samples) {
+        platform.schedule_update();
+        dirty = true;
+    }
     dirty
 }
 
@@ -1346,6 +1351,23 @@ fn step_previews<G: Gpu>(
         .filter_map(|card| screen.entries.get(card.index))
         .collect();
     previews.step(ctx, &cards, u8::try_from(samples).unwrap_or(1))
+}
+
+/// Makes one missing preview of the pages in view. True when one was made.
+fn step_page_previews<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    previews: &mut PagePreviews<G>,
+    shell: &TabletShell,
+    editor: &Editor,
+    samples: i32,
+) -> bool {
+    let Some(panel) = &shell.pages else {
+        return false;
+    };
+    let hand = shell.ui.handedness;
+    let found = pages_panel::layout(panel, editor, editor.viewport(), shell.insets, hand);
+    let pages: Vec<_> = found.cards.iter().map(|card| card.page).collect();
+    previews.step(ctx, editor, &pages, u8::try_from(samples).unwrap_or(1))
 }
 
 fn init_cached_frame<G: Gpu>(
@@ -2420,6 +2442,8 @@ pub struct TabletShell {
     pub open_drawing: OpenDrawing,
     /// The rename field of the canvas, while it is open (T248).
     pub renaming: Option<RenameField>,
+    /// The panel of pages, while it is open (T251).
+    pub pages: Option<PagesPanel>,
     /// *All drawings* was asked for, until the loop does it (T248).
     pub drawings_asked: bool,
     /// What waits has to be written, until the loop does it (T248).
@@ -2564,6 +2588,7 @@ impl TabletShell {
             drawing_asked: None,
             open_drawing: OpenDrawing::default(),
             renaming: None,
+            pages: None,
             drawings_asked: false,
             save_asked: false,
         }
@@ -2639,6 +2664,80 @@ fn dispatch_touch_palette(
             dispatch_touch_quick_action(editor, shell, action, dismiss_palette, effects)
         }
     }
+}
+
+/// Gives `event` to the open panel of pages and does what it asks. The panel
+/// was taken from the shell: it goes back unless it closes.
+fn dispatch_pages(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    mut panel: PagesPanel,
+    event: &InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    use crate::core::command::{Command, PageAction};
+
+    let (viewport, insets, hand) = (editor.viewport(), shell.insets, shell.ui.handedness);
+    let (changed, request) = panel.handle(event, editor, viewport, insets, hand);
+    let (action, page) = match request {
+        None => {
+            shell.pages = Some(panel);
+            return changed;
+        }
+        Some(PagesRequest::Close) => return true,
+        Some(PagesRequest::Show(page)) => {
+            apply_editor(editor, Command::GoToPage(page), effects);
+            return true;
+        }
+        Some(PagesRequest::ToggleDots) => {
+            apply_editor(editor, Command::ToggleGridSnap, effects);
+            shell.pages = Some(panel);
+            return true;
+        }
+        Some(PagesRequest::ClearBackground) => {
+            editor.set_background(None);
+            shell.pages = Some(panel);
+            return true;
+        }
+        Some(PagesRequest::Menu(action, page)) => (action, page),
+    };
+    let on_page = |action| Command::Page(action, Some(page));
+    match action {
+        PageMenuAction::AddAfter => {
+            apply_editor(editor, on_page(PageAction::Add), effects);
+        }
+        PageMenuAction::Duplicate => {
+            apply_editor(editor, on_page(PageAction::Duplicate), effects);
+        }
+        PageMenuAction::MoveEarlier => {
+            apply_editor(editor, on_page(PageAction::MoveEarlier), effects);
+            panel.show_page(page.saturating_sub(1), editor, viewport, insets, hand);
+            shell.pages = Some(panel);
+        }
+        PageMenuAction::MoveLater => {
+            apply_editor(editor, on_page(PageAction::MoveLater), effects);
+            panel.show_page(page + 1, editor, viewport, insets, hand);
+            shell.pages = Some(panel);
+        }
+        PageMenuAction::Export => {
+            apply_editor(editor, Command::GoToPage(page), effects);
+            shell.ui.popover = ActivePopover::Export;
+            shell.ui.export.what = ExportWhat::Page;
+        }
+        PageMenuAction::Clear => {
+            // The message and its *Undo* speak of the page shown.
+            apply_editor(editor, Command::GoToPage(page), effects);
+            apply_and_report(editor, shell, Command::ClearAll, effects);
+        }
+        PageMenuAction::Delete => {
+            if apply_editor(editor, on_page(PageAction::Delete), effects) {
+                let message =
+                    Message::page_deleted(page, editor.page(), editor.document_revision());
+                shell.say(message, Instant::now());
+            }
+        }
+    }
+    true
 }
 
 /// Says that the page was cleared, if the revision `before` is gone.
@@ -2758,6 +2857,12 @@ pub fn dispatch_with_shell(
         return drawing_menu::handle_rename(shell, &event, editor.viewport());
     }
 
+    if !matches!(event, InputEvent::Resize { .. })
+        && let Some(panel) = shell.pages.take()
+    {
+        return dispatch_pages(editor, shell, panel, &event, effects);
+    }
+
     // The chord that opens the palette shows the commands.
     if editor.palette().is_none() {
         shell.palette.view = PaletteView::Commands;
@@ -2805,9 +2910,19 @@ pub fn dispatch_with_shell(
             true
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
+        TabletRoute::OpenPages => {
+            // Commits an open text, as leaving the page would.
+            let stay = crate::core::command::Command::GoToPage(editor.page());
+            apply_editor(editor, stay, effects);
+            shell.pages = Some(PagesPanel::open(
+                editor,
+                editor.viewport(),
+                shell.insets,
+                shell.ui.handedness,
+            ));
+            true
+        }
         TabletRoute::ClearBackground => editor.set_background(None),
-        // Nothing gives this route yet.
-        TabletRoute::OpenPages => false,
         TabletRoute::TexInsert { text, back } => {
             shell.ime_restart = true;
             insert_tex(editor, text, back, effects)
@@ -3069,6 +3184,7 @@ struct CachedFrame<G: Gpu> {
     /// The preview textures of the drawings screen; a lost device drops them
     /// with the frame (T247).
     previews: Previews<G>,
+    page_previews: PagePreviews<G>,
 }
 
 impl<G: Gpu> CachedFrame<G> {
@@ -3095,6 +3211,7 @@ impl<G: Gpu> CachedFrame<G> {
             retained: None,
             badge: MarkBadge::default(),
             touch_overlay: TouchOverlay::default(),
+            page_previews: PagePreviews::new(),
             previews: Previews::new(
                 crate::shell::paths::state_dir().map(|dir| dir.join(drawings_screen::PREVIEWS_DIR)),
             ),
@@ -3203,7 +3320,7 @@ impl<G: Gpu> CachedFrame<G> {
             viewport,
             self.preview_aa,
             tablet_shell,
-            &self.previews,
+            (&self.previews, &self.page_previews),
         );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
@@ -3360,7 +3477,7 @@ impl<G: Gpu> CachedFrame<G> {
             viewport,
             self.preview_aa,
             tablet_shell,
-            &self.previews,
+            (&self.previews, &self.page_previews),
         );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
@@ -3592,6 +3709,7 @@ fn draw_tablet_chrome<G: Gpu>(
     viewport: Vec2,
     tablet_shell: &TabletShell,
     previews: &Previews<G>,
+    page_previews: &PagePreviews<G>,
 ) {
     if let Some(screen) = &tablet_shell.drawings {
         drawings_screen::draw(
@@ -3612,6 +3730,17 @@ fn draw_tablet_chrome<G: Gpu>(
             &tablet_shell.ui,
             &tablet_shell.open_drawing,
         );
+        if let Some(panel) = &tablet_shell.pages {
+            pages_panel::draw(
+                ctx,
+                panel,
+                editor,
+                page_previews,
+                viewport,
+                tablet_shell.insets,
+                tablet_shell.ui.handedness,
+            );
+        }
     }
     if let Some(message) = tablet_shell.messages.message() {
         let layout = tablet_ui::layout_message(
@@ -3650,7 +3779,7 @@ fn draw_overlay<G: Gpu>(
     viewport: Vec2,
     preview_aa: PreviewAa,
     tablet_shell: &TabletShell,
-    previews: &Previews<G>,
+    (previews, page_previews): (&Previews<G>, &PagePreviews<G>),
 ) {
     let camera = editor.camera();
     // The open text block shows its source, formulas untypeset (ADR-T30-1).
@@ -3710,7 +3839,7 @@ fn draw_overlay<G: Gpu>(
         batch.finish();
     }
     if tablet_shell.enabled {
-        draw_tablet_chrome(ctx, editor, viewport, tablet_shell, previews);
+        draw_tablet_chrome(ctx, editor, viewport, tablet_shell, previews, page_previews);
     } else {
         if editor.toolbar_visible() {
             toolbar::draw(ctx, editor, viewport);
