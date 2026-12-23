@@ -1,7 +1,7 @@
 ---
 id: T243
 title: Whole-page image
-status: in-progress
+status: review
 wave: 113
 branch: task/T243-whole-page-image
 depends_on: [T242]
@@ -149,7 +149,7 @@ pub fn render<G: Gpu>(
 - [x] models — `feat(T243): …`
 - [x] behaviour — `feat(T243): …`
 - [x] quality — `chore(T243): …`
-- [ ] docs — `docs(T243): …`
+- [x] docs — `docs(T243): …`
 
 ## Learning path
 
@@ -179,3 +179,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — UNATTENDED CHOICE: clippy `assert_is_empty` fired on a committed
   assertion. It is allowed on the `tests` module of `page_image.rs`, so no test
   changed.
+- 2026-12-23 — Feature note updated; status `review`.
