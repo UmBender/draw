@@ -7,7 +7,7 @@
 
 use crate::shell::{ui_shapes, ui_text};
 
-use crate::core::command::Command;
+use crate::core::command::{Command, PageAction};
 use crate::core::command_palette::{CommandPalette, VISIBLE_ROWS, chord_label, visible_window};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
@@ -232,6 +232,29 @@ pub fn command_is_destructive(command: Command) -> bool {
     command == Command::ClearAll
 }
 
+/// The page commands on the current page, rows of the touch palette after
+/// those of the keymap; they have no key (ADR-T250-1).
+pub const PAGE_COMMANDS: [(Command, &str); 6] = [
+    (
+        Command::Page(PageAction::Add, None),
+        "Add a page after this one",
+    ),
+    (
+        Command::Page(PageAction::Duplicate, None),
+        "Duplicate this page",
+    ),
+    (
+        Command::Page(PageAction::MoveEarlier, None),
+        "Move this page earlier",
+    ),
+    (
+        Command::Page(PageAction::MoveLater, None),
+        "Move this page later",
+    ),
+    (Command::Page(PageAction::Clear, None), "Clear this page"),
+    (Command::Page(PageAction::Delete, None), "Delete this page"),
+];
+
 /// Category filter chips displayed in the touch command palette (M3, ADR-T231-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaletteCategory {
@@ -369,8 +392,9 @@ pub struct TouchPaletteRow {
     pub command: Command,
     /// Human-readable command description.
     pub description: &'static str,
-    /// Keymap shortcut chord for this command.
-    pub chord: KeyChord,
+    /// Keymap shortcut chord for this command, `None` for a command that
+    /// has no key.
+    pub chord: Option<KeyChord>,
     /// Hit and visual rectangle in logical dp (`height >= TOUCH_ROW_DP`).
     pub rect: Aabb,
 }
@@ -569,7 +593,7 @@ pub fn touch_layout(
         rows.push(TouchPaletteRow {
             command,
             description,
-            chord,
+            chord: Some(chord),
             rect,
         });
     }
@@ -878,13 +902,11 @@ fn draw_touch_rows<G: Gpu>(
             label_color,
         );
         let chord_y = center_y - ROW_PX * 0.5;
-        if chord_y >= list_clip.min.y && chord_y + ROW_PX <= list_clip.max.y {
-            draw_key_caps(
-                ctx,
-                &chord_label(row.chord),
-                clipped.max.x - PAD_PX,
-                chord_y,
-            );
+        if let Some(chord) = row.chord
+            && chord_y >= list_clip.min.y
+            && chord_y + ROW_PX <= list_clip.max.y
+        {
+            draw_key_caps(ctx, &chord_label(chord), clipped.max.x - PAD_PX, chord_y);
         }
     }
 }

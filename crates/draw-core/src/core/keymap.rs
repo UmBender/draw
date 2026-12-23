@@ -458,6 +458,7 @@ pub fn topic_of(command: Command) -> Topic {
         Command::ResetView
         | Command::FitView
         | Command::GoToPage(_)
+        | Command::Page(..)
         | Command::ToggleToolbar
         | Command::ExportView
         | Command::ExportSvg

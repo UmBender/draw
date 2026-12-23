@@ -1,6 +1,149 @@
 //! Undo and redo of the page operations, above the histories of the pages
 //! (ADR-T250-1).
 
+use std::collections::VecDeque;
+
+use crate::core::editor::Page;
+use crate::core::history::{HISTORY_BYTES, HISTORY_LIMIT};
+
+/// The edit an entry of the log applies. `show` is the page shown
+/// afterwards.
+#[derive(Debug, Clone)]
+pub(crate) enum PageEdit {
+    /// Puts a page at `at`.
+    Insert {
+        /// The index the page gets.
+        at: usize,
+        /// The page, `None` for a blank one.
+        page: Option<Box<Page>>,
+        /// The page shown afterwards.
+        show: usize,
+    },
+    /// Takes the page at `at` out.
+    Remove {
+        /// The page that goes.
+        at: usize,
+        /// The page shown afterwards.
+        show: usize,
+    },
+    /// Puts a page in place of the one at `at` (deleting the only page).
+    Replace {
+        /// The page that is replaced.
+        at: usize,
+        /// The new page, `None` for a blank one.
+        page: Option<Box<Page>>,
+        /// The page shown afterwards.
+        show: usize,
+    },
+    /// Swaps the pages `first` and `first + 1`.
+    Swap {
+        /// The lower of the two pages.
+        first: usize,
+        /// The page shown afterwards.
+        show: usize,
+    },
+    /// One undo step in the history of `page`; the page shown stays.
+    UndoIn {
+        /// The page whose history steps.
+        page: usize,
+    },
+    /// One redo step in the history of `page`; the page shown stays.
+    RedoIn {
+        /// The page whose history steps.
+        page: usize,
+    },
+}
+
+impl PageEdit {
+    /// Estimated heap bytes: the page the edit holds, else 0.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        todo!()
+    }
+}
+
+/// The undo and redo stacks of the page operations.
+#[derive(Debug, Clone)]
+pub(crate) struct PageLog {
+    /// Entries that revert, newest last.
+    undo: VecDeque<PageEdit>,
+    /// Entries that repeat, newest last.
+    redo: VecDeque<PageEdit>,
+    /// The most entries of the undo stack.
+    limit: usize,
+    /// The most heap bytes of both stacks together.
+    budget: usize,
+}
+
+impl Default for PageLog {
+    fn default() -> Self {
+        Self::with_limits(HISTORY_LIMIT, HISTORY_BYTES)
+    }
+}
+
+impl PageLog {
+    /// An empty log that keeps up to `limit` undo entries, and both stacks
+    /// within `budget` heap bytes.
+    pub(crate) fn with_limits(limit: usize, budget: usize) -> Self {
+        Self {
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            limit,
+            budget,
+        }
+    }
+
+    /// Adds the inverse of an operation just done and empties redo.
+    pub(crate) fn record(&mut self, inverse: PageEdit) {
+        todo!()
+    }
+
+    /// Takes the latest entry that reverts.
+    pub(crate) fn take_undo(&mut self) -> Option<PageEdit> {
+        todo!()
+    }
+
+    /// Takes the latest entry that repeats.
+    pub(crate) fn take_redo(&mut self) -> Option<PageEdit> {
+        todo!()
+    }
+
+    /// Adds `edit` to the undo stack, keeping redo.
+    pub(crate) fn push_undo(&mut self, edit: PageEdit) {
+        todo!()
+    }
+
+    /// Adds `edit` to the redo stack.
+    pub(crate) fn push_redo(&mut self, edit: PageEdit) {
+        todo!()
+    }
+
+    /// Whether there is an entry that reverts.
+    pub(crate) fn can_undo(&self) -> bool {
+        todo!()
+    }
+
+    /// Whether there is an entry that repeats.
+    pub(crate) fn can_redo(&self) -> bool {
+        todo!()
+    }
+
+    /// Entries of the undo stack.
+    #[cfg(test)]
+    pub(crate) fn undo_len(&self) -> usize {
+        todo!()
+    }
+
+    /// Estimated heap bytes of both stacks.
+    pub(crate) fn bytes(&self) -> usize {
+        todo!()
+    }
+
+    /// Empties both stacks.
+    pub(crate) fn clear(&mut self) {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

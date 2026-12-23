@@ -124,7 +124,7 @@ Tests are in `core::editor::tests` unless another place is named.
 
 - [x] spec — `docs(T250): …`
 - [x] tests — `test(T250): …`
-- [ ] models — `feat(T250): …`
+- [x] models — `feat(T250): …`
 - [ ] behaviour — `feat(T250): …`
 - [ ] quality — `chore(T250): …`
 - [ ] docs — `docs(T250): …`
@@ -144,3 +144,4 @@ No tutorial: the task teaches no new Rust idea. The docs step updates
 - 2026-12-23 — UNATTENDED CHOICE: the log of page operations is not in the snapshot, so it does not survive a restart.
 - 2026-12-23 — Tests written, and checked with throwaway code: the `draw-core` unit tests, the palette tests and the page tests of `tests/fuzz.rs` passed. The code is in the stash `batch-T250-2026-12-23 scratch implementation used to check the tests`; it is not a base for the implementation. The branch does not compile until the types exist.
 - 2026-12-23 — Spec corrected by that check: when the only page counts as blank, and `CommandPalette::finds`.
+- 2026-12-23 — Models added. A second stash, `batch-T250-2026-12-23 stray copy of page_log.rs, safe to drop`, only holds a file written by mistake.

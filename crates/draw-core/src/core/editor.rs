@@ -19,7 +19,7 @@ use crate::core::background::BackgroundImage;
 use crate::core::camera::Camera;
 use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::core::clipboard::{self, Clipboard};
-use crate::core::command::{Command, Tool};
+use crate::core::command::{Command, PageAction, Tool};
 use crate::core::command_palette::CommandPalette;
 use crate::core::document::{
     Document, Edit, IdSet, ShapeId, tx_clear, tx_insert, tx_lock, tx_remove, tx_replace,
@@ -32,6 +32,7 @@ use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::keymap;
 use crate::core::minimap::{self, Minimap};
 use crate::core::numbering::{self, FIRST_NUMBER};
+use crate::core::page_log::{PageEdit, PageLog};
 use crate::core::palette::ColorId;
 use crate::core::recognize;
 use crate::core::shape::{CellStep, GRID_MAX_CELLS, Shape, Style, TextSlot, stepped_cells};
@@ -193,6 +194,11 @@ impl Page {
             && self.camera == Camera::default()
             && self.next_number <= FIRST_NUMBER
     }
+
+    /// Estimated heap bytes: document, history and selection.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        todo!()
+    }
 }
 
 /// All editor state: document, history, view, tools and settings.
@@ -249,6 +255,8 @@ pub struct Editor {
     /// The modal region: the open palette or sheet, which captures the keys
     /// (ADR-T111-1, ADR-T113-1, ADR-T135-1). Not saved state.
     modal: Modal,
+    /// Undo and redo of the page operations (ADR-T250-1). Not saved state.
+    page_log: PageLog,
 }
 
 impl Default for Editor {
@@ -299,6 +307,7 @@ impl Editor {
             doc_base_revision: 0,
             minimap_content: None,
             modal: Modal::default(),
+            page_log: PageLog::default(),
             ..snapshot.0
         }
     }
@@ -505,6 +514,7 @@ impl Editor {
             effects: Vec::new(),
             minimap_content: None,
             modal: Modal::default(),
+            page_log: PageLog::default(),
         })
     }
 
@@ -536,6 +546,7 @@ impl Editor {
             effects: Vec::new(),
             minimap_content: None,
             modal: Modal::default(),
+            page_log: PageLog::default(),
         }
     }
 
@@ -764,6 +775,30 @@ impl Editor {
     #[must_use]
     pub fn page_count(&self) -> usize {
         self.pages.count()
+    }
+
+    /// Does `action` on `page`, or on the current page for `None`
+    /// (ADR-T250-1). Returns whether anything changed.
+    fn page_action(&mut self, action: PageAction, page: Option<usize>) -> bool {
+        todo!()
+    }
+
+    /// Applies `edit` to the pages and gives its inverse, `None` if nothing
+    /// changed (ADR-T250-1).
+    fn apply_page_edit(&mut self, edit: PageEdit) -> Option<PageEdit> {
+        todo!()
+    }
+
+    /// Puts the state of the current page into its slot, the first half of
+    /// a page change.
+    fn park_page(&mut self) {
+        todo!()
+    }
+
+    /// Takes page `page` out of its slot and shows it, the second half of a
+    /// page change.
+    fn show_page(&mut self, page: usize) {
+        todo!()
     }
 
     /// Shows page `page` (`0` is page 1): cancels the gesture, closes an
@@ -1263,6 +1298,7 @@ impl Editor {
                 self.resize_selected_grid(0, delta)
             }
             Command::GoToPage(page) => self.go_to_page(page),
+            Command::Page(action, page) => self.page_action(action, page),
             Command::ExportView => self.ask_export(),
             Command::SaveFile => {
                 self.ask(Effect::Save);
@@ -2452,6 +2488,7 @@ fn apply_helper(helpers: &mut Helpers, command: Command) -> bool {
         | Command::ResetView
         | Command::FitView
         | Command::GoToPage(_)
+        | Command::Page(..)
         | Command::ToggleToolbar
         | Command::ExportView
         | Command::SaveFile

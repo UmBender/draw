@@ -370,6 +370,12 @@ impl Document {
         Self::default()
     }
 
+    /// Estimated heap bytes of the shapes and the background.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        todo!()
+    }
+
     /// The id [`Document::next_id`] hands out next, without taking it
     /// (snapshots, ADR-T74-1).
     #[must_use]

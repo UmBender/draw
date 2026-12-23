@@ -243,6 +243,13 @@ impl CommandPalette {
             .filter_map(|&i| BINDINGS.get(i).copied())
     }
 
+    /// Whether the query finds `text` by the same [`rank`] as the
+    /// descriptions; an empty query finds all.
+    #[must_use]
+    pub fn finds(&self, text: &str) -> bool {
+        todo!()
+    }
+
     /// The highlighted row, if any matches.
     #[must_use]
     pub fn highlighted(&self) -> Option<Row> {
