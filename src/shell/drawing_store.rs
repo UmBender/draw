@@ -148,6 +148,12 @@ impl DrawingStore {
         self.failure.as_deref()
     }
 
+    /// How many writes failed since the start.
+    #[must_use]
+    pub fn failed_writes(&self) -> u32 {
+        todo!()
+    }
+
     /// The thread of the running write, if any.
     #[must_use]
     pub fn writer_thread(&self) -> Option<ThreadId> {

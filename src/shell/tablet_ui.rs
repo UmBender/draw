@@ -11,6 +11,7 @@ use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
+use crate::shell::message::{Message, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::ui_shapes::Icon;
@@ -685,6 +686,43 @@ pub struct TexBarLayout {
     /// Rectangle and keys of the open `αβ` popover: the keys that do not fit
     /// the row, then the symbols.
     pub popover: Option<(Aabb, Vec<TexControl>)>,
+}
+
+/// Laid-out result message at the bottom of the screen (T241).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageLayout {
+    /// Outer rectangle in logical dp.
+    pub frame: Aabb,
+    /// Where the lines go: inside `frame`, left of the button.
+    pub text: Aabb,
+    /// The lines of the text, drawn top to bottom in `text`.
+    pub lines: Vec<String>,
+    /// The button; `Some` exactly when the message has an action.
+    pub button: Option<Aabb>,
+}
+
+/// Places `message` above the bottom inset, the keyboard and the TeX bar,
+/// clear of the dock.
+#[must_use]
+pub fn layout_message(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+    message: &Message,
+) -> MessageLayout {
+    todo!()
+}
+
+/// What a tap at `pos` hits; `None` outside the message.
+#[must_use]
+pub fn message_tap(layout: &MessageLayout, pos: Vec2) -> Option<MessageTap> {
+    todo!()
+}
+
+/// Draws the message.
+pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, message: &Message) {
+    todo!()
 }
 
 /// Text `key` inserts and how many characters the caret then steps back;

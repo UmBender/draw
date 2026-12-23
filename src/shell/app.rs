@@ -60,6 +60,7 @@ use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
 };
+use crate::shell::message::{Message, MessageBoard, SaveWatch};
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
 #[cfg(target_os = "android")]
@@ -662,6 +663,8 @@ struct InputState {
     hooks: Option<e2e::Hooks>,
     /// Adaptive tablet touch UI state (`--tablet-ui` or Android, T231).
     tablet_shell: TabletShell,
+    /// What the store said so far, so each failed save speaks once (T241).
+    save_watch: SaveWatch,
     /// Whether the soft keyboard follows an open text block (T236).
     ime_sync: ImeSync,
     /// World caret and bar top of the last view lift (T236).
@@ -682,10 +685,16 @@ impl Default for InputState {
             effects: Vec::new(),
             hooks: None,
             tablet_shell: TabletShell::default(),
+            save_watch: SaveWatch::default(),
             ime_sync: ImeSync::default(),
             lift_key: None,
         }
     }
+}
+
+/// The sooner of two waits for the sleeping loop, or the one there is.
+fn earliest_wake(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
+    todo!()
 }
 
 /// Routes a single-finger [`TouchSample`] directly to the adaptive tablet UI
@@ -2086,6 +2095,8 @@ pub struct TabletShell {
     pub palette: TouchPaletteState,
     /// Whether finger touches draw strokes instead of panning (`P2` / `M3`).
     pub finger_draws: bool,
+    /// The result message on the screen (T241).
+    pub messages: MessageBoard,
     /// A left press reached the canvas in this frame (T236).
     canvas_pressed: bool,
     /// The TeX bar's Paste was pressed in this frame (T236).
@@ -2111,10 +2122,16 @@ impl TabletShell {
             ui: TabletUiState::default(),
             palette: TouchPaletteState::default(),
             finger_draws: false,
+            messages: MessageBoard::default(),
             canvas_pressed: false,
             paste_asked: false,
             ime_restart: false,
         }
+    }
+
+    /// Shows a result message; nothing when the tablet interface is off.
+    pub fn say(&mut self, message: Message, now: Instant) {
+        todo!()
     }
 }
 

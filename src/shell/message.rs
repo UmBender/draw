@@ -1,6 +1,192 @@
 //! Result messages of the tablet interface: what an action did, with at most
 //! one button for the next step (T241).
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use crate::core::command::Command;
+use crate::shell::export::ExportError;
+
+/// How long a message without an action stays.
+pub const SHOWN: Duration = Duration::from_secs(4);
+/// How long a message with an action stays.
+pub const SHOWN_WITH_ACTION: Duration = Duration::from_secs(8);
+
+/// Whether the message reports work done or a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    /// The action worked.
+    Done,
+    /// The action failed.
+    Failed,
+}
+
+/// What the button of a message does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageAction {
+    /// Undo the change that made document revision `revision` on `page`.
+    Undo {
+        /// The document revision the change made.
+        revision: u64,
+        /// The page it was made on, from 0.
+        page: usize,
+    },
+    /// Save the drawing again.
+    SaveAgain,
+    /// Export the PNG again.
+    ExportPngAgain,
+    /// Export the SVG again.
+    ExportSvgAgain,
+}
+
+impl MessageAction {
+    /// The text of the button.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        todo!()
+    }
+
+    /// The command the button runs.
+    #[must_use]
+    pub const fn command(self) -> Command {
+        todo!()
+    }
+}
+
+/// One result message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// What is said.
+    pub text: String,
+    /// Done or failed.
+    pub kind: MessageKind,
+    /// The button, if there is something to do next.
+    pub action: Option<MessageAction>,
+}
+
+impl Message {
+    /// A message of work done, with no button.
+    #[must_use]
+    pub fn done(text: impl Into<String>) -> Self {
+        todo!()
+    }
+
+    /// A message of a failure, with no button.
+    #[must_use]
+    pub fn failed(text: impl Into<String>) -> Self {
+        todo!()
+    }
+
+    /// The same message with a button for `action`.
+    #[must_use]
+    pub fn with_action(self, action: MessageAction) -> Self {
+        todo!()
+    }
+
+    /// How long it is shown; `None` stays until tapped or replaced.
+    #[must_use]
+    pub fn lifetime(&self) -> Option<Duration> {
+        todo!()
+    }
+
+    /// Page `page` (from 0) was cleared, which made revision `revision`.
+    #[must_use]
+    pub fn page_cleared(page: usize, locked_left: bool, revision: u64) -> Self {
+        todo!()
+    }
+
+    /// How a PNG export went.
+    #[must_use]
+    pub fn png_exported(result: &Result<PathBuf, ExportError>) -> Self {
+        todo!()
+    }
+
+    /// How an SVG export went.
+    #[must_use]
+    pub fn svg_exported(result: &Result<PathBuf, ExportError>) -> Self {
+        todo!()
+    }
+
+    /// A save failed for `reason`.
+    #[must_use]
+    pub fn save_failed(reason: &str) -> Self {
+        todo!()
+    }
+}
+
+/// Where on a message a tap landed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageTap {
+    /// On the button.
+    Action,
+    /// Anywhere else on the message.
+    Body,
+}
+
+/// The message on the screen, if any, and when it goes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MessageBoard {
+    message: Option<Message>,
+    /// When the message is hidden; `None` waits for a tap.
+    until: Option<Instant>,
+    /// What is shown changed since the last `tick`.
+    changed: bool,
+}
+
+impl MessageBoard {
+    /// Shows `message` instead of any other, with its own full time.
+    pub fn show(&mut self, message: Message, now: Instant) {
+        todo!()
+    }
+
+    /// The message on the screen.
+    #[must_use]
+    pub fn message(&self) -> Option<&Message> {
+        todo!()
+    }
+
+    /// Hides a message whose time is over. True once after every change of
+    /// what is shown (`show`, `tap`, `drop_stale`, the end): redraw.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        todo!()
+    }
+
+    /// Time left until `tick` hides the message; `None` when nothing waits.
+    #[must_use]
+    pub fn wake_in(&self, now: Instant) -> Option<Duration> {
+        todo!()
+    }
+
+    /// `Action` closes the message and answers its action. `Body` closes a
+    /// failure, leaves a done message and answers `None`.
+    pub fn tap(&mut self, tap: MessageTap) -> Option<MessageAction> {
+        todo!()
+    }
+
+    /// Closes an Undo message made for another revision or page.
+    pub fn drop_stale(&mut self, revision: u64, page: usize) {
+        todo!()
+    }
+}
+
+/// Turns what the store reports into messages, once each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveWatch {
+    /// The count of failed writes of the last turn.
+    seen: u32,
+    /// The user was told of a failure and not yet that saving works.
+    failing: bool,
+}
+
+impl SaveWatch {
+    /// `failed_writes` went up and there is a `failure`:
+    /// [`Message::save_failed`]. Else, failing before and `failure` is `None`
+    /// now: "Saved". Else `None`.
+    pub fn turn(&mut self, failed_writes: u32, failure: Option<&str>) -> Option<Message> {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
