@@ -185,7 +185,7 @@ store, else to `save_file` as today. `run_android` sets the folders before `run`
 - [x] tests — `test(T240): …`
 - [x] models — `feat(T240): …`
 - [x] behaviour — `feat(T240): …`
-- [ ] quality — `chore(T240): …`
+- [x] quality — `chore(T240): …`
 - [ ] docs — `docs(T240): …`
 
 ## Learning path
@@ -218,3 +218,7 @@ Settled in the spec step.
   it and reopen. Android-target clippy reports lints, `too_many_lines` on
   `pump_native` among them; `check.sh` does not run it. Left: quality, docs
   (*Limits* of `Touch interface`).
+- 2026-12-22 — Quality: `scripts/check.sh` and `scripts/android.sh check` green; no
+  code change. The Android-target clippy lints left are all in `draw-sys`: three in
+  `ffi.rs`, which this task did not edit, and `too_many_lines` on `pump_native`
+  (132 of 100, of which this task added few), not split here. Left: docs.
