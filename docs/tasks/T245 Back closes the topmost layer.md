@@ -1,7 +1,7 @@
 ---
 id: T245
 title: Back closes the topmost layer
-status: in-progress
+status: review
 wave: 115
 branch: task/T245-back-closes-the-topmost-layer
 depends_on: [T244]
@@ -153,7 +153,7 @@ pub fn leave<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, ed
 - [x] models — `feat(T245): …`
 - [x] behaviour — `feat(T245): …`
 - [x] quality — `chore(T245): …`
-- [ ] docs — `docs(T245): …`
+- [x] docs — `docs(T245): …`
 
 ## Learning path
 
@@ -168,3 +168,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-23 — Tests written, red: they do not compile until the models step adds the types and signatures of the spec. Each Rust test was checked once against a throwaway implementation of the spec and passes, clippy included; `ta::android_back_moves_the_task_to_the_background` reads the Java, JNI and FFI sources and has only been seen failing. The throwaway code is in `git stash` (`batch-T245-2026-12-23`), covers no Java, JNI or FFI, and may be dropped.
 - 2026-12-23 — UNATTENDED CHOICE: a release of Back without its press is ignored: the press went to the keyboard or to another window.
 - 2026-12-23 — Behaviour done, tests green, `draw-sys` checks for `aarch64-linux-android`. Left for the quality step: clippy `too_many_lines` on `gather_input` in `src/shell/app.rs` (103/100). The Back gesture on a device was not tried.
+- 2026-12-23 — Quality and docs done, `scripts/check.sh` green, status `review`. Manual check on the tablet: Back (key and gesture) with the keyboard open, with a menu open and on the canvas.

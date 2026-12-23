@@ -35,6 +35,7 @@ desktop UI unchanged when tablet mode is off.
 | Read what an action did | A message at the bottom reports a failed save, a cleared page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the command palette & document menu | Tap `⋯` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `⋯` menu |
+| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list or shortcut sheet, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas `draw` goes to the background with the drawing saved |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
 | Insert TeX symbols while typing | Use the bar above the keyboard: `$`, `$$`, `\`, `{ }`, `^`, `_`, `\frac`, `\sum`, `\int`, `αβ` (more symbols, and the keys that do not fit), `A−` / `A+`, Paste, **Cancel** and **Done** |
 | Collapse the dock out of the way | Tap the collapse toggle on the dock to shrink it to a floating corner pill inside the safe area |
@@ -111,6 +112,13 @@ desktop UI unchanged when tablet mode is off.
   mode, `layout_tex_bar` docks the bar above it, and the view pans when the bar
   would cover the text. With `--tablet-ui` the bar also shows on desktop.
 
+- **Back (`src/shell/back.rs`,
+  `crates/draw-sys/src/android/keymap.rs`):** `BackKey` turns a release of the
+  Back key into one `Platform::take_back` request and keeps it out of the typed
+  keys. `back::topmost` names the layer on top and `back::back` closes it; a
+  stroke, a grip drag or a finger on the interface makes Back do nothing. On the
+  canvas the drawing is flushed and `Platform::leave` calls `moveTaskToBack`.
+
 See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 [[ADR-T234-1 Android rotation and EGL surface resize]] and
 [[ADR-T236-1 Android IME bridge and TeX accessory bar]].
@@ -124,6 +132,8 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   *Sent to the share screen*.
 - The radial quick menu (`M5`) is deferred and handwriting-to-TeX (`K2`) was
   rejected in [[T226 Tablet interaction proposal]].
+- With the soft keyboard open, the first **Back** only closes the keyboard and
+  the text stays open; the next one closes the block. Predictive back is off.
 - On Android, Paste uses the app's own clipboard: text copied in other apps is
   not available yet.
 - Live Android JNI forwarding of `View.setSystemGestureExclusionRects` and
