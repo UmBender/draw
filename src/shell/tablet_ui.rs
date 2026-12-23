@@ -1,13 +1,12 @@
 //! Adaptive tablet touch interface: floating dock, style/shapes/zoom popovers,
-//! page & background drawer, contextual selection bar, safe-area clamping, and
+//! page buttons, contextual selection bar, safe-area clamping, and
 //! system gesture exclusion rects (T231, ADR-T231-1).
 
 use draw_gfx::gpu::{Color, Gpu};
 use draw_sys::android::lifecycle::SafeInsets;
 
-use crate::core::background::BackgroundImage;
 use crate::core::command::{Axis, Command, Side, Tool};
-use crate::core::editor::{Editor, PAGE_BUTTONS};
+use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
@@ -181,8 +180,6 @@ pub enum ActivePopover {
     Shapes,
     /// Reset view, Fit view, and shell-pinned minimap toggle.
     Zoom,
-    /// Page switcher tiles and background layer drawer (M4).
-    Pages,
     /// The export panel (T244).
     Export,
     /// The menu on the name of the drawing (T248).
@@ -345,12 +342,6 @@ pub enum DockControlKind {
     Undo,
     /// Redo last undone action.
     Redo,
-    /// Step to the previous page.
-    PagePrev,
-    /// Step to the next page.
-    PageNext,
-    /// Jump directly to a specific zero-based page index.
-    PageTile(usize),
     /// Decrease stroke width (`Command::WidthDown`).
     WidthDown,
     /// Increase stroke width (`Command::WidthUp`).
@@ -373,8 +364,6 @@ pub enum DockControlKind {
     FitView,
     /// Toggle the shell-pinned minimap overlay.
     ToggleMinimap,
-    /// Clear the active page's background image.
-    ClearBackground,
     /// Collapse or expand the floating dock (`Command::ToggleToolbar`).
     ToggleCollapse,
     /// The one Shapes button of the landscape dock, with its shape (T244).
@@ -383,8 +372,6 @@ pub enum DockControlKind {
     Export(ExportControl),
     /// A control of the drawing menu (T248).
     DrawingMenu(DrawingMenuAction),
-    /// Clear the active page, in the Pages panel (T248).
-    ClearPage,
 }
 
 /// One laid-out control inside the floating dock or a popover.
@@ -408,7 +395,7 @@ pub enum DockGroup {
     Style,
     /// Undo and Redo controls.
     History,
-    /// Page stepping, Pages drawer, and Zoom controls.
+    /// Zoom and view controls.
     Navigation,
     /// Command palette overflow and dock collapse controls.
     Menu,
@@ -448,15 +435,10 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
         | DockControlKind::GridCols(_)
         | DockControlKind::GridRows(_) => DockGroup::Style,
         DockControlKind::Undo | DockControlKind::Redo => DockGroup::History,
-        DockControlKind::PagePrev
-        | DockControlKind::PageNext
-        | DockControlKind::PageTile(_)
-        | DockControlKind::OpenPopover(ActivePopover::Pages | ActivePopover::Zoom)
+        DockControlKind::OpenPopover(ActivePopover::Zoom)
         | DockControlKind::ResetView
         | DockControlKind::FitView
-        | DockControlKind::ToggleMinimap
-        | DockControlKind::ClearBackground
-        | DockControlKind::ClearPage => DockGroup::Navigation,
+        | DockControlKind::ToggleMinimap => DockGroup::Navigation,
         DockControlKind::ToggleCollapse
         | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Export)
         | DockControlKind::Export(_) => DockGroup::Menu,
@@ -472,9 +454,7 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
 pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome {
     match kind {
         DockControlKind::ColorDot(_) => ControlChrome::Swatch,
-        DockControlKind::OpenPopover(
-            ActivePopover::Pages | ActivePopover::Zoom | ActivePopover::Drawing,
-        ) => {
+        DockControlKind::OpenPopover(ActivePopover::Zoom | ActivePopover::Drawing) => {
             if active {
                 ControlChrome::ActivePill
             } else {
@@ -493,9 +473,6 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
         )
         | DockControlKind::Undo
         | DockControlKind::Redo
-        | DockControlKind::PagePrev
-        | DockControlKind::PageNext
-        | DockControlKind::PageTile(_)
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::CycleSmoothing
@@ -507,9 +484,7 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
-        | DockControlKind::ClearBackground
         | DockControlKind::DrawingMenu(_)
-        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => {
             if active {
                 ControlChrome::ActivePill
@@ -533,11 +508,8 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         DockControlKind::OpenPopover(ActivePopover::Style) => Some(Icon::Style),
         DockControlKind::Undo => Some(Icon::Undo),
         DockControlKind::Redo => Some(Icon::Redo),
-        DockControlKind::PagePrev => Some(Icon::ChevronLeft),
-        DockControlKind::PageNext => Some(Icon::ChevronRight),
         DockControlKind::OpenPopover(ActivePopover::Drawing) => Some(Icon::Drawing),
         DockControlKind::DrawingMenu(action) => Some(action.icon()),
-        DockControlKind::ClearPage => Some(Icon::ClearPage),
         DockControlKind::ToggleCollapse => Some(match (edge, collapsed) {
             (DockEdge::Top, false) => Icon::ChevronUp,
             (DockEdge::Top, true) => Icon::ChevronDown,
@@ -552,12 +524,8 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         DockControlKind::ResetView => Some(Icon::ResetView),
         DockControlKind::FitView => Some(Icon::FitView),
         DockControlKind::ToggleMinimap => Some(Icon::Minimap),
-        DockControlKind::ClearBackground => Some(Icon::ClearBackground),
         DockControlKind::ColorDot(_)
-        | DockControlKind::OpenPopover(
-            ActivePopover::None | ActivePopover::Pages | ActivePopover::Zoom,
-        )
-        | DockControlKind::PageTile(_)
+        | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Zoom)
         | DockControlKind::CycleSmoothing
         | DockControlKind::GridCols(_)
         | DockControlKind::GridRows(_)
@@ -628,70 +596,7 @@ pub struct DockLayout {
     pub dividers: Vec<Aabb>,
 }
 
-/// Occupancy state of one page tile in the page drawer (M4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PageTileState {
-    /// Currently active page.
-    Current,
-    /// Non-current page that contains at least one shape.
-    Used,
-    /// Non-current page with no shapes.
-    Empty,
-}
-
-/// One laid-out page tile in the page & background drawer (M4).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PageTile {
-    /// Zero-based page index.
-    pub page: usize,
-    /// Current / Used / Empty visual state.
-    pub state: PageTileState,
-    /// Tile hit rectangle in logical dp (`>= 48 dp`).
-    pub rect: Aabb,
-}
-
-/// Display metadata for the active page's background image layer (M4, T228).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BackgroundSummary {
-    /// Image width in pixels.
-    pub width: u32,
-    /// Image height in pixels.
-    pub height: u32,
-    /// Whether the background layer is locked.
-    pub locked: bool,
-}
-
-impl BackgroundSummary {
-    /// Extracts display metadata from `image`, or returns `None` when no
-    /// background image is loaded on the active page.
-    #[must_use]
-    pub fn from_image(image: Option<&BackgroundImage>) -> Option<Self> {
-        image.map(|bg| Self {
-            width: bg.width(),
-            height: bg.height(),
-            locked: bg.is_locked(),
-        })
-    }
-}
-
-/// How many pages the page label and *Next* count: every page of the
-/// drawing, and at least the ones that have a tile (ADR-T249-1).
-fn shown_pages(editor: &Editor) -> usize {
-    editor.page_count().max(PAGE_BUTTONS)
-}
-
-/// Page switcher and background layer section inside the Pages popover (M4).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PageDrawerLayout {
-    /// Laid-out page tiles (`0..PAGE_BUTTONS`).
-    pub tiles: Vec<PageTile>,
-    /// Active page background metadata, if a background image is loaded.
-    pub background: Option<BackgroundSummary>,
-    /// Background section controls (dot-grid toggle, optional clear action).
-    pub controls: Vec<DockControl>,
-}
-
-/// Laid-out dock popover surface (`Style`, `Shapes`, `Zoom`, or `Pages`).
+/// Laid-out dock popover surface (`Style`, `Shapes`, `Zoom`, or `Export`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PopoverLayout {
     /// Which popover this layout describes.
@@ -700,8 +605,6 @@ pub struct PopoverLayout {
     pub frame: Aabb,
     /// Flat list of all interactive `>= 48 dp` controls in this popover.
     pub controls: Vec<DockControl>,
-    /// Structured page & background drawer details when `kind == Pages`.
-    pub page_drawer: Option<PageDrawerLayout>,
 }
 
 /// Semantic action of a button on the contextual selection bar or its
@@ -902,8 +805,6 @@ pub enum TabletRoute {
     Swallow,
     /// Export as the panel asked (T244).
     Export(ExportRequest),
-    /// Clear the active page's background image (`Editor::set_background(None)`).
-    ClearBackground,
     /// Insert `text` into the open text block, then move the caret `back`
     /// characters to the left (T236).
     TexInsert {
@@ -2193,88 +2094,7 @@ fn layout_export_popover(safe: Aabb) -> (Vec2, Vec<DockControl>) {
     (Vec2::new(width, y - gap + pad), controls)
 }
 
-/// Builds local controls, page drawer metadata, and size for the Pages popover.
-fn layout_pages_popover(editor: &Editor) -> (Vec2, Vec<DockControl>, PageDrawerLayout) {
-    let pad = POPOVER_PAD_DP;
-    let gap = MIN_GAP_DP;
-    let btn = MIN_TARGET_DP;
-    let tile_w = 88.0_f32;
-    let tile_h = 56.0_f32;
-    let cols = 3_usize;
-    let content_w = cols as f32 * tile_w + (cols - 1) as f32 * gap;
-    let header_h = 22.0_f32;
-    let mut y = pad + header_h;
-
-    let mut controls = Vec::new();
-    let mut tiles = Vec::with_capacity(PAGE_BUTTONS);
-    let active_page = editor.page();
-    for page in 0..PAGE_BUTTONS {
-        let col = page % cols;
-        let row = page / cols;
-        let x = pad + col as f32 * (tile_w + gap);
-        let ry = y + row as f32 * (tile_h + gap);
-        let rect = Aabb::from_corners(Vec2::new(x, ry), Vec2::new(x + tile_w, ry + tile_h));
-        let tile_state = if page == active_page {
-            PageTileState::Current
-        } else if editor.page_has_shapes(page) {
-            PageTileState::Used
-        } else {
-            PageTileState::Empty
-        };
-        tiles.push(PageTile {
-            page,
-            state: tile_state,
-            rect,
-        });
-        controls.push(DockControl {
-            kind: DockControlKind::PageTile(page),
-            rect,
-        });
-    }
-    let tile_rows = PAGE_BUTTONS.div_ceil(cols);
-    y += tile_rows as f32 * tile_h + tile_rows.saturating_sub(1) as f32 * gap + header_h;
-
-    let background = BackgroundSummary::from_image(editor.background());
-    let mut bg_controls = Vec::new();
-    if background.is_some() {
-        let half_w = (content_w - gap) * 0.5;
-        let grid_ctrl = DockControl {
-            kind: DockControlKind::GridSnap,
-            rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + half_w, y + btn)),
-        };
-        let clear_x = pad + half_w + gap;
-        let clear_ctrl = DockControl {
-            kind: DockControlKind::ClearBackground,
-            rect: Aabb::from_corners(Vec2::new(clear_x, y), Vec2::new(clear_x + half_w, y + btn)),
-        };
-        bg_controls.push(grid_ctrl);
-        bg_controls.push(clear_ctrl);
-        controls.push(grid_ctrl);
-        controls.push(clear_ctrl);
-    } else {
-        let grid_ctrl = DockControl {
-            kind: DockControlKind::GridSnap,
-            rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + content_w, y + btn)),
-        };
-        bg_controls.push(grid_ctrl);
-        controls.push(grid_ctrl);
-    }
-    y += btn + gap;
-    controls.push(DockControl {
-        kind: DockControlKind::ClearPage,
-        rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + content_w, y + btn)),
-    });
-    y += btn;
-
-    let drawer = PageDrawerLayout {
-        tiles,
-        background,
-        controls: bg_controls,
-    };
-    (Vec2::new(content_w + 2.0 * pad, y + pad), controls, drawer)
-}
-
-/// Lays out the active dock popover (`Style`, `Shapes`, `Zoom`, or `Pages`),
+/// Lays out the active dock popover (`Style`, `Shapes`, `Zoom`, or `Export`),
 /// clamped strictly inside `dock.safe`, or returns `None` when no popover is
 /// open or the dock is collapsed (M1, M4).
 #[must_use]
@@ -2287,32 +2107,13 @@ pub fn layout_popover(
         return None;
     }
     let kind = state.popover;
-    let (size, local_controls, local_page_drawer) = match kind {
+    let (size, local_controls) = match kind {
         ActivePopover::None => return None,
-        ActivePopover::Drawing => {
-            let (size, ctrls) = drawing_menu::layout(dock.safe, state.save_failed);
-            (size, ctrls, None)
-        }
-        ActivePopover::Style => {
-            let (size, ctrls) = layout_style_popover(editor);
-            (size, ctrls, None)
-        }
-        ActivePopover::Shapes => {
-            let (size, ctrls) = layout_shapes_popover(editor);
-            (size, ctrls, None)
-        }
-        ActivePopover::Zoom => {
-            let (size, ctrls) = layout_zoom_popover();
-            (size, ctrls, None)
-        }
-        ActivePopover::Export => {
-            let (size, ctrls) = layout_export_popover(dock.safe);
-            (size, ctrls, None)
-        }
-        ActivePopover::Pages => {
-            let (size, ctrls, drawer) = layout_pages_popover(editor);
-            (size, ctrls, Some(drawer))
-        }
+        ActivePopover::Drawing => drawing_menu::layout(dock.safe, state.save_failed),
+        ActivePopover::Style => layout_style_popover(editor),
+        ActivePopover::Shapes => layout_shapes_popover(editor),
+        ActivePopover::Zoom => layout_zoom_popover(),
+        ActivePopover::Export => layout_export_popover(dock.safe),
     };
 
     let origin = anchor_popover_origin(dock, kind, size);
@@ -2324,32 +2125,11 @@ pub fn layout_popover(
             rect: translate_rect(ctrl.rect, origin),
         })
         .collect();
-    let page_drawer = local_page_drawer.map(|drawer| PageDrawerLayout {
-        tiles: drawer
-            .tiles
-            .into_iter()
-            .map(|tile| PageTile {
-                page: tile.page,
-                state: tile.state,
-                rect: translate_rect(tile.rect, origin),
-            })
-            .collect(),
-        background: drawer.background,
-        controls: drawer
-            .controls
-            .into_iter()
-            .map(|ctrl| DockControl {
-                kind: ctrl.kind,
-                rect: translate_rect(ctrl.rect, origin),
-            })
-            .collect(),
-    });
 
     Some(PopoverLayout {
         kind,
         frame,
         controls,
-        page_drawer,
     })
 }
 
@@ -2584,7 +2364,6 @@ fn route_dock_control(
         }
         DockControlKind::Export(control) => route_export_control(control, state, editor),
         DockControlKind::DrawingMenu(action) => TabletRoute::DrawingMenu(action),
-        DockControlKind::ClearPage => TabletRoute::Apply(Command::ClearAll),
         DockControlKind::Grip => {
             state.popover = ActivePopover::None;
             state.selection_popover = SelectionSubPopover::None;
@@ -2619,20 +2398,6 @@ fn route_dock_control(
             state.popover = ActivePopover::None;
             TabletRoute::Apply(Command::Redo)
         }
-        DockControlKind::PagePrev => {
-            state.popover = ActivePopover::None;
-            TabletRoute::Apply(Command::GoToPage(editor.page().saturating_sub(1)))
-        }
-        DockControlKind::PageNext => {
-            state.popover = ActivePopover::None;
-            TabletRoute::Apply(Command::GoToPage(
-                (editor.page() + 1).min(shown_pages(editor).saturating_sub(1)),
-            ))
-        }
-        DockControlKind::PageTile(page) => {
-            state.popover = ActivePopover::None;
-            TabletRoute::Apply(Command::GoToPage(page))
-        }
         DockControlKind::WidthDown => TabletRoute::Apply(Command::WidthDown),
         DockControlKind::WidthUp => TabletRoute::Apply(Command::WidthUp),
         DockControlKind::CycleSmoothing => TabletRoute::Apply(Command::CycleSmoothing),
@@ -2652,10 +2417,6 @@ fn route_dock_control(
         DockControlKind::ToggleMinimap => {
             state.minimap_pinned = !state.minimap_pinned;
             TabletRoute::Redraw
-        }
-        DockControlKind::ClearBackground => {
-            state.popover = ActivePopover::None;
-            TabletRoute::ClearBackground
         }
         DockControlKind::ToggleCollapse => {
             state.popover = ActivePopover::None;
@@ -2876,21 +2637,7 @@ pub fn route(
     if let Some(pages) = layout_page_buttons(viewport, insets, state, editor)
         && pages.frame.contains(pos)
     {
-        let page = editor.page();
-        return match pages.hit(pos) {
-            Some(PageButton::Number) => {
-                state.popover = ActivePopover::None;
-                TabletRoute::OpenPages
-            }
-            Some(button) if page_button_enabled(button, editor) => {
-                TabletRoute::Apply(Command::GoToPage(if button == PageButton::Next {
-                    page + 1
-                } else {
-                    page - 1
-                }))
-            }
-            _ => TabletRoute::Swallow,
-        };
+        return route_page_buttons(&pages, state, editor, pos);
     }
 
     // 2. Floating dock / collapsed pill.
@@ -2937,6 +2684,30 @@ pub fn route(
     }
 
     TabletRoute::Forward(event)
+}
+
+/// Routes a tap on the page buttons at `pos`: the number opens the panel, an
+/// enabled end turns the page, and anything else is swallowed.
+fn route_page_buttons(
+    pages: &PageButtonsLayout,
+    state: &mut TabletUiState,
+    editor: &Editor,
+    pos: Vec2,
+) -> TabletRoute {
+    let page = editor.page();
+    match pages.hit(pos) {
+        Some(PageButton::Number) => {
+            state.popover = ActivePopover::None;
+            TabletRoute::OpenPages
+        }
+        Some(button @ PageButton::Previous) if page_button_enabled(button, editor) => {
+            TabletRoute::Apply(Command::GoToPage(page - 1))
+        }
+        Some(button @ PageButton::Next) if page_button_enabled(button, editor) => {
+            TabletRoute::Apply(Command::GoToPage(page + 1))
+        }
+        Some(PageButton::Previous | PageButton::Next) | None => TabletRoute::Swallow,
+    }
 }
 
 /// Draws a centred ASCII label inside `rect`.
@@ -3015,7 +2786,6 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         DockControlKind::GridSnap => helpers.grid_snap,
         DockControlKind::Numbering => helpers.numbering,
         DockControlKind::ToggleMinimap => state.minimap_pinned,
-        DockControlKind::PageTile(p) => editor.page() == p,
         DockControlKind::Shape(tool) => {
             editor.tool() == tool || state.popover == ActivePopover::Shapes
         }
@@ -3026,8 +2796,6 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         | DockControlKind::ColorDot(_)
         | DockControlKind::Undo
         | DockControlKind::Redo
-        | DockControlKind::PagePrev
-        | DockControlKind::PageNext
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::CycleSmoothing
@@ -3035,9 +2803,7 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         | DockControlKind::GridRows(_)
         | DockControlKind::ResetView
         | DockControlKind::FitView
-        | DockControlKind::ClearBackground
         | DockControlKind::DrawingMenu(_)
-        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => false,
     }
 }
@@ -3047,8 +2813,6 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
     match kind {
         DockControlKind::Undo => !editor.can_undo(),
         DockControlKind::Redo => !editor.can_redo(),
-        DockControlKind::PagePrev => editor.page() == 0,
-        DockControlKind::PageNext => editor.page() + 1 >= shown_pages(editor),
         DockControlKind::Export(control) => !state
             .export
             .is_enabled(control, editor.selection_bounds().is_some()),
@@ -3057,7 +2821,6 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         | DockControlKind::Tool(_)
         | DockControlKind::ColorDot(_)
         | DockControlKind::OpenPopover(_)
-        | DockControlKind::PageTile(_)
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::CycleSmoothing
@@ -3069,10 +2832,8 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
-        | DockControlKind::ClearBackground
         | DockControlKind::DrawingMenu(_)
         | DockControlKind::ToggleCollapse => false,
-        DockControlKind::ClearPage => !editor.page_has_shapes(editor.page()),
     }
 }
 
@@ -3099,24 +2860,13 @@ fn dock_control_label<'a>(
         )
         | DockControlKind::Undo
         | DockControlKind::Redo
-        | DockControlKind::PagePrev
-        | DockControlKind::PageNext
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::DrawingMenu(_)
-        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => "",
         DockControlKind::OpenPopover(ActivePopover::Zoom) => {
             let pct = (editor.camera().zoom() * 100.0).round() as i32;
             *owned_label = format!("{pct}%");
-            owned_label.as_str()
-        }
-        DockControlKind::OpenPopover(ActivePopover::Pages) => {
-            *owned_label = format!("{}/{}", editor.page() + 1, shown_pages(editor));
-            owned_label.as_str()
-        }
-        DockControlKind::PageTile(p) => {
-            *owned_label = format!("{}", p + 1);
             owned_label.as_str()
         }
         DockControlKind::CycleSmoothing => {
@@ -3139,7 +2889,6 @@ fn dock_control_label<'a>(
                 "Minimap"
             }
         }
-        DockControlKind::ClearBackground => "Clear BG",
     }
 }
 
@@ -3236,7 +2985,6 @@ fn draw_dock_control<G: Gpu>(
     collapsed: bool,
     in_popover: bool,
 ) {
-    let accent = hex_color(theme::TOOLBAR_ACTIVE);
     let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
     let text = hex_color(theme::TOOLBAR_TEXT);
     let muted = hex_color(theme::MENU_DIM_TEXT);
@@ -3289,25 +3037,6 @@ fn draw_dock_control<G: Gpu>(
             ui_shapes::icon(ctx, icon, icon_box, ICON_STROKE_DP, fg);
         } else {
             draw_icon_and_label(ctx, icon, label, ctrl.rect, fg);
-        }
-        return;
-    }
-
-    if let DockControlKind::PageTile(p) = ctrl.kind {
-        let occupied = editor.page_has_shapes(p);
-        let text_rect = if occupied {
-            Aabb::from_corners(
-                ctrl.rect.min,
-                Vec2::new(ctrl.rect.max.x, ctrl.rect.max.y - 10.0),
-            )
-        } else {
-            ctrl.rect
-        };
-        draw_centered_text(ctx, label, text_rect, fg);
-        if occupied {
-            let dot_color = if is_active { accent } else { muted };
-            let dot_center = Vec2::new(ctrl.rect.center().x, ctrl.rect.max.y - 10.0);
-            ui_shapes::draw_circle(ctx, dot_center, 3.0, dot_color);
         }
         return;
     }
@@ -3438,35 +3167,11 @@ fn draw_popover_overlay<G: Gpu>(
 ) {
     let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
     let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
-    let dim = hex_color(theme::MENU_DIM_TEXT);
 
     ui_shapes::fill(ctx, popover.frame, CARD_RADIUS_DP, panel_bg);
     ui_shapes::ring(ctx, popover.frame, CARD_RADIUS_DP, 1.0, border);
     if popover.kind == ActivePopover::Style {
         draw_stroke_width_strip(ctx, popover, editor.style().width_px);
-    }
-    if let Some(drawer) = &popover.page_drawer {
-        ctx.draw_menu_label(
-            "Pages",
-            popover.frame.min.x + POPOVER_PAD_DP,
-            popover.frame.min.y + POPOVER_PAD_DP + 12.0,
-            LABEL_TEXT_PX,
-            dim,
-        );
-        let bg_label = match drawer.background {
-            Some(bg) if bg.locked => format!("BG {}x{} (locked)", bg.width, bg.height),
-            Some(bg) => format!("BG {}x{}", bg.width, bg.height),
-            None => "Background: none".to_owned(),
-        };
-        if let Some(first_ctrl) = drawer.controls.first() {
-            ctx.draw_menu_label(
-                &bg_label,
-                popover.frame.min.x + POPOVER_PAD_DP,
-                first_ctrl.rect.min.y - 6.0,
-                LABEL_TEXT_PX,
-                dim,
-            );
-        }
     }
     for ctrl in &popover.controls {
         if let DockControlKind::DrawingMenu(action) = ctrl.kind {
@@ -4026,9 +3731,9 @@ mod tests {
             ),
         ] {
             let mut state = TabletUiState {
-                popover,
-                handedness,
                 dock_edge,
+                handedness,
+                popover,
                 ..TabletUiState::default()
             };
             let pos = page_corner(low, &state, &editor).number.center();

@@ -2803,6 +2803,20 @@ fn dispatch_touch_quick_action(
     }
 }
 
+/// Opens the panel of pages (T251). Returns `true`: the view needs a redraw.
+fn open_pages(editor: &mut Editor, shell: &mut TabletShell, effects: &mut Vec<Effect>) -> bool {
+    // Commits an open text, as leaving the page would.
+    let stay = crate::core::command::Command::GoToPage(editor.page());
+    apply_editor(editor, stay, effects);
+    shell.pages = Some(PagesPanel::open(
+        editor,
+        editor.viewport(),
+        shell.insets,
+        shell.ui.handedness,
+    ));
+    true
+}
+
 /// Routes one [`InputEvent`] through either the adaptive tablet touch
 /// interface (when `shell.enabled`) or the classic desktop toolbar, then into
 /// [`Editor`] (T231, ADR-T231-1). Returns whether the view needs a redraw.
@@ -2910,19 +2924,7 @@ pub fn dispatch_with_shell(
             true
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
-        TabletRoute::OpenPages => {
-            // Commits an open text, as leaving the page would.
-            let stay = crate::core::command::Command::GoToPage(editor.page());
-            apply_editor(editor, stay, effects);
-            shell.pages = Some(PagesPanel::open(
-                editor,
-                editor.viewport(),
-                shell.insets,
-                shell.ui.handedness,
-            ));
-            true
-        }
-        TabletRoute::ClearBackground => editor.set_background(None),
+        TabletRoute::OpenPages => open_pages(editor, shell, effects),
         TabletRoute::TexInsert { text, back } => {
             shell.ime_restart = true;
             insert_tex(editor, text, back, effects)
@@ -7638,7 +7640,11 @@ mod tests {
 
     /// How many shapes each page has.
     fn shape_counts(rig: &ImeRig) -> Vec<usize> {
-        let count = |page| rig.editor.page_document(page).map_or(0, |doc| doc.len());
+        let count = |page| {
+            rig.editor
+                .page_document(page)
+                .map_or(0, draw_core::core::document::Document::len)
+        };
         (0..rig.editor.page_count()).map(count).collect()
     }
 

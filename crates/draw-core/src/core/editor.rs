@@ -11281,8 +11281,8 @@ mod tests {
         for page in 0..2 {
             assert_ne!(one.page_stamp(page), other.page_stamp(page));
         }
-        assert!(one == other);
-        assert!(one.snapshot() == other.snapshot());
+        assert_eq!(one, other);
+        assert_eq!(one.snapshot(), other.snapshot());
     }
 
     #[test]

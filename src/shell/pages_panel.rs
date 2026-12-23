@@ -228,7 +228,16 @@ impl PagesPanel {
             InputEvent::Scroll { delta, .. } if self.menu.is_none() => {
                 changed |= self.scroll_to(self.scroll - delta * WHEEL_DP, max);
             }
-            _ => {}
+            InputEvent::PointerDown { .. }
+            | InputEvent::PointerUp { .. }
+            | InputEvent::Scroll { .. }
+            | InputEvent::KeyDown { .. }
+            | InputEvent::KeyUp { .. }
+            | InputEvent::Char { .. }
+            | InputEvent::Pressure { .. }
+            | InputEvent::Paste(_)
+            | InputEvent::PasteGrid(_)
+            | InputEvent::Resize { .. } => {}
         }
         (changed, request)
     }
@@ -696,7 +705,12 @@ pub fn draw<G: Gpu>(
             let color = match action {
                 _ if !action.is_enabled(page, editor) => dim,
                 PageMenuAction::Delete => hex_color(theme::RED),
-                _ => text,
+                PageMenuAction::AddAfter
+                | PageMenuAction::Duplicate
+                | PageMenuAction::MoveEarlier
+                | PageMenuAction::MoveLater
+                | PageMenuAction::Export
+                | PageMenuAction::Clear => text,
             };
             let middle = row.center().y;
             icon(

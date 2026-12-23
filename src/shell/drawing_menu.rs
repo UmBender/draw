@@ -891,6 +891,6 @@ mod tests {
         };
         let dock = layout_dock(VIEW, SafeInsets::default(), &ui, &editor);
         let panel = must(layout_popover(&dock, &ui, &editor), "panel");
-        assert!(!panel.controls.is_empty());
+        assert_ne!(panel.controls, []);
     }
 }
