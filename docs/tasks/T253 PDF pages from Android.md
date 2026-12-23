@@ -1,7 +1,7 @@
 ---
 id: T253
 title: PDF pages from Android
-status: in-progress
+status: review
 wave: 123
 branch: task/T253-pdf-pages-from-android
 depends_on: [T252]
@@ -185,7 +185,7 @@ impl PdfSource {
 - [x] models — `feat(T253): …`
 - [x] behaviour — `feat(T253): …`
 - [x] quality — `chore(T253): …`
-- [ ] docs — `docs(T253): …`
+- [x] docs — `docs(T253): …`
 
 ## Learning path
 
@@ -204,3 +204,4 @@ No feature note: nothing is visible until [[T254 Solve a list in PDF]], which wr
 - 2026-12-23 — Behaviour written: no `todo!()` is left, the tests of the task pass, and `scripts/android.sh check` and `scripts/android.sh build` are green. In `jni.rs`, `render_pdf_page` takes the `PdfJob` and the path instead of five separate values; the Java signature is the one of the spec. Left: quality (`scripts/check.sh`) and docs. No PDF was opened on a device yet.
 - 2026-12-23 — For T254: checking a PNG decodes it, so a page file has to become a background off the frame.
 - 2026-12-23 — Quality: `scripts/check.sh`, `scripts/android.sh check` and `scripts/android.sh build` are green, and the code needed no change. Left: docs.
+- 2026-12-23 — Docs done: [[ADR-T253-1 PDF pages arrive one at a time as PNG files]] stays `accepted`; no feature note and no tutorial, as in *Learning path*. The check by hand, a real PDF of 40 pages on the tablet, has to wait for [[T254 Solve a list in PDF]]: nothing in the interface opens a PDF before it. Check there also a PDF with a password, a damaged one, and closing while pages are still being drawn.
