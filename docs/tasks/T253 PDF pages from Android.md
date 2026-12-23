@@ -184,7 +184,7 @@ impl PdfSource {
 - [x] tests — `test(T253): …`
 - [x] models — `feat(T253): …`
 - [x] behaviour — `feat(T253): …`
-- [ ] quality — `chore(T253): …`
+- [x] quality — `chore(T253): …`
 - [ ] docs — `docs(T253): …`
 
 ## Learning path
@@ -203,3 +203,4 @@ No feature note: nothing is visible until [[T254 Solve a list in PDF]], which wr
 - 2026-12-23 — Left for the behaviour step: the `todo!()` bodies in `pdf.rs`, `android/mod.rs` and `pdf_source.rs`; the three calls in `jni.rs`; `nativePdfResult` in `mod.rs`; `PdfBridge.java` and `DrawActivity.java`.
 - 2026-12-23 — Behaviour written: no `todo!()` is left, the tests of the task pass, and `scripts/android.sh check` and `scripts/android.sh build` are green. In `jni.rs`, `render_pdf_page` takes the `PdfJob` and the path instead of five separate values; the Java signature is the one of the spec. Left: quality (`scripts/check.sh`) and docs. No PDF was opened on a device yet.
 - 2026-12-23 — For T254: checking a PNG decodes it, so a page file has to become a background off the frame.
+- 2026-12-23 — Quality: `scripts/check.sh`, `scripts/android.sh check` and `scripts/android.sh build` are green, and the code needed no change. Left: docs.
