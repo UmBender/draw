@@ -452,7 +452,7 @@ mod tests {
             let ui = &self.shell.ui;
             let dock = layout_dock(VIEW, self.shell.insets, ui, &self.editor);
             let menu = layout_popover(&dock, ui, &self.editor);
-            let mut controls = menu.map(|menu| menu.controls).unwrap_or_default();
+            let mut controls = menu.map_or_else(Vec::new, |menu| menu.controls);
             controls.extend(dock.controls);
             let found = controls.iter().find(|control| control.kind == kind);
             let pos = must(found, "control").rect.center();

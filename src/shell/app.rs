@@ -6555,6 +6555,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one walk through the whole tablet UI, each step on the state of the last"
+    )]
     fn app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_page_drawer() {
         // Arrange
         use crate::core::command::Command;
