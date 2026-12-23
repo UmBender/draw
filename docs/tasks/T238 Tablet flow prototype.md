@@ -1,0 +1,61 @@
+---
+id: T238
+title: Tablet flow prototype
+status: todo
+wave: 108
+branch: task/T238-tablet-flow-prototype
+depends_on: [T237]
+adrs: []
+feature: ""
+tutorial: ""
+tags: [task, proposal, android, ux]
+---
+
+# T238 Tablet flow prototype
+
+## Goal
+
+An interactive prototype, `docs/proposals/tablet-flows-prototype.html`, that the
+owner opens in a browser to try the menus proposed by
+[[T237 Tablet flow survey]] and judge them before anything is built.
+
+## Spec
+
+- **AC-1 (Self-contained)** — One HTML file, no build step, no network request.
+  *Check:* no external URL in it; it opens from `file://`.
+- **AC-2 (Every idea can be tried)** — Each idea of the proposal that has a
+  visible part can be reached by clicking through the device, and has an entry in
+  the flow list that opens it directly.
+  *Check:* browser script that walks the flow list.
+- **AC-3 (Working flows)** — Menus lead somewhere: exporting ends in a result
+  message, inserting an image puts it on the page, renaming changes the title,
+  and Back closes the topmost layer. The pen draws on the canvas.
+  *Check:* browser script.
+- **AC-4 (Today beside proposed)** — Each flow can show the current interface,
+  captured from the running app, next to the proposal.
+- **AC-5 (Real constraints)** — 48 dp targets, the theme's colours, and the three
+  window sizes of [[T231 Touch interface]]: landscape, portrait and split screen.
+  *Check:* browser script measures the targets and looks for overflow.
+- **AC-6 (Docs only)** — Only the files owned change.
+
+The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no
+Rust code, as in [[T226 Tablet interaction proposal]].
+
+## Out of scope
+
+- Code of the app. Android's own screens (share sheet, photo picker, file picker)
+  are drawn as stand-ins and marked as such.
+
+## Files owned
+
+- `docs/proposals/tablet-flows-prototype.html`
+
+## Subtasks (one commit each)
+
+- [ ] prototype — `docs(T238): add the tablet flow prototype`
+
+## Learning path
+
+None: a proposal, no user-facing code.
+
+## Log
