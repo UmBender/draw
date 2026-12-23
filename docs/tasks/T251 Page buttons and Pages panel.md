@@ -1,12 +1,12 @@
 ---
 id: T251
 title: Page buttons and Pages panel
-status: todo
+status: in-progress
 wave: 121
 branch: task/T251-page-buttons-and-pages-panel
 depends_on: [T250]
 adrs: []
-feature: ""
+feature: "[[Touch interface]]"
 tutorial: ""
 tags: [task, android, ui]
 ---
@@ -28,18 +28,68 @@ The screens to follow are in `docs/proposals/tablet-flows-prototype.html`
 
 ## Spec
 
-The spec step may rename or add tests; it may not drop a criterion.
+The panel is built like `shell::drawings_screen` (press, drag past `TAP_SLOP_DP` scrolls, a tap counts when it goes up on what it went down on). Tests are in `shell::pages_panel::tests` unless another place is named.
 
 - **AC-1** — **Corner.** At the bottom, on the side opposite the writing hand, clear of the dock, the insets and the gesture areas. The page controls leave the dock.
-  *Test:* `shell::tablet_ui::tests::page_buttons_sit_opposite_the_hand`
+  - `shell::tablet_ui::tests::page_buttons_sit_opposite_the_hand`: right-handed is bottom left, left-handed bottom right, always in the order `‹ n/m ›`; inside the safe area, 32 dp or more from the side edges of the window, disjoint from the dock on every edge, also collapsed (1280×800, 800×1280, 540×900).
+  - `shell::tablet_ui::tests::dock_has_no_page_controls`: no size class or edge has them.
+  - `shell::tablet_ui::tests::message_clears_the_page_buttons`: a message that would meet them goes above them.
+  - `shell::tablet_ui::tests::page_buttons_hide_while_the_tex_bar_shows`.
 - **AC-2** — **Turning.** `‹` and `›` are 48 dp and stop at the ends; a drawing with one page shows them too, so that the panel can be found.
-  *Test:* `shell::tablet_ui::tests::page_buttons_stop_at_the_ends`
+  - `shell::tablet_ui::tests::page_buttons_stop_at_the_ends`: one page gives `1/1` with both ends off; page 2 of 3 goes to 1 and 3; a tap on an end that is off is swallowed and changes nothing. The count is `page_count()`, not at least six.
+  - `shell::tablet_ui::tests::page_number_opens_the_panel`: gives `TabletRoute::OpenPages` and closes the open popover. An open popover over the corner gets the tap first.
 - **AC-3** — **Panel.** Previews in a grid that scrolls, opened at the current page, and *Blank page* at the end.
-  *Test:* `shell::pages_panel::tests::panel_opens_at_the_current_page`
+  - `panel_opens_at_the_current_page`: with 40 pages, page 30 is wholly inside `clip`; page 1 gives scroll 0; the last page stays within `max_scroll`.
+  - `panel_fits_every_window`: frame in the safe area, targets of 48 dp, cards apart, 3 columns when wide and 2 at 540 dp or less.
+  - `a_drag_scrolls_and_opens_nothing`, `tap_shows_the_page_and_closes`, `a_tap_outside_closes_the_menu_then_the_panel`.
+  - `blank_page_card_adds_at_the_end`: it comes after the last page and adds after it.
+  - `footer_keeps_dots_and_background`: *Dots on the canvas* always; *Remove the background image* only when the current page has one. Both leave the panel open.
 - **AC-4** — **Page menu.** Blank page after, duplicate, move earlier, move later, export this page, clear, delete. Clear and delete show *Undo*.
-  *Test:* `shell::pages_panel::tests::page_menu_runs_the_operation`
+  - `page_menu_lists_the_actions`: this order; *Move earlier* is off on the first page, *Move later* on the last, *Clear* on a page without shapes, *Delete* with one page. A row that is off does nothing.
+  - `page_menu_runs_the_operation`: each row on a page that is not the current one gives its request.
+  - `shell::app::tests::pages_panel_runs_what_was_asked`: through `dispatch_with_shell`, the document changes as asked. Moving keeps the panel open, with the menu closed and the moved page in view; every other row closes the panel. Export shows the page and opens the export panel on *This page*.
+  - `shell::app::tests::clear_and_delete_of_a_page_offer_undo`: *Page 2 cleared* and *Page 2 deleted*, whose *Undo* brings the shapes and the page back.
+  - `shell::message::tests::page_deleted_names_the_page`.
+  - `shell::back::tests::back_closes_the_page_menu_then_the_panel`.
 - **AC-5** — **Fast.** Opening the panel with 40 pages stays under 16 ms: previews come in one per frame and are kept until the page changes.
-  *Test:* `shell::pages_panel::tests::previews_fill_in_one_per_frame`
+  - `previews_fill_in_one_per_frame`: opening makes none; each step makes at most one, for the pages in view only, then `false`.
+  - `previews_are_kept_until_the_page_changes`: closing, opening and moving pages make none again; an edit makes one, for that page.
+  - `previews_kept_are_limited`: never more than `KEPT_PREVIEWS`, and those in view stay.
+  - `core::editor::tests::page_stamp_follows_the_content`: the same after a move, a selection, a pan and in a duplicate; new after an edit, its undo, a clear of another page, a new background and an opened file; `None` for a page with no content and a missing one.
+  - `core::editor::tests::page_stamp_is_not_compared`: equal editors stay equal.
+
+### Types and signatures
+
+- `core::editor`:
+  - `pub struct PageStamp(u64)`: `Debug, Clone, Copy, PartialEq, Eq, Hash`; private `next()` counts in a `static AtomicU64`, so equal stamps mean equal content in the whole process.
+  - `pub fn Editor::page_stamp(&self, page: usize) -> Option<PageStamp>`. Kept in `Page` for stored pages and in `Editor` for the current one, moved by `park_page` and `show_page`, left out of both `PartialEq` and of the snapshot. New wherever the content of that page changes: `track_document`, `set_background`, `UndoIn`, `RedoIn`, clear; and for each page made from a file or a snapshot.
+- `shell::tablet_ui`:
+  - `pub enum PageButton { Previous, Number, Next }`; `pub struct PageButtonsLayout { pub frame: Aabb, pub previous: Aabb, pub number: Aabb, pub next: Aabb }`, with `hit(&self, pos: Vec2) -> Option<PageButton>`.
+  - `pub fn layout_page_buttons(viewport: Vec2, insets: SafeInsets, state: &TabletUiState, editor: &Editor) -> Option<PageButtonsLayout>`: `None` while `layout_tex_bar` gives a bar. Where the dock is in the way, the frame moves inward beside it.
+  - `pub fn page_button_enabled(button: PageButton, editor: &Editor) -> bool`; `pub fn page_label(editor: &Editor) -> String`.
+  - `TabletRoute::OpenPages`.
+  - Removed: `ActivePopover::Pages`, `DockControlKind::{PagePrev, PageNext, PageTile, ClearPage, ClearBackground}`, `TabletRoute::ClearBackground`, `PageDrawerLayout`, `PageTile`, `PageTileState`, `BackgroundSummary`, `PopoverLayout::page_drawer`, `shown_pages`, and their tests.
+- `shell::pages_panel` (new):
+  - `pub const PREVIEW_SIZE: (u32, u32) = (320, 200)`; `pub const KEPT_PREVIEWS: usize = 64`.
+  - `pub enum PageMenuAction { AddAfter, Duplicate, MoveEarlier, MoveLater, Export, Clear, Delete }`, with `ALL: [Self; 7]`, `label`, `icon`, and `is_enabled(self, page: usize, editor: &Editor) -> bool`. Labels: `Blank page after`, `Duplicate`, `Move earlier`, `Move later`, `Export this page`, `Clear the page`, `Delete page`.
+  - `pub enum PagesRequest { Show(usize), Menu(PageMenuAction, usize), ToggleDots, ClearBackground, Close }`. The *Blank page* card is `Menu(AddAfter, last)`.
+  - `pub struct PagesPanel { pub scroll: f32, pub menu: Option<usize>, press }`, `Debug, Clone, PartialEq`: `open(editor: &Editor, viewport: Vec2, insets: SafeInsets, hand: Handedness) -> Self`; `show_page(&mut self, page, editor, viewport, insets, hand)` scrolls it into view; `handle(&mut self, event: &InputEvent, editor: &Editor, viewport, insets, hand) -> (bool, Option<PagesRequest>)` swallows every event; `close_top(&mut self) -> bool` closes the menu; `cancel_press`.
+  - `pub struct PageCard { pub page: usize, pub card: Aabb, pub preview: Aabb, pub more: Aabb, pub current: bool }`; `pub struct PanelLayout { pub frame: Aabb, pub clip: Aabb, pub columns: usize, pub max_scroll: f32, pub cards: Vec<PageCard>, pub add: Option<Aabb>, pub menu: Option<[(PageMenuAction, Aabb); 7]>, pub dots: Aabb, pub clear_background: Option<Aabb> }`. `cards` and `add` only when they meet `clip`.
+  - `pub fn layout(panel: &PagesPanel, editor: &Editor, viewport: Vec2, insets: SafeInsets, hand: Handedness) -> PanelLayout`.
+  - `pub struct PagePreviews<G: Gpu>`: `new()`, `step(&mut self, ctx: &mut RenderCtx<G>, editor: &Editor, pages: &[usize], samples: u8) -> bool`, `texture(&self, stamp: PageStamp) -> Option<&G::Texture>`, `rendered(&self) -> u32`, `len(&self) -> usize`. A map by `PageStamp`; a preview that failed is kept as `None` and not tried again. Over the limit it drops the ones used longest ago.
+  - `pub fn draw<G: Gpu>(ctx, panel, editor, previews: &PagePreviews<G>, viewport, insets, hand)`.
+- `shell::drawings_screen`: `upload` becomes `pub(crate)` and takes `size: (u32, u32)`. Previews come from `page_image::thumbnail`.
+- `shell::message`: `pub fn Message::page_deleted(page: usize, shown: usize, revision: u64) -> Self`; `shown` goes in `MessageAction::Undo`, or `drop_stale` takes the message away at once.
+- `shell::app`: `TabletShell::pages: Option<PagesPanel>`, served in `dispatch_with_shell` after `renaming`; a `PagePreviews` beside `CachedFrame::previews`, stepped where `step_previews` is and asking for another frame while it gives `true`. `draw_tablet_chrome` draws the panel after the dock and before the message.
+- `shell::back`: an open panel is `BackLayer::SubMenu` with its menu open, else `BackLayer::Menu`, checked after `renaming`.
+
+### Edge cases
+
+- *Clear* shows the page first (`GoToPage`), then does `ClearAll`, so the message and its *Undo* speak of the page shown.
+- With only locked shapes *Clear* changes nothing and gives no message.
+- Opening the panel commits an open text and cancels the press, as other pages do in `go_to_page`.
+- A menu whose page is gone closes; the scroll is clamped at each event and layout.
+- Blank pages draw *empty* and ask for no preview.
 
 ## Out of scope
 
@@ -55,10 +105,11 @@ The spec step may rename or add tests; it may not drop a criterion.
 - `src/shell/page_image.rs`
 - `src/shell/app.rs` (wiring)
 - `docs/features/Touch interface.md`
+- Added in the spec step: `crates/draw-core/src/core/editor.rs` (`PageStamp`), `src/shell/message.rs` (`page_deleted`), `src/shell/drawings_screen.rs` (`upload`)
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T251): …`
+- [x] spec — `docs(T251): …`
 - [ ] tests — `test(T251): …`
 - [ ] models — `feat(T251): …`
 - [ ] behaviour — `feat(T251): …`
@@ -67,6 +118,13 @@ The spec step may rename or add tests; it may not drop a criterion.
 
 ## Learning path
 
-Settled in the spec step.
+No tutorial: the task teaches no new Rust idea. The docs step updates [[Touch interface]].
 
 ## Log
+
+- 2026-12-23 — Spec refined. Branch starts from `task/T250-page-operations` (batch).
+- 2026-12-23 — UNATTENDED CHOICE: each page has a stamp in `draw-core`, new when its content changes, so previews follow a page that moves and need no comparison of documents.
+- 2026-12-23 — UNATTENDED CHOICE: *Remove the background image* stays, in the footer of the panel, until images are shapes (T255).
+- 2026-12-23 — UNATTENDED CHOICE: at most 64 previews of 320×200 are kept (16 MB), because a drawing may have 500 pages.
+- 2026-12-23 — UNATTENDED CHOICE: *Clear* goes to the page it clears, as in the prototype. Only clear and delete show a message.
+- 2026-12-23 — Not checked: whether the minimap meets the page buttons when left-handed. The tests step has to look.
