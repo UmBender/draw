@@ -154,9 +154,11 @@ mod tests {
 
     // ---- T249 any number of pages -------------------------------------------
 
-    /// An editor taken through `steps`: the page to go to, and whether to
-    /// put a shape on it.
-    fn walked(steps: &[(usize, bool)]) -> Editor {
+    /// A page to go to, and whether to put a shape on it.
+    type Step = (usize, bool);
+
+    /// An editor taken through `steps`.
+    fn walked(steps: &[Step]) -> Editor {
         let mut ed = Editor::new();
         for &(page, draw) in steps {
             ed.apply(Command::GoToPage(page));
@@ -179,7 +181,7 @@ mod tests {
 
     #[test]
     fn smallest_version_that_fits_is_written() {
-        let cases: [(&[(usize, bool)], u32, usize); 10] = [
+        let cases: [(&[Step], u32, usize); 10] = [
             (&[], 1, 1),
             (&[(0, true)], 1, 1),
             // The last page is current, or drawn on.

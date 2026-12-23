@@ -106,7 +106,7 @@ The format and the rules are in
 - [x] tests — `test(T249): …`
 - [x] models — `feat(T249): …`
 - [x] behaviour — `feat(T249): …`
-- [ ] quality — `chore(T249): …`
+- [x] quality — `chore(T249): …`
 - [ ] docs — `docs(T249): …`
 
 ## Learning path
@@ -124,3 +124,4 @@ No tutorial: the task teaches no new Rust idea. The docs step updates
 - 2026-12-23 — Failing tests committed. They do not compile until the models step adds `PAGE_LIMIT`, `PAGE_BUTTONS`, `page_count`, `file_version` and `snapshot_version`; with temporary stubs of those they compiled and failed on the missing behaviour. `drawing_on_a_far_page_gets_a_file` passed with the stubs, because page 8 was refused and the line went to page 1: it guards the `0..PAGE_COUNT` loop of `drawing_store.rs` once the pages grow.
 - 2026-12-23 — Models committed; every caller uses the new names, so the shell files are done. Left for the behaviour step, all in `draw-core`: `Pages::new` and `empty_pages` still make `FIXED_PAGES` slots and `go_to_page` does not grow them; `file_version` and `snapshot_version` are stubs that give `VERSION`, still 1 and 3; `total` is neither written nor read (`write_file`, `read_file`, `write_pages`, `read_pages`, `DocFile::page_count`); the module comments of `file.rs` and `snapshot.rs`. Remove the two `allow(clippy::unused_self)` with the stubs.
 - 2026-12-23 — Behaviour committed: the pages grow, `total` is written and read, and both formats pick the smallest version. `snapshot::read_page_range` reads `current` and `total` for the file and the snapshot; `file::read_pages_head` serves both `read_file` and `DocFile::page_count`. Left: the quality step (`scripts/check.sh`), then the docs step.
+- 2026-12-23 — Quality committed: `scripts/check.sh` and `scripts/android.sh check` are green. Clippy asked for two changes in test code (a type alias in `file.rs`, `split_inclusive` in `snapshot.rs`); what the tests check is the same. Left: the docs step.

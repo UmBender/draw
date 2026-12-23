@@ -2375,10 +2375,9 @@ mod tests {
         // Arrange: the sections before `[pages]` did not change.
         let new = Editor::new().snapshot().to_text();
         let before: String = new
-            .lines()
+            .split_inclusive('\n')
             .take(line_of(&new, "[pages]"))
             .skip(1)
-            .map(|l| format!("{l}\n"))
             .collect();
         let page = "[page]\nindex 2\ncamera 5.0 6.0 2.0\nnumber 1\nselection\n\
                     [document]\nnext-id 1\nshape 0 line 0 3.0 20.0 30.0 220.0 90.0\n\
