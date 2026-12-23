@@ -54,6 +54,8 @@ use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
 use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
+use crate::shell::drawings::Trashed;
+use crate::shell::drawings_screen::{DrawingsScreen, ScreenRequest};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
@@ -639,6 +641,8 @@ struct Gathered {
     had_input: bool,
     /// Back was pressed on the bare canvas (T245).
     leave: bool,
+    /// Back was pressed on the bare canvas: open the drawings (T247).
+    open_drawings: bool,
     /// Effects queued by the control automaton during this frame's input.
     effects: Vec<Effect>,
 }
@@ -994,6 +998,7 @@ fn gather_input<P: Platform>(
         mark_asked,
         had_input,
         leave: backs.leave,
+        open_drawings: backs.open_drawings,
         effects: std::mem::take(&mut state.effects),
     }
 }
@@ -2209,6 +2214,12 @@ pub struct TabletShell {
     export_asked: Option<ExportRequest>,
     /// The export the platform is doing (T244).
     export_sent: Option<SentExport>,
+    /// The drawings screen, while it is open (T247).
+    pub drawings: Option<DrawingsScreen>,
+    /// The last deleted drawing, for *Undo* (T247).
+    pub trashed: Option<Trashed>,
+    /// What the screen asked for, until the loop does it (T247).
+    pub drawing_asked: Option<ScreenRequest>,
 }
 
 /// An export handed to the platform, until its result arrives (T244).
@@ -2344,6 +2355,9 @@ impl TabletShell {
             ime_restart: false,
             export_asked: None,
             export_sent: None,
+            drawings: None,
+            trashed: None,
+            drawing_asked: None,
         }
     }
 

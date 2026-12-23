@@ -29,6 +29,8 @@ pub enum BackLayer {
     Selection,
     /// Nothing but the canvas.
     Canvas,
+    /// The drawings screen (T247).
+    Drawings,
 }
 
 /// What one Back did.
@@ -40,6 +42,8 @@ pub enum BackOutcome {
     Closed,
     /// There was no layer: the app has to go to the background.
     Leave,
+    /// The canvas was bare: the drawings screen has to open (T247).
+    OpenDrawings,
 }
 
 /// What the Backs of one turn of the loop did together.
@@ -49,6 +53,8 @@ pub struct BackTurn {
     pub dirty: bool,
     /// The app has to go to the background.
     pub leave: bool,
+    /// The drawings screen has to open.
+    pub open_drawings: bool,
 }
 
 /// What one Back would act on. `touching`: a finger is down on the interface.
@@ -111,6 +117,7 @@ pub fn back(
             editor.apply(Command::Cancel);
         }
         BackLayer::Canvas => return BackOutcome::Leave,
+        BackLayer::Drawings => todo!(),
     }
     BackOutcome::Closed
 }
@@ -133,6 +140,7 @@ pub fn serve<P: Platform>(
             BackOutcome::Ignored => {}
             BackOutcome::Closed => turn.dirty = true,
             BackOutcome::Leave => turn.leave = true,
+            BackOutcome::OpenDrawings => turn.open_drawings = true,
         }
     }
     turn

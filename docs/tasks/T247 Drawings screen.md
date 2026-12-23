@@ -165,7 +165,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, screen: &DrawingsScreen, previews: &
 
 - [x] spec — `docs(T247): …`
 - [x] tests — `test(T247): …`
-- [ ] models — `feat(T247): …`
+- [x] models — `feat(T247): …`
 - [ ] behaviour — `feat(T247): …`
 - [ ] quality — `chore(T247): …`
 - [ ] docs — `docs(T247): …`

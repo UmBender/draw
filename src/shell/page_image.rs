@@ -186,6 +186,22 @@ pub fn render<G: Gpu>(
     })
 }
 
+/// Page `page` as an image of exactly `size`: content and margin centred, and
+/// never above [`PIXELS_PER_UNIT`].
+///
+/// # Errors
+///
+/// As [`render`].
+pub fn thumbnail<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    page: usize,
+    size: (u32, u32),
+    samples: u8,
+) -> Result<PageImage, ExportError> {
+    todo!()
+}
+
 #[cfg(test)]
 // The committed tests assert emptiness with `is_empty`.
 #[allow(clippy::assert_is_empty)]

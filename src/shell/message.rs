@@ -42,6 +42,8 @@ pub enum MessageAction {
     ExportSvgAgain,
     /// Repeat an export of the export menu (T244).
     ExportAgain(ExportRequest),
+    /// Bring the deleted drawing back (T247).
+    RestoreDrawing,
 }
 
 impl MessageAction {
@@ -49,7 +51,7 @@ impl MessageAction {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Undo { .. } => "Undo",
+            Self::Undo { .. } | Self::RestoreDrawing => "Undo",
             Self::SaveAgain
             | Self::ExportPngAgain
             | Self::ExportSvgAgain
@@ -65,7 +67,7 @@ impl MessageAction {
             Self::SaveAgain => Some(Command::SaveFile),
             Self::ExportPngAgain => Some(Command::ExportView),
             Self::ExportSvgAgain => Some(Command::ExportSvg),
-            Self::ExportAgain(_) => None,
+            Self::ExportAgain(_) | Self::RestoreDrawing => None,
         }
     }
 }

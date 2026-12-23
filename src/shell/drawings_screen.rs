@@ -1,5 +1,260 @@
 //! The screen with a card for each drawing (T247, ADR-T247-1).
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime};
+
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::shell::app::TabletShell;
+use crate::shell::drawing_store::DrawingStore;
+use crate::shell::drawings::{DrawingEntry, Trashed};
+use crate::shell::render_ctx::RenderCtx;
+
+/// Width and height of a preview, in pixels.
+pub const PREVIEW_SIZE: (u32, u32) = (480, 300);
+
+/// The folder of the previews, inside the state folder.
+pub const PREVIEWS_DIR: &str = "previews";
+
+/// How far a finger may move and still tap, in dp.
+pub const TAP_SLOP_DP: f32 = 10.0;
+
+/// What the screen asks the app to do with the drawings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreenRequest {
+    /// Open this drawing.
+    Open(PathBuf),
+    /// Start an empty drawing.
+    New,
+    /// Give a drawing the name in the field.
+    Rename {
+        /// The drawing.
+        path: PathBuf,
+        /// The name as typed.
+        typed: String,
+    },
+    /// Copy a drawing.
+    Duplicate(PathBuf),
+    /// Move a drawing to the trash.
+    Delete(PathBuf),
+    /// Bring a deleted drawing back.
+    Restore(Trashed),
+}
+
+/// A row of the menu of a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAction {
+    /// Open the rename field.
+    Rename,
+    /// Copy the drawing.
+    Duplicate,
+    /// Delete the drawing.
+    Delete,
+}
+
+/// The text field that renames a drawing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameField {
+    /// The drawing being renamed.
+    pub path: PathBuf,
+    /// The name in the field.
+    pub text: String,
+    /// Why the name was refused, until the next edit.
+    pub error: Option<String>,
+}
+
+/// A pointer that is down on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Press {
+    start: Vec2,
+    last: Vec2,
+    scrolling: bool,
+}
+
+/// The state of the drawings screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawingsScreen {
+    /// The drawings, newest first.
+    pub entries: Vec<DrawingEntry>,
+    /// The file of the open drawing.
+    pub open: Option<PathBuf>,
+    /// How far the grid is scrolled, in dp.
+    pub scroll: f32,
+    /// The entry whose menu is open.
+    pub menu: Option<usize>,
+    /// The rename field, while it is open.
+    pub rename: Option<RenameField>,
+    press: Option<Press>,
+}
+
+impl DrawingsScreen {
+    /// The screen over the drawings of `files_dir`.
+    #[must_use]
+    pub fn new(files_dir: &Path, open: Option<&Path>) -> Self {
+        todo!()
+    }
+
+    /// Reads the list again, closes the menu, keeps the scroll in range.
+    pub fn refresh(&mut self, files_dir: &Path, open: Option<&Path>) {
+        todo!()
+    }
+
+    /// Whether anything changed, and what to do. Swallows every event.
+    pub fn handle(
+        &mut self,
+        event: &InputEvent,
+        viewport: Vec2,
+        insets: SafeInsets,
+    ) -> (bool, Option<ScreenRequest>) {
+        todo!()
+    }
+
+    /// Forgets the press.
+    pub fn cancel_press(&mut self) {
+        todo!()
+    }
+
+    /// Closes the rename field, else the menu. False when neither is open.
+    pub fn close_top(&mut self) -> bool {
+        todo!()
+    }
+}
+
+/// Where one card is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardLayout {
+    /// The entry it shows.
+    pub index: usize,
+    /// The whole card.
+    pub card: Aabb,
+    /// The preview.
+    pub preview: Aabb,
+    /// The `⋯` button.
+    pub more: Aabb,
+    /// Whether it is the open drawing.
+    pub open: bool,
+}
+
+/// Where the rename panel is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenameLayout {
+    /// The whole panel.
+    pub panel: Aabb,
+    /// The text field.
+    pub field: Aabb,
+    /// The button that closes it.
+    pub cancel: Aabb,
+    /// The button that renames.
+    pub confirm: Aabb,
+}
+
+/// Where everything on the screen is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenLayout {
+    /// *New drawing*.
+    pub new_button: Aabb,
+    /// The area the grid shows in.
+    pub clip: Aabb,
+    /// Cards in a row.
+    pub columns: usize,
+    /// The largest scroll.
+    pub max_scroll: f32,
+    /// Only the cards that meet `clip`.
+    pub cards: Vec<CardLayout>,
+    /// The rows of the card menu, while it is open.
+    pub menu: Option<[(CardAction, Aabb); 3]>,
+    /// The rename panel, while it is open.
+    pub rename: Option<RenameLayout>,
+}
+
+/// The layout of `screen` in `viewport`.
+#[must_use]
+pub fn layout(screen: &DrawingsScreen, viewport: Vec2, insets: SafeInsets) -> ScreenLayout {
+    todo!()
+}
+
+/// The date of a card: `Today`, `Yesterday`, `18 Dec` or `18 Dec 2025`.
+#[must_use]
+pub fn date_label(modified: SystemTime, now: SystemTime) -> String {
+    todo!()
+}
+
+/// Does `request` and says how it went through `shell`.
+pub fn serve(
+    request: ScreenRequest,
+    shell: &mut TabletShell,
+    store: &mut DrawingStore,
+    editor: &mut Editor,
+    files_dir: &Path,
+    unix_secs: u64,
+    now: Instant,
+) {
+    todo!()
+}
+
+/// The preview textures of the cards, and the folder that keeps them.
+pub struct Previews<G: Gpu> {
+    dir: Option<PathBuf>,
+    /// By [`preview_file`]; `None` is a drawing that has no preview.
+    textures: HashMap<String, Option<G::Texture>>,
+    rendered: u32,
+}
+
+impl<G: Gpu> Previews<G> {
+    /// Previews kept in `dir`, or only in memory.
+    #[must_use]
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        todo!()
+    }
+
+    /// Makes or loads at most one missing preview of `cards`; drops the
+    /// textures of the others. True when one was missing: draw, then call
+    /// again.
+    pub fn step(&mut self, ctx: &mut RenderCtx<G>, cards: &[&DrawingEntry], samples: u8) -> bool {
+        todo!()
+    }
+
+    /// The preview of `entry`, if it is made.
+    #[must_use]
+    pub fn texture(&self, entry: &DrawingEntry) -> Option<&G::Texture> {
+        todo!()
+    }
+
+    /// How many were rendered from a drawing, not read from the folder.
+    #[must_use]
+    pub fn rendered(&self) -> u32 {
+        todo!()
+    }
+
+    /// Removes the files in the folder that no entry names.
+    pub fn prune(&self, entries: &[DrawingEntry]) {
+        todo!()
+    }
+}
+
+/// The file name of the preview of `entry`.
+#[must_use]
+pub fn preview_file(entry: &DrawingEntry) -> String {
+    todo!()
+}
+
+/// Draws the screen.
+pub fn draw<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    screen: &DrawingsScreen,
+    previews: &Previews<G>,
+    viewport: Vec2,
+    insets: SafeInsets,
+    now: SystemTime,
+) {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
