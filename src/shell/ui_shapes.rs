@@ -359,6 +359,12 @@ impl Icon {
         Self::Minimap,
         Self::ClearBackground,
         Self::Export,
+        Self::Drawing,
+        Self::Drawings,
+        Self::Rename,
+        Self::Settings,
+        Self::Commands,
+        Self::ClearPage,
     ];
 
     /// Maps an editor [`Tool`] to its corresponding vector [`Icon`].
@@ -951,6 +957,62 @@ fn build_clear_background(c: IconCanvas, out: &mut Vec<Triangle>) {
     c.seg(out, (4.0, 4.0), (20.0, 20.0));
 }
 
+/// A sheet with a folded corner.
+fn build_drawing(c: IconCanvas, out: &mut Vec<Triangle>) {
+    let sheet = [
+        (6.0, 3.5),
+        (14.5, 3.5),
+        (18.5, 7.5),
+        (18.5, 20.5),
+        (6.0, 20.5),
+    ];
+    c.poly(out, &sheet, true);
+    c.poly(out, &[(14.0, 3.5), (14.0, 8.0), (18.5, 8.0)], false);
+}
+
+/// Four cards.
+fn build_drawings(c: IconCanvas, out: &mut Vec<Triangle>) {
+    for (x, y) in [(3.5, 3.5), (13.5, 3.5), (3.5, 13.5), (13.5, 13.5)] {
+        c.rect_ring(out, x, y, x + 7.0, y + 7.0, 1.5);
+    }
+}
+
+/// A pencil over a line.
+fn build_rename(c: IconCanvas, out: &mut Vec<Triangle>) {
+    let pencil = [
+        (5.0, 16.0),
+        (5.0, 13.0),
+        (15.0, 3.0),
+        (18.0, 6.0),
+        (8.0, 16.0),
+    ];
+    c.poly(out, &pencil, true);
+    c.seg(out, (4.0, 20.5), (20.0, 20.5));
+}
+
+/// Three sliders.
+fn build_settings(c: IconCanvas, out: &mut Vec<Triangle>) {
+    for (y, x) in [(6.0, 15.0), (12.0, 8.0), (18.0, 13.0)] {
+        c.seg(out, (4.0, y), (20.0, y));
+        c.ring(out, x, y, 2.2);
+    }
+}
+
+/// A list with its bullets.
+fn build_commands(c: IconCanvas, out: &mut Vec<Triangle>) {
+    for y in [6.0, 12.0, 18.0] {
+        c.seg(out, (4.0, y), (5.0, y));
+        c.seg(out, (9.5, y), (20.0, y));
+    }
+}
+
+/// A page with a cross.
+fn build_clear_page(c: IconCanvas, out: &mut Vec<Triangle>) {
+    c.rect_ring(out, 5.0, 3.5, 19.0, 20.5, 2.0);
+    c.seg(out, (9.0, 9.0), (15.0, 15.0));
+    c.seg(out, (15.0, 9.0), (9.0, 15.0));
+}
+
 /// Builds pure screen-space triangles for `icon` fitted strictly inside
 /// `bounds` using `stroke_width`. Returns empty for degenerate or non-finite
 /// inputs.
@@ -1027,12 +1089,12 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
             c.rect_fill(&mut out, 13.0, 11.5, 18.5, 16.5, 1.0);
         }
         Icon::ClearBackground => build_clear_background(c, &mut out),
-        Icon::Drawing
-        | Icon::Drawings
-        | Icon::Rename
-        | Icon::Settings
-        | Icon::Commands
-        | Icon::ClearPage => todo!(),
+        Icon::Drawing => build_drawing(c, &mut out),
+        Icon::Drawings => build_drawings(c, &mut out),
+        Icon::Rename => build_rename(c, &mut out),
+        Icon::Settings => build_settings(c, &mut out),
+        Icon::Commands => build_commands(c, &mut out),
+        Icon::ClearPage => build_clear_page(c, &mut out),
     }
     out
 }

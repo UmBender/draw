@@ -10,7 +10,7 @@ use crate::shell::{ui_shapes, ui_text};
 use crate::core::command::Command;
 use crate::core::command_palette::{CommandPalette, VISIBLE_ROWS, chord_label, visible_window};
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::{InputEvent, PointerButton};
+use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::core::keymap::{KeyChord, Topic, topic_of};
 use crate::shell::render::{hex_color, hex_color_alpha};
 use crate::shell::render_ctx::RenderCtx;
@@ -225,13 +225,6 @@ pub fn touch_chip_radius(rect: Aabb) -> f32 {
     }
 }
 
-/// Returns whether a touch palette [`QuickAction`] is destructive and should
-/// render with `theme::RED` warning tint.
-#[must_use]
-pub fn quick_action_is_destructive(action: QuickAction) -> bool {
-    action == QuickAction::ClearPage
-}
-
 /// Returns whether a [`Command`] row in the touch palette is destructive and
 /// should render with `theme::RED` warning tint.
 #[must_use]
@@ -299,16 +292,6 @@ impl PaletteCategory {
 /// palette (M3, L2, ADR-T231-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickAction {
-    /// Save the `.draw` document (`Command::SaveFile`).
-    SaveFile,
-    /// Export the current view as PNG (`Command::ExportView`).
-    ExportPng,
-    /// Export the drawing as SVG (`Command::ExportSvg`).
-    ExportSvg,
-    /// Clear all unlocked shapes on the active page (`Command::ClearAll`).
-    ClearPage,
-    /// Unlock every locked shape (`Command::UnlockAll`).
-    UnlockAll,
     /// Toggle finger-draws mode (`P2`).
     ToggleFingerDraws,
     /// Move the floating tablet dock to a chosen edge (`L2`).
@@ -442,14 +425,8 @@ const TOUCH_HEADER_DP: f32 = 36.0;
 /// Text size for quick action and category chip labels in logical pixels.
 const TOUCH_CHIP_TEXT_PX: u16 = 14;
 
-/// Static quick document and layout actions shown at the top of the touch
-/// command palette in display order.
-const TOUCH_QUICK_ACTIONS: [(QuickAction, &str); 10] = [
-    (QuickAction::SaveFile, "Save"),
-    (QuickAction::ExportPng, "PNG"),
-    (QuickAction::ExportSvg, "SVG"),
-    (QuickAction::ClearPage, "Clear"),
-    (QuickAction::UnlockAll, "Unlock"),
+/// The quick layout actions of the settings view, in display order.
+const TOUCH_QUICK_ACTIONS: [(QuickAction, &str); 5] = [
     (QuickAction::ToggleFingerDraws, "Finger"),
     (QuickAction::SetDockEdge(DockEdge::Top), "Top"),
     (QuickAction::SetDockEdge(DockEdge::Left), "Left"),
@@ -528,14 +505,18 @@ pub fn touch_layout(
     let inner_bottom = (panel.max.y - TOUCH_PANEL_PAD_DP).max(panel.min.y);
     let y = (panel.min.y + TOUCH_PANEL_PAD_DP + TOUCH_HEADER_DP + MIN_GAP_DP).min(inner_bottom);
 
-    let (qa_rects, y) = layout_touch_grid(
-        TOUCH_QUICK_ACTIONS.len(),
-        5,
-        inner_x,
-        inner_right,
-        y,
-        inner_bottom,
-    );
+    let settings = state.view == PaletteView::Settings;
+    let (shown_actions, shown_chips) = if settings {
+        (TOUCH_QUICK_ACTIONS.len(), 0)
+    } else {
+        (0, PaletteCategory::ALL.len())
+    };
+    // An empty grid takes no row.
+    let (qa_rects, y) = if settings {
+        layout_touch_grid(shown_actions, 5, inner_x, inner_right, y, inner_bottom)
+    } else {
+        (Vec::new(), y)
+    };
     let quick_actions = TOUCH_QUICK_ACTIONS
         .iter()
         .zip(qa_rects)
@@ -547,7 +528,7 @@ pub fn touch_layout(
         .collect();
 
     let (chip_rects, y) = layout_touch_grid(
-        PaletteCategory::ALL.len(),
+        shown_chips,
         PaletteCategory::ALL.len(),
         inner_x,
         inner_right,
@@ -563,7 +544,7 @@ pub fn touch_layout(
     let list_clip = Aabb::from_corners(Vec2::new(inner_x, y), Vec2::new(inner_right, inner_bottom));
     let filtered: Vec<_> = palette
         .rows()
-        .filter(|(_, cmd, _)| state.category.matches(*cmd))
+        .filter(|(_, cmd, _)| !settings && state.category.matches(*cmd))
         .collect();
     let total_rows = filtered.len();
     let content_height = total_rows as f32 * TOUCH_ROW_DP;
@@ -666,6 +647,21 @@ pub fn route_touch_palette(
     state: &mut TouchPaletteState,
     event: InputEvent,
 ) -> TouchPaletteRoute {
+    // The settings have no query to type in.
+    let typed = match event {
+        InputEvent::KeyDown { key, .. } => key != Key::Escape,
+        InputEvent::Char { .. } | InputEvent::Paste(_) | InputEvent::PasteGrid(_) => true,
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerMove { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Resize { .. } => false,
+    };
+    if typed && state.view == PaletteView::Settings {
+        return TouchPaletteRoute::Swallow;
+    }
     match event {
         InputEvent::PointerDown {
             pos,
@@ -761,36 +757,16 @@ fn draw_touch_quick_actions<G: Gpu>(
     let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
     let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
     let key_fill = hex_color(theme::MENU_KEY_FILL);
-    let danger = hex_color(theme::RED);
-    let danger_ring = hex_color_alpha(theme::RED, theme::MENU_BORDER_ALPHA);
 
     for btn in actions {
         let active = match btn.action {
             QuickAction::ToggleFingerDraws => finger_draws,
             QuickAction::SetDockEdge(e) => e == dock_edge,
             QuickAction::ToggleHandedness => handedness == Handedness::LeftHanded,
-            QuickAction::SaveFile
-            | QuickAction::ExportPng
-            | QuickAction::ExportSvg
-            | QuickAction::ClearPage
-            | QuickAction::UnlockAll => false,
         };
-        let destructive = quick_action_is_destructive(btn.action);
         let fill = if active { active_fill } else { key_fill };
-        let ring_color = if active {
-            accent
-        } else if destructive {
-            danger_ring
-        } else {
-            edge
-        };
-        let label_color = if active {
-            bright
-        } else if destructive {
-            danger
-        } else {
-            text
-        };
+        let ring_color = if active { accent } else { edge };
+        let label_color = if active { bright } else { text };
         ui_shapes::fill(ctx, btn.rect, TOUCH_CONTROL_RADIUS_DP, fill);
         ui_shapes::ring(ctx, btn.rect, TOUCH_CONTROL_RADIUS_DP, 1.0, ring_color);
         let label = match btn.action {
@@ -798,13 +774,7 @@ fn draw_touch_quick_actions<G: Gpu>(
                 Handedness::RightHanded => "R-Hand",
                 Handedness::LeftHanded => "L-Hand",
             },
-            QuickAction::SaveFile
-            | QuickAction::ExportPng
-            | QuickAction::ExportSvg
-            | QuickAction::ClearPage
-            | QuickAction::UnlockAll
-            | QuickAction::ToggleFingerDraws
-            | QuickAction::SetDockEdge(_) => btn.label,
+            QuickAction::ToggleFingerDraws | QuickAction::SetDockEdge(_) => btn.label,
         };
         draw_centered_label(ctx, label, btn.rect, TOUCH_CHIP_TEXT_PX, label_color);
     }

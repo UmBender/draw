@@ -89,19 +89,25 @@ pub struct RenameField {
 impl RenameField {
     /// Adds a typed character. True when the field changed.
     pub fn type_char(&mut self, ch: char) -> bool {
-        todo!("{ch}")
+        if ch.is_control() || self.text.chars().count() >= MAX_NAME_CHARS {
+            return false;
+        }
+        self.text.push(ch);
+        self.error = None;
+        true
     }
 
     /// Removes the last character.
     pub fn backspace(&mut self) {
-        todo!()
+        self.text.pop();
+        self.error = None;
     }
 }
 
 /// Where the rename panel of the canvas is (T248).
 #[must_use]
 pub fn rename_layout(viewport: Vec2, insets: SafeInsets) -> RenameLayout {
-    todo!("{viewport:?} {insets:?}")
+    Grid::new(0, viewport, insets).rename()
 }
 
 /// A pointer that is down on the screen.
@@ -327,15 +333,9 @@ impl DrawingsScreen {
     }
 
     fn type_char(&mut self, ch: char) -> bool {
-        let Some(field) = self.rename.as_mut() else {
-            return false;
-        };
-        if ch.is_control() || field.text.chars().count() >= MAX_NAME_CHARS {
-            return false;
-        }
-        field.text.push(ch);
-        field.error = None;
-        true
+        self.rename
+            .as_mut()
+            .is_some_and(|field| field.type_char(ch))
     }
 
     fn key(&mut self, key: Key) -> (bool, Option<ScreenRequest>) {
@@ -346,8 +346,7 @@ impl DrawingsScreen {
         } else if key == Key::Backspace
             && let Some(field) = self.rename.as_mut()
         {
-            field.text.pop();
-            field.error = None;
+            field.backspace();
             (true, None)
         } else {
             (false, None)
@@ -626,8 +625,26 @@ pub fn serve(
                 (renamed, _) => renamed,
             }
         }
-        ScreenRequest::RenameOpen { typed } => todo!("{typed}"),
-        ScreenRequest::Duplicate(path) => duplicate(&path, store, editor),
+        ScreenRequest::RenameOpen { typed } => {
+            match (store.rename_open(editor, &typed), shell.renaming.as_mut()) {
+                (Ok(()), _) => {
+                    shell.renaming = None;
+                    Ok(())
+                }
+                (Err(error), Some(field)) => {
+                    field.error = Some(error.to_string());
+                    Ok(())
+                }
+                (Err(error), None) => Err(error),
+            }
+        }
+        ScreenRequest::Duplicate(path) => duplicate(&path, store, editor).map(|()| {
+            // The screen shows the copy; the canvas has to say it.
+            if shell.drawings.is_none() {
+                let text = format!("{} duplicated", drawings::name_of(&path));
+                shell.messages.show(Message::done(text), now);
+            }
+        }),
         ScreenRequest::Delete(path) => {
             delete(&path, store, editor, files_dir, unix_secs).map(|trashed| {
                 let text = format!("{} deleted", drawings::name_of(&path));
@@ -822,7 +839,7 @@ pub fn preview_file(entry: &DrawingEntry) -> String {
 }
 
 /// `text`, cut with `…` to fit `width`.
-fn cut(text: &str, px: u16, width: f32) -> String {
+pub(crate) fn cut(text: &str, px: u16, width: f32) -> String {
     if ui_text::measure(text, px).width <= width {
         return text.to_owned();
     }

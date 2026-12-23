@@ -49,13 +49,15 @@ use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
 use crate::shell::backend::{self, Backend};
-use crate::shell::command_palette::{self, QuickAction, TouchPaletteRoute, TouchPaletteState};
+use crate::shell::command_palette::{
+    self, PaletteView, QuickAction, TouchPaletteRoute, TouchPaletteState,
+};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
-use crate::shell::drawing_menu::OpenDrawing;
+use crate::shell::drawing_menu::{self, OpenDrawing};
 use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
-use crate::shell::drawings::Trashed;
+use crate::shell::drawings::{self, Trashed};
 use crate::shell::drawings_screen::{self, DrawingsScreen, Previews, RenameField, ScreenRequest};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
@@ -78,7 +80,9 @@ use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
 use crate::shell::sheet;
 use crate::shell::tablet;
-use crate::shell::tablet_ui::{self, Handedness, TabletRoute, TabletUiState, TouchMetrics};
+use crate::shell::tablet_ui::{
+    self, ActivePopover, Handedness, TabletRoute, TabletUiState, TouchMetrics,
+};
 use crate::shell::toolbar::{self, Route};
 use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
 use crate::shell::{ui_shapes, ui_text};
@@ -734,8 +738,11 @@ fn try_route_finger_to_tablet_ui(
     safe_dpi: f32,
 ) -> Option<bool> {
     // The drawings screen covers the canvas: every tool is the interface's.
-    let screen = state.tablet_shell.drawings.is_some();
-    if !state.tablet_shell.enabled || (sample.tool != ToolType::Finger && !screen) {
+    // So is the rename field of the canvas, and a pointer the interface holds
+    // stays with it until it goes up.
+    let screen = state.tablet_shell.drawings.is_some() || state.tablet_shell.renaming.is_some();
+    let held = state.ui_finger_id == Some(sample.pointer_id);
+    if !state.tablet_shell.enabled || (sample.tool != ToolType::Finger && !screen && !held) {
         return None;
     }
     let pos = Vec2::new(sample.x / safe_dpi, sample.y / safe_dpi);
@@ -751,10 +758,10 @@ fn try_route_finger_to_tablet_ui(
                 }
                 return Some(false);
             }
+            // The router saw it go down, so it has to see it end.
+            TouchPhase::Up | TouchPhase::Cancel => return None,
             TouchPhase::Down
             | TouchPhase::Move
-            | TouchPhase::Up
-            | TouchPhase::Cancel
             | TouchPhase::HoverEnter
             | TouchPhase::HoverMove
             | TouchPhase::HoverExit => return Some(false),
@@ -1111,6 +1118,7 @@ pub async fn run<P: Platform, G: Gpu>(
         if gathered.leave {
             back::leave(&mut platform, &mut store, &editor);
         }
+        gathered.dirty |= refresh_drawing_menu(&mut input.tablet_shell, &mut store, &editor);
         gathered.dirty |= show_drawings(
             &mut platform,
             &mut ctx,
@@ -1240,6 +1248,29 @@ fn serve_drawings(
     true
 }
 
+/// Gives the dock and its menu the open drawing. True when what they show
+/// changed.
+fn refresh_drawing_menu(
+    shell: &mut TabletShell,
+    store: &mut Option<DrawingStore>,
+    editor: &Editor,
+) -> bool {
+    if !shell.enabled {
+        return false;
+    }
+    let path = store.as_ref().and_then(DrawingStore::path);
+    let name = path.map_or_else(
+        || {
+            let unix_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            drawings::default_name(unix_secs)
+        },
+        drawings::name_of,
+    );
+    drawing_menu::refresh(shell, store.as_mut(), editor, name)
+}
+
 /// Opens the drawings screen when Back asked for it, and makes its next
 /// preview. Returns whether what is shown changed.
 #[allow(clippy::too_many_arguments)]
@@ -1255,6 +1286,14 @@ fn show_drawings<P: Platform, G: Gpu>(
 ) -> bool {
     let shell = &mut input.tablet_shell;
     let mut dirty = false;
+    if std::mem::take(&mut shell.drawings_asked) {
+        // Asked from the menu: the app stays, folder or not.
+        if !open_drawings(shell, store, editor, &frame.previews) {
+            let message = Message::failed("There is no folder for drawings".to_owned());
+            shell.messages.show(message, Instant::now());
+        }
+        dirty = true;
+    }
     if asked {
         if open_drawings(shell, store, editor, &frame.previews) {
             dirty = true;
@@ -2617,7 +2656,7 @@ fn say_if_cleared(editor: &Editor, shell: &mut TabletShell, before: u64) {
 }
 
 /// Applies `command` from the tablet interface; a clear says what it did.
-fn apply_and_report(
+pub(crate) fn apply_and_report(
     editor: &mut Editor,
     shell: &mut TabletShell,
     command: crate::core::command::Command,
@@ -2640,11 +2679,6 @@ fn dispatch_touch_quick_action(
     effects: &mut Vec<Effect>,
 ) -> bool {
     let cmd = match action {
-        QuickAction::SaveFile => Some(crate::core::command::Command::SaveFile),
-        QuickAction::ExportPng => Some(crate::core::command::Command::ExportView),
-        QuickAction::ExportSvg => Some(crate::core::command::Command::ExportSvg),
-        QuickAction::ClearPage => Some(crate::core::command::Command::ClearAll),
-        QuickAction::UnlockAll => Some(crate::core::command::Command::UnlockAll),
         QuickAction::ToggleFingerDraws => {
             shell.finger_draws = !shell.finger_draws;
             None
@@ -2720,15 +2754,27 @@ pub fn dispatch_with_shell(
         return changed;
     }
 
+    if !matches!(event, InputEvent::Resize { .. }) && shell.renaming.is_some() {
+        return drawing_menu::handle_rename(shell, &event, editor.viewport());
+    }
+
+    // The chord that opens the palette shows the commands.
+    if editor.palette().is_none() {
+        shell.palette.view = PaletteView::Commands;
+    }
+    let was_open = shell.ui.popover == ActivePopover::Drawing;
     let metrics = TouchMetrics::for_dpi(shell.dpi);
-    match tablet_ui::route(
+    let route = tablet_ui::route(
         editor.viewport(),
         shell.insets,
         metrics,
         &mut shell.ui,
         editor,
         event,
-    ) {
+    );
+    // Opening the menu writes what waits, so *Saved* is true when shown.
+    shell.save_asked |= !was_open && shell.ui.popover == ActivePopover::Drawing;
+    match route {
         TabletRoute::Forward(ev) => {
             shell.canvas_pressed |= matches!(
                 ev,
@@ -2758,22 +2804,7 @@ pub fn dispatch_with_shell(
             shell.export_asked = Some(request);
             true
         }
-        TabletRoute::DrawingMenu(action) => todo!("{action:?}"),
-        TabletRoute::OpenPalette => {
-            shell.palette.reset();
-            step_editor(
-                editor,
-                InputEvent::KeyDown {
-                    key: Key::P,
-                    mods: Modifiers {
-                        shift: true,
-                        ctrl: true,
-                        alt: false,
-                    },
-                },
-                effects,
-            )
-        }
+        TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
         TabletRoute::ClearBackground => editor.set_background(None),
         TabletRoute::TexInsert { text, back } => {
             shell.ime_restart = true;
@@ -2784,6 +2815,23 @@ pub fn dispatch_with_shell(
             true
         }
     }
+}
+
+/// Opens the palette panel on `view`.
+pub(crate) fn open_palette(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    view: PaletteView,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    shell.palette.reset();
+    shell.palette.view = view;
+    let mods = Modifiers {
+        shift: true,
+        ctrl: true,
+        alt: false,
+    };
+    step_editor(editor, InputEvent::KeyDown { key: Key::P, mods }, effects)
 }
 
 /// Types `text` at the caret, then moves the caret `back` places left.
@@ -2853,7 +2901,9 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
     let tapped = std::mem::take(&mut state.tablet_shell.canvas_pressed);
     let was_editing = state.ime_sync.editing;
     let renaming = state.tablet_shell.drawings.as_ref();
-    let editing = editor.text_edit().is_some() || renaming.is_some_and(|s| s.rename.is_some());
+    let editing = editor.text_edit().is_some()
+        || renaming.is_some_and(|s| s.rename.is_some())
+        || state.tablet_shell.renaming.is_some();
     if let Some(visible) = state.ime_sync.step(editing, tapped) {
         platform.set_ime_visible(visible);
     }
@@ -3582,6 +3632,10 @@ fn draw_tablet_chrome<G: Gpu>(
             tablet_shell.ui.dock_edge,
             tablet_shell.ui.handedness,
         );
+    }
+    if let Some(field) = &tablet_shell.renaming {
+        let panel = drawings_screen::rename_layout(viewport, tablet_shell.insets);
+        drawings_screen::draw_rename(ctx, &panel, field);
     }
 }
 

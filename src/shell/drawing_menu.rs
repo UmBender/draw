@@ -1,15 +1,18 @@
 //! The menu on the name of the drawing (T248).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use draw_core::machine::Effect;
 
+use crate::core::command::Command;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
-use crate::shell::app::TabletShell;
+use crate::core::input::{InputEvent, Key, PointerButton};
+use crate::shell::app::{TabletShell, apply_and_report, open_palette};
+use crate::shell::command_palette::PaletteView;
 use crate::shell::drawing_store::DrawingStore;
-use crate::shell::tablet_ui::DockControl;
+use crate::shell::drawings_screen::{RenameField, ScreenRequest, rename_layout};
+use crate::shell::tablet_ui::{ActivePopover, DockControl, DockControlKind};
 use crate::shell::ui_shapes::Icon;
 
 /// Whether the open drawing is on disk.
@@ -27,13 +30,20 @@ impl SaveState {
     /// for drawings" when there is no store.
     #[must_use]
     pub fn of(store: Option<&DrawingStore>) -> Self {
-        todo!("{store:?}")
+        let failure = match store {
+            Some(store) => store.failure(),
+            None => Some("there is no folder for drawings"),
+        };
+        failure.map_or(Self::Saved, |reason| Self::NotSaved(reason.to_owned()))
     }
 
     /// `Saved`, or `Not saved: <reason>`.
     #[must_use]
     pub fn label(&self) -> String {
-        todo!()
+        match self {
+            Self::Saved => "Saved".to_owned(),
+            Self::NotSaved(reason) => format!("Not saved: {reason}"),
+        }
     }
 }
 
@@ -85,20 +95,88 @@ impl DrawingMenuAction {
     /// name.
     #[must_use]
     pub const fn label(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Rename => "Rename",
+            Self::New => "New drawing",
+            Self::AllDrawings => "All drawings",
+            Self::Duplicate => "Duplicate",
+            Self::FitToScreen => "Fit to screen",
+            Self::Settings => "Settings",
+            Self::AllCommands => "All commands",
+            Self::TryAgain => "Try again",
+        }
     }
 
     /// The icon of the control.
     #[must_use]
     pub const fn icon(self) -> Icon {
-        todo!()
+        match self {
+            Self::Rename => Icon::Rename,
+            Self::New => Icon::Plus,
+            Self::AllDrawings => Icon::Drawings,
+            Self::Duplicate => Icon::Duplicate,
+            Self::FitToScreen => Icon::FitView,
+            Self::Settings => Icon::Settings,
+            Self::AllCommands => Icon::Commands,
+            Self::TryAgain => Icon::Redo,
+        }
     }
+}
+
+const MENU_WIDTH: f32 = 330.0;
+const PAD: f32 = 12.0;
+const FIRST_ROW: f32 = 56.0;
+const ROW: f32 = 48.0;
+const AGAIN_WIDTH: f32 = 96.0;
+const AGAIN_GAP: f32 = 8.0;
+/// The rows under the first one.
+const MENU_ROWS: usize = DrawingMenuAction::ALL.len() - 1;
+
+/// The height of a menu with `rows` under the first one.
+fn height_of(rows: usize) -> f32 {
+    2.0 * PAD + FIRST_ROW + rows as f32 * ROW
 }
 
 /// Controls local to the popover, and its size.
 #[must_use]
 pub fn layout(safe: Aabb, save_failed: bool) -> (Vec2, Vec<DockControl>) {
-    todo!("{safe:?} {save_failed}")
+    let width = MENU_WIDTH.min(safe.width()).max(0.0);
+    let two_columns = height_of(MENU_ROWS) > safe.height();
+    let under = if two_columns {
+        MENU_ROWS.div_ceil(2)
+    } else {
+        MENU_ROWS
+    };
+    let control = |action, x: f32, y: f32, width: f32, height: f32| DockControl {
+        kind: DockControlKind::DrawingMenu(action),
+        rect: Aabb {
+            min: Vec2::new(x, y),
+            max: Vec2::new(x + width, y + height),
+        },
+    };
+    let content = (width - 2.0 * PAD).max(0.0);
+    let column = if two_columns { content * 0.5 } else { content };
+    let mut controls = Vec::with_capacity(DrawingMenuAction::ALL.len() + 1);
+    let mut rows = DrawingMenuAction::ALL.into_iter();
+    if let Some(first) = rows.next() {
+        let taken = if save_failed {
+            AGAIN_WIDTH + AGAIN_GAP
+        } else {
+            0.0
+        };
+        controls.push(control(first, PAD, PAD, content - taken, FIRST_ROW));
+    }
+    if save_failed {
+        let x = PAD + content - AGAIN_WIDTH;
+        let y = PAD + (FIRST_ROW - ROW) * 0.5;
+        controls.push(control(DrawingMenuAction::TryAgain, x, y, AGAIN_WIDTH, ROW));
+    }
+    for (index, action) in rows.enumerate() {
+        let x = PAD + (index / under) as f32 * column;
+        let y = PAD + FIRST_ROW + (index % under) as f32 * ROW;
+        controls.push(control(action, x, y, column, ROW));
+    }
+    (Vec2::new(width, height_of(under)), controls)
 }
 
 /// Does a row. `Command`s go through `effects` like the rest of the shell.
@@ -108,11 +186,38 @@ pub fn choose(
     shell: &mut TabletShell,
     effects: &mut Vec<Effect>,
 ) -> bool {
-    todo!(
-        "{action:?} {editor:?} {} {}",
-        shell.save_asked,
-        effects.len()
-    )
+    match action {
+        DrawingMenuAction::TryAgain => {
+            shell.save_asked = true;
+            return true;
+        }
+        DrawingMenuAction::Duplicate => {
+            let Some(path) = shell.open_drawing.path.clone() else {
+                return false;
+            };
+            shell.drawing_asked = Some(ScreenRequest::Duplicate(path));
+        }
+        DrawingMenuAction::Rename => {
+            shell.renaming = Some(RenameField {
+                path: shell.open_drawing.path.clone().unwrap_or_default(),
+                text: shell.open_drawing.name.clone(),
+                error: None,
+            });
+        }
+        DrawingMenuAction::New => shell.drawing_asked = Some(ScreenRequest::New),
+        DrawingMenuAction::AllDrawings => shell.drawings_asked = true,
+        DrawingMenuAction::FitToScreen => {
+            apply_and_report(editor, shell, Command::FitView, effects);
+        }
+        DrawingMenuAction::Settings => {
+            open_palette(editor, shell, PaletteView::Settings, effects);
+        }
+        DrawingMenuAction::AllCommands => {
+            open_palette(editor, shell, PaletteView::Commands, effects);
+        }
+    }
+    shell.ui.popover = ActivePopover::None;
+    true
 }
 
 /// Writes what waits when the menu was opened or *Try again* was tapped
@@ -120,16 +225,75 @@ pub fn choose(
 /// `shell.ui.save_failed`. True when what is shown changed.
 pub fn refresh(
     shell: &mut TabletShell,
-    store: Option<&mut DrawingStore>,
+    mut store: Option<&mut DrawingStore>,
     editor: &Editor,
     name: String,
 ) -> bool {
-    todo!("{} {store:?} {editor:?} {name}", shell.save_asked)
+    if std::mem::take(&mut shell.save_asked)
+        && let Some(store) = store.as_deref_mut()
+    {
+        store.flush(editor);
+    }
+    let store = store.as_deref();
+    let save = SaveState::of(store);
+    let failed = save != SaveState::Saved;
+    let next = OpenDrawing {
+        name,
+        path: store.and_then(DrawingStore::path).map(Path::to_path_buf),
+        save,
+    };
+    let changed = next != shell.open_drawing || failed != shell.ui.save_failed;
+    shell.open_drawing = next;
+    shell.ui.save_failed = failed;
+    changed
 }
 
 /// An event while the rename field is open on the canvas.
 pub fn handle_rename(shell: &mut TabletShell, event: &InputEvent, viewport: Vec2) -> bool {
-    todo!("{} {event:?} {viewport:?}", shell.save_asked)
+    let insets = shell.insets;
+    let Some(field) = shell.renaming.as_mut() else {
+        return false;
+    };
+    let (mut close, mut confirm) = (false, false);
+    let changed = match *event {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } => {
+            let panel = rename_layout(viewport, insets);
+            confirm = panel.confirm.contains(pos);
+            close = panel.cancel.contains(pos) || !panel.panel.contains(pos);
+            false
+        }
+        InputEvent::Char { ch, .. } => field.type_char(ch),
+        InputEvent::KeyDown { key, .. } => {
+            close = key == Key::Escape;
+            confirm = key == Key::Enter;
+            let erase = key == Key::Backspace;
+            if erase {
+                field.backspace();
+            }
+            erase
+        }
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerMove { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_)
+        | InputEvent::Resize { .. } => false,
+    };
+    if confirm {
+        let typed = field.text.clone();
+        shell.drawing_asked = Some(ScreenRequest::RenameOpen { typed });
+    }
+    if close {
+        shell.renaming = None;
+    }
+    changed || confirm || close
 }
 
 #[cfg(test)]
