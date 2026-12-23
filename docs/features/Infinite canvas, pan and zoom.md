@@ -1,7 +1,7 @@
 ---
 title: Infinite canvas, pan and zoom
 task: "[[T03 Camera]]"
-adrs: ["[[ADR-0013 World-space widths and zoom limits]]", "[[ADR-0004 Vector object model]]", "[[ADR-T08-1 Tool context and gesture overlay]]", "[[ADR-T106-1 Laser pointer in front of the editor]]", "[[ADR-T106-2 Laser key, fade and look]]", "[[ADR-T110-1 Minimap geometry, routing and overview cache]]"]
+adrs: ["[[ADR-0013 World-space widths and zoom limits]]", "[[ADR-0004 Vector object model]]", "[[ADR-T08-1 Tool context and gesture overlay]]", "[[ADR-T106-1 Laser pointer in front of the editor]]", "[[ADR-T106-2 Laser key, fade and look]]", "[[ADR-T110-1 Minimap geometry, routing and overview cache]]", "[[ADR-T250-1 Page operations sit above the histories of the pages]]"]
 tutorial: "[[03 Cameras - world space vs screen space]]"
 shortcuts: ["Mouse wheel", "Middle drag", "Space + drag", "Space + click in the minimap", "H", "0", "F", "Hold Q"]
 tags: [feature]
@@ -158,6 +158,31 @@ desktop no key or button goes to the seventh and later ones yet. Switching cance
 a gesture, closes an open text edit like `Esc`, is never an undo step and
 costs one re-render of the document layer. Export, snapping, numbering
 and `Ctrl+Backspace` act on the current page. See [[ADR-T116-1 Nine pages swapped into the editor]].
+
+### Page operations (T250)
+
+A page can be added after another one, duplicated, moved earlier or later,
+cleared and deleted. In the command palette of the tablet these are six rows
+about the current page; the desktop has no key or button for them yet.
+
+- The new page, the copy and the moved page are shown. After a deletion the
+  page that took its place is shown, or the last one when there is none;
+  deleting the only page leaves a blank one.
+- A copy has the shapes, view and number counter of the original, with an
+  empty undo history and no selection. A moved page keeps everything.
+- Clearing keeps locked shapes and the background.
+- With 500 pages, adding and duplicating are refused with a notice.
+
+Undo right after a page operation reverts it, and redo repeats it; several in
+a row are undone latest first. The next edit, undo or redo in a page's own
+history ends this, so a deleted page is then gone for good. So do opening a
+file and going to a page that does not exist yet. The log of page operations
+is not saved. See [[ADR-T250-1 Page operations sit above the histories of the pages]].
+
+In the code, `core::page_log::PageLog` holds the edit that reverts each
+operation, above the per-page histories; `Editor::apply_page_edit` applies one
+and returns its inverse. The command is `Command::Page(PageAction, page)`,
+where `None` means the current page.
 
 ## Limits
 
