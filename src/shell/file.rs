@@ -267,9 +267,10 @@ mod tests {
     #[test]
     fn open_of_a_truncated_newer_or_binary_file_is_refused_and_untouched() {
         let dir = temp_dir("bad");
+        let newer = format!("draw-file {}\n", crate::core::file::VERSION + 1);
         let cases: [(&str, &[u8]); 3] = [
             ("cut.draw", &GOOD.as_bytes()[..20]),
-            ("new.draw", b"draw-file 2\n"),
+            ("new.draw", newer.as_bytes()),
             ("bin.draw", &[0xff, 0xfe, 0x00, 0x01]),
         ];
         for (name, bytes) in cases {

@@ -10151,8 +10151,77 @@ mod tests {
     }
 
     #[test]
-    fn page_count_is_six() {
-        assert_eq!(PAGE_COUNT, 6);
+    fn pages_grow_up_to_the_limit() {
+        // Arrange
+        assert_eq!((PAGE_LIMIT, PAGE_BUTTONS), (500, 6));
+        let mut ed = Editor::new();
+        assert_eq!(ed.page_count(), 1);
+
+        for pages in [1, PAGE_LIMIT] {
+            // Act
+            go(&mut ed, pages - 1);
+
+            // Assert: past the limit nothing changes.
+            assert_eq!((ed.page(), ed.page_count()), (pages - 1, pages));
+            let before = ed.clone();
+            assert!(!go(&mut ed, PAGE_LIMIT));
+            assert!(!go(&mut ed, usize::MAX));
+            assert_eq!(ed, before);
+        }
+    }
+
+    #[test]
+    fn go_to_page_adds_the_missing_pages() {
+        // Arrange
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+
+        // Act / Assert: page 4 adds pages 2 to 4, and they stay.
+        assert!(go(&mut ed, 3));
+        assert_eq!((ed.page(), ed.page_count()), (3, 4));
+        assert!(!ed.can_undo());
+        assert!(go(&mut ed, 1));
+        assert!(go(&mut ed, 0));
+        assert_eq!(ed.page_count(), 4);
+        assert_eq!(ed.page_document(3), None, "a blank page takes no slot");
+
+        // The one undo step is the rectangle.
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.document().is_empty() && !ed.can_undo());
+        assert_eq!(ed.page_count(), 4);
+    }
+
+    #[test]
+    fn pages_past_the_sixth_keep_their_own_state() {
+        // Arrange: pages 1 and 8 each with shapes, a selection and a view.
+        let near = Camera::new(Vec2::new(40.0, 30.0), 2.0);
+        let far = Camera::new(Vec2::new(-7.0, 8.0), 0.5);
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+        ed.view.selection = ids(&ed);
+        ed.view.camera = near;
+        go(&mut ed, 7);
+        assert!(ed.document().is_empty() && ed.selection().is_empty());
+        assert_eq!(ed.view.camera, Camera::default());
+        let tx = tx_insert(
+            &mut ed.doc,
+            vec![rect(9.0, 9.0, 1.0, 1.0), rect(5.0, 5.0, 1.0, 1.0)],
+        );
+        assert!(ed.history.commit(&mut ed.doc, tx).is_ok());
+        ed.view.selection = ids(&ed);
+        ed.view.camera = far;
+
+        // Act / Assert
+        for (page, shapes, camera) in [(0, 1, near), (7, 2, far)] {
+            go(&mut ed, page);
+            assert_eq!(ed.document().len(), shapes);
+            assert_eq!(ed.selection(), ids(&ed).as_slice());
+            assert_eq!(ed.view.camera, camera);
+        }
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.document().is_empty() && !ed.can_undo());
+        go(&mut ed, 0);
+        assert_eq!(ed.document().len(), 1);
+        assert!(ed.can_undo() && !ed.can_redo());
+        assert_eq!(ed.page_count(), 8);
     }
 
     #[test]
@@ -10161,12 +10230,12 @@ mod tests {
         let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
 
         // Act
-        let redraw = go(&mut ed, PAGE_COUNT - 1);
+        let redraw = go(&mut ed, PAGE_LIMIT - 1);
 
         // Assert
         assert!(redraw);
-        assert_eq!(ed.page(), PAGE_COUNT - 1);
-        assert!(!ed.page_has_shapes(PAGE_COUNT - 1));
+        assert_eq!(ed.page(), PAGE_LIMIT - 1);
+        assert!(!ed.page_has_shapes(PAGE_LIMIT - 1));
         assert!(ed.page_has_shapes(0));
     }
 
@@ -10178,7 +10247,7 @@ mod tests {
         // Assert: current page, another page, out of range.
         assert!(ed.page_has_shapes(0));
         assert!(!ed.page_has_shapes(2));
-        assert!(!ed.page_has_shapes(PAGE_COUNT));
+        assert!(!ed.page_has_shapes(PAGE_LIMIT));
         // A page that was left keeps its answer, and an emptied one flips.
         go(&mut ed, 2);
         assert!(ed.page_has_shapes(0));
@@ -10203,7 +10272,7 @@ mod tests {
         assert_eq!(ed.page_document(0), Some(&first));
         assert_eq!(ed.page_document(2), Some(ed.document()));
         assert_eq!(ed.page_document(4), None);
-        assert_eq!(ed.page_document(PAGE_COUNT), None);
+        assert_eq!(ed.page_document(PAGE_LIMIT), None);
         assert_eq!(ed.page_document(usize::MAX), None);
         assert_eq!(ed, before);
     }
@@ -10213,7 +10282,7 @@ mod tests {
         let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
         let before = ed.clone();
 
-        assert!(!go(&mut ed, PAGE_COUNT));
+        assert!(!go(&mut ed, PAGE_LIMIT));
         assert_eq!(ed, before);
     }
 

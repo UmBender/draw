@@ -559,6 +559,26 @@ mod tests {
         Ok(())
     }
 
+    /// T249: a drawing with something only past the sixth page is not blank.
+    #[test]
+    fn drawing_on_a_far_page_gets_a_file() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("far")?;
+        let mut ed = Editor::new();
+        let mut store = dirs.store(&ed);
+
+        // Act
+        ed.apply(Command::GoToPage(7));
+        draw_line(&mut ed);
+        ed.apply(Command::GoToPage(0));
+        store.save_now(&ed);
+        store.wait();
+
+        // Assert
+        assert_eq!(only_file(&dirs)?.1, text(&ed));
+        Ok(())
+    }
+
     #[test]
     fn blank_drawing_leaves_no_file() -> io::Result<()> {
         // Arrange

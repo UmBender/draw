@@ -257,13 +257,16 @@ mod tests {
 
     #[test]
     fn page_ix_rejects_out_of_range() {
-        assert!(PageIx::new(PAGE_COUNT).is_none());
+        assert_eq!(PAGE_LIMIT, 500);
+        assert!(PageIx::new(PAGE_LIMIT).is_none());
+        // 65536 is 0 in the `u16` that holds the index.
+        assert!(PageIx::new(1 << 16).is_none());
         assert!(PageIx::new(usize::MAX).is_none());
     }
 
     #[test]
     fn page_ix_round_trips_index() {
-        for i in 0..PAGE_COUNT {
+        for i in 0..PAGE_LIMIT {
             assert_eq!(PageIx::new(i).map(PageIx::index), Some(i));
         }
         assert_eq!(PageIx::FIRST.index(), 0);

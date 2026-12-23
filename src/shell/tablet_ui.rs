@@ -3461,7 +3461,7 @@ mod tests {
 
     use crate::core::background::BackgroundImage;
     use crate::core::command::{Axis, Command, Side, Tool};
-    use crate::core::editor::{Editor, PAGE_COUNT};
+    use crate::core::editor::{Editor, PAGE_BUTTONS};
     use crate::core::geom::{Aabb, Vec2, approx_eq};
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::core::palette::{ColorId, PALETTE_LEN};
@@ -4917,7 +4917,7 @@ mod tests {
         );
         let pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
         let drawer = must(pop.page_drawer.as_ref(), "PageDrawerLayout");
-        assert_eq!(drawer.tiles.len(), PAGE_COUNT);
+        assert_eq!(drawer.tiles.len(), PAGE_BUTTONS);
         assert_eq!(drawer.tiles[0].state, PageTileState::Used);
         assert_eq!(drawer.tiles[1].state, PageTileState::Empty);
         assert_eq!(drawer.tiles[2].state, PageTileState::Current);
@@ -4938,6 +4938,27 @@ mod tests {
             ),
             TabletRoute::Apply(Command::GoToPage(4))
         );
+    }
+
+    /// T249 AC-2.
+    #[test]
+    fn page_step_and_label_follow_a_long_drawing() {
+        let state = TabletUiState::default();
+        let pill = DockControlKind::OpenPopover(ActivePopover::Pages);
+        let next = DockControlKind::PageNext;
+        for (pages, page, shown, last) in [
+            (1, 0, "1/6", false),
+            (1, 5, "6/6", true),
+            (8, 5, "6/8", false),
+            (8, 7, "8/8", true),
+        ] {
+            let mut editor = editor_with_viewport(Vec2::new(1440.0, 900.0));
+            editor.apply(Command::GoToPage(pages - 1));
+            editor.apply(Command::GoToPage(page));
+            let mut owned = String::new();
+            assert_eq!(dock_control_label(pill, &editor, state, &mut owned), shown);
+            assert_eq!(dock_control_is_disabled(next, &editor, state), last);
+        }
     }
 
     /// The rect of the name button, which must be in the dock.

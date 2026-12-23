@@ -2158,7 +2158,7 @@ mod tests {
         ) {
             let md = blocks.join("\n\n");
             let doc = markdown_to_doc(&md);
-            for page in 0..PAGE_COUNT {
+            for page in 0..PAGE_BUTTONS {
                 let shapes = page_shapes(&doc, page);
                 for (i, first) in shapes.iter().enumerate() {
                     for second in &shapes[i + 1..] {
