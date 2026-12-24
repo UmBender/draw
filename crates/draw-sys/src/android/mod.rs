@@ -320,9 +320,10 @@ impl AndroidPlatform {
     }
 
     /// Takes a result of `PdfBridge.java`: it ends the opening of `doc` or
-    /// its page in progress, sends the next page and wakes the shell. A
-    /// document that is no longer open only has its folder removed
-    /// (ADR-T253-1).
+    /// its page in progress and wakes the shell, whose [`Platform::poll_pdf`]
+    /// sends the next page: the pump that calls this holds the runtime, so
+    /// Java cannot be reached from here. A document that is no longer open
+    /// only has its folder removed (ADR-T253-1).
     pub fn deliver_pdf_result(&mut self, doc: u64, code: i32, text: &str) {
         if !self.pdf_requests.is_current(doc) {
             self.remove_pdf_folder(doc);
@@ -346,7 +347,6 @@ impl AndroidPlatform {
             self.pdf_requests.deliver_page(doc, page)
         };
         if delivered {
-            self.send_pdf_page();
             self.schedule_update();
         }
     }
@@ -686,6 +686,8 @@ impl Platform for AndroidPlatform {
     }
 
     fn poll_pdf(&mut self) -> Option<PdfEvent> {
+        // Here and not where the result arrives: see `deliver_pdf_result`.
+        self.send_pdf_page();
         self.pdf_requests.poll()
     }
 
