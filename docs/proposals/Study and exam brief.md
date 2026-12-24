@@ -112,6 +112,15 @@ hints at the correction of the block; after a crash it comes back paused.
 
 - Tablet for solving, recording and mock exams; computer for the analysis with AI.
 - The question site is opened on the computer. It also has a tablet app.
+- The owner asked whether the questions and answers of the site can be exported, or read by an
+  overlay. Checked on 2026-12-24, from public pages only:
+  - Its help posts (about 2021) say that a set of questions can be printed to PDF. No export of
+    the answers or of the performance was found.
+  - Its terms forbid automated access to the material, and copying it without consent. So the
+    tool must not read the site or its app by itself.
+  - On Android an overlay can draw over another app, but the app under it can hide overlays.
+    Reading the content of another app needs an accessibility service. Side by side in split
+    screen needs neither.
 
 *Not asked yet:* moving data between the two, and use without a network.
 
@@ -154,6 +163,7 @@ hints at the correction of the block; after a crash it comes back paused.
 
 - Writing questions in the tool.
 - Replacing Obsidian for notes.
+- Reading the question site or its app automatically: its terms forbid it.
 
 ## Stories
 
@@ -174,3 +184,5 @@ hints at the correction of the block; after a crash it comes back paused.
   practise the mistakes that ink does not forgive. The owner is undecided.
 - **How long do the answer sheet and the clean copy take?** The average to take off the exam
   time has to be measured once.
+- **Does the PDF printed by the question site carry the key and the number of each question?**
+  The owner can check it with an account.
