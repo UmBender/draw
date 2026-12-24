@@ -1,7 +1,7 @@
 ---
 title: Editing tools
 task: "[[T10 Editing tools]]"
-adrs: ["[[ADR-0004 Vector object model]]", "[[ADR-0005 Undo via transaction log]]", "[[ADR-T08-1 Tool context and gesture overlay]]", "[[ADR-T91-1 Resize handles and scale rules]]", "[[ADR-T91-2 Scaled text stays within the largest text size]]", "[[ADR-T100-1 Z-order keys and restack transactions]]", "[[ADR-T101-1 Align and distribute keys]]", "[[ADR-T107-1 Lock flag kept by the document]]", "[[ADR-T107-2 Ctrl+K locks and Ctrl+Shift+K unlocks]]"]
+adrs: ["[[ADR-0004 Vector object model]]", "[[ADR-0005 Undo via transaction log]]", "[[ADR-T08-1 Tool context and gesture overlay]]", "[[ADR-T91-1 Resize handles and scale rules]]", "[[ADR-T91-2 Scaled text stays within the largest text size]]", "[[ADR-T100-1 Z-order keys and restack transactions]]", "[[ADR-T101-1 Align and distribute keys]]", "[[ADR-T107-1 Lock flag kept by the document]]", "[[ADR-T107-2 Ctrl+K locks and Ctrl+Shift+K unlocks]]", "[[ADR-T267-1 The shell measures the speed of the eraser]]"]
 tutorial: "[[10 Selection, clipboard and fill]]"
 shortcuts: ["E", "B", "V", "Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+D", "Ctrl+A", "Delete", "Backspace", "Alt+[", "Alt+]", "Ctrl+[", "Ctrl+]", "Ctrl+Shift+[", "Ctrl+Shift+]", "Alt+←", "Alt+→", "Alt+↑", "Alt+↓", "Alt+H", "Alt+V", "Ctrl+K", "Ctrl+Shift+K"]
 tags: [feature]
@@ -28,6 +28,7 @@ what the tools do with them.
 |--------|--------------------|
 | Eraser tool | `E`, then drag over shapes |
 | Erase from any tool | right drag |
+| Erase a wider area | move faster while erasing: the circle at the tip grows, and shrinks again when you slow down |
 | Bucket tool | `B`, then click inside a rectangle or ellipse |
 | Select tool | `V` |
 | Select the topmost shape under the pointer | click (its handles show at once) |
@@ -59,10 +60,15 @@ what the tools do with them.
   positions are screen pixels; tolerances are screen pixels converted with
   `Camera::world_len`, so they feel the same at every zoom.
 - `src/core/tools/eraser.rs` — marks every shape `Shape::hit` within
-  `ERASER_TOLERANCE_PX` (6 px) of the pointer path. The path between two
-  events is sampled at most one tolerance apart (capped at 1024 samples), so a
+  the radius of the eraser of the pointer path. The path between two events is
+  sampled at most 6 px or half a radius apart (capped at 1024 samples), so a
   fast flick does not jump over a thin line. Marked ids go into
   `Overlay::hidden`; the release commits one `tx_remove`.
+- `src/shell/eraser_pace.rs` — once per turn it measures how fast the eraser
+  moves and sets its radius with `eraser::next_radius`: 6 px up to 200 px/s,
+  40 px from 1500 px/s on. The circle that is drawn is the one that erases.
+  Every press starts at 6 px, and a drag that clears fills stays there
+  ([[ADR-T267-1 The shell measures the speed of the eraser]]).
 - `src/core/tools/bucket.rs` — on press, `Document::topmost_where` finds the
   topmost closed shape that `contains` the point, and one `tx_replace` sets its
   fill. Same colour, open shapes and empty space record nothing.

@@ -1,7 +1,7 @@
 ---
 id: T267
 title: Eraser area follows the speed
-status: in-progress
+status: review
 wave: 137
 branch: task/T267-eraser-area-follows-the-speed
 depends_on: [T230]
@@ -61,11 +61,11 @@ See [[ADR-T267-1 The shell measures the speed of the eraser]].
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T267): …`
-- [ ] tests — `test(T267): …`
-- [ ] models — `feat(T267): …`
-- [ ] behaviour — `feat(T267): …`
-- [ ] quality — `chore(T267): …`
-- [ ] docs — `docs(T267): …`
+- [x] tests — `test(T267): …`
+- [x] models — `feat(T267): …`
+- [x] behaviour — `feat(T267): …`
+- [x] quality — `chore(T267): …`
+- [x] docs — `docs(T267): …`
 
 ## Learning path
 
@@ -74,3 +74,9 @@ No tutorial: a small addition to [[10 Selection, clipboard and fill]].
 ## Log
 
 - 2026-12-24 — Spec written from a request of the owner.
+- 2026-12-24 — Models and behaviour are one commit: the types are two constants and a
+  small struct, of no use alone.
+- 2026-12-24 — Quality: `scripts/check.sh` green with no code change, so no commit for it.
+- 2026-12-24 — Docs: [[Editing tools]] and [[Touch interface]]; no tutorial. Status
+  `review`. To check by hand on the tablet: the feel of the sizes and of the speed with the
+  pen, and the circle under the pen's button and eraser end.
