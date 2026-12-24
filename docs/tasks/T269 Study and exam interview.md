@@ -1,7 +1,7 @@
 ---
 id: T269
 title: Study and exam interview
-status: ready
+status: in-progress
 wave: 139
 branch: task/T269-study-and-exam-interview
 depends_on: [T254]
@@ -117,3 +117,4 @@ None: a proposal, no user-facing code.
 ## Log
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
+- 2026-12-24 — Interview started.
