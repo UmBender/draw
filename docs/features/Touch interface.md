@@ -24,14 +24,15 @@ desktop UI unchanged when tablet mode is off.
 | Action | Touch / CLI path |
 |--------|------------------|
 | Preview tablet UI on Linux or Windows | `draw --tablet-ui [file.draw]` |
-| Switch drawing tools | Tap a tool button on the floating dock (or open the **Shapes** popover in Medium/Compact/side-dock layouts) |
+| Switch drawing tools | Tap a tool button on the floating dock ; in the wide top dock the five shapes share one button that shows the last one used (tap it to use that shape, tap it again for the **Shapes** popover), and Medium and side docks have a **Shapes** button |
 | Pick colour, width, smoothing, or helpers | Tap a colour dot or open the **Style** popover (`Width -/+`, smoothing cycle, Smart Snap, Grid Snap, Numbering, and Grid `cols`/`rows` steppers when the Grid tool is active) |
 | Undo / redo | Tap **Undo** / **Redo** on the dock (in addition to T230 two/three-finger tap gestures) |
 | Switch pages or inspect the page background | Tap `<` / `>` on the page pill or tap the page pill to open the **Pages** drawer (6 page tiles showing Current/Used/Empty state, background dimensions/lock state, dot-grid toggle, and **Clear** background) |
-| Reset zoom, fit view, or pin the minimap | Tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`) |
+| Reset zoom, fit view, or pin the minimap | In the wide top dock, tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`); other docks have no zoom pill, so use **Fit** or **Reset view** in the command list |
+| Export the drawing | Tap **Export** on the dock, choose what (**This page**, **On screen**, **Selection**) and the format (**PNG**, with optional **Transparent background**, **SVG** or **.draw**), then **Save to gallery** (PNG only), **Save to folder…** or **Share…** |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode) |
-| Read what an action did | A message at the bottom reports a failed save, a cleared page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again** |
+| Read what an action did | A message at the bottom reports a failed save, a cleared page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the command palette & document menu | Tap `⋯` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `⋯` menu |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
@@ -67,7 +68,7 @@ desktop UI unchanged when tablet mode is off.
   `Expanded` (`>= 840 dp`), `Medium` (`600–839 dp`), and `Compact` (`< 600 dp`)
   widths, while `DockEdge::{Top, Left, Right}` and `Handedness` orient and
   mirror controls (with `snap_dock_edge` for grip drags). Mutually exclusive
-  popovers (`Style`, `Shapes`, `Zoom`, `Pages`) keep the canvas unobstructed;
+  popovers (`Style`, `Shapes`, `Zoom`, `Pages`, `Export`) keep the canvas unobstructed;
   `Pages` shows `PageTileState::{Current, Used, Empty}` tiles and
   `BackgroundSummary::from_image(editor.background())` wired to
   [[Background image layer]] (`T228`). `layout_selection_bar` floats above (or
@@ -96,6 +97,13 @@ desktop UI unchanged when tablet mode is off.
   bar, and beside or above the dock. It goes away after 4 s, or 8 s when it has
   a button; a failure stays until it is tapped or replaced. The loop wakes once
   to hide it, with no animation. `SaveWatch` reports each failed write once.
+- **Export menu (`src/shell/export_menu.rs`, `src/shell/app.rs`):** the panel
+  state is pure: which controls are enabled, the file name (from the drawing and
+  the page) and the result message. A destination makes an `ExportRequest`; after
+  the next drawn frame `app.rs` produces the bytes and hands them to
+  `Platform::request_file`. A platform without file requests (desktop with
+  `--tablet-ui`) writes all three destinations to the files folder, and
+  `export::write_named` never replaces a file.
 - **Soft keyboard and TeX bar (`DrawActivity.java`,
   `crates/draw-sys/src/android/ime.rs`, `src/shell/tablet_ui.rs`):** a thin
   Java activity forwards keyboard text to `ImeState`, which turns it into
@@ -109,6 +117,11 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 
 ## Limits
 
+- The export panel writes one page at a time: no all-pages or PDF export, no
+  preview and no *Copy image*.
+- *On screen* has no transparent background: it is the picture on the screen.
+- Android does not report whether a shared file was sent, so the message says
+  *Sent to the share screen*.
 - The radial quick menu (`M5`) is deferred and handwriting-to-TeX (`K2`) was
   rejected in [[T226 Tablet interaction proposal]].
 - On Android, Paste uses the app's own clipboard: text copied in other apps is

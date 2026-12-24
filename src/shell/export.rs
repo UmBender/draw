@@ -210,6 +210,27 @@ pub fn write_new(home: &Path, unix_secs: u64, bytes: &[u8]) -> Result<PathBuf, E
     write_new_as(home, unix_secs, "png", bytes)
 }
 
+/// Writes `bytes` to `name` in `dir`, or to `stem-1.ext`, `stem-2.ext`, …
+/// when it exists. Never replaces a file; a failed write leaves no partial
+/// file.
+///
+/// # Errors
+///
+/// [`ExportError::Write`] if no file could be created or written.
+pub fn write_named(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, ExportError> {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, format!(".{extension}")),
+        None => (name, String::new()),
+    };
+    write_first_free(
+        |attempt| match attempt {
+            0 => dir.join(name),
+            _ => dir.join(format!("{stem}-{attempt}{extension}")),
+        },
+        bytes,
+    )
+}
+
 /// [`write_new`] for files with the extension `extension`.
 fn write_new_as(
     home: &Path,
@@ -217,8 +238,20 @@ fn write_new_as(
     extension: &str,
     bytes: &[u8],
 ) -> Result<PathBuf, ExportError> {
+    write_first_free(
+        |attempt| stamped_path(home, unix_secs, attempt, extension),
+        bytes,
+    )
+}
+
+/// Writes `bytes` to the first of `path_of(0)`, `path_of(1)`, … that does not
+/// exist. A write that fails half-way removes its partial file.
+fn write_first_free(
+    path_of: impl Fn(u32) -> PathBuf,
+    bytes: &[u8],
+) -> Result<PathBuf, ExportError> {
     for attempt in 0..MAX_ATTEMPTS {
-        let path = stamped_path(home, unix_secs, attempt, extension);
+        let path = path_of(attempt);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 return match file.write_all(bytes) {
@@ -235,7 +268,7 @@ fn write_new_as(
         }
     }
     Err(ExportError::Write {
-        path: stamped_path(home, unix_secs, MAX_ATTEMPTS, extension),
+        path: path_of(MAX_ATTEMPTS),
         source: ErrorKind::AlreadyExists.into(),
     })
 }
@@ -501,6 +534,40 @@ mod tests {
         // Assert
         assert_eq!(std::fs::read(&taken).ok().as_deref(), Some(&b"earlier"[..]));
         assert_eq!(std::fs::read(&path).ok().as_deref(), Some(&b"later"[..]));
+    }
+
+    #[test]
+    fn write_named_never_replaces_a_file() {
+        // Arrange: the name is taken.
+        let dir = temp_dir("named");
+        std::fs::write(dir.join("a.b-p1.png"), b"earlier").unwrap_or_else(|err| panic!("{err}"));
+
+        // Act, Assert: the next suffixes, before the last extension.
+        for (name, bytes) in [("a.b-p1-1.png", b"first."), ("a.b-p1-2.png", b"second")] {
+            let path = write_named(&dir, "a.b-p1.png", bytes).unwrap_or_else(|err| panic!("{err}"));
+            assert_eq!(path, dir.join(name));
+            assert_eq!(std::fs::read(&path).ok().as_deref(), Some(&bytes[..]));
+        }
+        assert_eq!(
+            std::fs::read(dir.join("a.b-p1.png")).ok().as_deref(),
+            Some(&b"earlier"[..])
+        );
+
+        // Act, Assert: a free name is used as it is.
+        let path = write_named(&dir, "graphs.draw", b"x").ok();
+        assert_eq!(path, Some(dir.join("graphs.draw")));
+        assert_eq!(
+            files_in(&dir),
+            ["a.b-p1-1.png", "a.b-p1-2.png", "a.b-p1.png", "graphs.draw"]
+        );
+
+        // Act, Assert: a file where the folder should be is an error.
+        let result = write_named(&dir.join("graphs.draw"), "a.png", b"x");
+        assert!(
+            matches!(result, Err(ExportError::Write { .. })),
+            "{result:?}"
+        );
+        assert_eq!(files_in(&dir).len(), 4);
     }
 
     // ---- AC-3 failures -----------------------------------------------------

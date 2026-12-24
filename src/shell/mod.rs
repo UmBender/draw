@@ -9,6 +9,7 @@ pub mod crash;
 pub mod diag;
 pub mod drawing_store;
 pub mod export;
+pub mod export_menu;
 pub mod file;
 pub mod glyphs;
 #[cfg(any(target_os = "linux", target_os = "android"))]

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::core::command::Command;
 use crate::shell::export::ExportError;
+use crate::shell::export_menu::ExportRequest;
 
 /// How long a message without an action stays.
 pub const SHOWN: Duration = Duration::from_secs(4);
@@ -39,6 +40,8 @@ pub enum MessageAction {
     ExportPngAgain,
     /// Export the SVG again.
     ExportSvgAgain,
+    /// Repeat an export of the export menu (T244).
+    ExportAgain(ExportRequest),
 }
 
 impl MessageAction {
@@ -47,18 +50,22 @@ impl MessageAction {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Undo { .. } => "Undo",
-            Self::SaveAgain | Self::ExportPngAgain | Self::ExportSvgAgain => "Try again",
+            Self::SaveAgain
+            | Self::ExportPngAgain
+            | Self::ExportSvgAgain
+            | Self::ExportAgain(_) => "Try again",
         }
     }
 
-    /// The command the button runs.
+    /// The command the button runs; `None` when it is no command.
     #[must_use]
-    pub const fn command(self) -> Command {
+    pub const fn command(self) -> Option<Command> {
         match self {
-            Self::Undo { .. } => Command::Undo,
-            Self::SaveAgain => Command::SaveFile,
-            Self::ExportPngAgain => Command::ExportView,
-            Self::ExportSvgAgain => Command::ExportSvg,
+            Self::Undo { .. } => Some(Command::Undo),
+            Self::SaveAgain => Some(Command::SaveFile),
+            Self::ExportPngAgain => Some(Command::ExportView),
+            Self::ExportSvgAgain => Some(Command::ExportSvg),
+            Self::ExportAgain(_) => None,
         }
     }
 }
@@ -125,6 +132,12 @@ impl Message {
         };
         Self::done(format!("Page {number} cleared{locked}"))
             .with_action(MessageAction::Undo { revision, page })
+    }
+
+    /// A file was written at `path`: names its folder and the file.
+    #[must_use]
+    pub fn saved_to(path: &Path) -> Self {
+        Self::done(saved_to(path))
     }
 
     /// How a PNG export went.
@@ -297,6 +310,7 @@ mod tests {
     use super::*;
     use crate::core::command::Command;
     use crate::shell::export::ExportError;
+    use crate::shell::export_menu::{ExportDestination, ExportFormat, ExportRequest, ExportWhat};
     use std::io;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
@@ -571,7 +585,28 @@ mod tests {
             ),
         ] {
             assert_eq!(action.label(), label);
-            assert_eq!(action.command(), command);
+            assert_eq!(action.command(), Some(command));
+        }
+
+        // An export with its choices is no command.
+        let again = MessageAction::ExportAgain(ExportRequest {
+            what: ExportWhat::Page,
+            format: ExportFormat::Png,
+            transparent: true,
+            to: ExportDestination::Share,
+            page: 3,
+        });
+        assert_eq!(again.label(), "Try again");
+        assert_eq!(again.command(), None);
+    }
+
+    #[test]
+    fn saved_to_names_the_folder_and_the_file() {
+        for (path, text) in [
+            ("/home/x/Documents/a.svg", "Saved to Documents: a.svg"),
+            ("a.svg", "Saved: a.svg"),
+        ] {
+            assert_eq!(Message::saved_to(Path::new(path)), Message::done(text));
         }
     }
 
