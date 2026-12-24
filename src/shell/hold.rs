@@ -37,17 +37,67 @@ pub struct HoldSnap {
 
 impl HoldSnap {
     /// Follows `event`, which arrived at `now` while `tool` was in use.
-    pub fn observe(&mut self, _event: &InputEvent, _tool: Tool, _now: Instant) {}
+    pub fn observe(&mut self, event: &InputEvent, tool: Tool, now: Instant) {
+        match *event {
+            InputEvent::PointerDown {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => {
+                self.press = (tool == Tool::Pen && pos.is_finite()).then_some(Press {
+                    last: pos,
+                    travel: 0.0,
+                    anchor: pos,
+                    since: now,
+                    checked: false,
+                });
+            }
+            InputEvent::PointerMove { pos, .. } => {
+                let Some(press) = self.press.as_mut().filter(|_| pos.is_finite()) else {
+                    return;
+                };
+                press.travel += (pos - press.last).length();
+                press.last = pos;
+                if (pos - press.anchor).length() > DEFAULT_HOLD_RADIUS_DP {
+                    press.anchor = pos;
+                    press.since = now;
+                    press.checked = false;
+                }
+            }
+            // Another button or a lost stroke ends it too.
+            InputEvent::PointerDown { .. } | InputEvent::PointerUp { .. } => self.press = None,
+            InputEvent::Scroll { .. }
+            | InputEvent::KeyDown { .. }
+            | InputEvent::KeyUp { .. }
+            | InputEvent::Char { .. }
+            | InputEvent::Pressure { .. }
+            | InputEvent::Paste(_)
+            | InputEvent::PasteGrid(_)
+            | InputEvent::Resize { .. } => {}
+        }
+    }
 
     /// How soon after `now` the rest has to be looked at; `None` for never.
     #[must_use]
-    pub fn wake_in(&self, _now: Instant) -> Option<Duration> {
-        None
+    pub fn wake_in(&self, now: Instant) -> Option<Duration> {
+        let press = self.press.as_ref()?;
+        let armed = !press.checked && press.travel >= DEFAULT_HOLD_MIN_TRAVEL_DP;
+        armed.then(|| DWELL.saturating_sub(now.saturating_duration_since(press.since)))
     }
 
-    /// Where the pointer rests.
-    pub fn take_due(&mut self, _now: Instant, _is_shape: impl FnOnce() -> bool) -> Option<Vec2> {
-        None
+    /// Where the pointer rests, once for a rest that lasted [`DWELL`] on a
+    /// stroke that `is_shape`. The stroke is then done: the rest of the press
+    /// is nothing to follow.
+    pub fn take_due(&mut self, now: Instant, is_shape: impl FnOnce() -> bool) -> Option<Vec2> {
+        if self.wake_in(now) != Some(Duration::ZERO) {
+            return None;
+        }
+        let press = self.press.as_mut()?;
+        press.checked = true;
+        if !is_shape() {
+            return None;
+        }
+        self.press.take().map(|press| press.last)
     }
 }
 

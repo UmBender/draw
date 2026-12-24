@@ -50,9 +50,12 @@ long. If it crashes, `draw --recover` brings your drawing back.
 - **Lock shapes** — `Ctrl+K` locks the selection so a background table or
   diagram can no longer be selected, moved or erased; it still takes fills
   and text. `Ctrl+Shift+K` unlocks everything.
-- **Shape recognition** — `Z` right after a pen stroke turns a hurried
+- **Shape recognition** — keep still at the end of a pen stroke, or press
+  `Z` right after it, to turn a hurried
   line, box or circle (rounded corners, an overshoot, a tail are fine) into
-  a clean line, rectangle or ellipse; a scribble stays as drawn, and `Ctrl+Z` gives the stroke back.
+  a clean line, rectangle or ellipse; `Ctrl+Z` gives the stroke back.
+- **Scribble to erase** — with the pen, scribble back and forth over a
+  drawing and lift: both go, and `Ctrl+Z` brings the drawing back.
 - **Six pages** — `Alt+1`…`Alt+6` switch canvases (one per problem); each
   keeps its own shapes, view and undo history. A switcher under the undo
   and redo buttons, one per row like the colours, shows 1–6 (current page

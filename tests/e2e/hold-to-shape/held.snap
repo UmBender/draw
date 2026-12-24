@@ -1,0 +1,10 @@
+draw-snapshot 3
+[document]
+next-id 1
+shape 0 line 0 3.0 300.0 300.0 400.0 302.0
+[history]
+limits 500 67108864
+undo 1
+insert 0 0 stroke 0 3.0 3 300.0 300.0 343.2 302.04 400.0 302.0 -
+undo 1
+replace 0 stroke 0 3.0 3 300.0 300.0 343.2 302.04 400.0 302.0 - line 0 3.0 300.0 300.0 400.0 302.0

@@ -9,20 +9,63 @@ move 400 302
 wait 600
 release
 checkpoint held
-move 290 270
+move 290 260
 press
-move 299 335
-move 308 270
-move 317 335
-move 326 270
-move 335 335
-move 344 270
-move 353 335
-move 362 270
-move 371 335
-move 380 270
-move 389 335
-move 398 270
-move 407 335
+move 292 280
+move 294 300
+move 296 320
+move 298 340
+move 300 320
+move 302 300
+move 304 280
+move 306 260
+move 308 280
+move 310 300
+move 312 320
+move 314 340
+move 316 320
+move 318 300
+move 320 280
+move 322 260
+move 324 280
+move 326 300
+move 328 320
+move 330 340
+move 332 320
+move 334 300
+move 336 280
+move 338 260
+move 340 280
+move 342 300
+move 344 320
+move 346 340
+move 348 320
+move 350 300
+move 352 280
+move 354 260
+move 356 280
+move 358 300
+move 360 320
+move 362 340
+move 364 320
+move 366 300
+move 368 280
+move 370 260
+move 372 280
+move 374 300
+move 376 320
+move 378 340
+move 380 320
+move 382 300
+move 384 280
+move 386 260
+move 388 280
+move 390 300
+move 392 320
+move 394 340
+move 396 320
+move 398 300
+move 400 280
+move 402 260
 release
 close

@@ -740,8 +740,23 @@ impl Default for InputState {
 
 /// Turns the stroke of a mouse or pen that rested until `now` into the shape
 /// it looks like (T275, ADR-T275-1). Returns whether it did.
-fn snap_held_stroke(_editor: &mut Editor, _state: &mut InputState, _now: Instant) -> bool {
-    false
+fn snap_held_stroke(editor: &mut Editor, state: &mut InputState, now: Instant) -> bool {
+    let Some(pos) = state.hold.take_due(now, || is_preview_recognizable(editor)) else {
+        return false;
+    };
+    let lift = InputEvent::PointerUp {
+        pos,
+        button: PointerButton::Left,
+        mods: Modifiers::NONE,
+    };
+    for action in [
+        TouchAction::Input(lift),
+        TouchAction::Command(crate::core::command::Command::RecognizeShape),
+        TouchAction::ShapeRecognizedFeedback { pos },
+    ] {
+        apply_touch_action(editor, state, action);
+    }
+    true
 }
 
 /// The sooner of two waits for the sleeping loop, or the one there is.
@@ -1040,6 +1055,7 @@ fn gather_input<P: Platform>(
             continue;
         }
         had_input = true;
+        state.hold.observe(&event, editor.tool(), Instant::now());
         let editing = editor.text_edit().is_some();
         if wants_clipboard(&event, editing) {
             dirty |= paste_clipboard(platform, editor, paste_event, &mut state.effects);
@@ -1055,6 +1071,10 @@ fn gather_input<P: Platform>(
             dirty |=
                 dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
+    }
+    if snap_held_stroke(editor, state, Instant::now()) {
+        dirty = true;
+        had_input = true;
     }
     let (touch_dirty, touch_had_input) =
         process_android_motion_batches(platform, editor, state, dpi);
@@ -1686,7 +1706,7 @@ fn tick_store<P: Platform>(
 ) -> bool {
     let now = Instant::now();
     let shell = &mut input.tablet_shell;
-    let mut wake = image_wake;
+    let mut wake = earliest_wake(image_wake, input.hold.wake_in(now));
     if let Some(store) = store {
         wake = earliest_wake(wake, store.tick(editor, now));
         let news = input
@@ -8600,28 +8620,35 @@ mod tests {
 
     #[test]
     fn mouse_scribble_erases_on_the_desktop() {
-        // Arrange: a short word of ink.
-        let at = Vec2::new;
-        let mut rig = desktop_pen();
-        let word = along(&[at(320.0, 300.0), at(340.0, 320.0), at(380.0, 300.0)]);
-        mouse_path(&mut rig, &word);
-        mouse_lift(&mut rig, at(380.0, 300.0));
-        assert_eq!(rig.editor.document().len(), 1);
+        // At every smoothing level: smoothing shortens the sweeps.
+        for level in 0..4 {
+            // Arrange: a short word of ink.
+            let at = Vec2::new;
+            let mut rig = desktop_pen();
+            for _ in 0..level {
+                rig.editor
+                    .apply(crate::core::command::Command::CycleSmoothing);
+            }
+            let word = along(&[at(320.0, 300.0), at(340.0, 320.0), at(380.0, 300.0)]);
+            mouse_path(&mut rig, &word);
+            mouse_lift(&mut rig, at(380.0, 300.0));
+            assert_eq!(rig.editor.document().len(), 1);
 
-        // Act: back and forth over it.
-        let turns: Vec<Vec2> = (0..12)
-            .map(|turn| {
-                let y = if turn % 2 == 0 { 280.0 } else { 340.0 };
-                at(300.0 + turn as f32 * 9.0, y)
-            })
-            .collect();
-        mouse_path(&mut rig, &along(&turns));
-        mouse_lift(&mut rig, turns[11]);
+            // Act: back and forth over it.
+            let turns: Vec<Vec2> = (0..12)
+                .map(|turn| {
+                    let y = if turn % 2 == 0 { 280.0 } else { 340.0 };
+                    at(300.0 + turn as f32 * 9.0, y)
+                })
+                .collect();
+            mouse_path(&mut rig, &along(&turns));
+            mouse_lift(&mut rig, turns[11]);
 
-        // Assert
-        assert!(rig.editor.document().is_empty());
-        rig.editor.apply(crate::core::command::Command::Undo);
-        assert_eq!(rig.editor.document().len(), 2);
+            // Assert
+            assert!(rig.editor.document().is_empty(), "smoothing {level}");
+            rig.editor.apply(crate::core::command::Command::Undo);
+            assert_eq!(rig.editor.document().len(), 2);
+        }
     }
 
     // ---- Back (T245) ---------------------------------------------------------
