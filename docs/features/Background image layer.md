@@ -1,7 +1,7 @@
 ---
 title: Background image layer
 task: "[[T228 Background image layer]]"
-adrs: ["[[ADR-T228-1 Background image layer and draw file format]]", "[[ADR-T252-1 Page images are decoded near the current page]]"]
+adrs: ["[[ADR-T228-1 Background image layer and draw file format]]", "[[ADR-T252-1 Page images are decoded near the current page]]", "[[ADR-T255-1 Images are shapes that share their data]]"]
 tutorial: "[[Background image layer]]"
 shortcuts: []
 tags: [feature]
@@ -24,8 +24,16 @@ colour for a moment and then the image.
 
 An image can be shown as **dark paper**: lightness is inverted and hue is kept,
 so that light ink is readable on a white scan. The stored PNG does not change,
-and switching can be undone. There is no control for it in the interface yet
-([[T254 Solve a list in PDF]]).
+and switching can be undone. With the tablet interface, the Pages panel has the
+switch ([[PDF lists]]).
+
+An image can also be an **ordinary shape**, several per page: it is selected,
+moved, aligned, ordered, duplicated, locked, deleted and undone like any other.
+It is never stretched: a resize always keeps its proportions. Colour, width and
+fill do not change it, and the eraser passes over it. So far this is only in the
+model and in the file: such an image is not drawn or exported yet
+([[T256 Draw and export images]]), and nothing in the interface adds one
+([[T259 Insert menu]]).
 
 ## How to use
 
@@ -45,13 +53,14 @@ a positional `.png` and `--background` is refused.
 
 ## How it works
 
-- **Core model (`crates/draw-core/src/core/background.rs`):** `BackgroundImage`
-  decodes PNG bytes once at load time (using the existing `png` 0.17 crate) to
-  check them, bounds image size to `8192` px per side and `16_777_216` pixels
-  total, and keeps only the original PNG bytes in an `Arc<[u8]>`: a damaged
-  image is refused at load, and the pixels are dropped. `decode` gives them
-  again, as 8-bit RGBA. `key` names an image in memory: the `Arc` of its PNG,
-  compared by pointer, and the dark paper flag. Pure-Rust RFC 4648 base64
+- **Core model (`crates/draw-core/src/core/image.rs`, `background.rs`):**
+  `ImageData` decodes PNG bytes once at load time (using the existing `png` 0.17
+  crate) to check them, bounds image size to `8192` px per side and `16_777_216`
+  pixels total, and keeps only the original PNG bytes in an `Arc<[u8]>`: a
+  damaged image is refused at load, and the pixels are dropped. `decode` gives
+  them again, as 8-bit RGBA. `key` names an image in memory: the `Arc` of its
+  PNG, compared by pointer, and the dark paper flag. `BackgroundImage` is an
+  `ImageData` with an origin, a scale and a lock. Pure-Rust RFC 4648 base64
   helpers (`encode_base64`, `decode_base64`) keep the dependency list unchanged
   ([[ADR-0014 Minimal dependencies and no unsafe]]).
 - **Dark paper (`background.rs`, `editor.rs`, `svg.rs`):** a flag of the image,
@@ -85,6 +94,27 @@ a positional `.png` and `--background` is refused.
   is written as `draw-file 2`, and its snapshot as version 4, where an edit
   between two such images is `set-background-with`. Older versions refuse
   these records.
+- **Images as shapes (`shape.rs`, `image.rs`):** `Shape::Image` has a box, an
+  `ImageData`, a `Crop`, the dark paper flag and an optional source. A copy
+  shares the PNG, so a duplicate or an undo entry costs no second buffer. The
+  crop is fractions of the image, from 0 to 1, and the box is that of the cropped
+  part: the PNG stays whole, so a crop can be taken back. The whole box is hit.
+- **Editing them (`tools/select.rs`, `tools/eraser.rs`, `document.rs`):** a
+  selection with an image resizes as if `Shift` were held, down to a minimum
+  size. *Clear all* removes an image unless it is locked. The undo limit counts
+  the bytes of an image when an edit adds or removes it, not when it moves:
+  otherwise a few moves of one photo would push out the rest of the history.
+- **Background to image (`editor.rs`):** `Editor::background_to_image` turns the
+  background of the page into a locked image at the back, with the same box,
+  dark paper and source, as one undo step. It never happens by itself, and no
+  command or button calls it yet.
+- **Images in the file (`file.rs`, `snapshot.rs`):** each different image is
+  written once, as `image-data <base64-png>`, before the first page; two images
+  with equal bytes are one record, and share one buffer when loaded. A shape
+  names its image by position: `image <index> <a> <b> <crop min> <crop max>
+  <dark> <source>`. A drawing with an image is `draw-file 2`, and its snapshot
+  version 4; without one, nothing changes in what is written. A damaged record
+  is refused with its line.
 - **GPU rendering (`crates/draw-gfx/src/background.rs`,
   `src/shell/render_ctx.rs`, `src/shell/app.rs`):** `BackgroundLayer<G>`
   uploads each RGBA8 texture once via `Gpu::create_texture` (`Filter::Linear`)
@@ -117,8 +147,9 @@ a positional `.png` and `--background` is refused.
   (`src/shell/page_image.rs`) decodes the background when it is not ready, so
   an export never shows bare paper.
 
-See [[ADR-T228-1 Background image layer and draw file format]] and
-[[ADR-T252-1 Page images are decoded near the current page]], which amends it.
+See [[ADR-T228-1 Background image layer and draw file format]], and
+[[ADR-T252-1 Page images are decoded near the current page]] and
+[[ADR-T255-1 Images are shapes that share their data]], which amend it.
 The tutorial tells how T228 was built, when the pixels were still kept in
 memory.
 
@@ -135,6 +166,9 @@ memory.
   previews of the Drawings screen.
 - When the graphics side refuses the image of a page in view in the Pages
   panel, the pages after it that are not near the current one get no preview.
+- Images as shapes have the same limits of size as backgrounds. Two copies
+  loaded apart use two buffers until the drawing is saved and opened again, and
+  a background equal to an image is stored apart from it.
 - Embedding the PNG as base64 in `.draw` files increases file size by roughly
   4/3 of the PNG byte size.
 - Direct3D 11 compilation and runtime rendering follow the existing `Gpu`

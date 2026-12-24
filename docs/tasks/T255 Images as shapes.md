@@ -1,7 +1,7 @@
 ---
 id: T255
 title: Images as shapes
-status: in-progress
+status: review
 wave: 125
 branch: task/T255-images-as-shapes
 depends_on: [T254]
@@ -135,7 +135,7 @@ Shape::Image { a: Vec2, b: Vec2, data: ImageData, crop: Crop, dark: bool,
 - [x] models — `feat(T255): …`
 - [x] behaviour — `feat(T255): …`
 - [x] quality — `chore(T255): …`
-- [ ] docs — `docs(T255): …`
+- [x] docs — `docs(T255): …`
 
 ## Learning path
 
@@ -195,3 +195,5 @@ No tutorial: sharing with `Arc` was already taught with the backgrounds.
   `incremental = false` in `[profile.test]`. It is enough alone for the unit tests of
   `draw-core` to build under the 1 GiB cap, so `debug` keeps the lines of backtraces
   (T77). The price: a small change compiles the whole test crate again.
+- 2026-12-23 — Docs: [[Background image layer]] describes images as shapes, and no longer
+  says that dark paper has no control (T254 added it). No tutorial.
