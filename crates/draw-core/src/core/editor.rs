@@ -15,6 +15,8 @@
 //! and editing keys go to it and no key reaches the keymap; `Esc`, a press
 //! outside the block or any applied command commits it as one undo step.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::core::background::BackgroundImage;
 use crate::core::camera::Camera;
 use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
@@ -154,9 +156,22 @@ pub const PAGE_BUTTONS: usize = 6;
 /// snapshot can hold (ADR-T249-1).
 pub(crate) const FIXED_PAGES: usize = 6;
 
+/// Stands for the content of a page: equal stamps mean equal content in the
+/// whole process (T251).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PageStamp(u64);
+
+impl PageStamp {
+    /// A stamp that was never given before.
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// What one page owns besides the shapes: the state of a page that is not
 /// the current one (ADR-T116-1).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Page {
     doc: Document,
     history: History,
@@ -164,6 +179,19 @@ pub(crate) struct Page {
     selection: Vec<ShapeId>,
     /// The auto-number counter of this page.
     next_number: u32,
+    /// The stamp of `doc`. Not saved state.
+    stamp: PageStamp,
+}
+
+impl PartialEq for Page {
+    /// Compares everything but the stamp (T251).
+    fn eq(&self, other: &Self) -> bool {
+        self.doc == other.doc
+            && self.history == other.history
+            && self.camera == other.camera
+            && self.selection == other.selection
+            && self.next_number == other.next_number
+    }
 }
 
 impl Page {
@@ -175,6 +203,7 @@ impl Page {
             camera: Camera::default(),
             selection: Vec::new(),
             next_number: first_number,
+            stamp: PageStamp::next(),
         }
     }
 
@@ -259,6 +288,8 @@ pub struct Editor {
     modal: Modal,
     /// Undo and redo of the page operations (ADR-T250-1). Not saved state.
     page_log: PageLog,
+    /// The stamp of the current page's content (T251). Not saved state.
+    stamp: PageStamp,
 }
 
 impl Default for Editor {
@@ -303,7 +334,7 @@ impl Editor {
     /// document revisions, so the shell renders everything.
     #[must_use]
     pub fn from_snapshot(snapshot: Snapshot) -> Self {
-        Self {
+        let mut editor = Self {
             keymap: keymap::resolve,
             doc_revision: 0,
             doc_base_revision: 0,
@@ -311,6 +342,16 @@ impl Editor {
             modal: Modal::default(),
             page_log: PageLog::default(),
             ..snapshot.0
+        };
+        editor.restamp();
+        editor
+    }
+
+    /// Gives every page a new stamp: its content came from elsewhere.
+    fn restamp(&mut self) {
+        self.stamp = PageStamp::next();
+        for page in self.pages.slots.iter_mut().flatten() {
+            page.stamp = PageStamp::next();
         }
     }
 
@@ -517,6 +558,7 @@ impl Editor {
             minimap_content: None,
             modal: Modal::default(),
             page_log: PageLog::default(),
+            stamp: PageStamp::next(),
         })
     }
 
@@ -549,6 +591,7 @@ impl Editor {
             minimap_content: None,
             modal: Modal::default(),
             page_log: PageLog::default(),
+            stamp: PageStamp::next(),
         }
     }
 
@@ -581,6 +624,7 @@ impl Editor {
                         camera: Camera::new(p.camera.offset(), p.camera.zoom()),
                         selection: Vec::new(),
                         next_number: p.next_number,
+                        stamp: p.stamp,
                     })
                 })
             })
@@ -609,6 +653,7 @@ impl Editor {
         self.view.selection.clear();
         self.reedit = None;
         self.style.helpers.next_number = loaded.style.helpers.next_number.max(first);
+        self.restamp();
         self.doc_revision = self.doc_revision.wrapping_add(1);
         self.doc_base_revision = self.doc_revision;
     }
@@ -656,6 +701,7 @@ impl Editor {
             camera: Camera::new(self.view.camera.offset(), self.view.camera.zoom()),
             selection: Vec::new(),
             next_number: self.style.helpers.next_number,
+            stamp: self.stamp,
         };
         let written: Vec<(usize, &Page)> = (0..self.page_count())
             .filter_map(|index| {
@@ -732,6 +778,7 @@ impl Editor {
                     camera,
                     selection: Vec::new(),
                     next_number,
+                    stamp: PageStamp::next(),
                 }));
             }
         }
@@ -778,6 +825,20 @@ impl Editor {
     #[must_use]
     pub fn page_count(&self) -> usize {
         self.pages.count()
+    }
+
+    /// The stamp of the content of `page`; `None` for a page with no content
+    /// and for one that does not exist.
+    #[must_use]
+    pub fn page_stamp(&self, page: usize) -> Option<PageStamp> {
+        let (doc, stamp) = if page == self.pages.current {
+            (&self.doc, self.stamp)
+        } else {
+            let stored = self.pages.slots.get(page)?.as_deref()?;
+            (&stored.doc, stored.stamp)
+        };
+        // Not `== Document::new()`: ids never go back, after an undo either.
+        (!doc.is_empty() || doc.background().is_some()).then_some(stamp)
     }
 
     /// Does `action` on `page`, or on the current page for `None`
@@ -849,16 +910,24 @@ impl Editor {
     /// history and no selection; `None` for a blank page.
     fn copy_of_page(&self, page: usize) -> Option<Box<Page>> {
         let first = self.style.helpers.first_number();
-        let (doc, camera, next_number) = if page == self.pages.current {
-            (&self.doc, self.view.camera, self.style.helpers.next_number)
+        let (doc, camera, next_number, stamp) = if page == self.pages.current {
+            let next_number = self.style.helpers.next_number;
+            (&self.doc, self.view.camera, next_number, self.stamp)
         } else {
             let stored = self.pages.slots.get(page)?.as_deref()?;
-            (&stored.doc, stored.camera, stored.next_number)
+            let Page {
+                camera,
+                next_number,
+                stamp,
+                ..
+            } = *stored;
+            (&stored.doc, camera, next_number, stamp)
         };
         let copy = Page {
             doc: doc.clone(),
             camera,
             next_number,
+            stamp,
             ..Page::fresh(first)
         };
         (copy != Page::fresh(first)).then(|| Box::new(copy))
@@ -879,6 +948,7 @@ impl Editor {
             return false;
         }
         stored.selection.clear();
+        stored.stamp = PageStamp::next();
         self.cancel_gesture();
         self.page_log.record(PageEdit::UndoIn { page });
         self.redraw_document();
@@ -969,6 +1039,7 @@ impl Editor {
                     if !stored.history.undo(&mut stored.doc) {
                         return None;
                     }
+                    stored.stamp = PageStamp::next();
                     select::prune(&mut stored.selection, &stored.doc);
                 }
                 PageEdit::RedoIn { page }
@@ -985,6 +1056,7 @@ impl Editor {
                     if !stored.history.redo(&mut stored.doc) {
                         return None;
                     }
+                    stored.stamp = PageStamp::next();
                     select::prune(&mut stored.selection, &stored.doc);
                 }
                 PageEdit::UndoIn { page }
@@ -1005,6 +1077,7 @@ impl Editor {
             camera: std::mem::take(&mut self.view.camera),
             selection: std::mem::take(&mut self.view.selection),
             next_number: self.style.helpers.next_number,
+            stamp: self.stamp,
         };
         // A page left as it was found takes no slot.
         self.pages.slots[self.pages.current] =
@@ -1023,6 +1096,7 @@ impl Editor {
         self.history = incoming.history;
         self.view.camera = incoming.camera;
         self.view.selection = incoming.selection;
+        self.stamp = incoming.stamp;
         // The first number may have changed (zero-based) while the page
         // was away.
         self.style.helpers.next_number = incoming.next_number.max(first);
@@ -1143,6 +1217,7 @@ impl Editor {
                 camera,
                 selection,
                 next_number,
+                stamp: PageStamp::next(),
             }));
         }
         Ok(pages)
@@ -1597,6 +1672,7 @@ impl Editor {
             return;
         }
         self.doc.set_background_direct(Some(background));
+        self.stamp = PageStamp::next();
         self.doc_revision = self.doc_revision.wrapping_add(1);
         self.doc_base_revision = self.doc_revision;
     }
@@ -2035,6 +2111,7 @@ impl Editor {
         if self.history.changes() != before {
             // An edit ends the undo of the page operations (ADR-T250-1).
             self.page_log.clear();
+            self.stamp = PageStamp::next();
             self.doc_revision = self.doc_revision.wrapping_add(1);
             if !(appends && self.doc.len() > len) {
                 self.doc_base_revision = self.doc_revision;
@@ -11110,6 +11187,102 @@ mod tests {
         let file = ed.file();
         ed.apply_file(file);
         assert!(!ed.can_undo() && !ed.can_redo());
+    }
+
+    // ---- T251 page stamps ----------------------------------------------------
+
+    #[test]
+    fn page_stamp_follows_the_content() {
+        // Arrange: a rectangle on pages 1 and 2, nothing on page 3.
+        let mut ed = Editor::new();
+        for page in 0..2 {
+            go(&mut ed, page);
+            draw_rect(&mut ed);
+        }
+        go(&mut ed, 2);
+        let (first, second) = (ed.page_stamp(0), ed.page_stamp(1));
+        assert!(first.is_some() && second.is_some() && first != second);
+        assert_eq!((ed.page_stamp(2), ed.page_stamp(9)), (None, None));
+
+        // Act, Assert: a selection, a pan and another page shown are no change.
+        go(&mut ed, 0);
+        ed.apply(Command::Cancel);
+        ed.apply(Command::SelectAll);
+        ed.handle(InputEvent::Scroll {
+            pos: Vec2::new(10.0, 10.0),
+            delta: 3.0,
+        });
+        assert_eq!((ed.page_stamp(0), ed.page_stamp(1)), (first, second));
+
+        // Act, Assert: the stamp moves with the page, and a copy has the same.
+        assert!(act(&mut ed, PageAction::MoveLater, Some(0)));
+        assert_eq!((ed.page_stamp(0), ed.page_stamp(1)), (second, first));
+        assert!(act(&mut ed, PageAction::Duplicate, Some(0)));
+        let stamps = [0, 1, 2, 3].map(|page| ed.page_stamp(page));
+        assert_eq!(stamps, [second, second, first, None]);
+
+        // Act, Assert: an edit, its undo and its redo each give a new one.
+        go(&mut ed, 1);
+        let mut seen = vec![second];
+        for command in [None, Some(Command::Undo), Some(Command::Redo)] {
+            match command {
+                None => draw_rect(&mut ed),
+                Some(command) => assert!(ed.apply(command)),
+            }
+            let stamp = ed.page_stamp(1);
+            assert!(stamp.is_some() && !seen.contains(&stamp), "{command:?}");
+            seen.push(stamp);
+        }
+        assert_eq!((ed.page_stamp(0), ed.page_stamp(2)), (second, first));
+
+        // Act, Assert: a clear of another page, and its undo there.
+        assert!(act(&mut ed, PageAction::Clear, Some(0)));
+        assert_eq!(ed.page_stamp(0), None);
+        go(&mut ed, 0);
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.page_stamp(0).is_some() && ed.page_stamp(0) != second);
+
+        // Act, Assert: a background is content, with shapes or without.
+        for page in [2, 3] {
+            go(&mut ed, page);
+            let before = ed.page_stamp(page);
+            let image = background_image(8, 8, Vec2::ZERO, 1.0, [9; 4]);
+            assert!(ed.set_background(Some(image)));
+            let after = ed.page_stamp(page);
+            assert!(after.is_some() && after != before, "{page}");
+        }
+        assert!(ed.set_background(None));
+        assert_eq!(ed.page_stamp(3), None);
+
+        // Act, Assert: an opened file has new pages.
+        let old = [0, 1, 2].map(|page| ed.page_stamp(page));
+        let file = ed.file();
+        ed.apply_file(file);
+        for page in 0..3 {
+            let stamp = ed.page_stamp(page);
+            assert!(stamp.is_some() && !old.contains(&stamp), "{page}");
+        }
+    }
+
+    #[test]
+    fn page_stamp_is_not_compared() {
+        // Arrange: the same steps twice; page 1 is stored, page 2 is shown.
+        let drawn = || {
+            let mut ed = Editor::new();
+            for page in 0..2 {
+                go(&mut ed, page);
+                draw_rect(&mut ed);
+            }
+            ed
+        };
+        let (one, other) = (drawn(), drawn());
+
+        // Assert
+        for page in 0..2 {
+            assert_ne!(one.page_stamp(page), other.page_stamp(page));
+        }
+        assert_eq!(one, other);
+        assert_eq!(one.snapshot(), other.snapshot());
     }
 
     #[test]

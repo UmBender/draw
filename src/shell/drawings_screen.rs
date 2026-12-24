@@ -773,7 +773,7 @@ impl<G: Gpu> Previews<G> {
     /// The preview kept in the folder, if it decodes.
     fn load(&self, ctx: &mut RenderCtx<G>, key: &str) -> Option<G::Texture> {
         let bytes = fs::read(self.dir.as_ref()?.join(key)).ok()?;
-        upload(ctx, &decode(&bytes)?)
+        upload(ctx, PREVIEW_SIZE, &decode(&bytes)?)
     }
 
     /// The preview made from the drawing, kept in the folder if it can be.
@@ -802,7 +802,7 @@ impl<G: Gpu> Previews<G> {
             // Without the file it is made again on the next run.
             let _ = fs::write(dir.join(key), png);
         }
-        upload(ctx, &image.rgba)
+        upload(ctx, PREVIEW_SIZE, &image.rgba)
     }
 }
 
@@ -821,10 +821,14 @@ fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(rgba)
 }
 
-fn upload<G: Gpu>(ctx: &mut RenderCtx<G>, rgba: &[u8]) -> Option<G::Texture> {
+pub(crate) fn upload<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    size: (u32, u32),
+    rgba: &[u8],
+) -> Option<G::Texture> {
     let desc = TextureDesc {
-        width: PREVIEW_SIZE.0,
-        height: PREVIEW_SIZE.1,
+        width: size.0,
+        height: size.1,
         filter: Filter::Linear,
     };
     ctx.gpu_mut().create_texture(desc, rgba).ok()

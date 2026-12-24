@@ -1,13 +1,12 @@
 //! Adaptive tablet touch interface: floating dock, style/shapes/zoom popovers,
-//! page & background drawer, contextual selection bar, safe-area clamping, and
+//! page buttons, contextual selection bar, safe-area clamping, and
 //! system gesture exclusion rects (T231, ADR-T231-1).
 
 use draw_gfx::gpu::{Color, Gpu};
 use draw_sys::android::lifecycle::SafeInsets;
 
-use crate::core::background::BackgroundImage;
 use crate::core::command::{Axis, Command, Side, Tool};
-use crate::core::editor::{Editor, PAGE_BUTTONS};
+use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
@@ -181,8 +180,6 @@ pub enum ActivePopover {
     Shapes,
     /// Reset view, Fit view, and shell-pinned minimap toggle.
     Zoom,
-    /// Page switcher tiles and background layer drawer (M4).
-    Pages,
     /// The export panel (T244).
     Export,
     /// The menu on the name of the drawing (T248).
@@ -345,12 +342,6 @@ pub enum DockControlKind {
     Undo,
     /// Redo last undone action.
     Redo,
-    /// Step to the previous page.
-    PagePrev,
-    /// Step to the next page.
-    PageNext,
-    /// Jump directly to a specific zero-based page index.
-    PageTile(usize),
     /// Decrease stroke width (`Command::WidthDown`).
     WidthDown,
     /// Increase stroke width (`Command::WidthUp`).
@@ -373,8 +364,6 @@ pub enum DockControlKind {
     FitView,
     /// Toggle the shell-pinned minimap overlay.
     ToggleMinimap,
-    /// Clear the active page's background image.
-    ClearBackground,
     /// Collapse or expand the floating dock (`Command::ToggleToolbar`).
     ToggleCollapse,
     /// The one Shapes button of the landscape dock, with its shape (T244).
@@ -383,8 +372,6 @@ pub enum DockControlKind {
     Export(ExportControl),
     /// A control of the drawing menu (T248).
     DrawingMenu(DrawingMenuAction),
-    /// Clear the active page, in the Pages panel (T248).
-    ClearPage,
 }
 
 /// One laid-out control inside the floating dock or a popover.
@@ -408,7 +395,7 @@ pub enum DockGroup {
     Style,
     /// Undo and Redo controls.
     History,
-    /// Page stepping, Pages drawer, and Zoom controls.
+    /// Zoom and view controls.
     Navigation,
     /// Command palette overflow and dock collapse controls.
     Menu,
@@ -448,15 +435,10 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
         | DockControlKind::GridCols(_)
         | DockControlKind::GridRows(_) => DockGroup::Style,
         DockControlKind::Undo | DockControlKind::Redo => DockGroup::History,
-        DockControlKind::PagePrev
-        | DockControlKind::PageNext
-        | DockControlKind::PageTile(_)
-        | DockControlKind::OpenPopover(ActivePopover::Pages | ActivePopover::Zoom)
+        DockControlKind::OpenPopover(ActivePopover::Zoom)
         | DockControlKind::ResetView
         | DockControlKind::FitView
-        | DockControlKind::ToggleMinimap
-        | DockControlKind::ClearBackground
-        | DockControlKind::ClearPage => DockGroup::Navigation,
+        | DockControlKind::ToggleMinimap => DockGroup::Navigation,
         DockControlKind::ToggleCollapse
         | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Export)
         | DockControlKind::Export(_) => DockGroup::Menu,
@@ -472,9 +454,7 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
 pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome {
     match kind {
         DockControlKind::ColorDot(_) => ControlChrome::Swatch,
-        DockControlKind::OpenPopover(
-            ActivePopover::Pages | ActivePopover::Zoom | ActivePopover::Drawing,
-        ) => {
+        DockControlKind::OpenPopover(ActivePopover::Zoom | ActivePopover::Drawing) => {
             if active {
                 ControlChrome::ActivePill
             } else {
@@ -493,9 +473,6 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
         )
         | DockControlKind::Undo
         | DockControlKind::Redo
-        | DockControlKind::PagePrev
-        | DockControlKind::PageNext
-        | DockControlKind::PageTile(_)
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::CycleSmoothing
@@ -507,9 +484,7 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
-        | DockControlKind::ClearBackground
         | DockControlKind::DrawingMenu(_)
-        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => {
             if active {
                 ControlChrome::ActivePill
@@ -533,11 +508,8 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         DockControlKind::OpenPopover(ActivePopover::Style) => Some(Icon::Style),
         DockControlKind::Undo => Some(Icon::Undo),
         DockControlKind::Redo => Some(Icon::Redo),
-        DockControlKind::PagePrev => Some(Icon::ChevronLeft),
-        DockControlKind::PageNext => Some(Icon::ChevronRight),
         DockControlKind::OpenPopover(ActivePopover::Drawing) => Some(Icon::Drawing),
         DockControlKind::DrawingMenu(action) => Some(action.icon()),
-        DockControlKind::ClearPage => Some(Icon::ClearPage),
         DockControlKind::ToggleCollapse => Some(match (edge, collapsed) {
             (DockEdge::Top, false) => Icon::ChevronUp,
             (DockEdge::Top, true) => Icon::ChevronDown,
@@ -552,12 +524,8 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         DockControlKind::ResetView => Some(Icon::ResetView),
         DockControlKind::FitView => Some(Icon::FitView),
         DockControlKind::ToggleMinimap => Some(Icon::Minimap),
-        DockControlKind::ClearBackground => Some(Icon::ClearBackground),
         DockControlKind::ColorDot(_)
-        | DockControlKind::OpenPopover(
-            ActivePopover::None | ActivePopover::Pages | ActivePopover::Zoom,
-        )
-        | DockControlKind::PageTile(_)
+        | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Zoom)
         | DockControlKind::CycleSmoothing
         | DockControlKind::GridCols(_)
         | DockControlKind::GridRows(_)
@@ -628,70 +596,7 @@ pub struct DockLayout {
     pub dividers: Vec<Aabb>,
 }
 
-/// Occupancy state of one page tile in the page drawer (M4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PageTileState {
-    /// Currently active page.
-    Current,
-    /// Non-current page that contains at least one shape.
-    Used,
-    /// Non-current page with no shapes.
-    Empty,
-}
-
-/// One laid-out page tile in the page & background drawer (M4).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PageTile {
-    /// Zero-based page index.
-    pub page: usize,
-    /// Current / Used / Empty visual state.
-    pub state: PageTileState,
-    /// Tile hit rectangle in logical dp (`>= 48 dp`).
-    pub rect: Aabb,
-}
-
-/// Display metadata for the active page's background image layer (M4, T228).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BackgroundSummary {
-    /// Image width in pixels.
-    pub width: u32,
-    /// Image height in pixels.
-    pub height: u32,
-    /// Whether the background layer is locked.
-    pub locked: bool,
-}
-
-impl BackgroundSummary {
-    /// Extracts display metadata from `image`, or returns `None` when no
-    /// background image is loaded on the active page.
-    #[must_use]
-    pub fn from_image(image: Option<&BackgroundImage>) -> Option<Self> {
-        image.map(|bg| Self {
-            width: bg.width(),
-            height: bg.height(),
-            locked: bg.is_locked(),
-        })
-    }
-}
-
-/// How many pages the page label and *Next* count: every page of the
-/// drawing, and at least the ones that have a tile (ADR-T249-1).
-fn shown_pages(editor: &Editor) -> usize {
-    editor.page_count().max(PAGE_BUTTONS)
-}
-
-/// Page switcher and background layer section inside the Pages popover (M4).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PageDrawerLayout {
-    /// Laid-out page tiles (`0..PAGE_BUTTONS`).
-    pub tiles: Vec<PageTile>,
-    /// Active page background metadata, if a background image is loaded.
-    pub background: Option<BackgroundSummary>,
-    /// Background section controls (dot-grid toggle, optional clear action).
-    pub controls: Vec<DockControl>,
-}
-
-/// Laid-out dock popover surface (`Style`, `Shapes`, `Zoom`, or `Pages`).
+/// Laid-out dock popover surface (`Style`, `Shapes`, `Zoom`, or `Export`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PopoverLayout {
     /// Which popover this layout describes.
@@ -700,8 +605,6 @@ pub struct PopoverLayout {
     pub frame: Aabb,
     /// Flat list of all interactive `>= 48 dp` controls in this popover.
     pub controls: Vec<DockControl>,
-    /// Structured page & background drawer details when `kind == Pages`.
-    pub page_drawer: Option<PageDrawerLayout>,
 }
 
 /// Semantic action of a button on the contextual selection bar or its
@@ -764,6 +667,128 @@ pub struct SelectionBarLayout {
     pub sub_controls: Vec<SelectionControl>,
 }
 
+/// One of the page controls in the bottom corner (T251).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageButton {
+    /// `‹`: the page before.
+    Previous,
+    /// `n/m`: opens the panel of pages.
+    Number,
+    /// `›`: the page after.
+    Next,
+}
+
+/// Where the page controls are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageButtonsLayout {
+    /// The area of the three controls, which counts as UI.
+    pub frame: Aabb,
+    /// `‹`.
+    pub previous: Aabb,
+    /// `n/m`.
+    pub number: Aabb,
+    /// `›`.
+    pub next: Aabb,
+}
+
+impl PageButtonsLayout {
+    /// The control at `pos`.
+    #[must_use]
+    pub fn hit(&self, pos: Vec2) -> Option<PageButton> {
+        [
+            (PageButton::Previous, self.previous),
+            (PageButton::Number, self.number),
+            (PageButton::Next, self.next),
+        ]
+        .into_iter()
+        .find(|(_, rect)| rect.contains(pos))
+        .map(|(button, _)| button)
+    }
+}
+
+/// The width of `‹` and `›`, and the height of the page controls.
+const PAGE_BUTTON_DP: f32 = 48.0;
+const PAGE_NUMBER_DP: f32 = 64.0;
+/// How far the page controls stay from the side edges of the window, past
+/// the gesture areas.
+const PAGE_SIDE_DP: f32 = 32.0;
+
+/// Where the page controls go; `None` while the TeX bar shows.
+#[must_use]
+pub fn layout_page_buttons(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Option<PageButtonsLayout> {
+    if layout_tex_bar(viewport, insets, state, editor).is_some() {
+        return None;
+    }
+    let safe = safe_rect(viewport, insets);
+    let dock = layout_dock(viewport, insets, state, editor).frame;
+    let width = PAGE_BUTTON_DP * 2.0 + PAGE_NUMBER_DP;
+    // Opposite the writing hand.
+    let left = state.handedness == Handedness::RightHanded;
+    let mut x = if left {
+        PAGE_SIDE_DP.max(safe.min.x + FLOAT_GAP_DP)
+    } else {
+        (viewport.x - PAGE_SIDE_DP).min(safe.max.x - FLOAT_GAP_DP) - width
+    };
+    let mut bottom = safe.max.y - FLOAT_GAP_DP;
+    let frame_at = |x: f32, bottom: f32| {
+        Aabb::from_corners(
+            Vec2::new(x, bottom - PAGE_BUTTON_DP),
+            Vec2::new(x + width, bottom),
+        )
+    };
+    let beside_dock = |x: f32, bottom: f32| {
+        if disjoint(frame_at(x, bottom), dock) {
+            x
+        } else if left {
+            dock.max.x + FLOAT_GAP_DP
+        } else {
+            dock.min.x - FLOAT_GAP_DP - width
+        }
+    };
+    x = beside_dock(x, bottom);
+    if (state.minimap_pinned || editor.minimap().is_some())
+        && let Some(map) = crate::core::minimap::panel_rect(viewport)
+        && !disjoint(frame_at(x, bottom), map)
+    {
+        bottom = map.min.y - FLOAT_GAP_DP;
+        x = beside_dock(x, bottom);
+    }
+    let frame = frame_at(x, bottom);
+    let part = |from: f32, to: f32| {
+        Aabb::from_corners(
+            Vec2::new(x + from, frame.min.y),
+            Vec2::new(x + to, frame.max.y),
+        )
+    };
+    Some(PageButtonsLayout {
+        frame,
+        previous: part(0.0, PAGE_BUTTON_DP),
+        number: part(PAGE_BUTTON_DP, PAGE_BUTTON_DP + PAGE_NUMBER_DP),
+        next: part(PAGE_BUTTON_DP + PAGE_NUMBER_DP, width),
+    })
+}
+
+/// Whether `button` does anything.
+#[must_use]
+pub fn page_button_enabled(button: PageButton, editor: &Editor) -> bool {
+    match button {
+        PageButton::Previous => editor.page() > 0,
+        PageButton::Number => true,
+        PageButton::Next => editor.page() + 1 < editor.page_count(),
+    }
+}
+
+/// The text of the page number: the current page of how many.
+#[must_use]
+pub fn page_label(editor: &Editor) -> String {
+    format!("{}/{}", editor.page() + 1, editor.page_count())
+}
+
 /// Outcome of routing one [`InputEvent`] through the tablet touch interface.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabletRoute {
@@ -771,6 +796,8 @@ pub enum TabletRoute {
     Forward(InputEvent),
     /// Apply an editor [`Command`].
     Apply(Command),
+    /// Open the panel of pages (T251).
+    OpenPages,
     /// Tablet UI state changed (popover toggled, grip dragged, minimap pinned);
     /// redraw overlay without changing document state.
     Redraw,
@@ -778,8 +805,6 @@ pub enum TabletRoute {
     Swallow,
     /// Export as the panel asked (T244).
     Export(ExportRequest),
-    /// Clear the active page's background image (`Editor::set_background(None)`).
-    ClearBackground,
     /// Insert `text` into the open text block, then move the caret `back`
     /// characters to the left (T236).
     TexInsert {
@@ -883,11 +908,17 @@ pub fn layout_message(
     if let Some(bar) = layout_tex_bar(viewport, insets, state, editor) {
         limit = limit.min(bar.frame.min.y);
     }
-    let bottom = limit - FLOAT_GAP_DP;
+    let mut bottom = limit - FLOAT_GAP_DP;
     let left = safe.min.x + FLOAT_GAP_DP;
     let right = safe.max.x - FLOAT_GAP_DP;
 
-    let centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    let mut centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    if let Some(pages) = layout_page_buttons(viewport, insets, state, editor)
+        && !disjoint(centred.frame, pages.frame)
+    {
+        bottom = pages.frame.min.y - FLOAT_GAP_DP;
+        centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    }
     let dock = layout_dock(viewport, insets, state, editor).frame;
     let gap = Vec2::new(FLOAT_GAP_DP, FLOAT_GAP_DP);
     let kept_clear = Aabb::from_corners(dock.min - gap, dock.max + gap);
@@ -1614,9 +1645,6 @@ fn expanded_dock_kinds(shape: Tool) -> Vec<DockControlKind> {
         DockControlKind::OpenPopover(ActivePopover::Style),
         DockControlKind::Undo,
         DockControlKind::Redo,
-        DockControlKind::PagePrev,
-        DockControlKind::OpenPopover(ActivePopover::Pages),
-        DockControlKind::PageNext,
         DockControlKind::OpenPopover(ActivePopover::Zoom),
         DockControlKind::OpenPopover(ActivePopover::Export),
         DockControlKind::ToggleCollapse,
@@ -1635,7 +1663,6 @@ fn medium_dock_kinds(editor: &Editor) -> Vec<DockControlKind> {
         DockControlKind::OpenPopover(ActivePopover::Style),
         DockControlKind::Undo,
         DockControlKind::Redo,
-        DockControlKind::OpenPopover(ActivePopover::Pages),
         DockControlKind::OpenPopover(ActivePopover::Export),
         DockControlKind::ToggleCollapse,
     ]
@@ -2067,88 +2094,7 @@ fn layout_export_popover(safe: Aabb) -> (Vec2, Vec<DockControl>) {
     (Vec2::new(width, y - gap + pad), controls)
 }
 
-/// Builds local controls, page drawer metadata, and size for the Pages popover.
-fn layout_pages_popover(editor: &Editor) -> (Vec2, Vec<DockControl>, PageDrawerLayout) {
-    let pad = POPOVER_PAD_DP;
-    let gap = MIN_GAP_DP;
-    let btn = MIN_TARGET_DP;
-    let tile_w = 88.0_f32;
-    let tile_h = 56.0_f32;
-    let cols = 3_usize;
-    let content_w = cols as f32 * tile_w + (cols - 1) as f32 * gap;
-    let header_h = 22.0_f32;
-    let mut y = pad + header_h;
-
-    let mut controls = Vec::new();
-    let mut tiles = Vec::with_capacity(PAGE_BUTTONS);
-    let active_page = editor.page();
-    for page in 0..PAGE_BUTTONS {
-        let col = page % cols;
-        let row = page / cols;
-        let x = pad + col as f32 * (tile_w + gap);
-        let ry = y + row as f32 * (tile_h + gap);
-        let rect = Aabb::from_corners(Vec2::new(x, ry), Vec2::new(x + tile_w, ry + tile_h));
-        let tile_state = if page == active_page {
-            PageTileState::Current
-        } else if editor.page_has_shapes(page) {
-            PageTileState::Used
-        } else {
-            PageTileState::Empty
-        };
-        tiles.push(PageTile {
-            page,
-            state: tile_state,
-            rect,
-        });
-        controls.push(DockControl {
-            kind: DockControlKind::PageTile(page),
-            rect,
-        });
-    }
-    let tile_rows = PAGE_BUTTONS.div_ceil(cols);
-    y += tile_rows as f32 * tile_h + tile_rows.saturating_sub(1) as f32 * gap + header_h;
-
-    let background = BackgroundSummary::from_image(editor.background());
-    let mut bg_controls = Vec::new();
-    if background.is_some() {
-        let half_w = (content_w - gap) * 0.5;
-        let grid_ctrl = DockControl {
-            kind: DockControlKind::GridSnap,
-            rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + half_w, y + btn)),
-        };
-        let clear_x = pad + half_w + gap;
-        let clear_ctrl = DockControl {
-            kind: DockControlKind::ClearBackground,
-            rect: Aabb::from_corners(Vec2::new(clear_x, y), Vec2::new(clear_x + half_w, y + btn)),
-        };
-        bg_controls.push(grid_ctrl);
-        bg_controls.push(clear_ctrl);
-        controls.push(grid_ctrl);
-        controls.push(clear_ctrl);
-    } else {
-        let grid_ctrl = DockControl {
-            kind: DockControlKind::GridSnap,
-            rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + content_w, y + btn)),
-        };
-        bg_controls.push(grid_ctrl);
-        controls.push(grid_ctrl);
-    }
-    y += btn + gap;
-    controls.push(DockControl {
-        kind: DockControlKind::ClearPage,
-        rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + content_w, y + btn)),
-    });
-    y += btn;
-
-    let drawer = PageDrawerLayout {
-        tiles,
-        background,
-        controls: bg_controls,
-    };
-    (Vec2::new(content_w + 2.0 * pad, y + pad), controls, drawer)
-}
-
-/// Lays out the active dock popover (`Style`, `Shapes`, `Zoom`, or `Pages`),
+/// Lays out the active dock popover (`Style`, `Shapes`, `Zoom`, or `Export`),
 /// clamped strictly inside `dock.safe`, or returns `None` when no popover is
 /// open or the dock is collapsed (M1, M4).
 #[must_use]
@@ -2161,32 +2107,13 @@ pub fn layout_popover(
         return None;
     }
     let kind = state.popover;
-    let (size, local_controls, local_page_drawer) = match kind {
+    let (size, local_controls) = match kind {
         ActivePopover::None => return None,
-        ActivePopover::Drawing => {
-            let (size, ctrls) = drawing_menu::layout(dock.safe, state.save_failed);
-            (size, ctrls, None)
-        }
-        ActivePopover::Style => {
-            let (size, ctrls) = layout_style_popover(editor);
-            (size, ctrls, None)
-        }
-        ActivePopover::Shapes => {
-            let (size, ctrls) = layout_shapes_popover(editor);
-            (size, ctrls, None)
-        }
-        ActivePopover::Zoom => {
-            let (size, ctrls) = layout_zoom_popover();
-            (size, ctrls, None)
-        }
-        ActivePopover::Export => {
-            let (size, ctrls) = layout_export_popover(dock.safe);
-            (size, ctrls, None)
-        }
-        ActivePopover::Pages => {
-            let (size, ctrls, drawer) = layout_pages_popover(editor);
-            (size, ctrls, Some(drawer))
-        }
+        ActivePopover::Drawing => drawing_menu::layout(dock.safe, state.save_failed),
+        ActivePopover::Style => layout_style_popover(editor),
+        ActivePopover::Shapes => layout_shapes_popover(editor),
+        ActivePopover::Zoom => layout_zoom_popover(),
+        ActivePopover::Export => layout_export_popover(dock.safe),
     };
 
     let origin = anchor_popover_origin(dock, kind, size);
@@ -2198,32 +2125,11 @@ pub fn layout_popover(
             rect: translate_rect(ctrl.rect, origin),
         })
         .collect();
-    let page_drawer = local_page_drawer.map(|drawer| PageDrawerLayout {
-        tiles: drawer
-            .tiles
-            .into_iter()
-            .map(|tile| PageTile {
-                page: tile.page,
-                state: tile.state,
-                rect: translate_rect(tile.rect, origin),
-            })
-            .collect(),
-        background: drawer.background,
-        controls: drawer
-            .controls
-            .into_iter()
-            .map(|ctrl| DockControl {
-                kind: ctrl.kind,
-                rect: translate_rect(ctrl.rect, origin),
-            })
-            .collect(),
-    });
 
     Some(PopoverLayout {
         kind,
         frame,
         controls,
-        page_drawer,
     })
 }
 
@@ -2458,7 +2364,6 @@ fn route_dock_control(
         }
         DockControlKind::Export(control) => route_export_control(control, state, editor),
         DockControlKind::DrawingMenu(action) => TabletRoute::DrawingMenu(action),
-        DockControlKind::ClearPage => TabletRoute::Apply(Command::ClearAll),
         DockControlKind::Grip => {
             state.popover = ActivePopover::None;
             state.selection_popover = SelectionSubPopover::None;
@@ -2493,20 +2398,6 @@ fn route_dock_control(
             state.popover = ActivePopover::None;
             TabletRoute::Apply(Command::Redo)
         }
-        DockControlKind::PagePrev => {
-            state.popover = ActivePopover::None;
-            TabletRoute::Apply(Command::GoToPage(editor.page().saturating_sub(1)))
-        }
-        DockControlKind::PageNext => {
-            state.popover = ActivePopover::None;
-            TabletRoute::Apply(Command::GoToPage(
-                (editor.page() + 1).min(shown_pages(editor).saturating_sub(1)),
-            ))
-        }
-        DockControlKind::PageTile(page) => {
-            state.popover = ActivePopover::None;
-            TabletRoute::Apply(Command::GoToPage(page))
-        }
         DockControlKind::WidthDown => TabletRoute::Apply(Command::WidthDown),
         DockControlKind::WidthUp => TabletRoute::Apply(Command::WidthUp),
         DockControlKind::CycleSmoothing => TabletRoute::Apply(Command::CycleSmoothing),
@@ -2526,10 +2417,6 @@ fn route_dock_control(
         DockControlKind::ToggleMinimap => {
             state.minimap_pinned = !state.minimap_pinned;
             TabletRoute::Redraw
-        }
-        DockControlKind::ClearBackground => {
-            state.popover = ActivePopover::None;
-            TabletRoute::ClearBackground
         }
         DockControlKind::ToggleCollapse => {
             state.popover = ActivePopover::None;
@@ -2647,7 +2534,10 @@ pub fn hits_ui(
         return true;
     }
     let dock = layout_dock(viewport, insets, state, editor);
-    if dock.frame.contains(pos) {
+    if dock.frame.contains(pos)
+        || layout_page_buttons(viewport, insets, state, editor)
+            .is_some_and(|pages| pages.frame.contains(pos))
+    {
         return true;
     }
     layout_selection_bar(viewport, insets, &dock, state, editor)
@@ -2744,6 +2634,12 @@ pub fn route(
         }
     }
 
+    if let Some(pages) = layout_page_buttons(viewport, insets, state, editor)
+        && pages.frame.contains(pos)
+    {
+        return route_page_buttons(&pages, state, editor, pos);
+    }
+
     // 2. Floating dock / collapsed pill.
     if let Some(ctrl) = dock.controls.iter().find(|c| c.rect.contains(pos)) {
         return route_dock_control(ctrl.kind, state, editor);
@@ -2788,6 +2684,30 @@ pub fn route(
     }
 
     TabletRoute::Forward(event)
+}
+
+/// Routes a tap on the page buttons at `pos`: the number opens the panel, an
+/// enabled end turns the page, and anything else is swallowed.
+fn route_page_buttons(
+    pages: &PageButtonsLayout,
+    state: &mut TabletUiState,
+    editor: &Editor,
+    pos: Vec2,
+) -> TabletRoute {
+    let page = editor.page();
+    match pages.hit(pos) {
+        Some(PageButton::Number) => {
+            state.popover = ActivePopover::None;
+            TabletRoute::OpenPages
+        }
+        Some(button @ PageButton::Previous) if page_button_enabled(button, editor) => {
+            TabletRoute::Apply(Command::GoToPage(page - 1))
+        }
+        Some(button @ PageButton::Next) if page_button_enabled(button, editor) => {
+            TabletRoute::Apply(Command::GoToPage(page + 1))
+        }
+        Some(PageButton::Previous | PageButton::Next) | None => TabletRoute::Swallow,
+    }
 }
 
 /// Draws a centred ASCII label inside `rect`.
@@ -2866,7 +2786,6 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         DockControlKind::GridSnap => helpers.grid_snap,
         DockControlKind::Numbering => helpers.numbering,
         DockControlKind::ToggleMinimap => state.minimap_pinned,
-        DockControlKind::PageTile(p) => editor.page() == p,
         DockControlKind::Shape(tool) => {
             editor.tool() == tool || state.popover == ActivePopover::Shapes
         }
@@ -2877,8 +2796,6 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         | DockControlKind::ColorDot(_)
         | DockControlKind::Undo
         | DockControlKind::Redo
-        | DockControlKind::PagePrev
-        | DockControlKind::PageNext
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::CycleSmoothing
@@ -2886,9 +2803,7 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         | DockControlKind::GridRows(_)
         | DockControlKind::ResetView
         | DockControlKind::FitView
-        | DockControlKind::ClearBackground
         | DockControlKind::DrawingMenu(_)
-        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => false,
     }
 }
@@ -2898,8 +2813,6 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
     match kind {
         DockControlKind::Undo => !editor.can_undo(),
         DockControlKind::Redo => !editor.can_redo(),
-        DockControlKind::PagePrev => editor.page() == 0,
-        DockControlKind::PageNext => editor.page() + 1 >= shown_pages(editor),
         DockControlKind::Export(control) => !state
             .export
             .is_enabled(control, editor.selection_bounds().is_some()),
@@ -2908,7 +2821,6 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         | DockControlKind::Tool(_)
         | DockControlKind::ColorDot(_)
         | DockControlKind::OpenPopover(_)
-        | DockControlKind::PageTile(_)
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::CycleSmoothing
@@ -2920,10 +2832,8 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
-        | DockControlKind::ClearBackground
         | DockControlKind::DrawingMenu(_)
         | DockControlKind::ToggleCollapse => false,
-        DockControlKind::ClearPage => !editor.page_has_shapes(editor.page()),
     }
 }
 
@@ -2950,24 +2860,13 @@ fn dock_control_label<'a>(
         )
         | DockControlKind::Undo
         | DockControlKind::Redo
-        | DockControlKind::PagePrev
-        | DockControlKind::PageNext
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::DrawingMenu(_)
-        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => "",
         DockControlKind::OpenPopover(ActivePopover::Zoom) => {
             let pct = (editor.camera().zoom() * 100.0).round() as i32;
             *owned_label = format!("{pct}%");
-            owned_label.as_str()
-        }
-        DockControlKind::OpenPopover(ActivePopover::Pages) => {
-            *owned_label = format!("{}/{}", editor.page() + 1, shown_pages(editor));
-            owned_label.as_str()
-        }
-        DockControlKind::PageTile(p) => {
-            *owned_label = format!("{}", p + 1);
             owned_label.as_str()
         }
         DockControlKind::CycleSmoothing => {
@@ -2990,7 +2889,6 @@ fn dock_control_label<'a>(
                 "Minimap"
             }
         }
-        DockControlKind::ClearBackground => "Clear BG",
     }
 }
 
@@ -3087,7 +2985,6 @@ fn draw_dock_control<G: Gpu>(
     collapsed: bool,
     in_popover: bool,
 ) {
-    let accent = hex_color(theme::TOOLBAR_ACTIVE);
     let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
     let text = hex_color(theme::TOOLBAR_TEXT);
     let muted = hex_color(theme::MENU_DIM_TEXT);
@@ -3140,25 +3037,6 @@ fn draw_dock_control<G: Gpu>(
             ui_shapes::icon(ctx, icon, icon_box, ICON_STROKE_DP, fg);
         } else {
             draw_icon_and_label(ctx, icon, label, ctrl.rect, fg);
-        }
-        return;
-    }
-
-    if let DockControlKind::PageTile(p) = ctrl.kind {
-        let occupied = editor.page_has_shapes(p);
-        let text_rect = if occupied {
-            Aabb::from_corners(
-                ctrl.rect.min,
-                Vec2::new(ctrl.rect.max.x, ctrl.rect.max.y - 10.0),
-            )
-        } else {
-            ctrl.rect
-        };
-        draw_centered_text(ctx, label, text_rect, fg);
-        if occupied {
-            let dot_color = if is_active { accent } else { muted };
-            let dot_center = Vec2::new(ctrl.rect.center().x, ctrl.rect.max.y - 10.0);
-            ui_shapes::draw_circle(ctx, dot_center, 3.0, dot_color);
         }
         return;
     }
@@ -3289,35 +3167,11 @@ fn draw_popover_overlay<G: Gpu>(
 ) {
     let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
     let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
-    let dim = hex_color(theme::MENU_DIM_TEXT);
 
     ui_shapes::fill(ctx, popover.frame, CARD_RADIUS_DP, panel_bg);
     ui_shapes::ring(ctx, popover.frame, CARD_RADIUS_DP, 1.0, border);
     if popover.kind == ActivePopover::Style {
         draw_stroke_width_strip(ctx, popover, editor.style().width_px);
-    }
-    if let Some(drawer) = &popover.page_drawer {
-        ctx.draw_menu_label(
-            "Pages",
-            popover.frame.min.x + POPOVER_PAD_DP,
-            popover.frame.min.y + POPOVER_PAD_DP + 12.0,
-            LABEL_TEXT_PX,
-            dim,
-        );
-        let bg_label = match drawer.background {
-            Some(bg) if bg.locked => format!("BG {}x{} (locked)", bg.width, bg.height),
-            Some(bg) => format!("BG {}x{}", bg.width, bg.height),
-            None => "Background: none".to_owned(),
-        };
-        if let Some(first_ctrl) = drawer.controls.first() {
-            ctx.draw_menu_label(
-                &bg_label,
-                popover.frame.min.x + POPOVER_PAD_DP,
-                first_ctrl.rect.min.y - 6.0,
-                LABEL_TEXT_PX,
-                dim,
-            );
-        }
     }
     for ctrl in &popover.controls {
         if let DockControlKind::DrawingMenu(action) = ctrl.kind {
@@ -3444,6 +3298,11 @@ pub fn draw<G: Gpu>(
         }
     }
 
+    // Below the popover, which gets a tap on the corner first.
+    if let Some(pages) = layout_page_buttons(viewport, insets, state, editor) {
+        draw_page_buttons(ctx, &pages, editor);
+    }
+
     if let Some(popover) = layout_popover(&dock, state, editor) {
         draw_popover_overlay(ctx, &popover, editor, *state, &dock, drawing);
     }
@@ -3457,6 +3316,40 @@ pub fn draw<G: Gpu>(
     }
 }
 
+/// `‹ n/m ›` in the bottom corner (T251).
+fn draw_page_buttons<G: Gpu>(ctx: &mut RenderCtx<G>, pages: &PageButtonsLayout, editor: &Editor) {
+    let island = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_ISLAND_ALPHA);
+    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let radius = pages.frame.height() * 0.5;
+    ui_shapes::fill(ctx, pages.frame, radius, island);
+    ui_shapes::ring(ctx, pages.frame, radius, 1.0, border);
+    for (button, rect, shape) in [
+        (PageButton::Previous, pages.previous, Icon::ChevronLeft),
+        (PageButton::Next, pages.next, Icon::ChevronRight),
+    ] {
+        let color = if page_button_enabled(button, editor) {
+            theme::TOOLBAR_TEXT
+        } else {
+            theme::MENU_DIM_TEXT
+        };
+        let half = Vec2::new(10.0, 10.0);
+        let at = Aabb {
+            min: rect.center() - half,
+            max: rect.center() + half,
+        };
+        ui_shapes::icon(ctx, shape, at, 2.0, crate::shell::render::hex_color(color));
+    }
+    let label = page_label(editor);
+    let size = crate::shell::ui_text::measure(&label, 16);
+    ctx.draw_menu_label(
+        &label,
+        pages.number.center().x - size.width * 0.5,
+        pages.number.center().y + crate::shell::ui_text::measure("A", 16).offset_y * 0.5,
+        16,
+        crate::shell::render::hex_color(theme::TOOLBAR_TEXT),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3465,13 +3358,11 @@ mod tests {
 
     use draw_sys::android::lifecycle::SafeInsets;
 
-    use crate::core::background::BackgroundImage;
     use crate::core::command::{Axis, Command, Side, Tool};
-    use crate::core::editor::{Editor, PAGE_BUTTONS};
+    use crate::core::editor::Editor;
     use crate::core::geom::{Aabb, Vec2, approx_eq};
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::core::palette::{ColorId, PALETTE_LEN};
-    use crate::shell::export::encode_png;
     use crate::shell::export_menu::{
         ExportControl, ExportDestination, ExportFormat, ExportMenu, ExportRequest, ExportWhat,
     };
@@ -3561,6 +3452,302 @@ mod tests {
         }
     }
 
+    // ---- T251 page buttons ---------------------------------------------------
+
+    const EDGES: [DockEdge; 3] = [DockEdge::Top, DockEdge::Left, DockEdge::Right];
+    const HANDS: [Handedness; 2] = [Handedness::RightHanded, Handedness::LeftHanded];
+
+    /// `count` blank pages, showing `page`.
+    fn editor_with_pages(viewport: Vec2, count: usize, page: usize) -> Editor {
+        let mut editor = editor_with_viewport(viewport);
+        editor.apply(Command::GoToPage(count - 1));
+        editor.apply(Command::GoToPage(page));
+        assert_eq!((editor.page_count(), editor.page()), (count, page));
+        editor
+    }
+
+    /// The page buttons with no insets, which must show.
+    fn page_corner(viewport: Vec2, state: &TabletUiState, editor: &Editor) -> PageButtonsLayout {
+        let found = layout_page_buttons(viewport, SafeInsets::default(), state, editor);
+        must(found, "page buttons")
+    }
+
+    /// A press at `pos`, with no insets.
+    fn press_at(
+        viewport: Vec2,
+        state: &mut TabletUiState,
+        editor: &Editor,
+        pos: Vec2,
+    ) -> TabletRoute {
+        let metrics = TouchMetrics::for_dpi(1.0);
+        let insets = SafeInsets::default();
+        route(viewport, insets, metrics, state, editor, left_down(pos))
+    }
+
+    #[test]
+    fn page_buttons_sit_opposite_the_hand() {
+        let edged = SafeInsets {
+            top: 24.0,
+            bottom: 16.0,
+            left: 12.0,
+            right: 48.0,
+        };
+        for (w, h) in [(1280.0, 800.0), (800.0, 1280.0), (540.0, 900.0)] {
+            let viewport = Vec2::new(w, h);
+            for insets in [SafeInsets::default(), edged] {
+                for dock_edge in EDGES {
+                    for handedness in HANDS {
+                        for collapsed in [false, true] {
+                            // Arrange
+                            let label = format!(
+                                "{w}x{h} {insets:?} {dock_edge:?} {handedness:?} {collapsed}"
+                            );
+                            let mut editor = editor_with_pages(viewport, 3, 1);
+                            if collapsed {
+                                editor.apply(Command::ToggleToolbar);
+                            }
+                            let state = TabletUiState {
+                                dock_edge,
+                                handedness,
+                                ..TabletUiState::default()
+                            };
+                            let dock = layout_dock(viewport, insets, &state, &editor);
+                            assert_eq!(dock.collapsed, collapsed);
+
+                            // Act
+                            let found = layout_page_buttons(viewport, insets, &state, &editor);
+
+                            // Assert
+                            let found = must(found, &label);
+                            let frame = found.frame;
+                            let safe = safe_rect(viewport, insets);
+                            assert_inside(frame, safe, &label);
+                            assert!(safe.max.y - frame.max.y <= 16.0, "{label}: {frame:?}");
+                            assert!(frame.min.x >= 32.0 - 1e-3, "{label}: {frame:?}");
+                            assert!(frame.max.x <= w - 32.0 + 1e-3, "{label}: {frame:?}");
+                            assert!(rects_disjoint(frame, dock.frame), "{label}: dock");
+                            let on_left = frame.center().x < w * 0.5;
+                            assert_eq!(on_left, handedness == Handedness::RightHanded, "{label}");
+
+                            // Always `‹ n/m ›`, whatever the hand.
+                            assert!(found.previous.max.x <= found.number.min.x + 1e-3);
+                            assert!(found.number.max.x <= found.next.min.x + 1e-3);
+                            for (button, rect) in [
+                                (PageButton::Previous, found.previous),
+                                (PageButton::Number, found.number),
+                                (PageButton::Next, found.next),
+                            ] {
+                                assert_inside(rect, frame, &label);
+                                assert!(rect.width() >= MIN_TARGET_DP - 1e-3, "{label}");
+                                assert!(rect.height() >= MIN_TARGET_DP - 1e-3, "{label}");
+                                assert_eq!(found.hit(rect.center()), Some(button), "{label}");
+                            }
+                            assert_eq!(found.hit(frame.min - Vec2::new(4.0, 4.0)), None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dock_has_no_page_controls() {
+        const ZOOM: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Zoom);
+        for (w, h) in [(1440.0, 900.0), (800.0, 1280.0), (540.0, 900.0)] {
+            let viewport = Vec2::new(w, h);
+            let editor = editor_with_pages(viewport, 3, 1);
+            for dock_edge in EDGES {
+                let state = TabletUiState {
+                    dock_edge,
+                    ..TabletUiState::default()
+                };
+                let dock = layout_dock(viewport, SafeInsets::default(), &state, &editor);
+                for control in &dock.controls {
+                    let moves = dock_control_group(control.kind) == DockGroup::Navigation;
+                    assert!(!moves || control.kind == ZOOM, "{w}x{h}: {control:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn message_clears_the_page_buttons() {
+        let message = Message::page_cleared(1, true, 7);
+        let insets = SafeInsets::default();
+        for handedness in HANDS {
+            let state = TabletUiState {
+                handedness,
+                ..TabletUiState::default()
+            };
+
+            // A narrow window: they would meet, so the message goes above.
+            let narrow = Vec2::new(400.0, 900.0);
+            let editor = editor_with_pages(narrow, 3, 1);
+            let buttons = page_corner(narrow, &state, &editor).frame;
+            let frame = layout_message(narrow, insets, &state, &editor, &message).frame;
+            let gap = buttons.min.y - frame.max.y;
+            assert!((gap - FLOAT_GAP_DP).abs() < 1e-2, "{frame:?} {buttons:?}");
+
+            // A wide one: both at the bottom.
+            let wide = Vec2::new(1280.0, 800.0);
+            let editor = editor_with_pages(wide, 3, 1);
+            let buttons = page_corner(wide, &state, &editor).frame;
+            let frame = layout_message(wide, insets, &state, &editor, &message).frame;
+            assert!(rects_disjoint(frame, buttons));
+            let gap = wide.y - frame.max.y;
+            assert!((gap - FLOAT_GAP_DP).abs() < 1e-2, "{frame:?}");
+        }
+    }
+
+    #[test]
+    fn page_buttons_hide_while_the_tex_bar_shows() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets::default();
+        for ime in [0, 300] {
+            let state = tex_state(ime, false);
+            let writing = editor_with_open_text(viewport);
+            assert!(layout_tex_bar(viewport, insets, &state, &writing).is_some());
+            assert_eq!(
+                layout_page_buttons(viewport, insets, &state, &writing),
+                None
+            );
+
+            let drawing = editor_with_viewport(viewport);
+            assert!(layout_page_buttons(viewport, insets, &state, &drawing).is_some());
+        }
+    }
+
+    /// The minimap is in the bottom right corner, where the buttons of a
+    /// left-handed person are.
+    #[test]
+    fn page_buttons_clear_the_minimap() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let map = must(crate::core::minimap::panel_rect(viewport), "minimap");
+        let editor = editor_with_pages(viewport, 3, 1);
+        for dock_edge in EDGES {
+            for handedness in HANDS {
+                let hidden = TabletUiState {
+                    dock_edge,
+                    handedness,
+                    ..TabletUiState::default()
+                };
+                let pinned = TabletUiState {
+                    minimap_pinned: true,
+                    ..hidden
+                };
+                let before = page_corner(viewport, &hidden, &editor).frame;
+                let after = page_corner(viewport, &pinned, &editor).frame;
+                let dock = layout_dock(viewport, SafeInsets::default(), &pinned, &editor);
+
+                assert!(rects_disjoint(after, map), "{dock_edge:?} {after:?}");
+                assert!(rects_disjoint(after, dock.frame), "{dock_edge:?} {after:?}");
+                if rects_disjoint(before, map) {
+                    assert_eq!(after, before);
+                } else {
+                    let gap = map.min.y - after.max.y;
+                    assert!((gap - FLOAT_GAP_DP).abs() < 1e-2, "{after:?}");
+                }
+                if dock_edge == DockEdge::Top {
+                    let meets = handedness == Handedness::LeftHanded;
+                    assert_eq!(!rects_disjoint(before, map), meets, "{before:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn page_buttons_stop_at_the_ends() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let go = |page| TabletRoute::Apply(Command::GoToPage(page));
+        for (count, page, label, previous, next) in [
+            (1, 0, "1/1", None, None),
+            (3, 0, "1/3", None, Some(1)),
+            (3, 1, "2/3", Some(0), Some(2)),
+            (3, 2, "3/3", Some(1), None),
+            (12, 7, "8/12", Some(6), Some(8)),
+        ] {
+            let editor = editor_with_pages(viewport, count, page);
+            let mut state = TabletUiState::default();
+            let found = page_corner(viewport, &state, &editor);
+
+            assert_eq!(page_label(&editor), label);
+            assert!(page_button_enabled(PageButton::Number, &editor), "{label}");
+            for (button, rect, to) in [
+                (PageButton::Previous, found.previous, previous),
+                (PageButton::Next, found.next, next),
+            ] {
+                let pos = rect.center();
+                assert_eq!(
+                    page_button_enabled(button, &editor),
+                    to.is_some(),
+                    "{label}"
+                );
+                let insets = SafeInsets::default();
+                assert!(hits_ui(viewport, insets, &state, &editor, pos), "{label}");
+                let routed = press_at(viewport, &mut state, &editor, pos);
+                assert_eq!(routed, to.map_or(TabletRoute::Swallow, go), "{label}");
+                assert_eq!(state, TabletUiState::default(), "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn page_number_opens_the_panel() {
+        // Arrange
+        let viewport = Vec2::new(1280.0, 800.0);
+        let editor = editor_with_pages(viewport, 3, 1);
+
+        // Act, Assert: with or without an open popover, which closes.
+        for popover in [ActivePopover::None, ActivePopover::Zoom] {
+            let mut state = TabletUiState {
+                popover,
+                ..TabletUiState::default()
+            };
+            let pos = page_corner(viewport, &state, &editor).number.center();
+            let routed = press_at(viewport, &mut state, &editor, pos);
+            assert_eq!(routed, TabletRoute::OpenPages, "{popover:?}");
+            assert_eq!(state.popover, ActivePopover::None);
+        }
+
+        // Act, Assert: a popover over the corner gets the tap first.
+        let low = Vec2::new(540.0, 360.0);
+        let editor = editor_with_pages(low, 3, 1);
+        let mut covered = 0;
+        for (dock_edge, handedness, popover) in [
+            (
+                DockEdge::Left,
+                Handedness::RightHanded,
+                ActivePopover::Export,
+            ),
+            (
+                DockEdge::Right,
+                Handedness::RightHanded,
+                ActivePopover::Export,
+            ),
+            (
+                DockEdge::Right,
+                Handedness::LeftHanded,
+                ActivePopover::Drawing,
+            ),
+        ] {
+            let mut state = TabletUiState {
+                dock_edge,
+                handedness,
+                popover,
+                ..TabletUiState::default()
+            };
+            let pos = page_corner(low, &state, &editor).number.center();
+            let dock = layout_dock(low, SafeInsets::default(), &state, &editor);
+            let over = must(layout_popover(&dock, &state, &editor), "popover");
+            if over.frame.contains(pos) {
+                covered += 1;
+                let routed = press_at(low, &mut state, &editor, pos);
+                assert_ne!(routed, TabletRoute::OpenPages, "{dock_edge:?}");
+            }
+        }
+        assert!(covered > 0, "no popover is over the corner");
+    }
+
     // ---- T244 export menu ----------------------------------------------------
 
     /// Presses the control `kind` of the open popover or, if it has none, of
@@ -3607,9 +3794,6 @@ mod tests {
             DockControlKind::OpenPopover(ActivePopover::Style),
             DockControlKind::Undo,
             DockControlKind::Redo,
-            DockControlKind::PagePrev,
-            DockControlKind::OpenPopover(ActivePopover::Pages),
-            DockControlKind::PageNext,
             DockControlKind::OpenPopover(ActivePopover::Zoom),
             EXPORT,
             DockControlKind::ToggleCollapse,
@@ -3624,7 +3808,6 @@ mod tests {
             DockControlKind::OpenPopover(ActivePopover::Style),
             DockControlKind::Undo,
             DockControlKind::Redo,
-            DockControlKind::OpenPopover(ActivePopover::Pages),
             EXPORT,
             DockControlKind::ToggleCollapse,
         ];
@@ -3978,7 +4161,6 @@ mod tests {
                 ActivePopover::Style,
                 ActivePopover::Shapes,
                 ActivePopover::Zoom,
-                ActivePopover::Pages,
             ] {
                 state.popover = pop;
                 let popover = layout_popover(&dock, &state, &editor)
@@ -4146,7 +4328,6 @@ mod tests {
                     ActivePopover::Style,
                     ActivePopover::Shapes,
                     ActivePopover::Zoom,
-                    ActivePopover::Pages,
                 ] {
                     state.popover = pop;
                     let popover = must(layout_popover(&dock, &state, &editor), "popover");
@@ -4844,129 +5025,6 @@ mod tests {
         assert!(layout_selection_bar(viewport, insets, &dock, &state, &editor).is_none());
     }
 
-    #[test]
-    fn page_pill_steps_pages_and_opens_drawer_with_current_used_empty_tiles() {
-        // Arrange
-        let viewport = Vec2::new(1440.0, 900.0);
-        let insets = SafeInsets::default();
-        let metrics = TouchMetrics::for_dpi(1.0);
-        let mut editor = editor_with_viewport(viewport);
-        draw_selected_rect(
-            &mut editor,
-            Vec2::new(200.0, 200.0),
-            Vec2::new(300.0, 300.0),
-        );
-        editor.apply(Command::GoToPage(2));
-        let mut state = TabletUiState::default();
-        let dock = layout_dock(viewport, insets, &state, &editor);
-
-        let prev_pos = must(
-            dock.controls
-                .iter()
-                .find(|c| c.kind == DockControlKind::PagePrev),
-            "PagePrev button",
-        )
-        .rect
-        .center();
-        let next_pos = must(
-            dock.controls
-                .iter()
-                .find(|c| c.kind == DockControlKind::PageNext),
-            "PageNext button",
-        )
-        .rect
-        .center();
-        let pill_pos = must(
-            dock.controls
-                .iter()
-                .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Pages)),
-            "Page pill button",
-        )
-        .rect
-        .center();
-
-        // Act / Assert: step buttons
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(prev_pos)
-            ),
-            TabletRoute::Apply(Command::GoToPage(1))
-        );
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(next_pos)
-            ),
-            TabletRoute::Apply(Command::GoToPage(3))
-        );
-
-        // Open drawer
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(pill_pos)
-            ),
-            TabletRoute::Redraw
-        );
-        let pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
-        let drawer = must(pop.page_drawer.as_ref(), "PageDrawerLayout");
-        assert_eq!(drawer.tiles.len(), PAGE_BUTTONS);
-        assert_eq!(drawer.tiles[0].state, PageTileState::Used);
-        assert_eq!(drawer.tiles[1].state, PageTileState::Empty);
-        assert_eq!(drawer.tiles[2].state, PageTileState::Current);
-        for tile in &drawer.tiles {
-            assert!(tile.rect.width() >= MIN_TARGET_DP - 1e-3);
-            assert!(tile.rect.height() >= MIN_TARGET_DP - 1e-3);
-        }
-
-        // Tap tile 4 -> GoToPage(4)
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(drawer.tiles[4].rect.center())
-            ),
-            TabletRoute::Apply(Command::GoToPage(4))
-        );
-    }
-
-    /// T249 AC-2.
-    #[test]
-    fn page_step_and_label_follow_a_long_drawing() {
-        let state = TabletUiState::default();
-        let pill = DockControlKind::OpenPopover(ActivePopover::Pages);
-        let next = DockControlKind::PageNext;
-        for (pages, page, shown, last) in [
-            (1, 0, "1/6", false),
-            (1, 5, "6/6", true),
-            (8, 5, "6/8", false),
-            (8, 7, "8/8", true),
-        ] {
-            let mut editor = editor_with_viewport(Vec2::new(1440.0, 900.0));
-            editor.apply(Command::GoToPage(pages - 1));
-            editor.apply(Command::GoToPage(page));
-            let mut owned = String::new();
-            assert_eq!(dock_control_label(pill, &editor, state, &mut owned), shown);
-            assert_eq!(dock_control_is_disabled(next, &editor, state), last);
-        }
-    }
-
     /// The rect of the name button, which must be in the dock.
     fn name_rect(dock: &DockLayout) -> Aabb {
         let name = DockControlKind::OpenPopover(ActivePopover::Drawing);
@@ -5036,145 +5094,6 @@ mod tests {
             assert_eq!(kinds.last(), Some(&DockControlKind::ToggleCollapse));
             assert_eq!(kinds[0] == name, count > 1, "{width}: {kinds:?}");
         }
-    }
-
-    #[test]
-    fn pages_panel_clears_the_page() {
-        let viewport = Vec2::new(1280.0, 800.0);
-        let insets = SafeInsets::default();
-        let mut editor = editor_with_viewport(viewport);
-        let pages = TabletUiState {
-            popover: ActivePopover::Pages,
-            ..TabletUiState::default()
-        };
-        assert!(dock_control_is_disabled(
-            DockControlKind::ClearPage,
-            &editor,
-            pages
-        ));
-        draw_selected_rect(
-            &mut editor,
-            Vec2::new(320.0, 420.0),
-            Vec2::new(500.0, 560.0),
-        );
-        assert!(!dock_control_is_disabled(
-            DockControlKind::ClearPage,
-            &editor,
-            pages
-        ));
-
-        for background in [false, true] {
-            if background {
-                let png = must_ok(encode_png(64, 32, &[200; 64 * 32 * 4]), "png");
-                let image = BackgroundImage::from_png(png, Vec2::ZERO, 1.0);
-                editor.load_background(must_ok(image, "background"));
-            }
-            let mut state = pages;
-            let dock = layout_dock(viewport, insets, &state, &editor);
-            let panel = must(layout_popover(&dock, &state, &editor), "Pages popover");
-            let clears: Vec<_> = panel
-                .controls
-                .iter()
-                .filter(|c| c.kind == DockControlKind::ClearPage)
-                .collect();
-            assert_eq!(clears.len(), 1, "background: {background}");
-            let clear = clears[0].rect;
-            assert_inside(clear, panel.frame, "ClearPage");
-            assert!(clear.width() >= MIN_TARGET_DP - 1e-3);
-            assert!(clear.height() >= MIN_TARGET_DP - 1e-3);
-            for other in &panel.controls {
-                assert!(
-                    other.kind == DockControlKind::ClearPage || rects_disjoint(clear, other.rect),
-                    "{other:?} is under ClearPage"
-                );
-            }
-            assert_eq!(
-                route(
-                    viewport,
-                    insets,
-                    TouchMetrics::for_dpi(1.0),
-                    &mut state,
-                    &editor,
-                    left_down(clear.center())
-                ),
-                TabletRoute::Apply(Command::ClearAll)
-            );
-        }
-    }
-
-    #[test]
-    fn page_drawer_wires_background_image_metadata_and_clear_action() {
-        // Arrange
-        let viewport = Vec2::new(1440.0, 900.0);
-        let insets = SafeInsets::default();
-        let metrics = TouchMetrics::for_dpi(1.0);
-        let mut editor = editor_with_viewport(viewport);
-        let mut state = TabletUiState {
-            popover: ActivePopover::Pages,
-            ..TabletUiState::default()
-        };
-        let dock = layout_dock(viewport, insets, &state, &editor);
-
-        // Act 1: no background
-        let empty_pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
-        let empty_drawer = must(empty_pop.page_drawer.as_ref(), "drawer");
-        assert_eq!(empty_drawer.background, None);
-        assert!(
-            !empty_drawer
-                .controls
-                .iter()
-                .any(|c| c.kind == DockControlKind::ClearBackground)
-        );
-        assert!(
-            empty_drawer
-                .controls
-                .iter()
-                .any(|c| c.kind == DockControlKind::GridSnap)
-        );
-
-        // Act 2: load a 64x32 locked PNG background
-        let rgba = vec![200u8; 64 * 32 * 4];
-        let png = must_ok(encode_png(64, 32, &rgba), "encode test png");
-        let bg = must_ok(
-            BackgroundImage::from_png(png, Vec2::ZERO, 1.0),
-            "decode background",
-        );
-        editor.load_background(bg);
-
-        let summary = BackgroundSummary::from_image(editor.background());
-        let loaded_pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
-        let loaded_drawer = must(loaded_pop.page_drawer.as_ref(), "drawer");
-        let clear_btn = must(
-            loaded_drawer
-                .controls
-                .iter()
-                .find(|c| c.kind == DockControlKind::ClearBackground),
-            "ClearBackground button",
-        );
-
-        // Assert
-        assert_eq!(
-            summary,
-            Some(BackgroundSummary {
-                width: 64,
-                height: 32,
-                locked: true,
-            })
-        );
-        assert_eq!(loaded_drawer.background, summary);
-        assert!(clear_btn.rect.width() >= MIN_TARGET_DP - 1e-3);
-        assert!(clear_btn.rect.height() >= MIN_TARGET_DP - 1e-3);
-        assert_eq!(
-            route(
-                viewport,
-                insets,
-                metrics,
-                &mut state,
-                &editor,
-                left_down(clear_btn.rect.center())
-            ),
-            TabletRoute::ClearBackground
-        );
     }
 
     #[test]
@@ -5568,7 +5487,7 @@ mod tests {
                 assert_inside(ctrl.rect, safe, "dock control after rotation");
             }
 
-            for pop in [ActivePopover::Style, ActivePopover::Pages] {
+            for pop in [ActivePopover::Style, ActivePopover::Zoom] {
                 state.popover = pop;
                 let popover = must(layout_popover(&dock, &state, &editor), "popover");
                 assert_inside(popover.frame, safe, "popover frame after rotation");
@@ -5636,14 +5555,6 @@ mod tests {
             Some(Icon::Redo)
         );
         assert_eq!(
-            dock_control_icon(DockControlKind::PagePrev, DockEdge::Top, false),
-            Some(Icon::ChevronLeft)
-        );
-        assert_eq!(
-            dock_control_icon(DockControlKind::PageNext, DockEdge::Top, false),
-            Some(Icon::ChevronRight)
-        );
-        assert_eq!(
             dock_control_icon(
                 DockControlKind::OpenPopover(ActivePopover::Drawing),
                 DockEdge::Top,
@@ -5697,14 +5608,6 @@ mod tests {
         );
         assert_eq!(
             dock_control_icon(
-                DockControlKind::OpenPopover(ActivePopover::Pages),
-                DockEdge::Top,
-                false
-            ),
-            None
-        );
-        assert_eq!(
-            dock_control_icon(
                 DockControlKind::OpenPopover(ActivePopover::Zoom),
                 DockEdge::Top,
                 false
@@ -5734,7 +5637,7 @@ mod tests {
                 let is_swatch_or_pill = matches!(
                     ctrl.kind,
                     DockControlKind::ColorDot(_)
-                        | DockControlKind::OpenPopover(ActivePopover::Pages | ActivePopover::Zoom)
+                        | DockControlKind::OpenPopover(ActivePopover::Zoom)
                 );
                 assert!(
                     has_icon || is_swatch_or_pill,
@@ -5851,11 +5754,6 @@ mod tests {
             (DockControlKind::ResetView, Some(Icon::ResetView)),
             (DockControlKind::FitView, Some(Icon::FitView)),
             (DockControlKind::ToggleMinimap, Some(Icon::Minimap)),
-            (
-                DockControlKind::ClearBackground,
-                Some(Icon::ClearBackground),
-            ),
-            (DockControlKind::PageTile(0), None),
             (DockControlKind::CycleSmoothing, None),
         ];
         for (kind, icon) in expected {
@@ -5887,24 +5785,6 @@ mod tests {
                 "tier {tier} unreachable from WIDTH_LADDER_PX: {tiers:?}"
             );
         }
-
-        // Page tiles render clean page numbers ("1", "2") instead of "P1*".
-        let mut editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
-        draw_selected_rect(
-            &mut editor,
-            Vec2::new(200.0, 200.0),
-            Vec2::new(320.0, 300.0),
-        );
-        let state = TabletUiState::default();
-        let mut owned = String::new();
-        assert_eq!(
-            dock_control_label(DockControlKind::PageTile(0), &editor, state, &mut owned),
-            "1"
-        );
-        assert_eq!(
-            dock_control_label(DockControlKind::PageTile(1), &editor, state, &mut owned),
-            "2"
-        );
     }
 
     #[test]
@@ -5942,18 +5822,6 @@ mod tests {
         assert_eq!(
             dock_control_group(DockControlKind::Redo),
             DockGroup::History
-        );
-        assert_eq!(
-            dock_control_group(DockControlKind::PagePrev),
-            DockGroup::Navigation
-        );
-        assert_eq!(
-            dock_control_group(DockControlKind::PageNext),
-            DockGroup::Navigation
-        );
-        assert_eq!(
-            dock_control_group(DockControlKind::OpenPopover(ActivePopover::Pages)),
-            DockGroup::Navigation
         );
         assert_eq!(
             dock_control_group(DockControlKind::OpenPopover(ActivePopover::Zoom)),
@@ -6076,14 +5944,10 @@ mod tests {
             ControlChrome::Swatch
         );
 
-        // Pages and Zoom pills use SubtlePill when inactive and ActivePill when open.
-        for pill in [
-            DockControlKind::OpenPopover(ActivePopover::Pages),
-            DockControlKind::OpenPopover(ActivePopover::Zoom),
-        ] {
-            assert_eq!(dock_control_chrome(pill, false), ControlChrome::SubtlePill);
-            assert_eq!(dock_control_chrome(pill, true), ControlChrome::ActivePill);
-        }
+        // The Zoom pill uses SubtlePill when inactive and ActivePill when open.
+        let pill = DockControlKind::OpenPopover(ActivePopover::Zoom);
+        assert_eq!(dock_control_chrome(pill, false), ControlChrome::SubtlePill);
+        assert_eq!(dock_control_chrome(pill, true), ControlChrome::ActivePill);
 
         // Icon buttons are Borderless when inactive and ActivePill when active.
         for icon_ctrl in [
@@ -6093,8 +5957,6 @@ mod tests {
             DockControlKind::OpenPopover(ActivePopover::Style),
             DockControlKind::Undo,
             DockControlKind::Redo,
-            DockControlKind::PagePrev,
-            DockControlKind::PageNext,
             DockControlKind::ToggleCollapse,
         ] {
             assert_eq!(
@@ -6487,8 +6349,16 @@ mod tests {
                             // Assert
                             assert_message_fits(&layout, message, safe, &label);
                             assert!(rects_disjoint(layout.frame, dock.frame), "{label}: dock");
-                            let gap = limit - layout.frame.max.y;
-                            assert!((gap - FLOAT_GAP_DP).abs() < 1e-2, "{label}: gap {gap}");
+                            // Over the lower edge, or over the page buttons (T251).
+                            let buttons = layout_page_buttons(viewport, insets, &state, &editor);
+                            let rests_on =
+                                |y: f32| (y - layout.frame.max.y - FLOAT_GAP_DP).abs() < 1e-2;
+                            let over_buttons = buttons.is_some_and(|b| rests_on(b.frame.min.y));
+                            assert!(rests_on(limit) || over_buttons, "{label}: {layout:?}");
+                            assert!(
+                                buttons.is_none_or(|b| rects_disjoint(layout.frame, b.frame)),
+                                "{label}: page buttons"
+                            );
                         }
                     }
                 }

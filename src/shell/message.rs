@@ -136,6 +136,16 @@ impl Message {
             .with_action(MessageAction::Undo { revision, page })
     }
 
+    /// Page `page` (from 0) was deleted, which made revision `revision`;
+    /// `shown` is the page shown now.
+    #[must_use]
+    pub fn page_deleted(page: usize, shown: usize, revision: u64) -> Self {
+        Self::done(format!("Page {} deleted", page + 1)).with_action(MessageAction::Undo {
+            revision,
+            page: shown,
+        })
+    }
+
     /// A file was written at `path`: names its folder and the file.
     #[must_use]
     pub fn saved_to(path: &Path) -> Self {
@@ -493,6 +503,28 @@ mod tests {
     }
 
     // ---- AC-5 what is said --------------------------------------------------
+
+    #[test]
+    fn page_deleted_names_the_page() {
+        // Arrange: page 3 went, and page 2 is the one shown now.
+        let start = Instant::now();
+        let message = Message::page_deleted(2, 1, 7);
+
+        // Assert: counted from 1, and *Undo* belongs to the page shown.
+        let undo = MessageAction::Undo {
+            revision: 7,
+            page: 1,
+        };
+        assert_eq!(message, Message::done("Page 3 deleted").with_action(undo));
+
+        // Act, Assert: it stays while that page is shown.
+        for (page, stays) in [(1, true), (2, false)] {
+            let mut board = MessageBoard::default();
+            board.show(message.clone(), start);
+            board.drop_stale(7, page);
+            assert_eq!(board.message().is_some(), stays, "{page}");
+        }
+    }
 
     #[test]
     fn texts_follow_the_outcome() {

@@ -10,6 +10,7 @@ use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::shell::app::{TabletShell, step_editor};
 use crate::shell::drawing_store::DrawingStore;
 use crate::shell::message::MessageTap;
+use crate::shell::pages_panel::PagesPanel;
 use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
 
 /// What is on top, the thing one Back acts on.
@@ -79,6 +80,12 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     } else if shell.renaming.is_some() {
         // The field of the canvas takes every event, above the rest.
         BackLayer::Menu
+    } else if let Some(panel) = &shell.pages {
+        if panel.menu.is_some() {
+            BackLayer::SubMenu
+        } else {
+            BackLayer::Menu
+        }
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
@@ -115,6 +122,11 @@ pub fn back(
         BackLayer::Gesture => return BackOutcome::Ignored,
         BackLayer::Text => {
             step_editor(editor, escape, effects);
+        }
+        BackLayer::SubMenu | BackLayer::Menu if shell.pages.is_some() => {
+            if !shell.pages.as_mut().is_some_and(PagesPanel::close_top) {
+                shell.pages = None;
+            }
         }
         BackLayer::SubMenu => shell.ui.selection_popover = SelectionSubPopover::None,
         BackLayer::Menu if shell.drawings.is_some() => {
@@ -194,6 +206,7 @@ mod tests {
     use crate::shell::drawing_store::DrawingStore;
     use crate::shell::drawings_screen::{DrawingsScreen, RenameField};
     use crate::shell::message::Message;
+    use crate::shell::pages_panel::PagesPanel;
     use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
 
     /// A platform with Backs waiting, that looks at the files folder when the
@@ -427,6 +440,33 @@ mod tests {
     }
 
     #[test]
+    fn back_closes_the_page_menu_then_the_panel() {
+        // Arrange: the panel, with the menu of page 1, over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        let selected = rig.open();
+        let mut panel = PagesPanel::open(
+            &rig.editor,
+            rig.editor.viewport(),
+            rig.shell.insets,
+            rig.shell.ui.handedness,
+        );
+        panel.menu = Some(0);
+        rig.shell.pages = Some(panel);
+
+        for (layer, left) in [(BackLayer::SubMenu, Some(None)), (BackLayer::Menu, None)] {
+            // Act, Assert
+            assert_eq!(rig.topmost(), layer);
+            assert_eq!(rig.back(), BackOutcome::Closed, "{layer:?}");
+            let menu = rig.shell.pages.as_ref().map(|panel| panel.menu);
+            assert_eq!(menu, left, "{layer:?}");
+            assert_eq!(rig.open(), selected, "{layer:?}");
+        }
+        assert_eq!(rig.topmost(), BackLayer::Selection);
+        assert_eq!(rig.editor.document().len(), 1);
+    }
+
+    #[test]
     fn back_closes_the_rename_field_and_the_card_menu_first() {
         // Arrange
         let mut rig = Rig::new();
@@ -547,7 +587,7 @@ mod tests {
         // Arrange
         let mut rig = Rig::new();
         rig.select_all();
-        rig.shell.ui.popover = ActivePopover::Pages;
+        rig.shell.ui.popover = ActivePopover::Zoom;
         let mut platform = BackPlatform {
             backs: 2,
             ..BackPlatform::default()
