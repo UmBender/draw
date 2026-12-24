@@ -1,11 +1,11 @@
 ---
 id: T268
 title: Scribble to erase
-status: ready
+status: in-progress
 wave: 138
 branch: task/T268-scribble-to-erase
 depends_on: [T117, T267]
-adrs: []
+adrs: [ADR-T268-1]
 feature: "[[Editing tools]]"
 tutorial: ""
 tags: [task, eraser, pen]
@@ -32,9 +32,10 @@ lifted, the scribble and the drawings under it disappear, as in Nebo. No change 
   hatching inside a cell or a rectangle, a word in joined handwriting, going over a line
   twice to make it thicker.
 
-## Decisions to confirm in the spec step
+## Decisions
 
-Each has a recommended option. The one chosen goes in `ADR-T268-1`.
+The owner accepted the recommended options on 2026-12-24:
+[[ADR-T268-1 A dense back-and-forth pen stroke erases]].
 
 1. **What is a scribble.** Recommended: a dense back-and-forth stroke, with at least 5
    sharp reversals along one main direction, and a path several times longer than the
@@ -52,9 +53,6 @@ Each has a recommended option. The one chosen goes in `ADR-T268-1`.
    [[T260 Settings that are remembered]].
 
 ## Spec
-
-The spec step may rename or add tests; it may not drop a criterion. The criteria follow the
-recommended options; if the owner chooses another, the criterion changes with it.
 
 - **AC-1** — **A scribble is recognised.** Horizontal, vertical and slanted scribbles, small
   and large, neat and hurried, are recognised at any zoom. The corpus is generated in the
@@ -78,8 +76,8 @@ recommended options; if the owner chooses another, the criterion changes with it
   *Tests:* `core::editor::tests::{undo_after_a_scribble_gives_the_drawings_back, redo_after_a_scribble_erases_again}`
 - **AC-7** — **No surprise in the rest.** `Z` right after a scribble that erased does
   nothing, a cancelled stroke erases nothing, and lifting the pen on a page of 10 000 shapes
-  stays within the budgets of [[ADR-T24-5 Redraw budgets]].
-  *Tests:* `core::editor::tests::{z_after_a_scribble_does_nothing, cancelled_scribble_erases_nothing}`; the time is measured with the existing benchmarks and noted in the log.
+  stays within the 16 ms of a full redraw ([[ADR-T24-5 Redraw budgets]]).
+  *Tests:* `core::editor::tests::{z_after_a_scribble_does_nothing, cancelled_scribble_erases_nothing}`, `tests/perf.rs::perf_scribble_over_10k_shapes_is_under_16ms`, and in `tests/fuzz.rs` `scribble_sessions_keep_invariants_and_undo`.
 - **AC-8** — **By hand on the tablet.** The owner writes a page of normal notes and formulas
   and nothing disappears, then scribbles out letters, words and shapes.
 
@@ -95,13 +93,14 @@ recommended options; if the owner chooses another, the criterion changes with it
 - `crates/draw-core/src/core/scribble.rs` (new), `crates/draw-core/src/core/mod.rs` (module line)
 - `crates/draw-core/src/core/tools/pen.rs`
 - `crates/draw-core/src/core/editor.rs` (tests, and wiring if needed)
-- `tests/fuzz.rs`
+- `crates/draw-core/src/core/tools/eraser.rs` (`erasable` shared with the pen)
+- `tests/fuzz.rs`, `tests/perf.rs`
 - `docs/features/Editing tools.md`, `docs/features/Drawing tools.md`, `docs/features/Touch interface.md`
 - this note, and new `ADR-T268-<n>` notes
 
 ## Subtasks (one commit each)
 
-- [ ] spec — `docs(T268): …`
+- [x] spec — `docs(T268): …`
 - [ ] tests — `test(T268): …`
 - [ ] models — `feat(T268): …`
 - [ ] behaviour — `feat(T268): …`
@@ -115,3 +114,4 @@ Settled in the spec step.
 ## Log
 
 - 2026-12-24 — Written from a request of the owner.
+- 2026-12-24 — The owner accepted the five decisions as recommended.
