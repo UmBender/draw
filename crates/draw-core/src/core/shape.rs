@@ -409,6 +409,21 @@ impl Shape {
         geometry.expand(half_width(self.style().width * self.max_width_factor()))
     }
 
+    /// Whether this is an image.
+    #[must_use]
+    pub const fn is_image(&self) -> bool {
+        matches!(self, Self::Image { .. })
+    }
+
+    /// Whether both are images with the same buffer in memory.
+    #[must_use]
+    pub fn shares_image(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Image { data, .. }, Self::Image { data: other, .. }) => data.shares(other),
+            _ => false,
+        }
+    }
+
     /// `true` if `p` is within `tol + width / 2` of the outline, or inside a
     /// filled closed shape.
     ///

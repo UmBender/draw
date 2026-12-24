@@ -133,7 +133,7 @@ Shape::Image { a: Vec2, b: Vec2, data: ImageData, crop: Crop, dark: bool,
 - [x] tests of `draw-core` — `test(T255): …`
 - [x] tests in `tests/` — `test(T255): …`
 - [x] models — `feat(T255): …`
-- [ ] behaviour — `feat(T255): …`
+- [x] behaviour — `feat(T255): …`
 - [ ] quality — `chore(T255): …`
 - [ ] docs — `docs(T255): …`
 
@@ -171,3 +171,19 @@ No tutorial: sharing with `Arc` was already taught with the backgrounds.
   a `Replace` in `Transaction::heap_bytes`.
 - 2026-12-23 — One assertion of `tests/fuzz.rs` did not compile (`prop_assert!` reads the
   braces of `Shape::Image { .. }` as a format). It checks the same through a variable.
+- 2026-12-23 — Behaviour: the image records of the file and the snapshot, the eraser,
+  the resize in proportion, the undo bytes and `Editor::background_to_image`.
+  The unit tests of all crates and `files`, `snapshots`, `model` and `fuzz` in `tests/`
+  pass; the other programs in `tests/` are left for the gates.
+- 2026-12-23 — Three unit tests contradicted the code they call, and were fixed without
+  dropping an assertion. `images_need_file_version_two` and `image_shapes_round_trip`
+  undid an insert made with `Editor::insert_shape`, which records no undo step: they use a
+  test-only `insert_shape_undoable`. `image_is_edited_like_any_shape` sent the image back
+  with `LowerSelection`, which only passes shapes that overlap (ADR-T100-1): it uses
+  `SelectionToBottom`, the "send to back" of AC-2.
+- 2026-12-23 — For the quality step: with the default test profile, the build of the unit
+  tests of `draw-core` ends with a SIGTERM (exit 143) under the 1 GiB cap of the batch,
+  most likely for memory, so `scripts/check.sh` should fail there too. It builds under the
+  same cap with `--config profile.test.debug=0 --config profile.test.incremental=false`
+  (only tried together). Settle it by needing less memory in the profile of `Cargo.toml`,
+  not by a higher cap. Also `run_session` in `tests/fuzz.rs` is reported as never used.

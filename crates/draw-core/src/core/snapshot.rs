@@ -19,7 +19,9 @@
 //! section and a `[page]` section per stored page (ADR-T116-1); version 2
 //! still loads, as one page. Version 4 added the `total` record, the number
 //! of pages with the blank ones; a state that version 3 holds exactly is
-//! still written as version 3 (ADR-T249-1).
+//! still written as version 3 (ADR-T249-1). It also has the images that are
+//! shapes: each different one is an `image-data` record after the header,
+//! and the shapes name it by position (ADR-T255-1).
 //!
 //! [`Editor::snapshot`] captures a state, [`Snapshot::to_text`] writes it,
 //! [`Snapshot::parse`] reads and validates text, and
@@ -28,13 +30,16 @@
 //! write and read their own records through [`Line`] and [`Tokens`].
 
 use std::fmt::{self, Write as _};
+use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 
-use crate::core::background::{BackgroundImage, PageSource};
+use crate::core::background::{BackgroundImage, PageSource, decode_base64, encode_base64};
 use crate::core::command::Tool;
 use crate::core::document::{Document, Edit, IdSet, ShapeId, Transaction};
 use crate::core::editor::{Editor, FIXED_PAGES, PAGE_LIMIT};
 use crate::core::geom::{Aabb, Vec2};
+use crate::core::image::{Crop, ImageData};
 use crate::core::input::{Modifiers, PointerButton};
 use crate::core::palette::ColorId;
 use crate::core::shape::{CellFill, CellText, GRID_MAX_CELLS, Shape, ShapeText, Style, TextSlot};
@@ -67,6 +72,9 @@ pub const MAX_TEXT_SIZE: f32 = MAX_TEXT_SIZE_PX / crate::core::camera::ZOOM_MIN;
 pub fn text_size_ok(size: f32) -> bool {
     size > 0.0 && size <= MAX_TEXT_SIZE
 }
+
+/// Key of the record with the PNG of an image (ADR-T255-1).
+const IMAGE_DATA: &str = "image-data";
 
 /// The sections, in the order they appear.
 pub const SECTIONS: [&str; 7] = [
@@ -120,8 +128,9 @@ impl Snapshot {
         let mut w = Writer::default();
         w.out.push_str(HEADER);
         let _ = writeln!(w.out, " {version}");
+        w.place_images();
         self.0.write_snapshot(&mut w, version);
-        w.out
+        w.finish()
     }
 
     /// Reads a snapshot from `text`.
@@ -141,6 +150,9 @@ impl Snapshot {
             )));
         }
         header.end()?;
+        if version >= 4 {
+            r.read_images()?;
+        }
         let editor = Editor::read_snapshot(&mut r, version)?;
         r.finish()?;
         Ok(Self(editor))
@@ -180,9 +192,29 @@ pub(crate) fn read_page_range(
 #[derive(Debug, Default)]
 pub struct Writer {
     pub(crate) out: String,
+    /// The different images of the shapes written, in order of first use.
+    images: Vec<ImageData>,
+    /// Where in `out` the records of `images` go.
+    images_at: usize,
 }
 
 impl Writer {
+    /// Puts the `image-data` records here, once the shapes that follow have
+    /// named their images (ADR-T255-1).
+    pub(crate) fn place_images(&mut self) {
+        self.images_at = self.out.len();
+    }
+
+    /// The text, with the images in their place.
+    pub(crate) fn finish(mut self) -> String {
+        let mut records = String::new();
+        for image in &self.images {
+            let _ = writeln!(records, "{IMAGE_DATA} {}", encode_base64(image.png_bytes()));
+        }
+        self.out.insert_str(self.images_at, &records);
+        self.out
+    }
+
     /// Starts section `[name]`.
     pub fn section(&mut self, name: &str) {
         let _ = writeln!(self.out, "[{name}]");
@@ -191,7 +223,10 @@ impl Writer {
     /// Writes one record: `key`, then the tokens `body` appends.
     pub fn record(&mut self, key: &str, body: impl FnOnce(&mut Line<'_>)) {
         self.out.push_str(key);
-        body(&mut Line { out: &mut self.out });
+        body(&mut Line {
+            out: &mut self.out,
+            images: &mut self.images,
+        });
         self.out.push('\n');
     }
 }
@@ -200,9 +235,21 @@ impl Writer {
 #[derive(Debug)]
 pub struct Line<'a> {
     out: &'a mut String,
+    images: &'a mut Vec<ImageData>,
 }
 
 impl Line<'_> {
+    /// Appends the position of `image` among the images of the text, where
+    /// equal ones are one.
+    fn image(&mut self, image: &ImageData) -> &mut Self {
+        let known = self.images.iter().position(|known| known == image);
+        let index = known.unwrap_or_else(|| {
+            self.images.push(image.clone());
+            self.images.len() - 1
+        });
+        self.word(index)
+    }
+
     /// Appends a bare word (a number, a name, `-`).
     pub fn word(&mut self, word: impl fmt::Display) -> &mut Self {
         let _ = write!(self.out, " {word}");
@@ -360,6 +407,8 @@ pub struct Reader<'a> {
     shape_text: bool,
     /// The flag and the source of a background are allowed (ADR-T252-1).
     background_extras: bool,
+    /// The images read, for the shapes that name them (ADR-T255-1).
+    images: Rc<[ImageData]>,
 }
 
 impl<'a> Reader<'a> {
@@ -380,7 +429,27 @@ impl<'a> Reader<'a> {
             next: 0,
             shape_text: false,
             background_extras: false,
+            images: Rc::from([]),
         }
+    }
+
+    /// Reads the `image-data` records that come next, if any. The shapes
+    /// read afterwards may name them.
+    ///
+    /// # Errors
+    ///
+    /// When one is not a PNG that a background could have.
+    pub(crate) fn read_images(&mut self) -> Result<(), SnapshotError> {
+        let mut images = Vec::new();
+        while self.peek_key() == Some(IMAGE_DATA) {
+            let mut t = self.record(IMAGE_DATA)?;
+            let png =
+                decode_base64(t.word("image png")?).map_err(|err| t.error(err.to_string()))?;
+            t.end()?;
+            images.push(ImageData::from_png(png).map_err(|err| t.error(err.to_string()))?);
+        }
+        self.images = images.into();
+        Ok(())
     }
 
     /// Allows or forbids the flag and the source of the backgrounds read
@@ -476,6 +545,7 @@ impl<'a> Reader<'a> {
                 items,
                 next: 0,
                 shape_text: self.shape_text,
+                images: Rc::clone(&self.images),
             },
         ))
     }
@@ -526,9 +596,22 @@ pub struct Tokens<'a> {
     items: Vec<Token<'a>>,
     next: usize,
     shape_text: bool,
+    images: Rc<[ImageData]>,
 }
 
 impl<'a> Tokens<'a> {
+    /// The next word as the position of an image of the text; a copy that
+    /// shares its data.
+    fn image(&mut self) -> Result<ImageData, SnapshotError> {
+        let index: usize = self.number("image")?;
+        self.images.get(index).cloned().ok_or_else(|| {
+            self.error(format!(
+                "no image {index} (there are {})",
+                self.images.len()
+            ))
+        })
+    }
+
     /// The record's 1-based line.
     #[must_use]
     pub fn line(&self) -> usize {
@@ -1112,13 +1195,35 @@ impl Snap for Shape {
                     .f32(*size)
                     .string(text);
             }
-            Self::Image { .. } => todo!("T255: the image records"),
+            Self::Image {
+                a,
+                b,
+                data,
+                crop,
+                dark,
+                source,
+            } => {
+                line.word("image")
+                    .image(data)
+                    .put(a)
+                    .put(b)
+                    .put(&crop.min())
+                    .put(&crop.max())
+                    .bool(*dark)
+                    .opt(source.as_deref());
+            }
         }
     }
 
     fn read(tokens: &mut Tokens<'_>) -> Result<Self, SnapshotError> {
-        let kinds = ["stroke", "line", "arrow", "rect", "ellipse", "grid", "text"];
+        let kinds = [
+            "stroke", "line", "arrow", "rect", "ellipse", "grid", "text", "image",
+        ];
         let kind = choice(tokens, "shape kind", &kinds)?;
+        if kind == 7 {
+            // The only one without a style.
+            return read_image(tokens);
+        }
         let style: Style = tokens.get()?;
         let shape = match kind {
             0 => read_stroke(tokens, style)?,
@@ -1185,6 +1290,29 @@ impl Snap for Shape {
         }
         Ok(shape)
     }
+}
+
+/// The rest of an `image` shape after its kind (ADR-T255-1).
+fn read_image(tokens: &mut Tokens<'_>) -> Result<Shape, SnapshotError> {
+    let data = tokens.image()?;
+    let (a, b) = (tokens.get()?, tokens.get()?);
+    let Some(crop) = Crop::new(tokens.get()?, tokens.get()?) else {
+        return Err(tokens.error("image crop outside the image or without area"));
+    };
+    let dark = tokens.bool("dark paper")?;
+    let source: Option<PageSource> = tokens.opt()?;
+    let shape = Shape::Image {
+        a,
+        b,
+        data,
+        crop,
+        dark,
+        source: source.map(Arc::new),
+    };
+    if !shape.is_finite() {
+        return Err(tokens.error("image box too large or without area"));
+    }
+    Ok(shape)
 }
 
 /// The rest of a `stroke` shape after its style.
@@ -1302,6 +1430,15 @@ pub(crate) fn has_background_extras(edit: &Edit) -> bool {
         Edit::Insert { .. } | Edit::Remove { .. } | Edit::Replace { .. } | Edit::Lock { .. } => {
             false
         }
+    }
+}
+
+/// Whether `edit` has a shape that is an image.
+pub(crate) fn has_image_shape(edit: &Edit) -> bool {
+    match edit {
+        Edit::Insert { shape, .. } | Edit::Remove { shape, .. } => shape.is_image(),
+        Edit::Replace { before, after, .. } => before.is_image() || after.is_image(),
+        Edit::Lock { .. } | Edit::SetBackground { .. } => false,
     }
 }
 
@@ -2601,7 +2738,7 @@ mod tests {
         check(&ed, 1, "in undo entries");
 
         let mut ed = Editor::new();
-        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
+        ed.insert_shape_undoable(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
         assert!(ed.apply(Command::Undo));
         check(&ed, 1, "only in a redo entry");
         assert!(ed.apply(Command::Redo));

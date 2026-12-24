@@ -169,6 +169,9 @@ impl Transaction {
             .iter()
             .map(|edit| match edit {
                 Edit::Insert { shape, .. } | Edit::Remove { shape, .. } => shape.heap_bytes(),
+                // The document, or the edit that removed the image, counts
+                // the bytes already (ADR-T255-1).
+                Edit::Replace { before, after, .. } if before.shares_image(after) => 0,
                 Edit::Replace { before, after, .. } => before.heap_bytes() + after.heap_bytes(),
                 Edit::Lock { .. } => 0,
                 Edit::SetBackground { before, after } => before

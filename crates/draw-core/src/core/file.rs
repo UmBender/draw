@@ -6,8 +6,10 @@
 //! version from 1 up; `tests/files/v1.draw` must keep loading.
 //!
 //! Version 2 added the `total` record, the number of pages with the blank
-//! ones. A drawing that version 1 holds exactly is still written as version
-//! 1, so older builds keep reading it (ADR-T249-1).
+//! ones, and the images that are shapes, each different one stored once
+//! before the first page (ADR-T255-1). A drawing that version 1 holds
+//! exactly is still written as version 1, so older builds keep reading it
+//! (ADR-T249-1).
 
 use std::fmt::Write as _;
 
@@ -47,7 +49,7 @@ impl DocFile {
         w.out.push_str(HEADER);
         let _ = writeln!(w.out, " {version}");
         self.0.write_file(&mut w, version);
-        w.out
+        w.finish()
     }
 
     /// Reads a document file from `text`.
@@ -447,7 +449,7 @@ mod tests {
         assert_eq!(ed.file_version(), 1);
 
         // Act / Assert
-        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
+        ed.insert_shape_undoable(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
         assert_eq!(ed.file_version(), 2);
         assert!(ed.file().to_text().starts_with("draw-file 2\n"));
         assert!(ed.apply(Command::Undo));

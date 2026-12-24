@@ -359,24 +359,31 @@ impl Editor {
     /// (ADR-T249-1).
     pub(crate) fn snapshot_version(&self) -> u32 {
         let last_stored = matches!(self.pages.slots.last(), Some(Some(_)));
-        if self.fits_without_total(last_stored) && !self.has_background_extras(true) {
+        if self.fits_without_total(last_stored)
+            && !self.has_newer_images(true)
+            && !self.clipboard.shapes().iter().any(Shape::is_image)
+        {
             3
         } else {
             snapshot::VERSION
         }
     }
 
-    /// Whether an image of a page, or with `edits` one in the undo and redo
-    /// entries, has a flag or a source (ADR-T252-1).
-    fn has_background_extras(&self, edits: bool) -> bool {
+    /// Whether a page, or with `edits` an undo or redo entry, has an image
+    /// that is a shape (ADR-T255-1), or a background with a flag or a source
+    /// (ADR-T252-1).
+    fn has_newer_images(&self, edits: bool) -> bool {
         let in_edits = |history: &History| {
             let (undo, redo, ..) = history.parts();
-            undo.iter()
-                .chain(redo)
-                .any(|tx| tx.edits().iter().any(snapshot::has_background_extras))
+            (undo.iter().chain(redo))
+                .flat_map(|tx| tx.edits())
+                .any(|edit| {
+                    snapshot::has_background_extras(edit) || snapshot::has_image_shape(edit)
+                })
         };
         let used = |doc: &Document, history: &History| {
             doc.background().is_some_and(BackgroundImage::has_extras)
+                || doc.shapes().any(|(_, shape)| shape.is_image())
                 || (edits && in_edits(history))
         };
         used(&self.doc, &self.history)
@@ -620,6 +627,13 @@ impl Editor {
         let _ = self.doc.apply(&tx);
     }
 
+    /// Inserts `shape` into the current page as one undo step.
+    #[cfg(test)]
+    pub(crate) fn insert_shape_undoable(&mut self, shape: Shape) {
+        let tx = crate::core::document::tx_insert(&mut self.doc, [shape]);
+        assert!(self.history.commit(&mut self.doc, tx).is_ok());
+    }
+
     /// This document as a [`DocFile`] (ADR-T108-1).
     #[must_use]
     pub fn file(&self) -> DocFile {
@@ -699,7 +713,7 @@ impl Editor {
             .last()
             .and_then(Option::as_ref)
             .is_some_and(|page| !page.is_blank());
-        if self.fits_without_total(last_written) && !self.has_background_extras(false) {
+        if self.fits_without_total(last_written) && !self.has_newer_images(false) {
             1
         } else {
             file::VERSION
@@ -743,6 +757,7 @@ impl Editor {
         w.record("count", |l| {
             l.word(written.len());
         });
+        w.place_images();
         for (index, page) in written {
             w.section("page");
             w.record("index", |l| {
@@ -766,6 +781,9 @@ impl Editor {
         r.set_shape_text(true);
         r.set_background_extras(version >= 2);
         let head = file::read_pages_head(r, version)?;
+        if version >= 2 {
+            r.read_images()?;
+        }
         let current = head.current;
         let limit = head.total.unwrap_or(FIXED_PAGES);
         let mut ed = Self::new();
@@ -1678,7 +1696,35 @@ impl Editor {
     /// back, with the same box, data, dark flag and source, as one undoable
     /// edit (ADR-T255-1). Returns `false` on a page without a background.
     pub fn background_to_image(&mut self) -> bool {
-        todo!("T255: turn the background into an image")
+        let Some(background) = self.background() else {
+            return false;
+        };
+        let bounds = background.bounds();
+        let shape = Shape::Image {
+            a: bounds.min,
+            b: bounds.max,
+            data: background.data().clone(),
+            crop: crate::core::image::Crop::FULL,
+            dark: background.is_dark(),
+            source: background.source().cloned().map(std::sync::Arc::new),
+        };
+        self.track_document(false, |ed| {
+            let before = ed.doc.background().cloned();
+            let id = ed.doc.next_id();
+            let tx = crate::core::document::Transaction::from(vec![
+                Edit::SetBackground {
+                    before,
+                    after: None,
+                },
+                Edit::Insert {
+                    index: 0,
+                    id,
+                    shape,
+                },
+                Edit::Lock { id, locked: true },
+            ]);
+            ed.history.commit(&mut ed.doc, tx).is_ok()
+        })
     }
 
     /// Replaces the active page's background image as an undoable edit and
@@ -12018,7 +12064,7 @@ mod tests {
             };
             let image = image_shape(100.0, 100.0, 200.0, 100.0, &data(4, 2, 100));
             let mut ed = shape_text_editor(vec![image.clone(), stroke], tool);
-            let mut erase = |ed: &mut Editor| {
+            let erase = |ed: &mut Editor| {
                 down(ed, button, 150.0, 150.0);
                 move_to(ed, 200.0, 150.0);
                 move_to(ed, 250.0, 150.0);
@@ -12071,7 +12117,7 @@ mod tests {
 
         for (command, both, count) in [
             (Command::Align(Side::Left), true, 2),
-            (Command::LowerSelection, false, 2),
+            (Command::SelectionToBottom, false, 2),
             (Command::Duplicate, false, 3),
             (Command::DeleteSelection, false, 1),
             (Command::LockSelection, false, 2),
@@ -12095,7 +12141,7 @@ mod tests {
         click(&mut ed, 200.0, 300.0);
         click(&mut ed, 30.0, 30.0);
         assert_eq!(ed.selection(), [all[1]]);
-        ed.apply(Command::LowerSelection);
+        ed.apply(Command::SelectionToBottom);
         assert_eq!(ids(&ed), [all[1], all[0]]);
     }
 

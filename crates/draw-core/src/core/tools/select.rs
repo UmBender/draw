@@ -374,12 +374,21 @@ fn translated(shapes: &[(ShapeId, &Shape)], delta: Vec2) -> Vec<Shape> {
 pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) -> bool {
     match pointer.phase {
         Phase::Down => press(state, ctx, pointer),
-        Phase::Move => drag_to(state, pointer.pos, pointer.mods.shift),
+        Phase::Move => drag_to(state, pointer.pos, keeps_proportions(ctx, pointer)),
         Phase::Up => {
-            drag_to(state, pointer.pos, pointer.mods.shift);
+            drag_to(state, pointer.pos, keeps_proportions(ctx, pointer));
             release(state, ctx)
         }
     }
+}
+
+/// Whether a resize keeps the proportions now: with `Shift`, or always when
+/// an image is selected, as one is never stretched (ADR-T255-1).
+fn keeps_proportions(ctx: &ToolCtx<'_>, pointer: Pointer) -> bool {
+    pointer.mods.shift
+        || (ctx.selection.iter())
+            .filter_map(|id| ctx.doc.get(*id))
+            .any(Shape::is_image)
 }
 
 /// Starts a gesture: takes a handle, or picks, toggles or clears and arms a
@@ -397,7 +406,7 @@ fn press(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) -> bool {
         state.gesture = Select::Resize {
             start: pos,
             current: pos,
-            proportional: pointer.mods.shift,
+            proportional: keeps_proportions(ctx, pointer),
             ids: ctx.selection.clone(),
             frame,
         };
