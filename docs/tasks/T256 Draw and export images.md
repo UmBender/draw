@@ -150,7 +150,7 @@ Image { picture: &'a Picture, vertices: &'a [Vertex], indices: &'a [u32] }
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T256): …`
-- [ ] tests — `test(T256): …`
+- [x] tests — `test(T256): …`
 - [ ] models — `feat(T256): …`
 - [ ] behaviour — `feat(T256): …`
 - [ ] quality — `chore(T256): …`
@@ -171,3 +171,6 @@ No tutorial: the texture cache and the chunks were already taught.
   `decode()` on the argument of the decoder, which `Picture` has too, so they stay as they
   are. Test images of the shell come from `encode_png`; `core::image::testkit` is only
   visible inside `draw-core`.
+- 2026-12-23 — Failing tests written. `draw-gfx` and `draw` do not compile until the
+  types above exist; the SVG tests fail on their assertions. With temporary stubs (not
+  committed) every arrange step ran, and each test failed only on missing behaviour.

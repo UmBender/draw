@@ -578,6 +578,59 @@ mod tests {
         assert_eq!(commands[2], Command::EndPass);
     }
 
+    /// T256 AC-3.
+    #[test]
+    fn desktop_keeps_the_images_of_the_page() {
+        use crate::core::editor::Editor;
+
+        // Arrange: two pages with an image and a background, one with an image.
+        let page = |greys: &[u8], background: bool| {
+            let mut editor = Editor::new();
+            for (i, grey) in greys.iter().enumerate() {
+                let png = crate::shell::export::encode_png(2, 2, &[*grey; 16])
+                    .unwrap_or_else(|err| panic!("{err}"));
+                let image = BackgroundImage::from_png(png, Vec2::ZERO, 1.0)
+                    .unwrap_or_else(|err| panic!("{err}"));
+                assert!(editor.set_background(Some(image)));
+                if !background || i + 1 < greys.len() {
+                    assert!(editor.background_to_image());
+                }
+            }
+            editor
+        };
+        let pages = [page(&[1, 2], true), page(&[3, 4], true), page(&[5], false)];
+        let camera = Camera::default();
+        let mut ctx = ctx();
+        let mut made = 0;
+
+        for (editor, count) in pages.iter().zip([2, 2, 1]) {
+            let document = editor.document();
+            for frame in 0..3 {
+                // Act: the background goes first, as in the app.
+                ctx.keep_images(document);
+                ctx.draw_background(document.background(), &camera);
+
+                // Assert: the first one drops the textures of the page left.
+                let left = usize::from(document.background().is_some());
+                let expected = if frame == 0 { left } else { count };
+                assert_eq!(ctx.background_count(), expected);
+
+                // Act, Assert
+                for (_, shape) in document.shapes() {
+                    ctx.draw_image(shape, &camera);
+                }
+                assert_eq!(ctx.background_count(), count);
+            }
+            assert!(ctx.page_ready(Some(document)));
+            made += count;
+        }
+        let calls = ctx.gpu_mut().take_calls();
+        let uploads = calls
+            .iter()
+            .filter(|call| matches!(call, GpuCall::CreateTexture { .. }));
+        assert_eq!(uploads.count(), made, "each image once");
+    }
+
     #[test]
     fn ctx_text_block_binds_the_glyph_page() {
         // Arrange

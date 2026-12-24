@@ -201,7 +201,7 @@ pub fn draw_command<G: Gpu>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -250,7 +250,7 @@ mod tests {
     }
 
     /// Minimal valid RGBA8 PNG using an uncompressed stored deflate block.
-    fn stored_rgba_png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
+    pub(crate) fn stored_rgba_png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
         let mut row = Vec::with_capacity(1 + (width as usize) * 4);
         row.push(0); // filter type None
         for _ in 0..width {
@@ -659,5 +659,61 @@ mod tests {
         layer.retain(&[]);
         assert!(layer.is_empty());
         assert_eq!(gpu.live_textures(), 0);
+    }
+
+    // ---- T256 images ---------------------------------------------------------
+
+    #[test]
+    fn image_quad_has_the_crop_as_uv() {
+        use draw_core::core::image::{Crop, ImageData};
+        use draw_core::core::palette::ColorId;
+        use draw_core::core::shape::{Shape, Style};
+
+        // Arrange
+        let data = ImageData::from_png(stored_rgba_png(4, 2, [1, 2, 3, 255]))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let crop = Crop::new(Vec2::new(0.25, 0.5), Vec2::new(0.75, 1.0));
+        let image = |b: Vec2| Shape::Image {
+            a: Vec2::new(10.0, 20.0),
+            b,
+            data: data.clone(),
+            crop: crop.unwrap_or_else(|| panic!("crop")),
+            dark: true,
+            source: None,
+        };
+
+        // Act
+        let shape = image(Vec2::new(50.0, 80.0));
+        let Some((vertices, indices)) = image_quad(&shape) else {
+            panic!("a finite image has a quad");
+        };
+
+        // Assert
+        let pos = [[10.0, 20.0], [50.0, 20.0], [50.0, 80.0], [10.0, 80.0]];
+        let uv = [[0.25, 0.5], [0.75, 0.5], [0.75, 1.0], [0.25, 1.0]];
+        for (i, vertex) in vertices.iter().enumerate() {
+            for axis in 0..2 {
+                assert!(approx_eq(vertex.pos[axis], pos[i][axis], EPS));
+                assert!(approx_eq(vertex.uv[axis], uv[i][axis], EPS));
+            }
+            assert_eq!(vertex.color, [255; 4]);
+        }
+        assert_eq!(indices, [0, 1, 2, 0, 2, 3]);
+        let picture = Picture::of_shape(&shape).map(|picture| picture.key());
+        assert_eq!(picture, Some(data.key(true)));
+
+        // Assert: nothing for the other shapes.
+        let line = Shape::Line {
+            a: Vec2::ZERO,
+            b: Vec2::new(5.0, 5.0),
+            style: Style {
+                color: ColorId::INK,
+                width: 2.0,
+            },
+        };
+        for other in [line, image(Vec2::new(f32::NAN, 80.0))] {
+            assert!(image_quad(&other).is_none());
+            assert!(Picture::of_shape(&other).is_none());
+        }
     }
 }

@@ -384,6 +384,54 @@ mod tests {
 
     // ---- AC-3: the overview is re-rendered only for a new document ----
 
+    /// T256 AC-1.
+    #[test]
+    fn overview_shows_an_image_as_a_box() {
+        use crate::core::background::BackgroundImage;
+        use crate::shell::recording::{GpuCall, RecordingGpu};
+        use draw_gfx::gpu::{Command as GpuCommand, Geometry};
+
+        // Arrange
+        let mut editor = panning_editor();
+        let faint = |editor: &Editor| {
+            let key = key_of(editor, 1.0).unwrap_or_else(|| panic!("a minimap"));
+            let mut ctx = RenderCtx::new(RecordingGpu::new());
+            draw_overview(&mut ctx, editor, &key.image(boxed(0.0, 0.0, 200.0, 200.0)));
+            let mut found = 0;
+            for call in ctx.gpu_mut().take_calls() {
+                assert!(!matches!(call, GpuCall::CreateTexture { .. }));
+                let GpuCall::Submit { commands } = call else {
+                    continue;
+                };
+                for command in commands {
+                    if let GpuCommand::Draw {
+                        texture, geometry, ..
+                    } = command
+                    {
+                        assert!(texture.is_none(), "no pixels in the overview");
+                        if let Geometry::Inline { vertices, .. } = geometry {
+                            let alpha = |v: &&draw_gfx::gpu::Vertex| v.color[3] == IMAGE_FILL_ALPHA;
+                            found += vertices.iter().filter(alpha).count();
+                        }
+                    }
+                }
+            }
+            found
+        };
+        assert_eq!(faint(&editor), 0);
+
+        // Act
+        let png = crate::shell::export::encode_png(2, 2, &[200; 16])
+            .unwrap_or_else(|err| panic!("{err}"));
+        let image =
+            BackgroundImage::from_png(png, Vec2::ZERO, 500.0).unwrap_or_else(|err| panic!("{err}"));
+        assert!(editor.set_background(Some(image)));
+        assert!(editor.background_to_image());
+
+        // Assert: one faint rectangle.
+        assert_eq!(faint(&editor), 4);
+    }
+
     #[test]
     fn overview_key_ignores_the_camera() {
         // Arrange

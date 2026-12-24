@@ -209,3 +209,71 @@ fn assemble(group: &[Item<'_>], parts: &[Mesh], revision: u64) -> Chunk {
         mesh,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use draw_core::core::image::{Crop, ImageData};
+    use draw_core::core::palette::ColorId;
+    use draw_core::core::shape::Style;
+
+    use super::*;
+    use crate::background::tests::stored_rgba_png;
+
+    /// T256 AC-1.
+    #[test]
+    fn image_is_alone_in_its_chunk() {
+        // Arrange
+        let line = Shape::Line {
+            a: Vec2::ZERO,
+            b: Vec2::new(5.0, 5.0),
+            style: Style {
+                color: ColorId::INK,
+                width: 2.0,
+            },
+        };
+        let image = Shape::Image {
+            a: Vec2::ZERO,
+            b: Vec2::new(5.0, 5.0),
+            data: ImageData::from_png(stored_rgba_png(1, 1, [9; 4]))
+                .unwrap_or_else(|err| panic!("{err}")),
+            crop: Crop::FULL,
+            dark: false,
+            source: None,
+        };
+        let cases: [(usize, &[usize], &[usize]); 8] = [
+            // How many shapes, which are images, the length of each group.
+            (0, &[], &[]),
+            (64, &[], &[64]),
+            (130, &[], &[64, 64, 2]),
+            (70, &[0], &[1, 64, 5]),
+            (100, &[10], &[10, 1, 64, 25]),
+            (65, &[64], &[64, 1]),
+            (10, &[3, 4], &[3, 1, 1, 5]),
+            (1, &[0], &[1]),
+        ];
+        for (count, images, expected) in cases {
+            let items: Vec<Item<'_>> = (0..count)
+                .map(|i| Item {
+                    id: ShapeId(i as u64),
+                    revision: 1,
+                    shape: if images.contains(&i) { &image } else { &line },
+                })
+                .collect();
+
+            // Act
+            let found = groups(&items);
+
+            // Assert: the lengths, and every shape once in order.
+            let lengths: Vec<usize> = found.iter().map(|group| group.len()).collect();
+            assert_eq!(lengths, expected, "{count} {images:?}");
+            let ids: Vec<ShapeId> = found.iter().flat_map(|g| g.iter()).map(|i| i.id).collect();
+            assert_eq!(ids, items.iter().map(|i| i.id).collect::<Vec<_>>());
+
+            // Assert: the cache has the same chunks.
+            let mut cache = ChunkCache::new();
+            cache.update(&items);
+            assert_eq!(cache.chunks().len(), expected.len());
+            assert_eq!(ChunkCache::recompute(&items).len(), expected.len());
+        }
+    }
+}

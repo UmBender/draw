@@ -188,6 +188,7 @@ mod tests {
     use crate::shell::export::encode_png;
     use crate::shell::recording::{GpuCall, RecordingGpu};
     use crate::shell::render_ctx::RenderCtx;
+    use crate::shell::retained::RetainedScene;
     use draw_gfx::gpu::{Command as GpuCommand, Geometry};
 
     type Ctx = RenderCtx<RecordingGpu>;
@@ -565,6 +566,178 @@ mod tests {
             assert!(held.is_quiet());
         }
         assert_eq!(ctx.background_count(), 1);
+    }
+
+    // ---- T256 images that are shapes ----------------------------------------
+
+    /// Puts `images` (bottom to top) and then `background` on the page shown.
+    fn fill(editor: &mut Editor, images: &[BackgroundImage], background: Option<BackgroundImage>) {
+        for image in images.iter().rev() {
+            assert!(editor.set_background(Some(image.clone())));
+            assert!(editor.background_to_image());
+        }
+        if background.is_some() {
+            assert!(editor.set_background(background));
+        }
+    }
+
+    /// How the image shapes of the page shown are drawn, as in [`drawn`].
+    fn drawn_images(ctx: &mut Ctx, editor: &Editor) -> Vec<(bool, [u8; 4])> {
+        let camera = Camera::default();
+        let shapes: Vec<_> = editor.document().shapes().collect();
+        let mut found = Vec::new();
+        for retained in [false, true] {
+            ctx.gpu_mut().take_calls();
+            if retained {
+                let port = Vec2::new(800.0, 600.0);
+                RetainedScene::new().draw(ctx, &shapes, &[], &camera, port);
+            } else {
+                for (_, shape) in &shapes {
+                    ctx.draw_image(shape, &camera);
+                }
+            }
+            let mut draws = Vec::new();
+            for call in ctx.gpu_mut().take_calls() {
+                let GpuCall::Submit { commands } = call else {
+                    continue;
+                };
+                for command in commands {
+                    if let GpuCommand::Draw {
+                        texture,
+                        geometry: Geometry::Inline { vertices, .. },
+                        ..
+                    } = command
+                    {
+                        draws.push((texture.is_some(), vertices[0].color));
+                    }
+                }
+            }
+            found.push(draws);
+        }
+        assert_eq!(found[0], found[1], "both renderers draw the same");
+        found.remove(0)
+    }
+
+    #[test]
+    fn same_image_uploads_once() {
+        // Arrange: twice on a page, as its background and on the next page.
+        let same = image([1, 0, 0, 255]);
+        let dark = same.clone().with_dark(true);
+        for (next, textures) in [(same.clone(), 1), (dark, 2)] {
+            let mut editor = Editor::new();
+            fill(
+                &mut editor,
+                &[same.clone(), same.clone()],
+                Some(same.clone()),
+            );
+            editor.apply(Command::GoToPage(1));
+            fill(&mut editor, &[next], None);
+            editor.apply(Command::GoToPage(0));
+            let mut ctx = ahead();
+
+            // Act
+            settle(&mut PageImages::new(), &mut ctx, &editor, None, |_, _| {});
+
+            // Assert
+            assert_eq!(ctx.background_count(), textures);
+            let calls = ctx.gpu_mut().take_calls();
+            let uploads = calls
+                .iter()
+                .filter(|call| matches!(call, GpuCall::CreateTexture { .. }));
+            assert_eq!(uploads.count(), textures);
+            assert_eq!(drawn_images(&mut ctx, &editor), [(true, [255; 4]); 2]);
+        }
+    }
+
+    #[test]
+    fn only_images_of_nearby_pages_are_kept() {
+        // Arrange: a background and two images on each of six pages.
+        let mut editor = Editor::new();
+        for page in 0..6_u8 {
+            editor.apply(Command::GoToPage(usize::from(page)));
+            let [a, b, c] = [0, 1, 2].map(|i| image([page, i, 0, 255]));
+            fill(&mut editor, &[a, b], Some(c));
+        }
+        let mut ctx = ahead();
+        let mut images = PageImages::new();
+        for current in 0..6_usize {
+            // Act
+            editor.apply(Command::GoToPage(current));
+            settle(&mut images, &mut ctx, &editor, None, |ctx, _| {
+                assert!(ctx.background_count() <= 9);
+            });
+
+            // Assert
+            let nearby: Vec<usize> = (0..6).filter(|p| current.abs_diff(*p) <= 1).collect();
+            let ready: Vec<usize> = (0..6)
+                .filter(|page| ctx.page_ready(editor.page_document(*page)))
+                .collect();
+            assert_eq!(ready, nearby);
+            assert_eq!(ctx.background_count(), 3 * nearby.len());
+        }
+
+        // Act, Assert: every picture of the extra page.
+        settle(&mut images, &mut ctx, &editor, Some(0), |_, _| {});
+        assert!(ctx.page_ready(editor.page_document(0)));
+        assert_eq!(ctx.background_count(), 9);
+    }
+
+    #[test]
+    fn background_is_decoded_before_the_images() {
+        // Arrange
+        let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|i| image([i, 0, 0, 255]));
+        let mut editor = Editor::new();
+        fill(&mut editor, &[b.clone(), c.clone()], Some(a.clone()));
+        editor.apply(Command::GoToPage(1));
+        fill(&mut editor, &[e.clone()], Some(d.clone()));
+        editor.apply(Command::GoToPage(0));
+        let mut ctx = ahead();
+        let (mut images, held) = held();
+
+        // Act, Assert: each one of the page shown changes it when it arrives.
+        let order = [(a, false), (b, true), (c, true), (d, true), (e, false)];
+        for (wanted, shown_arrived) in order {
+            let next = held.next(&mut images, &mut ctx, &editor, None);
+            assert_eq!(next, (wanted.key(), shown_arrived));
+            held.let_go(true);
+        }
+        assert!(!settle(&mut images, &mut ctx, &editor, None, |_, _| {}));
+        assert!(held.is_quiet());
+    }
+
+    #[test]
+    fn image_shows_its_paper_until_it_is_ready() {
+        // Arrange
+        let dark = image([1, 0, 0, 255]).with_dark(true);
+        let paper = dark.paper().unwrap_or_else(|| panic!("it is opaque"));
+        let holes = image([9, 9, 9, 100]);
+        for (image, before) in [(dark, vec![(false, paper)]), (holes, Vec::new())] {
+            let mut editor = Editor::new();
+            fill(&mut editor, &[image], None);
+            let mut ctx = ahead();
+
+            // Act, Assert
+            assert_eq!(drawn_images(&mut ctx, &editor), before);
+            let mut images = PageImages::new();
+            assert!(settle(&mut images, &mut ctx, &editor, None, |_, _| {}));
+            assert_eq!(drawn_images(&mut ctx, &editor), [(true, [255; 4])]);
+        }
+    }
+
+    /// AC-5.
+    #[test]
+    fn images_return_after_device_loss() {
+        let mut editor = Editor::new();
+        let [a, b] = [1, 2].map(|i| image([i, 0, 0, 255]));
+        fill(&mut editor, &[a, b], None);
+        let mut images = PageImages::new();
+        for _ in 0..2 {
+            // A new device; `drawn_images` makes a new scene.
+            let mut ctx = ahead();
+            assert_eq!(drawn_images(&mut ctx, &editor), [(false, [255; 4]); 2]);
+            assert!(settle(&mut images, &mut ctx, &editor, None, |_, _| {}));
+            assert_eq!(drawn_images(&mut ctx, &editor), [(true, [255; 4]); 2]);
+        }
     }
 
     // ---- Edge cases ---------------------------------------------------------

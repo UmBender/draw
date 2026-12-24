@@ -1414,6 +1414,40 @@ mod tests {
         assert_eq!(previews.rendered(), 4);
     }
 
+    /// T256 AC-2.
+    #[test]
+    fn preview_waits_for_every_image() {
+        // Arrange: the second of three pages has an image and a background.
+        let mut editor = paged(3, 1, true);
+        let image = |grey: u8| {
+            let png = must(encode_png(2, 2, &[grey; 16]).ok(), "PNG");
+            must(
+                BackgroundImage::from_png(png, Vec2::ZERO, 1.0).ok(),
+                "image",
+            )
+        };
+        let (shape, background) = (image(200), image(100));
+        assert!(editor.set_background(Some(shape.clone())));
+        assert!(editor.background_to_image());
+        assert!(editor.set_background(Some(background.clone())));
+        let all = [0, 1, 2];
+        let mut ctx = ctx();
+        ctx.set_decode_ahead(true);
+        let mut previews = PagePreviews::new();
+        assert_eq!(step_all(&mut previews, &mut ctx, &editor, &all), 2);
+
+        // Act, Assert: the background alone is not enough.
+        assert!(ctx.put_background(&must(background.decode().ok(), "pixels")));
+        assert_eq!(step_all(&mut previews, &mut ctx, &editor, &all), 0);
+        assert_eq!(previews.wants_image(&ctx, &editor, &all), Some(1));
+
+        // Act, Assert
+        assert!(ctx.put_background(&must(shape.decode().ok(), "pixels")));
+        assert_eq!(step_all(&mut previews, &mut ctx, &editor, &all), 1);
+        assert!(has_texture(&previews, &editor, 1));
+        assert_eq!(previews.wants_image(&ctx, &editor, &all), None);
+    }
+
     /// T252 AC-2.
     #[test]
     fn preview_waits_for_its_image() {

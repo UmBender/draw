@@ -1159,6 +1159,95 @@ mod tests {
         assert!(line < rect, "{svg}");
     }
 
+    // ---- T256 AC-4: images ---------------------------------------------------
+
+    /// `data` in the box (10, 20) to (50, 50), cropped to its middle half.
+    fn cropped(data: &crate::core::image::ImageData, dark: bool) -> Shape {
+        Shape::Image {
+            a: v(10.0, 20.0),
+            b: v(50.0, 50.0),
+            data: data.clone(),
+            crop: crate::core::image::Crop::new(v(0.25, 0.0), v(0.75, 1.0))
+                .unwrap_or_else(|| panic!("crop")),
+            dark,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn image_is_cropped_in_svg() {
+        // Arrange
+        let data = crate::core::image::testkit::data(4, 3, 200);
+        let b64 = crate::core::background::encode_base64(data.png_bytes());
+
+        for (dark, filter) in [(false, ""), (true, DARK_PAPER_USE)] {
+            // Act
+            let svg = render(&[cropped(&data, dark)]);
+
+            // Assert
+            let stored = format!(
+                "<image id=\"image0\" width=\"4\" height=\"3\" preserveAspectRatio=\"none\" \
+                 href=\"data:image/png;base64,{b64}\"/>\n"
+            );
+            let shown = format!(
+                "<svg x=\"10\" y=\"20\" width=\"40\" height=\"30\" viewBox=\"1 0 2 3\" \
+                 preserveAspectRatio=\"none\"><use xlink:href=\"#image0\"{filter}/></svg>\n"
+            );
+            assert!(is_well_formed(&svg), "{svg}");
+            assert_eq!((count(&svg, &stored), count(&svg, &shown)), (1, 1), "{svg}");
+            assert!(svg.find(&stored) < svg.find("</defs>"), "{svg}");
+            assert!(svg.find("</defs>") < svg.find(&shown), "{svg}");
+            assert!(svg.contains("viewBox=\"-14 -4 88 78\""), "{svg}");
+            assert_eq!(count(&svg, "<filter "), usize::from(dark), "{svg}");
+        }
+    }
+
+    #[test]
+    fn repeated_image_is_stored_once_in_svg() {
+        use crate::core::image::testkit::{data, image_shape};
+
+        // Arrange: equal bytes loaded apart, and another image.
+        let shapes = [
+            image_shape(0.0, 0.0, 40.0, 30.0, &data(4, 3, 200)),
+            cropped(&data(4, 3, 200), true),
+            image_shape(0.0, 0.0, 20.0, 20.0, &data(2, 2, 90)),
+        ];
+
+        // Act, Assert
+        let svg = render(&shapes[..2]);
+        assert_eq!((count(&svg, "<image "), count(&svg, "<use ")), (1, 2));
+        let svg = render(&shapes);
+        assert_eq!((count(&svg, "<image "), count(&svg, "<use ")), (2, 3));
+        assert_eq!(count(&svg, "<use xlink:href=\"#image1\"/>"), 1, "{svg}");
+
+        // Act, Assert: a dark background and a dark image share the filter.
+        let dark = sample_background().with_dark(true);
+        let canvas = Rgba::from_hex(theme::CANVAS);
+        let svg = to_svg_with_background(&shapes, canvas, Some(&dark), &Squares);
+        assert!(is_well_formed(&svg), "{svg}");
+        assert_eq!(count(&svg, "<filter "), 1, "{svg}");
+        assert_eq!(count(&svg, DARK_PAPER_USE), 2, "{svg}");
+    }
+
+    #[test]
+    fn image_keeps_its_place_in_svg() {
+        // Arrange
+        let below = Shape::Line {
+            a: v(0.0, 0.0),
+            b: v(60.0, 60.0),
+            style: style(2.0),
+        };
+        let image = cropped(&crate::core::image::testkit::data(4, 3, 200), false);
+
+        // Act
+        let svg = render(&[below, image, rect(None, None)]);
+
+        // Assert
+        let (line, shown) = (svg.find("<line"), svg.find("xlink:href=\"#image0\""));
+        assert!(line.is_some() && line < shown, "{svg}");
+        assert!(shown < svg.rfind("<rect"), "{svg}");
+    }
+
     fn sample_background() -> crate::core::background::BackgroundImage {
         let pixels = vec![255u8; 4 * 3 * 4];
         let mut png = Vec::new();

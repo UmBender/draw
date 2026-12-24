@@ -741,6 +741,60 @@ mod tests {
         ctx
     }
 
+    /// T256 AC-1.
+    #[test]
+    fn text_below_an_image_is_drawn_before_it() {
+        use crate::core::image::{Crop, ImageData};
+
+        // Arrange: a text, an image over it and a stroke over both.
+        let mut ctx = text_ctx();
+        let png = crate::shell::export::encode_png(2, 2, &[200; 16])
+            .unwrap_or_else(|err| panic!("{err}"));
+        let shapes = [
+            Shape::Text {
+                origin: Vec2::new(10.0, 20.0),
+                text: "AB".to_owned(),
+                size: 24.0,
+                style: line(0.0).style(),
+            },
+            Shape::Image {
+                a: Vec2::ZERO,
+                b: Vec2::new(90.0, 90.0),
+                data: ImageData::from_png(png).unwrap_or_else(|err| panic!("{err}")),
+                crop: Crop::FULL,
+                dark: false,
+                source: None,
+            },
+            line(0.0),
+        ];
+
+        // Act
+        RetainedScene::new().draw(&mut ctx, &items(&shapes), &[], &Camera::default(), PORT);
+
+        // Assert: glyphs, then the image, then the stroke.
+        let calls = ctx.gpu_mut().take_calls();
+        let image = calls.iter().find_map(|call| match call {
+            GpuCall::CreateTexture { handle, desc } if (desc.width, desc.height) == (2, 2) => {
+                Some(*handle)
+            }
+            _ => None,
+        });
+        assert!(image.is_some(), "the image is uploaded");
+        let mut order = Vec::new();
+        for call in &calls {
+            if let GpuCall::Submit { commands } = call {
+                order.extend(commands.iter().filter_map(|command| match command {
+                    Command::Draw { texture: None, .. } => Some("stroke"),
+                    Command::Draw { texture, .. } if *texture == image => Some("image"),
+                    Command::Draw { .. } => Some("glyphs"),
+                    _ => None,
+                }));
+            }
+        }
+        order.dedup();
+        assert_eq!(order, ["glyphs", "image", "stroke"]);
+    }
+
     #[test]
     fn retained_text_formula_label_and_grid_draw_and_reuse_cache() {
         use crate::core::shape::{CellText, ShapeText};

@@ -5,6 +5,7 @@
 use draw::core::background::{BackgroundImage, encode_base64};
 use draw::core::camera::Camera;
 use draw::core::command::{Command, Tool};
+use draw::core::document::ShapeId;
 use draw::core::editor::Editor;
 use draw::core::file::DocFile;
 use draw::core::geom::Vec2;
@@ -12,8 +13,10 @@ use draw::core::input::{InputEvent, Modifiers, PointerButton};
 use draw::core::palette::ColorId;
 use draw::core::shape::{Shape, Style};
 use draw::core::snapshot::Snapshot;
+use draw::shell::page_images::PageImages;
 use draw::shell::recording::{GpuCall, RecordingGpu};
 use draw::shell::render_ctx::RenderCtx;
+use draw::shell::retained::RetainedScene;
 use draw_gfx::gpu::{Command as GpuCommand, Filter, Gpu, TargetDesc, View};
 
 fn encode_rgba_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
@@ -380,6 +383,229 @@ fn gl_background_texture_renders_under_shape_and_reads_back() {
     assert!(center[1].abs_diff(ink.g) <= 1, "{center:?} vs {ink:?}");
     assert!(center[2].abs_diff(ink.b) <= 1, "{center:?} vs {ink:?}");
     assert_eq!(center[3], 255);
+}
+
+// ---- T256: images that are shapes -------------------------------------------
+
+/// A green image between two filled rectangles, each over the one before.
+fn rect_image_rect() -> [Shape; 3] {
+    let green = solid_bg(4, 4, Vec2::ZERO, 1.0, [0, 255, 0, 255]);
+    [
+        sample_rect(2.0, 2.0, 40.0, 40.0, Some(ColorId::INK)),
+        Shape::Image {
+            a: Vec2::new(20.0, 20.0),
+            b: Vec2::new(60.0, 60.0),
+            data: green.data().clone(),
+            crop: draw::core::image::Crop::FULL,
+            dark: false,
+            source: None,
+        },
+        sample_rect(44.0, 44.0, 62.0, 62.0, Some(ColorId::INK)),
+    ]
+}
+
+/// Draws `shapes` with one of the renderers.
+fn draw_with<G: Gpu>(ctx: &mut RenderCtx<G>, shapes: &[Shape], retained: bool) {
+    let (camera, port) = (Camera::default(), Vec2::new(64.0, 64.0));
+    if retained {
+        let items: Vec<(ShapeId, &Shape)> = (1..).map(ShapeId).zip(shapes).collect();
+        RetainedScene::new().draw(ctx, &items, &[], &camera, port);
+    } else {
+        ctx.draw_shapes(shapes, &camera, port);
+    }
+}
+
+/// Whether each draw of `calls` has a texture.
+fn textured(calls: &[GpuCall]) -> Vec<bool> {
+    let mut found = Vec::new();
+    for call in calls {
+        if let GpuCall::Submit { commands } = call {
+            found.extend(commands.iter().filter_map(|command| match command {
+                GpuCommand::Draw { texture, .. } => Some(texture.is_some()),
+                _ => None,
+            }));
+        }
+    }
+    found
+}
+
+#[test]
+fn image_is_drawn_in_order() {
+    for retained in [false, true] {
+        let mut ctx = RenderCtx::new(RecordingGpu::new());
+        draw_with(&mut ctx, &rect_image_rect(), retained);
+        let mut order = textured(&ctx.gpu_mut().take_calls());
+        assert_eq!(order.iter().filter(|textured| **textured).count(), 1);
+        order.dedup();
+        assert_eq!(order, [false, true, false], "retained: {retained}");
+    }
+    #[cfg(target_os = "linux")]
+    gl_image_is_drawn_in_order();
+}
+
+#[cfg(target_os = "linux")]
+fn gl_ctx() -> RenderCtx<draw_gfx::gpu::gl::GlGpu<draw_sys::egl::EglContext>> {
+    let egl =
+        draw_sys::egl::EglContext::headless(64, 64).unwrap_or_else(|err| panic!("egl: {err}"));
+    let gpu =
+        draw_gfx::gpu::gl::GlGpu::new(egl, (64, 64)).unwrap_or_else(|err| panic!("gl: {err}"));
+    RenderCtx::new(gpu)
+}
+
+#[cfg(target_os = "linux")]
+fn assert_near(got: [u8; 4], wanted: [u8; 4], what: &str) {
+    let near = got.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 1);
+    assert!(near, "{what}: {got:?} is not {wanted:?}");
+}
+
+#[cfg(target_os = "linux")]
+fn gl_image_is_drawn_in_order() {
+    let ink = draw::core::palette::Rgba::from_hex(draw::theme::INK);
+    let ink = [ink.r, ink.g, ink.b, 255];
+    for retained in [false, true] {
+        let mut ctx = gl_ctx();
+        let target = ctx
+            .gpu_mut()
+            .create_target(TargetDesc {
+                width: 64,
+                height: 64,
+                samples: 1,
+                filter: Filter::Nearest,
+            })
+            .unwrap_or_else(|err| panic!("target: {err}"));
+        let view = View {
+            width: 64.0,
+            height: 64.0,
+        };
+        let black = draw_gfx::gpu::Color::rgba(0.0, 0.0, 0.0, 1.0);
+        ctx.render_to(&target, view, Some(black), |ctx| {
+            draw_with(ctx, &rect_image_rect(), retained);
+        });
+        let texture = ctx.gpu_mut().target_texture(&target);
+        let raw = ctx
+            .gpu_mut()
+            .read_texture(&texture)
+            .unwrap_or_else(|err| panic!("read_texture: {err}"));
+        let pixels = draw::shell::export::view_pixels(&raw, (64, 64), (64, 64), 0)
+            .unwrap_or_else(|err| panic!("view_pixels: {err}"));
+        for (at, wanted) in [(10, ink), (30, [0, 255, 0, 255]), (52, ink)] {
+            assert_near(pixel_top_down(&pixels, 64, at, at), wanted, "in order");
+        }
+    }
+}
+
+/// T256 AC-3.
+#[test]
+fn image_pan_uploads_nothing() {
+    // Arrange: a background, two images and a rectangle.
+    let mut ed = Editor::new();
+    draw_rect(&mut ed, Vec2::new(10.0, 10.0), Vec2::new(50.0, 40.0));
+    for grey in [10, 20, 30] {
+        let image = solid_bg(4, 4, Vec2::ZERO, 10.0, [grey, grey, grey, 255]);
+        assert!(ed.set_background(Some(image)));
+        if grey < 30 {
+            assert!(ed.background_to_image());
+        }
+    }
+    let port = Vec2::new(64.0, 64.0);
+    for (ahead, retained) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut ctx = RenderCtx::new(RecordingGpu::new());
+        ctx.set_decode_ahead(ahead);
+        let mut images = PageImages::new();
+        for _ in 0..10_000 {
+            if !ahead || images.step(&mut ctx, &ed, None).wake.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut scene = RetainedScene::new();
+        let mut frame = |ctx: &mut RenderCtx<RecordingGpu>, camera: Camera| {
+            let doc = ed.document();
+            ctx.keep_images(doc);
+            if retained {
+                ctx.draw_background_world(doc.background(), &camera);
+                let shapes: Vec<_> = doc.shapes().collect();
+                scene.draw(ctx, &shapes, &[], &camera, port);
+            } else {
+                ctx.draw_background(doc.background(), &camera);
+                ctx.draw_shapes(doc.shapes().map(|(_, shape)| shape), &camera, port);
+            }
+            ctx.gpu_mut().take_calls()
+        };
+        frame(&mut ctx, Camera::default());
+
+        for (x, zoom) in [(1.0, 1.0), (5.0, 1.0), (5.0, 1.01), (0.0, 1.0)] {
+            // Act
+            let calls = frame(&mut ctx, Camera::new(Vec2::new(x, 2.0), zoom));
+
+            // Assert
+            assert!(
+                !calls.iter().any(|call| matches!(
+                    call,
+                    GpuCall::CreateTexture { .. }
+                        | GpuCall::WriteTexture { .. }
+                        | GpuCall::CreateBuffer { .. }
+                )),
+                "ahead: {ahead}, retained: {retained}"
+            );
+            let drawn = textured(&calls).into_iter().filter(|textured| *textured);
+            assert_eq!(drawn.count(), 3, "the background and both images");
+        }
+    }
+}
+
+/// T256 AC-4.
+#[cfg(target_os = "linux")]
+#[test]
+fn image_is_in_the_exported_png() {
+    use draw::core::background::dark_pixel;
+    use draw::shell::page_image::{Backdrop, Content, render};
+
+    // Arrange: red and blue halves, cropped to the blue one, over dark paper.
+    let (red, blue, green) = ([255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]);
+    let halves = [red, red, blue, blue, red, red, blue, blue].concat();
+    let halves = BackgroundImage::from_png(encode_rgba_png(4, 2, &halves), Vec2::ZERO, 8.0)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut ed = Editor::new();
+    for image in [
+        halves,
+        solid_bg(64, 64, Vec2::ZERO, 1.0, green).with_dark(true),
+    ] {
+        assert!(ed.set_background(Some(image)));
+        assert!(ed.background_to_image());
+    }
+    let text = ed.file().to_text();
+    let whole = " 32.0 16.0 0.0 0.0 1.0 1.0 ";
+    assert_eq!(text.matches(whole).count(), 1, "{text}");
+    let mut ed = load_file(&text.replace(whole, " 32.0 16.0 0.5 0.0 1.0 1.0 "));
+    ed.apply(Command::UnlockAll);
+    ed.apply(Command::SelectAll);
+    assert_eq!(ed.selection().len(), 2);
+
+    for ahead in [false, true] {
+        for content in [Content::Page(0), Content::Selection] {
+            let mut ctx = gl_ctx();
+            ctx.set_decode_ahead(ahead);
+
+            // Act: 64 px of margin, then two pixels per unit.
+            let image = render(&mut ctx, &ed, content, Backdrop::Canvas, 1)
+                .unwrap_or_else(|err| panic!("{err}"));
+
+            // Assert: x = 84 is red without the crop, and far enough from the
+            // edge of the crop for the linear filter to read blue only.
+            assert_eq!(image.size, (256, 256));
+            for (x, y, wanted) in [
+                (84, 80, blue),
+                (120, 80, blue),
+                (160, 80, dark_pixel(green)),
+                (80, 160, dark_pixel(green)),
+            ] {
+                let got = pixel_top_down(&image.rgba, 256, x, y);
+                assert_near(got, wanted, &format!("({x}, {y}), ahead: {ahead}"));
+            }
+            assert_eq!(ctx.background_count(), 0, "no texture is kept");
+        }
+    }
 }
 
 // ---- AC-6: PNG export pipeline includes background under shapes ------------
