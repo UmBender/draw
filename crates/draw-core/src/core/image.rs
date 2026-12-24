@@ -205,7 +205,7 @@ mod tests {
     use super::testkit::{data, grey_png};
     use super::*;
     use crate::core::background::{BackgroundError, MAX_BACKGROUND_SIDE};
-    use crate::core::geom::Vec2;
+    use crate::core::geom::{Aabb, Vec2};
 
     fn v(x: f32, y: f32) -> Vec2 {
         Vec2::new(x, y)
@@ -246,6 +246,30 @@ mod tests {
 
         assert_eq!(Crop::new(v(0.0, 0.0), v(1.0, 1.0)), Some(Crop::FULL));
         assert_eq!(Crop::default(), Crop::FULL);
+    }
+
+    /// T257 AC-3.
+    #[test]
+    fn whole_box_and_shown_box_are_inverse() {
+        // Arrange: a whole image of 400 × 200.
+        let whole = Aabb::from_corners(v(-100.0, 50.0), v(300.0, 250.0));
+        for (min, max, shown_min, shown_max) in [
+            (v(0.0, 0.0), v(1.0, 1.0), whole.min, whole.max),
+            (v(0.25, 0.5), v(0.75, 1.0), v(0.0, 150.0), v(200.0, 250.0)),
+            (v(0.0, 0.0), v(0.125, 0.25), v(-100.0, 50.0), v(-50.0, 100.0)),
+        ] {
+            let crop = Crop::new(min, max).unwrap_or_else(|| panic!("{min:?} {max:?}"));
+
+            // Act
+            let shown = crop.shown_box(whole);
+            let back = crop.whole_box(shown);
+
+            // Assert
+            assert!(shown.min.approx_eq(shown_min, 1e-3), "{crop:?} {shown:?}");
+            assert!(shown.max.approx_eq(shown_max, 1e-3), "{crop:?} {shown:?}");
+            assert!(back.min.approx_eq(whole.min, 1e-2), "{crop:?} {back:?}");
+            assert!(back.max.approx_eq(whole.max, 1e-2), "{crop:?} {back:?}");
+        }
     }
 
     #[test]

@@ -227,3 +227,7 @@ No tutorial: modes of the shell and shared images were already taught.
   when fingers do not draw. The handles of other shapes stay as they were.
 - 2026-12-24 — UNATTENDED CHOICE: the message is only for images. A locked shape of
   another kind stays silent until [[T263 Canvas menu on a long press]].
+- 2026-12-24 — Tests, part 1: `image.rs`, `editor.rs`, `message.rs` and
+  `image_edit.rs`, whose `testkit` makes images for the other modules. They were never
+  compiled. What is left of the step: the tests of `back.rs`, `tablet_ui.rs` and `app.rs`
+  named in the spec, and a check that all of them compile but for the missing types.

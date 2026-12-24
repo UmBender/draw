@@ -511,6 +511,29 @@ mod tests {
         }
     }
 
+    /// T257 AC-5.
+    #[test]
+    fn unlock_message_is_dropped_on_another_page() {
+        let id = crate::core::document::ShapeId(4);
+        let message = Message::image_locked(id, 1);
+        let unlock = MessageAction::Unlock { id, page: 1 };
+        assert_eq!(message, Message::done("It is locked.").with_action(unlock));
+        assert_eq!((unlock.label(), unlock.command()), ("Unlock", None));
+
+        // It belongs to a page, not to a revision.
+        for (revision, page, stays) in [(7, 1, true), (8, 1, true), (7, 0, false), (7, 2, false)] {
+            // Arrange
+            let mut board = MessageBoard::default();
+            board.show(message.clone(), Instant::now());
+
+            // Act
+            board.drop_stale(revision, page);
+
+            // Assert
+            assert_eq!(board.message().is_some(), stays, "{revision} {page}");
+        }
+    }
+
     // ---- AC-5 what is said --------------------------------------------------
 
     #[test]
