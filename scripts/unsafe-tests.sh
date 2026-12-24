@@ -13,7 +13,9 @@ cargo test -q -p draw-sys --test unsafe_refs
 cargo test -q -p draw-sys --doc
 
 if cargo +nightly miri --version >/dev/null 2>&1; then
-    cargo +nightly miri test -q -p draw-sys --lib
+    # Some unit tests read and write files, which Miri refuses by default.
+    MIRIFLAGS="${MIRIFLAGS:-} -Zmiri-disable-isolation" \
+        cargo +nightly miri test -q -p draw-sys --lib
 else
     echo "unsafe-tests: nightly Miri is not installed, skipped (rustup +nightly component add miri)" >&2
 fi

@@ -79,6 +79,9 @@ jobs:
       # ImageMagick's import. Then the libraries of packaging/runtime-libs
       # (tests/ci.rs checks both lists, T194).
       - run: sudo apt-get install -y sway wtype grim xvfb xdotool imagemagick libx11-6 libxi6 libxkbcommon0 libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libwayland-client0 libwayland-egl1 libwayland-cursor0
+      # Built first: the memory limit of e2e.sh is for the cases, and a build
+      # without a warm cache goes over it.
+      - run: cargo test --release --test e2e --no-run
       - run: scripts/e2e.sh
       # Snapshots, screenshots, diff images and draw.log of the failed cases.
       - if: failure()
