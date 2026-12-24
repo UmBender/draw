@@ -122,11 +122,16 @@ hints at the correction of the block; after a crash it comes back paused.
     Reading the content of another app needs an accessibility service. Side by side in split
     screen needs neither.
 
-*Not asked yet:* moving data between the two, and use without a network.
+- Everything on the tablet works without a network.
+- Data moves between tablet and computer through a folder synchronised with Google Drive.
 
 ### 9. Limits
 
-*Not asked yet.*
+- Never show the answer before the owner tries.
+- Never send the owner's notes to the internet without being asked.
+- Never interrupt with notifications.
+- AI is wanted, on the computer, after the study. *Assumed, to confirm at the end:* for
+  questions of the site it gets the results only, not the text of the questions.
 
 ### 10. Success
 
@@ -151,6 +156,8 @@ hints at the correction of the block; after a crash it comes back paused.
   one.
 - Correct a block quickly by typing the key in sequence, with a reason for each error. *Case:*
   the book in use has only the letters in its key.
+- Work without a network on the tablet, and pass the data to the computer through a synchronised
+  folder. *Case:* study sheets already travel through Google Drive.
 - A mock exam with the rules of topic 5. *Case:* none yet; the owner has not done a full one.
 - Total time really spent studying. *Case:* the
   owner wants to know the real hours, by week and subject.
@@ -161,6 +168,10 @@ hints at the correction of the block; after a crash it comes back paused.
 
 ## Not wanted
 
+- Showing the answer before an attempt, notifications, or sending notes to the internet
+  without being asked.
+- Accounts and sharing.
+- Daily streaks.
 - Writing questions in the tool.
 - Replacing Obsidian for notes.
 - Reading the question site or its app automatically: its terms forbid it.
