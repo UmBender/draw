@@ -2,7 +2,7 @@
 title: Study and exam brief
 task: "[[T269 Study and exam interview]]"
 date: 2026-12-24
-status: interview
+status: confirmed
 tags: [proposal, study]
 ---
 
@@ -13,7 +13,7 @@ interview. It describes needs, not solutions; those come in [[T271 Study and exa
 
 This repository is public. The brief leaves out the owner's personal goals, dates and notes.
 
-A topic marked *not asked yet* is where the interview goes on.
+Confirmed by the owner on 2026-12-24, with corrections that are already in the text.
 
 ## What the feature is
 
@@ -27,8 +27,9 @@ needed to integrate.
 
 - One tool for two kinds of study: mathematics with written solutions, solved without exam
   pressure, and exams of multiple-choice questions.
-- *Assumed, to confirm at the end:* used by the owner alone, no accounts, no sharing;
-  simulating an exam serves the multiple-choice exams, not the written mathematics.
+- Used by the owner alone: no accounts, no sharing.
+- Mock exams are for the multiple-choice exams first. The owner means to do mock exams of
+  mathematics too, later.
 
 ### 2. Today
 
@@ -48,7 +49,7 @@ needed to integrate.
   has only the letter of the answer.
 - Not every question of a topic is done. Which ones, and when, should follow spaced repetition.
 
-*Still to settle:* where the working is written with a printed book.
+- The working is written by hand in draw, also when the question is in a printed book.
 
 ### 4. Solving
 
@@ -104,7 +105,9 @@ hints at the correction of the block; after a crash it comes back paused.
 - A question comes back after 7, 21 and 60 days, and starts again from 7 if it is wrong. What
   enters the queue: wrong, guessed, slow, or solved with a hint.
 - Three numbers are shown: right answers by topic, time per question against the target, and
-  hours studied per week by subject. No daily streak and no pressure to keep one.
+  hours studied per week by subject.
+- Something like the streak of Duolingo, to keep the habit. The owner finds it important; its
+  form is open.
 - The tool shows the reviews that are due and the weak topics; the owner chooses. The weekly
   plan stays in Obsidian.
 
@@ -129,9 +132,7 @@ hints at the correction of the block; after a crash it comes back paused.
 
 - Never show the answer before the owner tries.
 - Never send the owner's notes to the internet without being asked.
-- Never interrupt with notifications.
-- AI is wanted, on the computer, after the study. *Assumed, to confirm at the end:* for
-  questions of the site it gets the results only, not the text of the questions.
+- AI is wanted, on the computer, after the study. For questions of the site it gets the results only, not the text of the questions.
 
 ### 10. Success
 
@@ -175,19 +176,23 @@ If the first one fails, the tool failed.
 - Work without a network on the tablet, and pass the data to the computer through a synchronised
   folder. *Case:* study sheets already travel through Google Drive.
 - A mock exam with the rules of topic 5. *Case:* none yet; the owner has not done a full one.
+- Something like the streak of Duolingo. *Case:* the owner names Duolingo as the model; no case
+  from their own study yet.
+- The working written in draw for every source. *Case:* the owner prefers it to paper, also with
+  the printed book in use.
 - Total time really spent studying. *Case:* the
   owner wants to know the real hours, by week and subject.
 
 ## Nice to have
 
 - Making the clean copy of the written part in the tool (see *Open questions*).
+- Mock exams of written mathematics, later.
+- Reminders, perhaps by exporting to a calendar (see *Open questions*).
 
 ## Not wanted
 
-- Showing the answer before an attempt, notifications, or sending notes to the internet
-  without being asked.
+- Showing the answer before an attempt, or sending notes to the internet without being asked.
 - Accounts and sharing.
-- Daily streaks.
 - Writing questions in the tool.
 - Replacing Obsidian for notes.
 - Reading the question site or its app automatically: its terms forbid it.
@@ -196,10 +201,10 @@ If the first one fails, the tool failed.
 
 ### Solving a list from a printed book
 
-1. The owner opens the tool on the tablet, beside the book. It shows the reviews that are due
+1. The owner opens the tool and draw on the tablet, beside the book. It shows the reviews that are due
    and the weak topics. They choose to do new questions.
 2. They choose the subject, the book and the topic, and the number of the first question.
-3. They solve question 1 and tap the letter. The time is kept and question 2 starts.
+3. They solve question 1, with the working in draw, and tap the letter. The time is kept and question 2 starts.
 4. Question 4 is hard. After a while they tap *skip*. In question 7 they are not sure: they tap
    the letter and mark *guess*.
 5. The last question is done, so the tool goes back to question 4, and its time goes on from
@@ -256,3 +261,11 @@ If the first one fails, the tool failed.
   time has to be measured once.
 - **Does the PDF printed by the question site carry the key and the number of each question?**
   The owner can check it with an account.
+- **What does the streak count, and what happens on a day without study?** Illness and rest must
+  not make it a reason to stop.
+- **Reminders:** notifications of the tool, an export to the calendar, or none. The owner leans to
+  the calendar.
+- **How does the first version live with draw before the integration exists?** The working goes
+  in draw from the start, and opening draw at the right question comes later.
+- **What is a mock exam of written mathematics?** Its rules were not discussed; topic 5 is about
+  multiple choice.
