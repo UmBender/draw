@@ -87,3 +87,4 @@ None: a proposal, no user-facing code.
 - 2026-12-24 — Tests, models, behaviour and quality steps skipped: no Rust code.
 - 2026-12-24 — **Waits for the owner**: which concepts go to the prototype. The answer is written in
   *Recommendation*, and [[T272 Study and exam prototypes]] does not start before it.
+- 2026-12-24 — The owner chose C1 and C2 for the prototype and agreed with the proposed decisions.

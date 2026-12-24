@@ -11,7 +11,8 @@ tags: [proposal, study]
 Three ways to build the study tool of the [[Study and exam brief]] and its link with draw.
 
 The owner is asked first **which concepts to prototype** in [[T272 Study and exam prototypes]]
-(see [Recommendation](#recommendation)). The verdicts of the ranking come after trying them.
+(see [Recommendation](#recommendation)): answered, C1 and C2. The verdicts of the ranking come after
+trying them.
 
 This repository is public: the proposal describes the tool and the integration, not the owner's
 goals or sources.
@@ -39,7 +40,7 @@ date in the store.
 
 | App | Does for our stories | Stops at |
 |-----|----------------------|----------|
-| [OMR Master](https://play.google.com/store/apps/details?id=in.rankguard.mcqmarker) (Android, updated 2026-11-25) | The closest. An answer sheet for any book: a range of question numbers, one question at a time with its time, the key typed or read by the camera, marked by itself, slowest questions, countdown, sections, history by subject and topic, doing only the wrong ones again. Offline. Has a floating sheet over a PDF app | No dates for review, no reason for an error, no *guess* (only a bookmark). The exam can be paused, up to 5 times. Results leave as PDF. Nothing for written mathematics |
+| [OMR Master](https://play.google.com/store/apps/details?id=in.rankguard.mcqmarker) (Android, updated 2026-11-25) | The closest. An answer sheet for any book: a range of question numbers, one question at a time with its time, the key typed or read by the camera, marked by itself, slowest questions, countdown, sections, history by subject and topic, doing only the wrong ones again. Offline. Has a floating sheet over a PDF app | No dates for review, no reason for an error, no *guess* (only a bookmark). The exam can be paused, up to 5 times. Results leave as PDF. Nothing for written mathematics. No source code or open licence was found, so it can be tried but not extended |
 | [MarkSheet](https://enoiu.com/en/app/marksheet/) (Android, iOS, web; page updated 2026-04-29) | Answer sheets of any size and first number, time per question in a graph, partial marks, **written questions**, sheets kept as templates | No review by date, no topics or errors over time in its description. JSON is offered for sharing sheets |
 | [QuizyPi](https://play.google.com/store/apps/details?id=com.reakabc.omr) (Android, updated 2026-11-05) | Answer sheets, key typed before or after, results by subject | Review by date and reasons are not mentioned. Results leave as PDF or text |
 | [OMR for U](https://github.com/mdebabrata2004/OMR-for-U) (web, installable, offline) | Answer sheet, countdown that closes by itself, average time and slowest questions | The owner marks each answer right or wrong, with no key to type. Nothing after the test |
@@ -147,7 +148,7 @@ queue of what is left to do (C3).
 
 ### C1 Answer sheet
 
-- **Status** — proposed.
+- **Status** — chosen for prototype (2026-12-24).
 - **In one sentence** — A narrow answer sheet beside draw that knows nothing about draw; it bets
   that recording and review matter more than the link.
 - **How it works** — The first screen has *New session*, *Mock exam*, the reviews that are due and
@@ -197,7 +198,7 @@ queue of what is left to do (C3).
 
 ### C2 Session that drives draw
 
-- **Status** — proposed.
+- **Status** — chosen for prototype (2026-12-24).
 - **In one sentence** — The sheet of C1, with draw turning the page by itself for each question;
   it bets that the working tied to its question is worth changing draw.
 - **How it works** — Starting a session opens draw beside the tool, in a drawing of that session.
@@ -340,7 +341,9 @@ switch on the first screen. The comparison of C1 with C2 settles whether two app
 *What would change this:* if in the prototype the page that turns by itself is not missed in C1,
 C2 is not worth its cost. If the owner always wants to be told what to do, C3 goes up.
 
-**Question for the owner: which concepts go to the prototype?** Answer: *waiting*.
+**Question for the owner: which concepts go to the prototype?** Answer (2026-12-24): C1 and C2, *"prototipa
+a folha de respostas e a sessão que conduz o draw"*. C3 is not prototyped as a concept; its first
+screen is a switch, as recommended.
 
 ## What T232 needs to change
 
@@ -397,6 +400,10 @@ not the order of the build: S1 comes first, because everything else needs it.
 for. R1 comes right after, since without it the tool is only a better answer sheet.
 
 ## Decisions for the owner
+
+Answered on 2026-12-24: *"as decisões propostas parecem fazer sentido"*. So the three
+recommendations hold. For 3, the owner pointed to the place of their private repositories, where
+the new tool gets one of its own. The verdicts of the ranking still wait for the prototypes.
 
 1. **Which concepts go to the prototype?** Recommended: C1 and C2 in full, and the first screen of
    C3 as a switch.
