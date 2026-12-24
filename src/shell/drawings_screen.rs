@@ -2015,4 +2015,73 @@ mod tests {
         Previews::<RecordingGpu>::new(None).prune(&left);
         rig.end()
     }
+
+    // ---- T274 books of many pages ---------------------------------------------
+
+    #[test]
+    fn large_drawing_preview_is_read_on_a_thread() -> io::Result<()> {
+        // Arrange: every file counts as a large one.
+        let rig = Rig::new("large", &[("B", 2, 1_000)])?;
+        let entries = drawings::list(&rig.files);
+        let cards: Vec<&DrawingEntry> = entries.iter().collect();
+        let mut ctx = ctx();
+        let mut previews = Previews::new(None);
+        previews.read_away_from = 0;
+
+        // Act: one starts, and only one at a time.
+        assert!(!previews.step(&mut ctx, &cards, SAMPLES));
+        assert!(previews.is_reading());
+        assert_eq!(previews.rendered(), 0);
+
+        // Act, Assert: each arrives in a later step.
+        for _ in 0..10_000 {
+            previews.step(&mut ctx, &cards, SAMPLES);
+            if !previews.is_reading() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!previews.is_reading());
+        assert_eq!(previews.rendered(), 2);
+        assert!(entries.iter().all(|entry| previews.texture(entry).is_some()));
+        rig.end()
+    }
+
+    #[test]
+    fn open_drawing_preview_needs_no_file() -> io::Result<()> {
+        // Arrange: the file is damaged after it was opened.
+        let rig = Rig::new("open-preview", &[])?;
+        let entries = drawings::list(&rig.files);
+        fs::write(rig.path("A"), "not a drawing")?;
+        let cards: Vec<&DrawingEntry> = entries.iter().collect();
+        let mut ctx = ctx();
+        let mut previews = Previews::new(None);
+        previews.read_away_from = 0;
+
+        // Act
+        let open = Some((entries[0].path.as_path(), &rig.editor));
+        let made = previews.step_with(&mut ctx, &cards, SAMPLES, open);
+
+        // Assert
+        assert!(made && !previews.is_reading());
+        assert!(previews.texture(&entries[0]).is_some());
+        rig.end()
+    }
+
+    #[test]
+    fn list_is_read_again_only_while_nothing_is_open_on_it() -> io::Result<()> {
+        // Arrange: a drawing that the screen does not know.
+        let mut rig = Rig::new("read-again", &[])?;
+        let files = rig.files.clone();
+        fs::write(rig.path("B"), drawing(1))?;
+
+        // Act, Assert: not under an open menu, whose card would move.
+        rig.screen().menu = Some(0);
+        assert!(!rig.screen().read_again(&files, None));
+        assert_eq!(rig.names(), ["A"]);
+        rig.screen().menu = None;
+        assert!(rig.screen().read_again(&files, None));
+        assert_eq!(rig.screen().entries.len(), 2);
+        rig.end()
+    }
 }

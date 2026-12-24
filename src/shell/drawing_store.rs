@@ -851,7 +851,7 @@ mod tests {
         let dirs = Dirs::new("writer-text")?;
         let mut ed = Editor::new();
         let mut store = dirs.store(&ed);
-        assert_eq!(store.on_disk, Some(TextMark::of(&text(&ed))));
+        assert_eq!(store.on_disk, Some(ed.file()));
         set_test_background(&mut ed)?;
 
         // Act, Assert: what is on disk is not known while the writer runs.
@@ -861,7 +861,7 @@ mod tests {
         store.wait();
         let (path, saved) = only_file(&dirs)?;
         assert_eq!(saved, text(&ed));
-        assert_eq!(store.on_disk, Some(TextMark::of(&saved)));
+        assert_eq!(store.on_disk, Some(ed.file()));
 
         // Act, Assert: a flush with no change writes nothing.
         fs::write(&path, "kept")?;
@@ -872,8 +872,7 @@ mod tests {
         draw_line(&mut ed);
         store.flush(&ed);
         assert_eq!(fs::read_to_string(&path)?, text(&ed));
-        assert_eq!(store.on_disk, Some(TextMark::of(&text(&ed))));
-        assert_ne!(TextMark::of("ab"), TextMark::of("ba"));
+        assert_eq!(store.on_disk, Some(ed.file()));
         Ok(())
     }
 
@@ -1725,5 +1724,71 @@ mod tests {
         ] {
             assert!(app.contains(call), "app.rs does not call {call}");
         }
+    }
+
+    // ---- T274 long saves -----------------------------------------------------
+
+    /// A save of a large drawing took longer than Android waits for a touch.
+    #[test]
+    fn regression_t274_a_long_save_does_not_hold_the_drawings_screen() -> io::Result<()> {
+        // Arrange: a save that ends when the test says so, and a new change.
+        let dirs = Dirs::new("long-save")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let (end, gate) = std::sync::mpsc::channel::<()>();
+        let written: Written = Ok(Saved {
+            path: a.clone(),
+            file: ed.file(),
+            took: Duration::ZERO,
+        });
+        store.writer = Some(std::thread::spawn(move || {
+            let _ = gate.recv();
+            written
+        }));
+        draw_line(&mut ed);
+
+        // Act
+        let start = Instant::now();
+        let done = store.save_within(&ed, Duration::from_millis(20));
+
+        // Assert: it did not wait for the save.
+        assert!(!done);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(store.is_writing());
+
+        // Act, Assert: the change is written as soon as that save ends.
+        assert!(end.send(()).is_ok());
+        while !store.writer.as_ref().is_some_and(JoinHandle::is_finished) {
+            std::thread::yield_now();
+        }
+        store.tick(&ed, Instant::now());
+        store.wait();
+        assert_eq!(fs::read_to_string(&a)?, text(&ed));
+
+        // Act, Assert: a short save ends within the time, and with no change
+        // nothing is written.
+        draw_line(&mut ed);
+        assert!(store.save_within(&ed, Duration::from_secs(60)));
+        assert_eq!(fs::read_to_string(&a)?, text(&ed));
+        fs::write(&a, "kept")?;
+        assert!(store.save_within(&ed, Duration::from_secs(60)));
+        assert_eq!(fs::read_to_string(&a)?, "kept");
+        Ok(())
+    }
+
+    #[test]
+    fn slow_save_waits_longer_for_the_next() -> io::Result<()> {
+        for (took, wanted) in [(0, 2_000), (400, 2_000), (1_000, 4_000), (60_000, 30_000)] {
+            let settle = settle_after(Duration::from_millis(took));
+            assert_eq!(settle, Duration::from_millis(wanted), "{took}");
+        }
+
+        // The store uses it for the next change.
+        let dirs = Dirs::new("slow-save")?;
+        let (mut ed, mut store, _) = open_a(&dirs)?;
+        store.settle = settle_after(SECOND);
+        draw_line(&mut ed);
+        let start = Instant::now();
+        assert_eq!(store.tick(&ed, start), Some(SECOND * 4));
+        Ok(())
     }
 }

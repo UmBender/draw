@@ -932,6 +932,13 @@ mod tests {
         assert_eq!(clear.paper(), None);
         assert_eq!(clear.with_dark(true).paper(), None);
 
+        // T274: a page of a PDF was drawn on white paper.
+        let source = PageSource {
+            name: "Lista.pdf".to_owned(),
+            page: 1,
+        };
+        assert_eq!(clear.with_source(Some(source)).paper(), Some([255; 4]));
+
         // A PNG with no alpha is opaque.
         let grey = encode_png(2, 1, png::ColorType::Grayscale, &[40, 200]);
         let grey =

@@ -770,12 +770,21 @@ fn assert_script_happy_paths(tmp: &Path, auto_home: &Path, full_bin: &Path) {
         "RUSTFLAGS=-D warnings",
         "gradle",
         ":app:assembleDebug",
+        "--release",
     ] {
         assert!(
             logged.contains(needle),
             "build log missing `{needle}`:\n{logged}"
         );
     }
+
+    // T274: `--debug` builds without optimisation, and is no cargo argument.
+    let args = ["build", "--debug"];
+    let logged = run_and_read_log(tmp, "build-debug", auto_home, full_bin, &[], &args);
+    assert!(
+        !logged.contains("--release") && !logged.contains("--debug"),
+        "debug build log unexpected:\n{logged}"
+    );
 
     // Happy-path `install` calls `adb install` on the APK.
     let dummy_apk = tmp.join("dummy-debug.apk");
@@ -1199,7 +1208,7 @@ fn android_pdf_renders_on_one_worker_thread() {
             "newSingleThreadExecutor(",
             "ARGB_8888",
             "RENDER_MODE_FOR_DISPLAY",
-            "CompressFormat.PNG",
+            "PngWriter.write(",
             "recycle()",
         ],
     );
@@ -1215,6 +1224,34 @@ fn android_pdf_renders_on_one_worker_thread() {
         "PdfBridge.java must paint the paper white before it renders:\n{bridge}"
     );
     assert_contains_all("DrawActivity.java", &activity, &["void renderPdfPage(long"]);
+}
+
+/// T274 AC-3: the PNG of a page is written fast, in grey when it has no
+/// colour, and the picture of Android's own writer is not used.
+#[test]
+fn android_pdf_pages_use_the_fast_png_writer() {
+    // Act
+    let bridge = java_code("PdfBridge");
+    let writer = java_code("PngWriter");
+
+    // Assert
+    assert!(!bridge.contains(".compress("), "{bridge}");
+    assert_contains_all(
+        "PngWriter.java",
+        &writer,
+        &[
+            "Deflater.BEST_SPEED",
+            "Deflater.SYNC_FLUSH",
+            "Adler32",
+            "CRC32",
+            "getPixels(",
+        ],
+    );
+    assert_contains_all(
+        "PdfBridge.close",
+        java_method(&bridge, "void close"),
+        &["packers.shutdown()"],
+    );
 }
 
 /// T253 AC-4: the renderer is closed on the thread that uses it, also when
