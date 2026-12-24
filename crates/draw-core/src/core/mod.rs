@@ -22,6 +22,7 @@ pub(crate) mod page_log;
 pub mod palette;
 pub mod pressure;
 pub mod recognize;
+pub mod scribble;
 pub mod shape;
 pub mod sheet;
 pub mod smoothing;

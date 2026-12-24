@@ -3426,6 +3426,49 @@ proptest! {
         prop_assert!(!laser.is_held());
     }
 
+    /// T268: a scribble with wild ends over a line keeps the invariants, and
+    /// two undos give back what was there, whether it erased or not.
+    #[test]
+    fn scribble_sessions_keep_invariants_and_undo(
+        ends in prop::collection::vec((-40.0f32..40.0, 2.0f32..30.0), 2..40),
+        wild in prop::option::of(arb_pos()),
+    ) {
+        // Arrange
+        let (left, mods) = (PointerButton::Left, Modifiers::NONE);
+        let mut editor = pen_stroke_editor(&[Vec2::new(420.0, 340.0), Vec2::new(520.0, 360.0)]);
+        let drawn = shapes_of(&editor);
+        let mut y = 300.0;
+        let mut path = Vec::new();
+        for (i, (dx, dy)) in ends.into_iter().enumerate() {
+            y += dy;
+            path.push(Vec2::new(if i % 2 == 0 { 380.0 } else { 560.0 } + dx, y));
+        }
+        path.extend(wild);
+
+        // Act
+        editor.handle(InputEvent::PointerDown { pos: path[0], button: left, mods });
+        for &pos in &path[1..] {
+            editor.handle(InputEvent::PointerMove { pos, mods });
+        }
+        editor.handle(InputEvent::PointerUp { pos: path[path.len() - 1], button: left, mods });
+
+        // Assert
+        check_invariants(&editor, 0)?;
+        let after = shapes_of(&editor);
+        prop_assert!(after.len() <= 2, "{:?}", after);
+        if after == drawn {
+            // A stroke that is not finite is dropped.
+            return Ok(());
+        }
+        prop_assert_ne!(after.len(), 1);
+        prop_assert!(editor.apply(Command::Undo));
+        if after.is_empty() {
+            prop_assert_eq!(shapes_of(&editor).len(), 2);
+            prop_assert!(editor.apply(Command::Undo));
+        }
+        prop_assert_eq!(shapes_of(&editor), drawn);
+    }
+
     /// T109 AC-5: `Z` after any pen stroke (wild points included) keeps the
     /// invariants and the shape count; when it replaces the stroke, undo
     /// gives the stroke back and redo the shape.
