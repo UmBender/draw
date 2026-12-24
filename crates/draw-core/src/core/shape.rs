@@ -3623,7 +3623,7 @@ mod tests {
         // It is not a host of anything.
         assert!(!shape.is_closed());
         assert_eq!((shape.fill(), shape.label()), (None, None));
-        assert!(shape.placed_texts().is_empty());
+        assert_eq!(shape.placed_texts(), Vec::new());
         assert_eq!(shape.clone().with_fill(Some(red())), shape);
         assert_eq!(shape.clone().with_label(Some(1)), shape);
         assert_eq!(

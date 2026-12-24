@@ -134,7 +134,7 @@ Shape::Image { a: Vec2, b: Vec2, data: ImageData, crop: Crop, dark: bool,
 - [x] tests in `tests/` — `test(T255): …`
 - [x] models — `feat(T255): …`
 - [x] behaviour — `feat(T255): …`
-- [ ] quality — `chore(T255): …`
+- [x] quality — `chore(T255): …`
 - [ ] docs — `docs(T255): …`
 
 ## Learning path
@@ -187,3 +187,11 @@ No tutorial: sharing with `Arc` was already taught with the backgrounds.
   same cap with `--config profile.test.debug=0 --config profile.test.incremental=false`
   (only tried together). Settle it by needing less memory in the profile of `Cargo.toml`,
   not by a higher cap. Also `run_session` in `tests/fuzz.rs` is reported as never used.
+- 2026-12-23 — Quality: `scripts/check.sh` and `scripts/android.sh check` pass. The
+  lints asked for a named type in `tests/model.rs`, an `assert_eq!` in a test of
+  `shape.rs` and a method path in `editor.rs`; the unused `run_session` is gone. No
+  assertion changed its meaning.
+- 2026-12-23 — UNATTENDED CHOICE: `Cargo.toml` (not in *Files owned*) sets
+  `incremental = false` in `[profile.test]`. It is enough alone for the unit tests of
+  `draw-core` to build under the 1 GiB cap, so `debug` keeps the lines of backtraces
+  (T77). The price: a small change compiles the whole test crate again.

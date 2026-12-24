@@ -1460,12 +1460,7 @@ fn is_undo_redo(event: &InputEvent) -> bool {
     )
 }
 
-/// Runs `session`, checking invariants after every event.
-fn run_session(session: &[InputEvent]) -> Result<Editor, TestCaseError> {
-    run_session_on(Editor::new(), session)
-}
-
-/// [`run_session`] on `editor`.
+/// Runs `session` on `editor`, checking invariants after every event.
 fn run_session_on(mut editor: Editor, session: &[InputEvent]) -> Result<Editor, TestCaseError> {
     check_invariants(&editor, 0)?;
     for (i, event) in session.iter().enumerate() {

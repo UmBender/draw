@@ -248,6 +248,9 @@ fn observe(machine: &Machine) -> Observed {
     }
 }
 
+/// The unlocked shapes, the locked ones and the paper of a page (T255).
+type PageState = (Vec<u32>, Vec<u32>, bool);
+
 /// The reference model: a few dozen lines, no editor inside.
 #[derive(Debug, Clone)]
 struct Model {
@@ -260,7 +263,7 @@ struct Model {
     /// Whether each page has a background (T255).
     paper: [bool; PAGES],
     /// `shapes`, `locked` and `paper` before each undoable change, per page.
-    history: [Vec<(Vec<u32>, Vec<u32>, bool)>; PAGES],
+    history: [Vec<PageState>; PAGES],
     /// Selected shape ids per page.
     selection: [Vec<u32>; PAGES],
     /// Text blocks per page: spot and shape id.

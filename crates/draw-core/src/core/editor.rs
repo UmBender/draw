@@ -24,8 +24,8 @@ use crate::core::clipboard::{self, Clipboard};
 use crate::core::command::{Command, PageAction, Tool};
 use crate::core::command_palette::CommandPalette;
 use crate::core::document::{
-    Document, Edit, IdSet, ShapeId, tx_clear, tx_insert, tx_lock, tx_remove, tx_replace,
-    tx_restack, tx_unlock_all,
+    Document, Edit, IdSet, ShapeId, Transaction, tx_clear, tx_insert, tx_lock, tx_remove,
+    tx_replace, tx_restack, tx_unlock_all,
 };
 use crate::core::file::{self, DocFile};
 use crate::core::geom::{Aabb, Vec2};
@@ -376,7 +376,7 @@ impl Editor {
         let in_edits = |history: &History| {
             let (undo, redo, ..) = history.parts();
             (undo.iter().chain(redo))
-                .flat_map(|tx| tx.edits())
+                .flat_map(Transaction::edits)
                 .any(|edit| {
                     snapshot::has_background_extras(edit) || snapshot::has_image_shape(edit)
                 })
