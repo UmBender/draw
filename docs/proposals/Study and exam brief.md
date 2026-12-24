@@ -43,7 +43,7 @@ needed to integrate.
 
 - They come in PDF, in printed books and on a question site the owner subscribes to.
 - For a printed book, only the reference is kept (book, page, number), with the answer, the
-  time and the result. No photo of the question. *Assumed:* the same for a question site.
+  time and the result. No photo of the question. The same for a question site.
 - Books mix two kinds of question: teaching ones, and a larger set to challenge oneself, which
   has only the letter of the answer.
 - Not every question of a topic is done. Which ones, and when, should follow spaced repetition.
@@ -135,7 +135,23 @@ hints at the correction of the block; after a crash it comes back paused.
 
 ### 10. Success
 
-*Not asked yet.*
+The smallest version worth using next week:
+
+- start a session by choosing the subject and the source (book, site or PDF);
+- one tap per question: a letter, *guess* or *skip*, with the time counted by itself;
+- at the end, type the key and give the reason of each error;
+- save everything in a file that AI can read.
+
+Later: spaced repetition, mock exams, mathematics with a time limit, integration with draw.
+Since everything is recorded from the first day, the review starts with a history.
+
+It works if, after two weeks of use:
+
+- every session of questions was recorded, with no notes kept elsewhere;
+- recording took one tap per question;
+- the numbers changed at least one decision about what to study.
+
+If the first one fails, the tool failed.
 
 ## Must have
 
@@ -178,19 +194,62 @@ hints at the correction of the block; after a crash it comes back paused.
 
 ## Stories
 
-*To fill.*
+### Solving a list from a printed book
+
+1. The owner opens the tool on the tablet, beside the book. It shows the reviews that are due
+   and the weak topics. They choose to do new questions.
+2. They choose the subject, the book and the topic, and the number of the first question.
+3. They solve question 1 and tap the letter. The time is kept and question 2 starts.
+4. Question 4 is hard. After a while they tap *skip*. In question 7 they are not sure: they tap
+   the letter and mark *guess*.
+5. The last question is done, so the tool goes back to question 4, and its time goes on from
+   where it was.
+6. They end the block, open the key of the book and type the letters in sequence. The tool
+   shows what was right and wrong, and the time of each question against the target.
+7. For each of the two wrong answers they tap a reason. The wrong ones and the guess enter the
+   review queue.
+8. They close the tool. The session is in the synchronised folder, ready for the computer.
+
+### Doing a mock exam
+
+1. The owner prints a set of questions from the site to PDF and puts it on the tablet.
+2. They start a mock exam: the total time and the number of questions. The tool takes off the
+   average time for the answer sheet and for the clean copy, and shows what is left.
+3. The clock counts down and cannot be paused. They answer in any order, skip, come back and
+   change answers. The working is written by hand in draw. No key, no hint, no time per question.
+4. Somebody calls them for five minutes. The clock goes on.
+5. They write the written part. The time ends and the exam closes; two questions stay blank.
+6. They type the key and give their own mark to the written part. The tool shows both marks, the
+   time of each question and the right answers by topic.
+7. In the analysis they note the interruption, and give the reasons of the errors.
+
+### Reviewing the errors
+
+1. The owner opens the tool. Nine questions are due, and one topic stands out as the weakest.
+2. They start the review. A question that was wrong 7 days ago comes back, by its reference:
+   book, page and number. They open the book and solve it.
+3. It is right this time, so it comes back in 21 days. The next one is wrong again: it starts
+   again from 7.
+4. The tool then points to other questions of the weakest topic, not done yet.
+5. Among the due ones is a mathematics question. They write the solution in draw. At the time
+   limit they ask for a hint and finish it, so it stays in the queue.
+6. On the computer, AI reads the results of the week and says where time and marks are lost. The
+   owner decides to change next week's plan, in Obsidian.
 
 ## Conflicts with today's rules
 
-*To fill.*
+| Rule | Conflict | Decision of the owner |
+|------|----------|-----------------------|
+| draw is a minimal scratch canvas, with no files to manage and few features ([[Home]]) | Sessions, statistics and review need files and many screens | The study lives entirely in the new tool. draw only learns to open at the right question and to give back the drawing with the times of the strokes |
+| No new crate without an ADR ([[ADR-0014 Minimal dependencies and no unsafe]]) | None expected: PDF pages and the network folder are not draw's job here | Kept |
+| The file format promise ([[ADR-T108-1 The draw file format and its promise]]) | Stroke times are a new optional field | Kept: old files do not change ([[T232 Stroke times and session mode]]) |
+| The redraw budgets ([[ADR-T24-5 Redraw budgets]]) | None: the clock is in the new tool, not in draw | Kept |
 
 ## Open questions
 
-- **A separate application or a part of draw?** The owner leans to a separate application, run
-  together with draw, with draw giving only the minimum needed to integrate
-  ([[T232 Stroke times and session mode]] is close to this). To weigh against the wish for one
-  place: two applications can bring the back and forth again. For
-  [[T271 Study and exam proposal]] to compare.
+- **How do the two applications feel like one?** The study lives in a new tool, next to draw.
+  Two applications can bring the back and forth again. For [[T271 Study and exam proposal]] to
+  compare.
 - **Where is the clean copy of the written part made?** In the tool, or on paper with a pen, to
   practise the mistakes that ink does not forgive. The owner is undecided.
 - **How long do the answer sheet and the clean copy take?** The average to take off the exam
