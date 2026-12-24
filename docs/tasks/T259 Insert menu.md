@@ -188,3 +188,8 @@ No tutorial: the menu and the desk repeat the patterns of T248 and T254.
 - 2026-12-24 — Tests written; they fail because the items of the contract do not exist yet. Added to the
   spec: `shell::message::tests::move_it_is_dropped_on_another_page` (AC-2), so `drop_stale` treats
   `MoveImage` as `Unlock`. The Compact dock may have 8 controls now.
+- 2026-12-24 — A scratch implementation passed the two new tests of `draw-core` and all the `shell::` tests, so
+  no test contradicts another. It is in the stash `batch-T259-2026-12-24` for reference, not to commit: it has no
+  real icons, no drawing of the rows, no wiring of `ImageDesk` in the loop and no docs. `Effect` is
+  `draw_core::machine::Effect`. `choose` needs `app::apply_editor`, which becomes `pub(super)`.
+- 2026-12-24 — Next step: models.
