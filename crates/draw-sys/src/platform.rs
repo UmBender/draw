@@ -667,6 +667,21 @@ mod tests {
         assert_eq!(platform.poll_pdf(), None);
     }
 
+    /// T258 AC-1: a desktop platform refuses image requests and has no results.
+    #[test]
+    fn platform_image_defaults_are_no_ops() {
+        use crate::android::images::{ImageRequestError, ImageSource};
+
+        let mut platform = Bare;
+        for source in [ImageSource::Photos, ImageSource::File, ImageSource::Camera] {
+            assert_eq!(
+                platform.request_image(source),
+                Err(ImageRequestError::Unsupported)
+            );
+            assert_eq!(platform.poll_image(), None);
+        }
+    }
+
     #[test]
     fn idle_timeout_covers_every_wake() {
         // Arrange: scheduled, limit, timeout in milliseconds.

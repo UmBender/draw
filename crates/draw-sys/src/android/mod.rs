@@ -13,6 +13,7 @@ use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 pub mod egl;
 #[cfg(target_os = "android")]
 pub mod ffi;
+pub mod images;
 pub mod ime;
 pub mod input;
 #[cfg(target_os = "android")]
@@ -1648,6 +1649,10 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use super::images::{
+        ImageFailure, ImageOutcome, ImageRequestError, ImageRequestId, ImageResult, ImageSource,
+        PickedImage,
+    };
     use super::lifecycle::{AppCmd, ContentRect, SafeInsets, SurfaceAction};
     use super::pdf::{PdfError, PdfEvent, PdfFailure, PdfId, PdfPageRequest, PdfScale};
     use super::storage::{
@@ -2240,6 +2245,159 @@ mod tests {
             };
             assert!(ended, "code {code}: {event:?}");
         }
+    }
+
+    fn request_image(platform: &mut AndroidPlatform, source: ImageSource) -> ImageRequestId {
+        platform
+            .request_image(source)
+            .unwrap_or_else(|err| panic!("{source:?} was refused: {err}"))
+    }
+
+    /// T258 AC-2: Rust makes the folder of a request; the original goes when
+    /// the PNG is ready, and the PNG stays until the next request.
+    #[test]
+    fn image_files_live_in_the_folder_of_the_request() {
+        // Arrange: an image left there by an earlier run.
+        let root = TempRoot::new("images");
+        let images_dir = root.0.join("cache").join("images");
+        assert_eq!(TempRoot::paths(&root.0).images_dir(), images_dir);
+        let leftover = images_dir.join("leftover");
+        fs::create_dir_all(&leftover).unwrap_or_else(|err| panic!("{}: {err}", leftover.display()));
+        write_file(&leftover.join("image.png"));
+        let mut platform = platform_in(&root.0);
+
+        // Act
+        let id = request_image(&mut platform, ImageSource::Photos);
+
+        // Assert: only the new request is there, and a second one is refused
+        // and touches no file.
+        assert_eq!(names_in(&images_dir), [id.get().to_string()]);
+        let folder = images_dir.join(id.get().to_string());
+        write_file(&folder.join("original"));
+        assert_eq!(
+            platform.request_image(ImageSource::File),
+            Err(ImageRequestError::Busy)
+        );
+        assert_eq!(names_in(&folder), ["original"]);
+        assert_eq!(platform.poll_image(), None);
+
+        // Act: the PNG is ready.
+        let path = folder.join("image.png");
+        write_file(&path);
+        platform.update_scheduled = false;
+        platform.deliver_image_result(id.get(), 0, "IMG_1.jpg");
+
+        // Assert: it wakes the shell, and the result is read once.
+        assert!(platform.update_scheduled);
+        assert_eq!(names_in(&folder), ["image.png"]);
+        assert_eq!(
+            platform.poll_image(),
+            Some(ImageResult {
+                id,
+                source: ImageSource::Photos,
+                outcome: ImageOutcome::Done(PickedImage {
+                    name: "IMG_1.jpg".to_owned(),
+                    path: path.clone(),
+                }),
+            })
+        );
+        assert_eq!(platform.poll_image(), None);
+
+        // A second result of the newest request leaves its PNG alone.
+        platform.update_scheduled = false;
+        platform.deliver_image_result(id.get(), 2, "late");
+        assert!(!platform.update_scheduled);
+        assert_eq!(platform.poll_image(), None);
+        assert!(path.exists());
+
+        // The next request takes its place.
+        let newer = request_image(&mut platform, ImageSource::File);
+        assert_ne!(newer, id);
+        assert_eq!(names_in(&images_dir), [newer.get().to_string()]);
+
+        // A late result of the old one removes only its own folder.
+        let newer_folder = images_dir.join(newer.get().to_string());
+        write_file(&newer_folder.join("original"));
+        fs::create_dir_all(&folder).unwrap_or_else(|err| panic!("{}: {err}", folder.display()));
+        write_file(&path);
+        platform.update_scheduled = false;
+        platform.deliver_image_result(id.get(), 0, "IMG_1.jpg");
+        assert!(!folder.exists());
+        assert!(!platform.update_scheduled);
+        assert_eq!(platform.poll_image(), None);
+        assert_eq!(names_in(&newer_folder), ["original"]);
+        assert_eq!(
+            platform.request_image(ImageSource::Photos),
+            Err(ImageRequestError::Busy)
+        );
+    }
+
+    /// T258 AC-5: nothing stays of a photo that was cancelled or that failed.
+    #[test]
+    fn cancelled_capture_leaves_no_file() {
+        // Arrange
+        let root = TempRoot::new("images-cancelled");
+        let images_dir = root.0.join("cache").join("images");
+        let mut platform = platform_in(&root.0);
+
+        for (code, outcome) in [
+            (1, ImageOutcome::Cancelled),
+            (
+                2,
+                ImageOutcome::Failed(ImageFailure::Other("why".to_owned())),
+            ),
+            (3, ImageOutcome::Failed(ImageFailure::NoCamera)),
+            (4, ImageOutcome::Failed(ImageFailure::Damaged)),
+            (5, ImageOutcome::Failed(ImageFailure::NoSpace)),
+        ] {
+            let id = request_image(&mut platform, ImageSource::Camera);
+            let folder = images_dir.join(id.get().to_string());
+            write_file(&folder.join("original"));
+            write_file(&folder.join("image.png"));
+            platform.update_scheduled = false;
+
+            // Act
+            platform.deliver_image_result(id.get(), code, "why");
+
+            // Assert
+            assert!(names_in(&images_dir).is_empty(), "code {code}");
+            assert!(platform.update_scheduled, "code {code}");
+            assert_eq!(
+                platform.poll_image(),
+                Some(ImageResult {
+                    id,
+                    source: ImageSource::Camera,
+                    outcome,
+                })
+            );
+        }
+    }
+
+    /// T258 AC-6: a request with nowhere to write says so, and the next one
+    /// is free to start.
+    #[test]
+    fn image_request_that_cannot_start_is_refused() {
+        // Arrange
+        let root = TempRoot::new("images-refused");
+        let blocked = root.0.join("not-a-folder");
+        write_file(&blocked);
+        let mut platform = AndroidPlatform::new();
+
+        // Act
+        let without_paths = platform.request_image(ImageSource::Camera);
+        platform.set_paths(TempRoot::paths(&blocked));
+        let without_folder = platform.request_image(ImageSource::Camera);
+
+        // Assert
+        for refused in [without_paths, without_folder] {
+            assert!(
+                matches!(refused, Err(ImageRequestError::Write(_))),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(platform.poll_image(), None);
+        platform.set_paths(TempRoot::paths(&root.0));
+        request_image(&mut platform, ImageSource::Camera);
     }
 
     #[test]

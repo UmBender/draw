@@ -85,6 +85,7 @@ impl ImageRequests {
     pub fn new() -> Self
     pub fn begin(&mut self, source: ImageSource) -> Result<ImageRequestId, ImageRequestError>
     pub fn pending(&self) -> Option<ImageRequestId>
+    pub fn newest(&self) -> Option<ImageRequestId> // the last one begun, running or ended
     pub fn abort(&mut self, id: ImageRequestId)
     pub fn deliver(&mut self, id: u64, outcome: ImageOutcome) -> bool
     pub fn poll(&mut self) -> Option<ImageResult>
@@ -138,8 +139,9 @@ unless it is the newest request, whose PNG may still be read. A result schedules
 String folder)`, the two natives, `images.onActivityResult(..)` and `images.close()`.
 
 `CameraProvider.java` (new) and its `<provider>`: authority `${applicationId}.camera`, address
-`content://<authority>/<id>`. It opens `<files dir>/cache/images/<id>/original` (`getFilesDir()`, the
-root of `AndroidPaths`, not `getCacheDir()`) only when `<id>` is all digits and its folder exists,
+`content://<authority>/<id>`. It opens `<root>/cache/images/<id>/original`, where `<root>` is the
+first of `getExternalFilesDir(null)` (may be null) and `getFilesDir()`, the two roots of
+`AndroidPaths`, that has the folder (`isDirectory()`), only when `<id>` matches `"[0-9]+"`,
 with `ParcelFileDescriptor.parseMode`. `query` gives name and size, `getType` `image/jpeg`, the
 rest is unsupported.
 
@@ -180,7 +182,7 @@ itself, not scaled. A failed file counts as taken. It reuses `png_files` and `pn
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T258): …`
-- [ ] tests — `test(T258): …`
+- [x] tests — `test(T258): …`
 - [ ] models — `feat(T258): …`
 - [ ] behaviour — `feat(T258): …`
 - [ ] quality — `chore(T258): …`
@@ -200,5 +202,19 @@ No tutorial: the bridge repeats the pattern of T242 and T253.
   [[ADR-T258-1 Photos arrive as one PNG file at a time]].
 - 2026-12-24 — UNATTENDED CHOICE: the camera writes through a second provider, so the one for
   sharing stays read-only.
-- 2026-12-24 — Next step: tests. The feature note is [[Background image layer]] unless the docs
+- 2026-12-24 — Tests written, not compiled: the types do not exist yet. Contract corrected:
+  `CameraProvider` looks in the external files folder first, which `AndroidPaths` prefers.
+- 2026-12-24 — What the tests read in the sources. `ImageFailure` reads "there is no camera app",
+  "the image is damaged", "there is no space left". `ImageBridge.java`: constants `PHOTOS = 0`,
+  `FILE = 1`, `CAMERA = 2`; the body of `convert` itself has, in this order, `readBounds(`,
+  `nativeImageTarget(`, `inSampleSize`, `BitmapFactory.decode…`, `Bitmap.createBitmap(` and
+  `.compress(`, and one call of `orient(`; `OsConstants.ENOSPC`; no `resolveActivity`, not even in
+  a name. The target has the axes of the stored file, so the scale goes before the turn:
+  `preScale(` on the matrix of `orient`. `orient` is a `switch` with one `case` for each value:
+  flip horizontal `postScale(-1, 1)`, 180 `postRotate(180)`, flip vertical `postScale(1, -1)`,
+  transpose `postRotate(90)` then `postScale(-1, 1)`, 90 `postRotate(90)`, transverse
+  `postRotate(270)` then `postScale(-1, 1)`, 270 `postRotate(270)`. `createBitmap` may give back
+  the same bitmap: do not recycle it before `compress`. `CameraProvider.java` has the literals
+  `".camera"`, `"cache/images"` and `"original"`.
+- 2026-12-24 — Next step: models. The feature note is [[Background image layer]] unless the docs
   step of T255 to T257 made one for images.
