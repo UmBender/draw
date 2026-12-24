@@ -1,7 +1,7 @@
 ---
 id: T269
 title: Study and exam interview
-status: ready
+status: review
 wave: 139
 branch: task/T269-study-and-exam-interview
 depends_on: [T254]
@@ -107,8 +107,8 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 
 ## Subtasks (one commit each)
 
-- [ ] interview — `docs(T269): record the study and exam interview`
-- [ ] brief — `docs(T269): settle the study and exam brief`
+- [x] interview — `docs(T269): record the study and exam interview`
+- [x] brief — `docs(T269): settle the study and exam brief`
 
 ## Learning path
 
@@ -117,3 +117,12 @@ None: a proposal, no user-facing code.
 ## Log
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
+- 2026-12-24 — Interview started.
+- 2026-12-24 — Interview done, all ten topics. It took one commit per topic instead of one for the
+  whole, so that a lost session would lose nothing.
+- 2026-12-24 — The owner confirmed the brief (AC-5), with corrections: a streak is wanted, reminders
+  are open, mock exams of mathematics come later, and the working is always written in draw.
+- 2026-12-24 — The owner asked that this public repository leave out their personal goals. The brief
+  has only the needs of the tool and of the integration.
+- 2026-12-24 — A mock exam and the streak have no real case behind them yet (AC-2); the brief says so.
+- 2026-12-24 — Tests, models, behaviour and quality steps skipped: no Rust code.
