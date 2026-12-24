@@ -75,7 +75,7 @@ impl ResizeFrame {
             return None;
         }
         let extent = self.corner - self.pivot;
-        let ratio = |side: f32, moved: f32| (side.abs() > 0.0).then(|| (side + moved) / side);
+        let ratio = |side: f32, moved: f32| (side.abs() > 0.0).then_some((side + moved) / side);
         let (rx, ry) = (ratio(extent.x, delta.x), ratio(extent.y, delta.y));
         if rx.is_some_and(|r| !r.is_finite()) || ry.is_some_and(|r| !r.is_finite()) {
             return None;

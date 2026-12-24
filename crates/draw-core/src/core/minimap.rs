@@ -96,7 +96,7 @@ impl Axis {
     /// `None` for a world interval with no extent.
     fn scale(self) -> Option<f64> {
         let extent = self.world.1 - self.world.0;
-        (extent > 0.0).then(|| (self.rect.1 - self.rect.0) / extent)
+        (extent > 0.0).then_some((self.rect.1 - self.rect.0) / extent)
     }
 
     /// The pixel for world coordinate `world` at `scale`, clamped to the

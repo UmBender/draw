@@ -21,7 +21,7 @@ pub fn xft_dpi(resources: &str) -> Option<f32> {
 /// not positive.
 #[must_use]
 pub fn screen_dpi(pixels: i32, millimetres: i32) -> Option<f32> {
-    (pixels > 0 && millimetres > 0).then(|| pixels as f32 * MM_PER_INCH / millimetres as f32)
+    (pixels > 0 && millimetres > 0).then_some(pixels as f32 * MM_PER_INCH / millimetres as f32)
 }
 
 /// `Xft.dpi` if present, else the screen size, else 96.
