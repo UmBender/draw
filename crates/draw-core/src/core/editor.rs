@@ -42,6 +42,7 @@ use crate::core::sheet::Sheet;
 use crate::core::smoothing::SmoothingLevel;
 use crate::core::snapshot::{self, Reader, Snapshot, SnapshotError, Writer};
 use crate::core::tap::TapFilter;
+use crate::core::tools::eraser::{self, EraserArea};
 use crate::core::tools::grid::{TableError, TextTable};
 use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointList};
 use crate::core::tools::navigate::{self, Pan};
@@ -2075,6 +2076,28 @@ impl Editor {
         overlay.shapes.extend(edit.shapes);
         overlay.hidden.extend(edit.hidden);
         overlay
+    }
+
+    /// The circle of the eraser at the pointer: while erasing, with any tool,
+    /// and while the eraser tool waits for a press (ADR-T267-1).
+    #[must_use]
+    pub fn eraser_area(&self) -> Option<EraserArea> {
+        let erasing = self.active_gesture() == Some(ActiveGesture::Tool(Tool::Eraser));
+        (erasing || self.tool == Tool::Eraser).then(|| EraserArea {
+            center: self.cursor,
+            radius: if erasing {
+                self.tools.eraser.radius()
+            } else {
+                eraser::ERASER_TOLERANCE_PX
+            },
+            erasing,
+        })
+    }
+
+    /// Makes the erase drag in progress reach `radius` screen pixels from its
+    /// next event on. Returns whether that changed (ADR-T267-1).
+    pub fn set_eraser_radius(&mut self, radius: f32) -> bool {
+        self.tools.eraser.set_radius(radius)
     }
 
     /// The gesture in progress, if any.

@@ -44,7 +44,7 @@ use crate::core::snapshot::Snapshot;
 use crate::core::snapshot_image::{self, ImagePlan};
 use crate::core::svg::document_to_svg;
 use crate::core::tools::Overlay;
-use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
+use crate::core::tools::eraser::{ERASER_TOLERANCE_PX, EraserArea};
 use crate::core::tools::select::HIT_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
@@ -60,6 +60,7 @@ use crate::shell::drawing_menu::{self, OpenDrawing};
 use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
 use crate::shell::drawings::{self, Trashed};
 use crate::shell::drawings_screen::{self, DrawingsScreen, Previews, RenameField, ScreenRequest};
+use crate::shell::eraser_pace::{self, EraserPace};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
@@ -703,6 +704,8 @@ struct InputState {
     tablet_shell: TabletShell,
     /// What the store said so far, so each failed save speaks once (T241).
     save_watch: SaveWatch,
+    /// Makes the eraser follow the speed of the hand (T267).
+    eraser_pace: EraserPace,
     /// Whether the soft keyboard follows an open text block (T236).
     ime_sync: ImeSync,
     /// World caret and bar top of the last view lift (T236).
@@ -720,6 +723,7 @@ impl Default for InputState {
             ui_finger_id: None,
             command_changed: false,
             pending_pulses: Vec::new(),
+            eraser_pace: EraserPace::default(),
             effects: Vec::new(),
             hooks: None,
             tablet_shell: TabletShell::default(),
@@ -1514,6 +1518,13 @@ fn turn_input<P: Platform, G: Gpu>(
 ) -> Gathered {
     let mut gathered = gather_input(platform, collector, editor, input, laser);
     frame.rerender |= gathered.redraw_needed;
+    if input.eraser_pace.step(editor, Instant::now()) {
+        platform.schedule_update();
+    }
+    let mouse = !input.tablet_shell.enabled;
+    gathered.dirty |= frame
+        .touch_overlay
+        .set_eraser(eraser_pace::ring(editor, mouse));
     gathered.dirty |= tick_turn_overlays(
         platform,
         gathered.mark_asked,
@@ -4179,6 +4190,12 @@ const HOVER_MIN_RADIUS_PX: f32 = 3.0;
 /// Stroke width of the stylus hover cursor ring in logical pixels (T230, P4).
 const HOVER_RING_STROKE_PX: f32 = 1.5;
 
+/// Opacity of the ring of the eraser (T230, T267).
+const ERASER_RING_ALPHA: u8 = 0xb8;
+
+/// Opacity of the area of the eraser while it erases (T267).
+const ERASER_FILL_ALPHA: u8 = 0x26;
+
 /// Visual metrics for the stylus hover cursor overlay ring (T230, P4).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverCursorRing {
@@ -4203,6 +4220,7 @@ struct ShapeRecognizedPulse {
 #[derive(Debug, Clone, Default)]
 pub struct TouchOverlay {
     hover: Option<HoverCursor>,
+    eraser: Option<EraserArea>,
     pulse: Option<ShapeRecognizedPulse>,
 }
 
@@ -4216,6 +4234,14 @@ impl TouchOverlay {
     #[must_use]
     pub fn hover(&self) -> Option<HoverCursor> {
         self.hover
+    }
+
+    /// Updates or clears the circle of the eraser. Returns whether it changed
+    /// (T267, ADR-T267-1).
+    pub fn set_eraser(&mut self, area: Option<EraserArea>) -> bool {
+        let changed = self.eraser != area;
+        self.eraser = area;
+        changed
     }
 
     /// Starts a fading confirmation pulse at logical `pos` (G4).
@@ -4265,7 +4291,7 @@ pub fn hover_cursor_ring_metrics(editor: &Editor, cursor: HoverCursor) -> HoverC
         (editor.style().width_px * 0.5).max(HOVER_MIN_RADIUS_PX)
     };
     let color = if is_eraser {
-        hex_color_alpha(theme::RED, 0xb8)
+        hex_color_alpha(theme::RED, ERASER_RING_ALPHA)
     } else {
         let base = rgba_color(palette(editor.style().color));
         Color::rgba(base.r, base.g, base.b, 0.7)
@@ -4286,12 +4312,28 @@ pub fn draw_touch_overlay<G: Gpu>(
     overlay: &TouchOverlay,
     now: Instant,
 ) {
-    let hover = overlay.hover();
+    let eraser = overlay.eraser;
+    // The circle of the eraser takes the place of the hover ring.
+    let hover = overlay.hover().filter(|_| eraser.is_none());
     let pulse = overlay.pulse_pos().zip(overlay.pulse_progress(now));
-    if hover.is_none() && pulse.is_none() {
+    if hover.is_none() && eraser.is_none() && pulse.is_none() {
         return;
     }
     let mut batch = Batch::new(CtxSink::new(ctx));
+    if let Some(area) = eraser {
+        if area.erasing {
+            let fill = hex_color_alpha(theme::RED, ERASER_FILL_ALPHA);
+            ui_shapes::push_circle(&mut batch, area.center, area.radius, fill);
+        }
+        let color = hex_color_alpha(theme::RED, ERASER_RING_ALPHA);
+        ui_shapes::push_circle_ring(
+            &mut batch,
+            area.center,
+            area.radius,
+            HOVER_RING_STROKE_PX,
+            color,
+        );
+    }
     if let Some(cursor) = hover {
         let ring = hover_cursor_ring_metrics(editor, cursor);
         if ring.center.x.is_finite()

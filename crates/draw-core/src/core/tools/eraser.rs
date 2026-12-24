@@ -5,11 +5,12 @@
 //! text — a filled rectangle or ellipse, or a filled grid cell, or one with
 //! text (ADR-T31-1) — away from every outline starts a *clear* drag: every
 //! fill and text the path passes over is cleared and nothing is removed. Any other press starts a *remove* drag:
-//! every shape within [`ERASER_TOLERANCE_PX`] of the path is marked. The
+//! every shape within [`State::radius`] of the path is marked. The
 //! preview hides the affected shapes (showing cleared ones without their
 //! fills) and the release applies everything as one undo step. Between two
-//! pointer events the path is sampled at most one tolerance apart, so fast
-//! drags do not skip thin shapes. Locked shapes are left alone in both
+//! pointer events the path is sampled closely, so fast drags do not skip thin
+//! shapes. The radius starts at [`ERASER_TOLERANCE_PX`]; the shell makes it
+//! follow the speed of the hand with [`next_radius`] (ADR-T267-1). Locked shapes are left alone in both
 //! modes and do not decide the mode (ADR-T107-1).
 
 use std::collections::{HashMap, HashSet};
@@ -20,8 +21,71 @@ use crate::core::geom::Vec2;
 use crate::core::shape::{Shape, TextSlot};
 use crate::core::snapshot::{Reader, SnapshotError, Writer, check_unlocked_ids};
 
-/// Hit tolerance of the eraser in screen pixels.
+/// Radius of the eraser at rest, at each press and while clearing fills, in
+/// screen pixels.
 pub const ERASER_TOLERANCE_PX: f32 = 6.0;
+
+/// Radius of the eraser in a fast wipe, in screen pixels (ADR-T267-1).
+pub const ERASER_MAX_RADIUS_PX: f32 = 40.0;
+
+/// Up to this speed the eraser keeps its smallest radius, in px/s.
+const SLOW_PX_S: f32 = 200.0;
+
+/// From this speed on the eraser aims at its largest radius, in px/s.
+const FAST_PX_S: f32 = 1500.0;
+
+/// Time constant of the growth, in seconds.
+const GROW_S: f32 = 0.06;
+
+/// Time constant of the shrinking, in seconds: slower, so that the circle does
+/// not flicker.
+const SHRINK_S: f32 = 0.25;
+
+/// The longest time one step counts, in seconds: the app sleeps while the
+/// pointer rests.
+const MAX_STEP_S: f32 = 0.05;
+
+/// Closer than this to the smallest radius, the eraser takes it, so that the
+/// shrinking ends.
+const SETTLE_PX: f32 = 0.25;
+
+/// The eraser as a circle on the screen (ADR-T267-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EraserArea {
+    /// The tip of the pointer, in screen pixels.
+    pub center: Vec2,
+    /// How far it reaches, in screen pixels.
+    pub radius: f32,
+    /// Whether it is erasing now, not waiting for a press.
+    pub erasing: bool,
+}
+
+/// The radius that follows `radius` after the pointer went `travel_px` in
+/// `dt_s` seconds. Always from [`ERASER_TOLERANCE_PX`] to
+/// [`ERASER_MAX_RADIUS_PX`]; a time or a way that is not usable changes
+/// nothing.
+#[must_use]
+pub fn next_radius(radius: f32, travel_px: f32, dt_s: f32) -> f32 {
+    let radius = if radius.is_finite() {
+        radius.clamp(ERASER_TOLERANCE_PX, ERASER_MAX_RADIUS_PX)
+    } else {
+        ERASER_TOLERANCE_PX
+    };
+    if !travel_px.is_finite() || !dt_s.is_finite() || dt_s <= 0.0 {
+        return radius;
+    }
+    let dt = dt_s.min(MAX_STEP_S);
+    // May be infinite; the clamp makes it the fastest.
+    let speed = travel_px.abs() / dt;
+    let share = ((speed - SLOW_PX_S) / (FAST_PX_S - SLOW_PX_S)).clamp(0.0, 1.0);
+    let target = ERASER_TOLERANCE_PX + share * (ERASER_MAX_RADIUS_PX - ERASER_TOLERANCE_PX);
+    let time = if target > radius { GROW_S } else { SHRINK_S };
+    let next = radius + (target - radius) * (1.0 - (-dt / time).exp());
+    if target <= radius && next - ERASER_TOLERANCE_PX < SETTLE_PX {
+        return ERASER_TOLERANCE_PX;
+    }
+    next.clamp(ERASER_TOLERANCE_PX, ERASER_MAX_RADIUS_PX)
+}
 
 /// Most samples taken between two pointer events (bounds the work of a huge
 /// jump; at 6 px spacing this covers over 6000 px).
@@ -44,6 +108,9 @@ pub struct State {
     last: Option<Vec2>,
     /// What this drag does.
     mode: Mode,
+    /// How much the radius is over [`ERASER_TOLERANCE_PX`]. Not in snapshots
+    /// (ADR-T267-1).
+    extra_radius: f32,
     /// Shapes marked for removal, in the order they were touched.
     marked: Vec<ShapeId>,
     /// The ids in `marked`, for O(1) membership checks (ADR-T25-1).
@@ -97,9 +164,12 @@ fn mode_at(ctx: &ToolCtx<'_>, p: Vec2, tol: f32) -> Mode {
 /// Applies the drag's mode to every shape touched by the segment
 /// `from → to` (screen). Returns whether anything new was marked or cleared.
 fn mark_along(state: &mut State, ctx: &ToolCtx<'_>, from: Vec2, to: Vec2) -> bool {
-    let tol = ctx.camera.world_len(ERASER_TOLERANCE_PX);
+    let radius = state.radius();
+    let tol = ctx.camera.world_len(radius);
+    // Half a radius apart, the union of the circles is as good as the band.
+    let spacing = (radius * 0.5).max(ERASER_TOLERANCE_PX);
     // `as` saturates (NaN becomes 0), and the clamp keeps at least one step.
-    let steps = ((from.distance(to) / ERASER_TOLERANCE_PX).ceil() as usize).clamp(1, MAX_SAMPLES);
+    let steps = ((from.distance(to) / spacing).ceil() as usize).clamp(1, MAX_SAMPLES);
     let mut changed = false;
     for step in 0..=steps {
         let world = ctx
@@ -194,6 +264,25 @@ pub fn cancel(state: &mut State) -> bool {
 }
 
 impl State {
+    /// How far the eraser reaches, in screen pixels.
+    #[must_use]
+    pub fn radius(&self) -> f32 {
+        ERASER_TOLERANCE_PX + self.extra_radius
+    }
+
+    /// Makes the drag in progress reach `radius` screen pixels from its next
+    /// event on. Returns whether that changed; it never does between drags
+    /// or while clearing fills, which act on the point under the tip.
+    pub fn set_radius(&mut self, radius: f32) -> bool {
+        if self.last.is_none() || self.mode == Mode::Clear || !radius.is_finite() {
+            return false;
+        }
+        let extra = radius.clamp(ERASER_TOLERANCE_PX, ERASER_MAX_RADIUS_PX) - ERASER_TOLERANCE_PX;
+        let changed = extra.to_bits() != self.extra_radius.to_bits();
+        self.extra_radius = extra;
+        changed
+    }
+
     /// `eraser <last> remove|clear <marked ids>`, then one `eraser-cleared
     /// <id> <shape>` per cleared shape (snapshots, ADR-T74-1).
     pub(crate) fn write_snapshot(&self, w: &mut Writer) {
@@ -240,6 +329,7 @@ impl State {
         Ok(Self {
             last,
             mode,
+            extra_radius: 0.0,
             marked_ids: marked.iter().copied().collect(),
             marked,
             cleared,

@@ -1,4 +1,54 @@
 //! The size and the circle of the eraser (T267, ADR-T267-1).
+//!
+//! The core has no clock, so the shell measures once per turn how fast the
+//! eraser moves and sets its radius. [`ring`] is the circle to draw: what is
+//! inside it is what the next events erase.
+
+use std::time::Instant;
+
+use crate::core::editor::Editor;
+use crate::core::geom::Vec2;
+use crate::core::tools::eraser::{ERASER_TOLERANCE_PX, EraserArea, next_radius};
+use crate::shell::toolbar;
+
+/// Where the eraser was in the last turn of the drag in progress.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EraserPace {
+    last: Option<(Vec2, Instant)>,
+}
+
+impl EraserPace {
+    /// Sets the radius from the motion since the last turn; to be called once
+    /// per turn, after its events. Returns whether the next turn must come
+    /// without an event: only while the eraser is larger than at rest.
+    pub fn step(&mut self, editor: &mut Editor, now: Instant) -> bool {
+        let Some(area) = editor.eraser_area().filter(|area| area.erasing) else {
+            self.last = None;
+            return false;
+        };
+        let mut radius = area.radius;
+        if let Some((from, at)) = self.last.replace((area.center, now)) {
+            let dt = now.saturating_duration_since(at).as_secs_f32();
+            radius = next_radius(radius, from.distance(area.center), dt);
+            if !editor.set_eraser_radius(radius) {
+                radius = area.radius;
+            }
+        }
+        radius > ERASER_TOLERANCE_PX
+    }
+}
+
+/// The circle to draw, if any: always while erasing. Before a press only with
+/// a `mouse`, which is still there when no button is held, and not over the
+/// desktop toolbar or under a menu.
+#[must_use]
+pub fn ring(editor: &Editor, mouse: bool) -> Option<EraserArea> {
+    let area = editor.eraser_area()?;
+    let covered = editor.sheet().is_some()
+        || editor.palette().is_some()
+        || (editor.toolbar_visible() && toolbar::panel(editor.viewport()).contains(area.center));
+    (area.erasing || (mouse && !covered)).then_some(area)
+}
 
 #[cfg(test)]
 mod tests {
