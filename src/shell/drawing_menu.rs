@@ -836,9 +836,9 @@ mod tests {
         let safe = Aabb::from_corners(Vec2::ZERO, VIEW);
         let again = DockControlKind::DrawingMenu(DrawingMenuAction::TryAgain);
 
-        // Assert: saved, there are only the seven rows.
+        // Assert: saved, there are only the eight rows.
         let (_, saved) = layout(safe, false);
-        assert_eq!(saved.len(), 7);
+        assert_eq!(saved.len(), 8);
         assert!(saved.iter().all(|control| control.kind != again));
         for action in DrawingMenuAction::ALL {
             assert!(!action.label().contains("Save"), "{action:?}");
@@ -846,7 +846,7 @@ mod tests {
 
         // Assert: not saved, *Try again* is at the end of the first row.
         let (size, failed) = layout(safe, true);
-        assert_eq!(failed.len(), 8);
+        assert_eq!(failed.len(), 9);
         let button = must(failed.iter().find(|c| c.kind == again), "Try again").rect;
         let row = failed[0].rect;
         assert!(near(button.width(), 96.0) && near(button.height(), 48.0));

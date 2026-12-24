@@ -172,5 +172,6 @@ No tutorial: no new Rust idea; the worker thread is the one of [[T252 Page image
 - 2026-12-23 — UNATTENDED CHOICE: adding PDF pages is not an undo step, and it empties the undo of page operations.
 - 2026-12-23 — UNATTENDED CHOICE: progress is a message with *Stop*; dark paper has a second row in the footer of the Pages panel.
 - 2026-12-23 — Files widened: `editor.rs`, because no command adds a page without showing it, and `message.rs`, for the progress with *Stop*.
-- 2026-12-23 — Tests written, red. They were never compiled (session budget): a compile error that is not a missing item of the spec may be fixed, with a line here. Other tests that pin the 7 menu rows were not looked for.
+- 2026-12-23 — Tests written, red. They were never compiled (session budget): a compile error that is not a missing item of the spec may be fixed, with a line here.
+- 2026-12-23 — Tests read again against the code they call, still not compiled: `drawing_menu::menu_has_no_save_button` still asked for 7 rows and now asks for 8 (9 with *Try again*). No other test found that pins the 7 rows.
 - 2026-12-23 — For the tests step: the signatures above were settled from the code of T247 to T253, but whether `PdfId` can be made in a test of the shell, and which derives `TabletShell` has, was not checked. Correct the note in the tests commit if they force a change. Existing tests that pin the 7 menu rows and the lone *New drawing* change with it.
