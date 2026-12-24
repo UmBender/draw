@@ -247,6 +247,10 @@ pub enum Icon {
     Lock,
     /// Unlock selection action.
     Unlock,
+    /// Crop an image.
+    Crop,
+    /// Dark paper for an image.
+    DarkPaper,
     /// Delete / trash action.
     Delete,
     /// Paste from clipboard action.
@@ -338,6 +342,8 @@ impl Icon {
         Self::Cut,
         Self::Lock,
         Self::Unlock,
+        Self::Crop,
+        Self::DarkPaper,
         Self::Delete,
         Self::Paste,
         Self::SelectAll,
@@ -1053,6 +1059,7 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
         Icon::Cut => build_cut(c, &mut out),
         Icon::Lock => build_padlock(c, &mut out, true),
         Icon::Unlock => build_padlock(c, &mut out, false),
+        Icon::Crop | Icon::DarkPaper => todo!(),
         Icon::Delete => build_delete(c, &mut out),
         Icon::Paste => build_paste(c, &mut out),
         Icon::SelectAll => build_corner_brackets(c, &mut out, 7.0),

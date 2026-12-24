@@ -1,5 +1,164 @@
 //! Cropping an image with the tablet interface (T257, ADR-T257-1).
 
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+
+use crate::core::command::Side;
+use crate::core::document::ShapeId;
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::image::Crop;
+use crate::core::input::InputEvent;
+use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::TouchMetrics;
+
+/// Least part of a side that a drag leaves, as a fraction of the whole image.
+pub const MIN_CROP: f32 = 0.08;
+
+/// A crop in progress: the image and the part that *Done* would keep.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CropEdit {
+    /// The image being cropped.
+    id: ShapeId,
+    /// The page it is on, from 0.
+    page: usize,
+    /// The pending crop.
+    crop: Crop,
+    /// The dragged side and the distance from the pointer to its handle
+    /// along its axis, in dp.
+    drag: Option<(Side, f32)>,
+}
+
+impl CropEdit {
+    /// For the one selected image; `None` for any other selection, or when
+    /// its whole box is not finite.
+    #[must_use]
+    pub fn open(editor: &Editor) -> Option<Self> {
+        todo!()
+    }
+
+    /// The image being cropped.
+    #[must_use]
+    pub const fn id(&self) -> ShapeId {
+        self.id
+    }
+
+    /// The pending crop.
+    #[must_use]
+    pub const fn crop(&self) -> Crop {
+        self.crop
+    }
+
+    /// Whether a side is being dragged.
+    #[must_use]
+    pub const fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Whether the page or the image is gone, or the image is locked.
+    #[must_use]
+    pub fn is_stale(&self, editor: &Editor) -> bool {
+        todo!()
+    }
+}
+
+/// A button of the crop bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CropButton {
+    /// Close and leave the image as it was.
+    Cancel,
+    /// Set the pending crop back to the whole image.
+    WholeImage,
+    /// Apply the pending crop and close.
+    Done,
+}
+
+impl CropButton {
+    /// The text of the button.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Cancel => "Cancel",
+            Self::WholeImage => "Whole image",
+            Self::Done => "Done",
+        }
+    }
+}
+
+/// Where the parts of an open crop are on the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CropLayout {
+    /// The whole image on screen, in dp.
+    pub whole: Aabb,
+    /// The pending crop on screen.
+    pub shown: Aabb,
+    /// The handles: left, right, top, bottom.
+    pub handles: [Vec2; 4],
+    /// The bar under the buttons.
+    pub bar: Aabb,
+    /// The buttons, in the order of [`CropButton`].
+    pub buttons: [(CropButton, Aabb); 3],
+}
+
+/// The layout of an open crop; `None` when the edit is stale or the box is
+/// not finite on screen.
+#[must_use]
+pub fn layout(
+    edit: &CropEdit,
+    editor: &Editor,
+    viewport: Vec2,
+    insets: SafeInsets,
+) -> Option<CropLayout> {
+    todo!()
+}
+
+/// The one selected shape, when it is an image.
+#[must_use]
+pub fn selected_image(editor: &Editor) -> Option<ShapeId> {
+    todo!()
+}
+
+/// Closes a stale edit. Returns whether it did.
+pub fn drop_stale(crop: &mut Option<CropEdit>, editor: &Editor) -> bool {
+    todo!()
+}
+
+/// Whether a finger at `pos` is for the crop: its bar or a handle.
+#[must_use]
+pub fn hits(
+    edit: &CropEdit,
+    editor: &Editor,
+    insets: SafeInsets,
+    metrics: TouchMetrics,
+    pos: Vec2,
+) -> bool {
+    todo!()
+}
+
+/// Serves one event other than `Resize` and `Scroll`. Returns whether to
+/// redraw.
+pub fn handle(
+    crop: &mut Option<CropEdit>,
+    editor: &mut Editor,
+    insets: SafeInsets,
+    metrics: TouchMetrics,
+    event: &InputEvent,
+) -> bool {
+    todo!()
+}
+
+/// Draws the whole image dimmed around the pending crop, the handles and the
+/// bar.
+pub fn draw<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    edit: &CropEdit,
+    editor: &Editor,
+    viewport: Vec2,
+    insets: SafeInsets,
+) {
+    todo!()
+}
+
 /// Images on the canvas for the tests of the shell.
 #[cfg(test)]
 pub(crate) mod testkit {

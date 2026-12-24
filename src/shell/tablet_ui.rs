@@ -543,6 +543,8 @@ pub fn selection_control_icon(kind: SelectionControlKind) -> Option<Icon> {
         SelectionControlKind::Cut => Some(Icon::Cut),
         SelectionControlKind::ToggleColor | SelectionControlKind::Color(_) => None,
         SelectionControlKind::Lock => Some(Icon::Lock),
+        SelectionControlKind::Crop => Some(Icon::Crop),
+        SelectionControlKind::DarkPaper => Some(Icon::DarkPaper),
         SelectionControlKind::Delete => Some(Icon::Delete),
         SelectionControlKind::ToggleOverflow => Some(Icon::Overflow),
         SelectionControlKind::Paste => Some(Icon::Paste),
@@ -558,6 +560,16 @@ pub fn selection_control_icon(kind: SelectionControlKind) -> Option<Icon> {
         SelectionControlKind::Distribute(Axis::Horizontal) => Some(Icon::DistributeHorizontal),
         SelectionControlKind::Distribute(Axis::Vertical) => Some(Icon::DistributeVertical),
     }
+}
+
+/// Whether the selection bar draws the button of `kind` as on.
+#[must_use]
+pub fn selection_control_is_active(
+    kind: SelectionControlKind,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> bool {
+    todo!()
 }
 
 /// Maps a stroke width in pixels to one of four visual thickness tiers
@@ -621,6 +633,10 @@ pub enum SelectionControlKind {
     ToggleColor,
     /// Lock the selection (`Command::LockSelection`).
     Lock,
+    /// Open the crop of the selected image (T257).
+    Crop,
+    /// Switch the dark paper of the selected image (T257).
+    DarkPaper,
     /// Delete the selection (`Command::DeleteSelection`).
     Delete,
     /// Toggle the overflow action sub-popover (`...`).
@@ -798,6 +814,10 @@ pub enum TabletRoute {
     Apply(Command),
     /// Open the panel of pages (T251).
     OpenPages,
+    /// Open the crop of the selected image (T257).
+    CropImage,
+    /// Switch the dark paper of the selected image (T257).
+    ToggleDarkPaper,
     /// Tablet UI state changed (popover toggled, grip dragged, minimap pinned);
     /// redraw overlay without changing document state.
     Redraw,
@@ -2469,6 +2489,7 @@ fn route_selection_control(kind: SelectionControlKind, state: &mut TabletUiState
             };
             TabletRoute::Redraw
         }
+        SelectionControlKind::Crop | SelectionControlKind::DarkPaper => todo!(),
         SelectionControlKind::Color(id) => {
             state.selection_popover = SelectionSubPopover::None;
             TabletRoute::Apply(Command::SetColor(id))
@@ -3124,6 +3145,8 @@ fn selection_overflow_label(kind: SelectionControlKind) -> &'static str {
         | SelectionControlKind::Cut
         | SelectionControlKind::ToggleColor
         | SelectionControlKind::Lock
+        | SelectionControlKind::Crop
+        | SelectionControlKind::DarkPaper
         | SelectionControlKind::Delete
         | SelectionControlKind::ToggleOverflow
         | SelectionControlKind::Color(_) => "",

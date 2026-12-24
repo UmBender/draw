@@ -203,7 +203,7 @@ crop is open, right after `renaming`; `back` drops a stale crop first, then clos
 
 - [x] spec — `docs(T257): …`
 - [x] tests — `test(T257): …`
-- [ ] models — `feat(T257): …`
+- [x] models — `feat(T257): …`
 - [ ] behaviour — `feat(T257): …`
 - [ ] quality — `chore(T257): …`
 - [ ] docs — `docs(T257): …`
@@ -233,3 +233,6 @@ No tutorial: modes of the shell and shared images were already taught.
   named in the spec, and a check that all of them compile but for the missing types.
 - 2026-12-24 — Tests, part 2: `back.rs`, `tablet_ui.rs` and `app.rs`. The compiler
   reports only the missing names of the spec; the borrow checker has not run on them.
+- 2026-12-24 — Models: types and signatures with `todo!()`; every test target compiles.
+  `todo!()` is also in the new `match` arms (icons in `ui_shapes.rs`, the two routes in
+  `tablet_ui.rs` and `app.rs`). `back.rs` has no new signature.

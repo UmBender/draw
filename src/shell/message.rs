@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::core::command::Command;
+use crate::core::document::ShapeId;
 use crate::shell::export::ExportError;
 use crate::shell::export_menu::ExportRequest;
 
@@ -46,6 +47,13 @@ pub enum MessageAction {
     RestoreDrawing,
     /// Stop adding the pages of a PDF (T254).
     StopPdf,
+    /// Unlock the image `id` of page `page` (T257).
+    Unlock {
+        /// The locked image.
+        id: ShapeId,
+        /// The page it is on, from 0.
+        page: usize,
+    },
 }
 
 impl MessageAction {
@@ -59,6 +67,7 @@ impl MessageAction {
             | Self::ExportSvgAgain
             | Self::ExportAgain(_) => "Try again",
             Self::StopPdf => "Stop",
+            Self::Unlock { .. } => "Unlock",
         }
     }
 
@@ -70,7 +79,9 @@ impl MessageAction {
             Self::SaveAgain => Some(Command::SaveFile),
             Self::ExportPngAgain => Some(Command::ExportView),
             Self::ExportSvgAgain => Some(Command::ExportSvg),
-            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf => None,
+            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf | Self::Unlock { .. } => {
+                None
+            }
         }
     }
 }
@@ -147,6 +158,12 @@ impl Message {
             revision,
             page: shown,
         })
+    }
+
+    /// The locked image `id` of page `page` was tapped.
+    #[must_use]
+    pub fn image_locked(id: ShapeId, page: usize) -> Self {
+        todo!()
     }
 
     /// A file was written at `path`: names its folder and the file.

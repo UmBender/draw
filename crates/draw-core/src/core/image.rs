@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::core::background::{
     BackgroundError, DecodedImage, ImageKey, dark_pixel, decode_png, is_opaque,
 };
-use crate::core::geom::Vec2;
+use crate::core::geom::{Aabb, Vec2};
 
 /// A checked PNG and its size, without its pixels (ADR-T252-1).
 ///
@@ -150,6 +150,18 @@ impl Crop {
     #[must_use]
     pub const fn max(&self) -> Vec2 {
         self.max
+    }
+
+    /// Box of the whole image, when `shown` is the box of this crop.
+    #[must_use]
+    pub fn whole_box(self, shown: Aabb) -> Aabb {
+        todo!()
+    }
+
+    /// Box of this crop, when `whole` is the box of the whole image.
+    #[must_use]
+    pub fn shown_box(self, whole: Aabb) -> Aabb {
+        todo!()
     }
 }
 

@@ -1692,6 +1692,26 @@ impl Editor {
         self.doc.background()
     }
 
+    /// Gives the unlocked image `id` a new crop at the same scale, as one
+    /// undo step. Returns `false`, with nothing recorded, when nothing
+    /// changes.
+    pub fn crop_image(&mut self, id: ShapeId, crop: crate::core::image::Crop) -> bool {
+        todo!()
+    }
+
+    /// Switches the dark paper of the unlocked image `id`, as one undo step.
+    /// Returns `false`, with nothing recorded, when nothing changes.
+    pub fn set_image_dark(&mut self, id: ShapeId, dark: bool) -> bool {
+        todo!()
+    }
+
+    /// Unlocks one locked image, takes the Select tool and selects only it,
+    /// as one undo step. Returns `false`, with nothing recorded, when nothing
+    /// changes.
+    pub fn unlock_image(&mut self, id: ShapeId) -> bool {
+        todo!()
+    }
+
     /// Turns the active page's background into a locked image shape at the
     /// back, with the same box, data, dark flag and source, as one undoable
     /// edit (ADR-T255-1). Returns `false` on a page without a background.

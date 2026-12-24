@@ -63,6 +63,7 @@ use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
+use crate::shell::image_edit::CropEdit;
 use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
@@ -2514,6 +2515,11 @@ pub struct TabletShell {
     export_sent: Option<SentExport>,
     /// The drawings screen, while it is open (T247).
     pub drawings: Option<DrawingsScreen>,
+    /// The crop of an image, while it is open (T257).
+    pub crop: Option<CropEdit>,
+    /// A press that may be a tap on a locked image: the image and where the
+    /// press was (T257).
+    lock_press: Option<(ShapeId, Vec2)>,
     /// The last deleted drawing, for *Undo* (T247).
     pub trashed: Option<Trashed>,
     /// What the screen asked for, until the loop does it (T247).
@@ -2672,6 +2678,8 @@ impl TabletShell {
             export_asked: None,
             export_sent: None,
             drawings: None,
+            crop: None,
+            lock_press: None,
             trashed: None,
             drawing_asked: None,
             open_drawing: OpenDrawing::default(),
@@ -3056,6 +3064,7 @@ pub fn dispatch_with_shell(
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
         TabletRoute::OpenPages => open_pages(editor, shell, effects),
+        TabletRoute::CropImage | TabletRoute::ToggleDarkPaper => todo!(),
         TabletRoute::TexInsert { text, back } => {
             shell.ime_restart = true;
             insert_tex(editor, text, back, effects)
