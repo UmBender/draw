@@ -7,7 +7,10 @@
 # `scripts/coverage.sh --update` after raising coverage. gpu, machine and
 # shell raised and win32 added at the T200-T191 integration from CI run
 # 47160113342, the first coverage run with the Windows crate. shell raised
-# at the T218 integration from CI run 49751261991.
+# at the T218 integration from CI run 49751261991. android added at the
+# T240-T259 integration from CI run 51570938833, the first coverage run
+# with the Android crate module.
+android = 94.9
 core = 98.2
 gpu = 89.6
 machine = 96.4
