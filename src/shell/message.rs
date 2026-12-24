@@ -163,7 +163,7 @@ impl Message {
     /// The locked image `id` of page `page` was tapped.
     #[must_use]
     pub fn image_locked(id: ShapeId, page: usize) -> Self {
-        todo!()
+        Self::done("It is locked.").with_action(MessageAction::Unlock { id, page })
     }
 
     /// A file was written at `path`: names its folder and the file.
@@ -292,10 +292,14 @@ impl MessageBoard {
 
     /// Closes an Undo message made for another revision or page.
     pub fn drop_stale(&mut self, revision: u64, page: usize) {
-        let stale = matches!(
-            self.message.as_ref().and_then(|message| message.action),
-            Some(MessageAction::Undo { revision: made, page: on }) if (made, on) != (revision, page)
-        );
+        let stale = match self.message.as_ref().and_then(|message| message.action) {
+            Some(MessageAction::Undo {
+                revision: made,
+                page: on,
+            }) => (made, on) != (revision, page),
+            Some(MessageAction::Unlock { page: on, .. }) => on != page,
+            _ => false,
+        };
         if stale {
             self.close();
         }

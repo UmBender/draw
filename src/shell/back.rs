@@ -9,6 +9,7 @@ use crate::core::editor::Editor;
 use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::shell::app::{TabletShell, step_editor};
 use crate::shell::drawing_store::DrawingStore;
+use crate::shell::image_edit::{self, CropEdit};
 use crate::shell::message::MessageTap;
 use crate::shell::pages_panel::PagesPanel;
 use crate::shell::pdf_chooser::PdfFlow;
@@ -67,7 +68,8 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
             .message()
             .is_some_and(|message| message.action.is_some())
     };
-    if editor.active_gesture().is_some() || shell.ui.dragging_grip || touching {
+    let cropping = shell.crop.as_ref().is_some_and(CropEdit::is_dragging);
+    if editor.active_gesture().is_some() || shell.ui.dragging_grip || cropping || touching {
         BackLayer::Gesture
     } else if matches!(shell.pdf, PdfFlow::Choosing(_)) {
         BackLayer::Menu
@@ -80,8 +82,9 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
         } else {
             BackLayer::Drawings
         }
-    } else if shell.renaming.is_some() {
-        // The field of the canvas takes every event, above the rest.
+    } else if shell.renaming.is_some() || shell.crop.is_some() {
+        // The field of the canvas, and then the crop, take every event, above
+        // the rest.
         BackLayer::Menu
     } else if let Some(panel) = &shell.pages {
         if panel.menu.is_some() {
@@ -117,6 +120,7 @@ pub fn back(
     shell
         .messages
         .drop_stale(editor.document_revision(), editor.page());
+    image_edit::drop_stale(&mut shell.crop, editor);
     let escape = InputEvent::KeyDown {
         key: Key::Escape,
         mods: Modifiers::NONE,
@@ -141,6 +145,7 @@ pub fn back(
             }
         }
         BackLayer::Menu if shell.renaming.is_some() => shell.renaming = None,
+        BackLayer::Menu if shell.crop.is_some() => shell.crop = None,
         BackLayer::Menu if editor.palette().is_some() || editor.sheet().is_some() => {
             step_editor(editor, escape, effects);
         }

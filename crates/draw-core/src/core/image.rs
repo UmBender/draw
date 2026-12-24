@@ -155,13 +155,34 @@ impl Crop {
     /// Box of the whole image, when `shown` is the box of this crop.
     #[must_use]
     pub fn whole_box(self, shown: Aabb) -> Aabb {
-        todo!()
+        let size = Vec2::new(
+            (shown.max.x - shown.min.x) / (self.max.x - self.min.x),
+            (shown.max.y - shown.min.y) / (self.max.y - self.min.y),
+        );
+        let min = Vec2::new(
+            shown.min.x - size.x * self.min.x,
+            shown.min.y - size.y * self.min.y,
+        );
+        Aabb {
+            min,
+            max: Vec2::new(min.x + size.x, min.y + size.y),
+        }
     }
 
     /// Box of this crop, when `whole` is the box of the whole image.
     #[must_use]
     pub fn shown_box(self, whole: Aabb) -> Aabb {
-        todo!()
+        let size = Vec2::new(whole.max.x - whole.min.x, whole.max.y - whole.min.y);
+        let at = |part: Vec2| {
+            Vec2::new(
+                whole.min.x + size.x * part.x,
+                whole.min.y + size.y * part.y,
+            )
+        };
+        Aabb {
+            min: at(self.min),
+            max: at(self.max),
+        }
     }
 }
 

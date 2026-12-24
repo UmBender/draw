@@ -204,7 +204,7 @@ crop is open, right after `renaming`; `back` drops a stale crop first, then clos
 - [x] spec — `docs(T257): …`
 - [x] tests — `test(T257): …`
 - [x] models — `feat(T257): …`
-- [ ] behaviour — `feat(T257): …`
+- [x] behaviour — `feat(T257): …`
 - [ ] quality — `chore(T257): …`
 - [ ] docs — `docs(T257): …`
 
@@ -236,3 +236,6 @@ No tutorial: modes of the shell and shared images were already taught.
 - 2026-12-24 — Models: types and signatures with `todo!()`; every test target compiles.
   `todo!()` is also in the new `match` arms (icons in `ui_shapes.rs`, the two routes in
   `tablet_ui.rs` and `app.rs`). `back.rs` has no new signature.
+- 2026-12-24 — Behaviour: all tests green. `CropEdit` has one more private field,
+  `gap`, the least side of the drag, fixed at the press. Left for the quality
+  step: fmt, clippy and `scripts/check.sh`.

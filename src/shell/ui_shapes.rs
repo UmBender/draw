@@ -827,6 +827,18 @@ fn build_padlock(c: IconCanvas, out: &mut Vec<Triangle>, locked: bool) {
     c.dot(out, 12.0, 15.8, 1.5);
 }
 
+/// Draws the crop icon: two crossed corners.
+fn build_crop(c: IconCanvas, out: &mut Vec<Triangle>) {
+    c.poly(out, &[(7.0, 3.0), (7.0, 17.0), (21.0, 17.0)], false);
+    c.poly(out, &[(3.0, 7.0), (17.0, 7.0), (17.0, 21.0)], false);
+}
+
+/// Draws the dark paper icon: a sheet with a filled moon.
+fn build_dark_paper(c: IconCanvas, out: &mut Vec<Triangle>) {
+    c.rect_ring(out, 4.0, 4.0, 20.0, 20.0, 3.0);
+    c.dot(out, 12.0, 12.0, 4.0);
+}
+
 /// Draws the trash-can delete icon.
 fn build_delete(c: IconCanvas, out: &mut Vec<Triangle>) {
     c.seg(out, (4.0, 6.5), (20.0, 6.5));
@@ -1059,7 +1071,8 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
         Icon::Cut => build_cut(c, &mut out),
         Icon::Lock => build_padlock(c, &mut out, true),
         Icon::Unlock => build_padlock(c, &mut out, false),
-        Icon::Crop | Icon::DarkPaper => todo!(),
+        Icon::Crop => build_crop(c, &mut out),
+        Icon::DarkPaper => build_dark_paper(c, &mut out),
         Icon::Delete => build_delete(c, &mut out),
         Icon::Paste => build_paste(c, &mut out),
         Icon::SelectAll => build_corner_brackets(c, &mut out, 7.0),

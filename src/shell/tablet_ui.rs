@@ -10,12 +10,14 @@ use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
+use crate::core::shape::Shape;
 use crate::shell::drawing_menu::{self, DrawingMenuAction, OpenDrawing, SaveState};
 use crate::shell::drawings_screen;
 use crate::shell::export_menu::{
     ExportControl, ExportDestination, ExportFormat, ExportMenu, ExportRequest, ExportWhat,
     control_label,
 };
+use crate::shell::image_edit;
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
@@ -569,7 +571,16 @@ pub fn selection_control_is_active(
     state: &TabletUiState,
     editor: &Editor,
 ) -> bool {
-    todo!()
+    match kind {
+        SelectionControlKind::ToggleColor => state.selection_popover == SelectionSubPopover::Color,
+        SelectionControlKind::ToggleOverflow => {
+            state.selection_popover == SelectionSubPopover::Overflow
+        }
+        SelectionControlKind::DarkPaper => image_edit::selected_image(editor)
+            .and_then(|id| editor.document().get(id))
+            .is_some_and(|shape| matches!(shape, Shape::Image { dark: true, .. })),
+        _ => false,
+    }
 }
 
 /// Maps a stroke width in pixels to one of four visual thickness tiers
@@ -2274,11 +2285,16 @@ pub fn layout_selection_bar(
     let sel = Aabb::from_corners(screen_a, screen_b);
     let safe = safe_rect(viewport, insets);
 
+    let [third, fourth] = if image_edit::selected_image(editor).is_some() {
+        [SelectionControlKind::Crop, SelectionControlKind::DarkPaper]
+    } else {
+        [SelectionControlKind::Cut, SelectionControlKind::ToggleColor]
+    };
     let primary_kinds = [
         SelectionControlKind::Duplicate,
         SelectionControlKind::Copy,
-        SelectionControlKind::Cut,
-        SelectionControlKind::ToggleColor,
+        third,
+        fourth,
         SelectionControlKind::Lock,
         SelectionControlKind::Delete,
         SelectionControlKind::ToggleOverflow,
@@ -2489,7 +2505,14 @@ fn route_selection_control(kind: SelectionControlKind, state: &mut TabletUiState
             };
             TabletRoute::Redraw
         }
-        SelectionControlKind::Crop | SelectionControlKind::DarkPaper => todo!(),
+        SelectionControlKind::Crop => {
+            state.selection_popover = SelectionSubPopover::None;
+            TabletRoute::CropImage
+        }
+        SelectionControlKind::DarkPaper => {
+            state.selection_popover = SelectionSubPopover::None;
+            TabletRoute::ToggleDarkPaper
+        }
         SelectionControlKind::Color(id) => {
             state.selection_popover = SelectionSubPopover::None;
             TabletRoute::Apply(Command::SetColor(id))
@@ -2732,7 +2755,7 @@ fn route_page_buttons(
 }
 
 /// Draws a centred ASCII label inside `rect`.
-fn draw_centered_text<G: Gpu>(ctx: &mut RenderCtx<G>, label: &str, rect: Aabb, color: Color) {
+pub(crate) fn draw_centered_text<G: Gpu>(ctx: &mut RenderCtx<G>, label: &str, rect: Aabb, color: Color) {
     let size = ui_text::measure(label, LABEL_TEXT_PX);
     let x = rect.center().x - size.width * 0.5;
     let y = rect.center().y + size.offset_y * 0.5;
@@ -3224,16 +3247,7 @@ fn draw_selection_bar_overlay<G: Gpu>(
     ui_shapes::fill(ctx, bar.frame, CARD_RADIUS_DP, panel_bg);
     ui_shapes::ring(ctx, bar.frame, CARD_RADIUS_DP, 1.5, accent);
     for ctrl in &bar.controls {
-        let active = matches!(
-            (ctrl.kind, state.selection_popover),
-            (
-                SelectionControlKind::ToggleColor,
-                SelectionSubPopover::Color
-            ) | (
-                SelectionControlKind::ToggleOverflow,
-                SelectionSubPopover::Overflow
-            )
-        );
+        let active = selection_control_is_active(ctrl.kind, &state, editor);
         if active {
             ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
             ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.5, accent);

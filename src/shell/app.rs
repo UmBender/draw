@@ -45,6 +45,7 @@ use crate::core::snapshot_image::{self, ImagePlan};
 use crate::core::svg::document_to_svg;
 use crate::core::tools::Overlay;
 use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
+use crate::core::tools::select::HIT_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
@@ -63,7 +64,7 @@ use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
-use crate::shell::image_edit::CropEdit;
+use crate::shell::image_edit::{self, CropEdit};
 use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
@@ -736,6 +737,19 @@ fn earliest_wake(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
 /// Routes a single-finger [`TouchSample`] directly to the adaptive tablet UI
 /// when it lands on (or is already captured by) a UI surface. Returns
 /// `Some(dirty)` when the sample was consumed by the UI.
+/// Whether a finger at `pos` is for an image: the open crop, or else a corner
+/// handle of the selected image, also when fingers do not draw (T257).
+fn hits_image_ui(editor: &Editor, shell: &TabletShell, dpi: f32, pos: Vec2) -> bool {
+    let metrics = TouchMetrics::for_dpi(dpi);
+    if let Some(edit) = &shell.crop {
+        return image_edit::hits(edit, editor, shell.insets, metrics, pos);
+    }
+    image_edit::selected_image(editor).is_some()
+        && editor.selection_handles().is_some_and(|handles| {
+            tablet_ui::hit_selection_handle(&handles, pos, metrics).is_some()
+        })
+}
+
 fn try_route_finger_to_tablet_ui(
     editor: &mut Editor,
     state: &mut InputState,
@@ -783,7 +797,8 @@ fn try_route_finger_to_tablet_ui(
                     editor,
                     pos,
                 )
-                || state.tablet_shell.message_at(editor, pos).is_some();
+                || state.tablet_shell.message_at(editor, pos).is_some()
+                || hits_image_ui(editor, &state.tablet_shell, safe_dpi, pos);
             if on_ui && state.ui_finger_id.is_none() {
                 state.ui_finger_id = Some(sample.pointer_id);
                 true
@@ -2947,11 +2962,85 @@ fn tap_message(
             if let Some(doc) = shell.pdf.stop() {
                 shell.pdf_closing = Some(doc);
             }
+        } else if let MessageAction::Unlock { id, page } = action {
+            if editor.page() == page {
+                editor.unlock_image(id);
+            }
         } else if let Some(command) = action.command() {
             apply_editor(editor, command, effects);
         }
     }
     true
+}
+
+/// Switches the dark paper of the one selected image. Returns whether it did.
+fn toggle_dark_paper(editor: &mut Editor) -> bool {
+    let Some(id) = image_edit::selected_image(editor) else {
+        return false;
+    };
+    let dark = matches!(
+        editor.document().get(id),
+        Some(Shape::Image { dark: true, .. })
+    );
+    editor.set_image_dark(id, !dark)
+}
+
+/// Follows a press that may be a tap on a locked image (T257). Returns that
+/// image when `event` releases such a tap.
+fn watch_locked_tap(
+    editor: &Editor,
+    shell: &mut TabletShell,
+    event: &InputEvent,
+) -> Option<ShapeId> {
+    match *event {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods,
+        } => {
+            let idle = mods == Modifiers::NONE
+                && editor.tool() == Tool::Select
+                && editor.text_edit().is_none();
+            shell.lock_press = idle
+                .then(|| locked_image_at(editor, pos))
+                .flatten()
+                .map(|id| (id, pos));
+            None
+        }
+        InputEvent::PointerMove { pos, .. } => {
+            if let Some((_, from)) = shell.lock_press
+                && (pos - from).length() > HIT_TOLERANCE_PX
+            {
+                shell.lock_press = None;
+            }
+            None
+        }
+        InputEvent::PointerUp {
+            button: PointerButton::Left,
+            ..
+        } => shell.lock_press.take().map(|(id, _)| id),
+        _ => None,
+    }
+}
+
+/// The topmost locked shape under `pos` (on screen), when it is an image and
+/// no unlocked shape is there.
+fn locked_image_at(editor: &Editor, pos: Vec2) -> Option<ShapeId> {
+    let camera = editor.camera();
+    let at = camera.screen_to_world(pos);
+    let tol = camera.world_len(HIT_TOLERANCE_PX);
+    let doc = editor.document();
+    let mut top = None;
+    for (id, shape) in doc.shapes() {
+        if shape.hit(at, tol) {
+            if !doc.is_locked(id) {
+                return None;
+            }
+            top = Some((id, shape));
+        }
+    }
+    top.filter(|(_, shape)| matches!(shape, Shape::Image { .. }))
+        .map(|(id, _)| id)
 }
 
 /// Routes one [`InputEvent`] through either the adaptive tablet touch
@@ -2966,6 +3055,8 @@ pub fn dispatch_with_shell(
     if !shell.enabled {
         return dispatch(editor, event, effects);
     }
+
+    image_edit::drop_stale(&mut shell.crop, editor);
 
     if editor.palette().is_some() && shell.drawings.is_none() {
         return dispatch_touch_palette(editor, shell, event, effects);
@@ -3010,6 +3101,17 @@ pub fn dispatch_with_shell(
         return drawing_menu::handle_rename(shell, &event, editor.viewport());
     }
 
+    // The window and the view still reach the editor.
+    if shell.crop.is_some()
+        && !matches!(
+            event,
+            InputEvent::Resize { .. } | InputEvent::Scroll { .. }
+        )
+    {
+        let metrics = TouchMetrics::for_dpi(shell.dpi);
+        return image_edit::handle(&mut shell.crop, editor, shell.insets, metrics, &event);
+    }
+
     if !matches!(event, InputEvent::Resize { .. })
         && let Some(panel) = shell.pages.take()
     {
@@ -3049,9 +3151,15 @@ pub fn dispatch_with_shell(
                             == Some(crate::core::command::Command::ClearAll)
                 );
             let before = editor.document_revision();
+            let tapped = watch_locked_tap(editor, shell, &ev);
             let dirty = step_editor(editor, ev, effects);
             if clears {
                 say_if_cleared(editor, shell, before);
+            }
+            if let Some(id) = tapped {
+                let message = Message::image_locked(id, editor.page());
+                shell.messages.show(message, Instant::now());
+                return true;
             }
             dirty
         }
@@ -3064,7 +3172,11 @@ pub fn dispatch_with_shell(
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
         TabletRoute::OpenPages => open_pages(editor, shell, effects),
-        TabletRoute::CropImage | TabletRoute::ToggleDarkPaper => todo!(),
+        TabletRoute::CropImage => {
+            shell.crop = CropEdit::open(editor);
+            true
+        }
+        TabletRoute::ToggleDarkPaper => toggle_dark_paper(editor),
         TabletRoute::TexInsert { text, back } => {
             shell.ime_restart = true;
             insert_tex(editor, text, back, effects)
@@ -3871,15 +3983,19 @@ fn draw_tablet_chrome<G: Gpu>(
             std::time::SystemTime::now(),
         );
     } else {
-        tablet_ui::draw(
-            ctx,
-            editor,
-            viewport,
-            tablet_shell.insets,
-            TouchMetrics::for_dpi(tablet_shell.dpi),
-            &tablet_shell.ui,
-            &tablet_shell.open_drawing,
-        );
+        if let Some(edit) = &tablet_shell.crop {
+            image_edit::draw(ctx, edit, editor, viewport, tablet_shell.insets);
+        } else {
+            tablet_ui::draw(
+                ctx,
+                editor,
+                viewport,
+                tablet_shell.insets,
+                TouchMetrics::for_dpi(tablet_shell.dpi),
+                &tablet_shell.ui,
+                &tablet_shell.open_drawing,
+            );
+        }
         if let Some(panel) = &tablet_shell.pages {
             pages_panel::draw(
                 ctx,
@@ -3963,7 +4079,9 @@ fn draw_overlay<G: Gpu>(
         batch.line(top, bottom, CARET_WIDTH_PX, color);
         batch.finish();
     }
+    // The crop draws its own outline and handles.
     if editor.active_gesture().is_none()
+        && tablet_shell.crop.is_none()
         && let Some(bounds) = editor.selection_bounds()
     {
         ctx.draw_selection(bounds, camera);

@@ -1696,20 +1696,80 @@ impl Editor {
     /// undo step. Returns `false`, with nothing recorded, when nothing
     /// changes.
     pub fn crop_image(&mut self, id: ShapeId, crop: crate::core::image::Crop) -> bool {
-        todo!()
+        let Some(mut shape) = self.unlocked_image(id) else {
+            return false;
+        };
+        let bounds = shape.bounds();
+        let Shape::Image {
+            a, b, crop: old, ..
+        } = &mut shape
+        else {
+            return false;
+        };
+        if *old == crop {
+            return false;
+        }
+        let shown = crop.shown_box(old.whole_box(bounds));
+        if !(shown.min.is_finite() && shown.max.is_finite()) {
+            return false;
+        }
+        (*a, *b, *old) = (shown.min, shown.max, crop);
+        self.replace_image(id, shape)
     }
 
     /// Switches the dark paper of the unlocked image `id`, as one undo step.
     /// Returns `false`, with nothing recorded, when nothing changes.
     pub fn set_image_dark(&mut self, id: ShapeId, dark: bool) -> bool {
-        todo!()
+        let Some(mut shape) = self.unlocked_image(id) else {
+            return false;
+        };
+        let Shape::Image { dark: old, .. } = &mut shape else {
+            return false;
+        };
+        if *old == dark {
+            return false;
+        }
+        *old = dark;
+        self.replace_image(id, shape)
+    }
+
+    /// A copy of the shape `id`, when it is an unlocked image.
+    fn unlocked_image(&self, id: ShapeId) -> Option<Shape> {
+        self.doc
+            .get(id)
+            .filter(|shape| matches!(shape, Shape::Image { .. }) && !self.doc.is_locked(id))
+            .cloned()
+    }
+
+    /// Replaces the image `id` by `shape` as one undo step, after cancelling
+    /// the gesture.
+    fn replace_image(&mut self, id: ShapeId, shape: Shape) -> bool {
+        self.cancel_gesture();
+        self.track_document(false, |ed| {
+            let tx = tx_replace(&ed.doc, id, shape);
+            !tx.is_empty() && ed.history.commit(&mut ed.doc, tx).is_ok()
+        })
     }
 
     /// Unlocks one locked image, takes the Select tool and selects only it,
     /// as one undo step. Returns `false`, with nothing recorded, when nothing
     /// changes.
     pub fn unlock_image(&mut self, id: ShapeId) -> bool {
-        todo!()
+        let locked_image =
+            matches!(self.doc.get(id), Some(Shape::Image { .. })) && self.doc.is_locked(id);
+        if !locked_image {
+            return false;
+        }
+        self.apply(Command::SetTool(Tool::Select));
+        self.cancel_gesture();
+        let unlocked = self.track_document(false, |ed| {
+            let tx = Transaction::from(vec![Edit::Lock { id, locked: false }]);
+            ed.history.commit(&mut ed.doc, tx).is_ok()
+        });
+        if unlocked {
+            self.view.selection = vec![id];
+        }
+        unlocked
     }
 
     /// Turns the active page's background into a locked image shape at the

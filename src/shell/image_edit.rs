@@ -8,12 +8,28 @@ use crate::core::document::ShapeId;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::image::Crop;
-use crate::core::input::InputEvent;
+use crate::core::input::{InputEvent, Key, PointerButton};
+use crate::core::shape::Shape;
+use crate::shell::render::{hex_color, hex_color_alpha};
 use crate::shell::render_ctx::RenderCtx;
-use crate::shell::tablet_ui::TouchMetrics;
+use crate::shell::tablet_ui::{
+    HANDLE_VISUAL_DP, TouchMetrics, draw_centered_text, hit_selection_handle, safe_rect,
+};
+use crate::shell::ui_shapes;
+use crate::theme;
 
 /// Least part of a side that a drag leaves, as a fraction of the whole image.
 pub const MIN_CROP: f32 = 0.08;
+
+/// Height of the buttons of the bar.
+const BUTTON_DP: f32 = 48.0;
+/// Space around and between the buttons of the bar.
+const BAR_GAP_DP: f32 = 8.0;
+/// Space between the bar and the bottom of the safe area.
+const BAR_MARGIN_DP: f32 = 20.0;
+/// Colour and opacity (0.72) over the parts that the crop leaves out.
+const DIM_RGB: u32 = 0x000A_0909;
+const DIM_ALPHA: u8 = 184;
 
 /// A crop in progress: the image and the part that *Done* would keep.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +43,9 @@ pub struct CropEdit {
     /// The dragged side and the distance from the pointer to its handle
     /// along its axis, in dp.
     drag: Option<(Side, f32)>,
+    /// Least width or height the drag leaves, as a fraction of the whole
+    /// image, fixed at the press.
+    gap: f32,
 }
 
 impl CropEdit {
@@ -34,7 +53,15 @@ impl CropEdit {
     /// its whole box is not finite.
     #[must_use]
     pub fn open(editor: &Editor) -> Option<Self> {
-        todo!()
+        let id = selected_image(editor)?;
+        let (crop, whole) = image_boxes(editor, id)?;
+        (whole.min.is_finite() && whole.max.is_finite()).then_some(Self {
+            id,
+            page: editor.page(),
+            crop,
+            drag: None,
+            gap: MIN_CROP,
+        })
     }
 
     /// The image being cropped.
@@ -58,8 +85,58 @@ impl CropEdit {
     /// Whether the page or the image is gone, or the image is locked.
     #[must_use]
     pub fn is_stale(&self, editor: &Editor) -> bool {
-        todo!()
+        editor.page() != self.page
+            || editor.document().is_locked(self.id)
+            || image_boxes(editor, self.id).is_none()
     }
+
+    /// Starts dragging `side`, whose handle is at `handle`, from `pos`.
+    fn grab(&mut self, side: Side, handle: Vec2, pos: Vec2) {
+        let (off, size) = match side {
+            Side::Left | Side::Right => (pos.x - handle.x, self.crop.max().x - self.crop.min().x),
+            Side::Top | Side::Bottom => (pos.y - handle.y, self.crop.max().y - self.crop.min().y),
+        };
+        self.drag = Some((side, off));
+        self.gap = MIN_CROP.min(size);
+    }
+
+    /// Moves the dragged side under the pointer at `pos`, over the image shown
+    /// at `whole`. Returns whether the crop changed.
+    fn drag_to(&mut self, whole: Aabb, pos: Vec2) -> bool {
+        let Some((side, off)) = self.drag else {
+            return false;
+        };
+        let at = match side {
+            Side::Left | Side::Right => (pos.x - off - whole.min.x) / (whole.max.x - whole.min.x),
+            Side::Top | Side::Bottom => (pos.y - off - whole.min.y) / (whole.max.y - whole.min.y),
+        };
+        if !at.is_finite() {
+            return false;
+        }
+        let (mut min, mut max) = (self.crop.min(), self.crop.max());
+        match side {
+            Side::Left => min.x = at.min(max.x - self.gap).max(0.0),
+            Side::Right => max.x = at.max(min.x + self.gap).min(1.0),
+            Side::Top => min.y = at.min(max.y - self.gap).max(0.0),
+            Side::Bottom => max.y = at.max(min.y + self.gap).min(1.0),
+        }
+        let Some(crop) = Crop::new(min, max) else {
+            return false;
+        };
+        let changed = crop != self.crop;
+        self.crop = crop;
+        changed
+    }
+}
+
+/// The crop of the image `id` and the box of its whole image in the world;
+/// `None` when the page shown holds no image `id`.
+fn image_boxes(editor: &Editor, id: ShapeId) -> Option<(Crop, Aabb)> {
+    let shape = editor.document().get(id)?;
+    let Shape::Image { crop, .. } = shape else {
+        return None;
+    };
+    Some((*crop, crop.whole_box(shape.bounds())))
 }
 
 /// A button of the crop bar.
@@ -109,18 +186,74 @@ pub fn layout(
     viewport: Vec2,
     insets: SafeInsets,
 ) -> Option<CropLayout> {
-    todo!()
+    if edit.is_stale(editor) {
+        return None;
+    }
+    let (_, world) = image_boxes(editor, edit.id)?;
+    let camera = editor.camera();
+    let whole = Aabb::from_corners(
+        camera.world_to_screen(world.min),
+        camera.world_to_screen(world.max),
+    );
+    if !(whole.min.is_finite() && whole.max.is_finite()) {
+        return None;
+    }
+    let shown = edit.crop.shown_box(whole);
+    let mid = shown.center();
+    let handles = [
+        Vec2::new(shown.min.x, mid.y),
+        Vec2::new(shown.max.x, mid.y),
+        Vec2::new(mid.x, shown.min.y),
+        Vec2::new(mid.x, shown.max.y),
+    ];
+
+    let safe = safe_rect(viewport, insets);
+    let sizes = [
+        (CropButton::Cancel, 96.0),
+        (CropButton::WholeImage, 140.0),
+        (CropButton::Done, 96.0),
+    ];
+    let width = sizes.iter().map(|(_, w)| w + BAR_GAP_DP).sum::<f32>() + BAR_GAP_DP;
+    let height = BUTTON_DP + 2.0 * BAR_GAP_DP;
+    let corner = Vec2::new(
+        safe.center().x - width * 0.5,
+        safe.max.y - BAR_MARGIN_DP - height,
+    );
+    let bar = Aabb::from_corners(corner, corner + Vec2::new(width, height));
+    let mut left = corner.x + BAR_GAP_DP;
+    let buttons = sizes.map(|(kind, w)| {
+        let min = Vec2::new(left, corner.y + BAR_GAP_DP);
+        left += w + BAR_GAP_DP;
+        (
+            kind,
+            Aabb::from_corners(min, min + Vec2::new(w, BUTTON_DP)),
+        )
+    });
+    Some(CropLayout {
+        whole,
+        shown,
+        handles,
+        bar,
+        buttons,
+    })
 }
 
 /// The one selected shape, when it is an image.
 #[must_use]
 pub fn selected_image(editor: &Editor) -> Option<ShapeId> {
-    todo!()
+    let [id] = *editor.selection() else {
+        return None;
+    };
+    image_boxes(editor, id).map(|_| id)
 }
 
 /// Closes a stale edit. Returns whether it did.
 pub fn drop_stale(crop: &mut Option<CropEdit>, editor: &Editor) -> bool {
-    todo!()
+    let stale = crop.as_ref().is_some_and(|edit| edit.is_stale(editor));
+    if stale {
+        *crop = None;
+    }
+    stale
 }
 
 /// Whether a finger at `pos` is for the crop: its bar or a handle.
@@ -132,7 +265,9 @@ pub fn hits(
     metrics: TouchMetrics,
     pos: Vec2,
 ) -> bool {
-    todo!()
+    layout(edit, editor, editor.viewport(), insets).is_some_and(|found| {
+        found.bar.contains(pos) || hit_selection_handle(&found.handles, pos, metrics).is_some()
+    })
 }
 
 /// Serves one event other than `Resize` and `Scroll`. Returns whether to
@@ -144,7 +279,56 @@ pub fn handle(
     metrics: TouchMetrics,
     event: &InputEvent,
 ) -> bool {
-    todo!()
+    let Some(edit) = crop.as_mut() else {
+        return false;
+    };
+    let Some(found) = layout(edit, editor, editor.viewport(), insets) else {
+        return false;
+    };
+    let button = match *event {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } => {
+            let pressed = found.buttons.iter().find(|(_, rect)| rect.contains(pos));
+            if let Some(&(kind, _)) = pressed {
+                kind
+            } else {
+                if found.bar.contains(pos) {
+                    return false;
+                }
+                let Some((index, handle)) = hit_selection_handle(&found.handles, pos, metrics)
+                else {
+                    return false;
+                };
+                let side = [Side::Left, Side::Right, Side::Top, Side::Bottom][index];
+                edit.grab(side, handle, pos);
+                return true;
+            }
+        }
+        InputEvent::PointerMove { pos, .. } => return edit.drag_to(found.whole, pos),
+        InputEvent::PointerUp {
+            button: PointerButton::Left,
+            ..
+        } => return edit.drag.take().is_some(),
+        InputEvent::KeyDown {
+            key: Key::Escape, ..
+        } => CropButton::Cancel,
+        InputEvent::KeyDown {
+            key: Key::Enter, ..
+        } => CropButton::Done,
+        _ => return false,
+    };
+    match button {
+        CropButton::Cancel => *crop = None,
+        CropButton::WholeImage => edit.crop = Crop::FULL,
+        CropButton::Done => {
+            editor.crop_image(edit.id, edit.crop);
+            *crop = None;
+        }
+    }
+    true
 }
 
 /// Draws the whole image dimmed around the pending crop, the handles and the
@@ -156,7 +340,57 @@ pub fn draw<G: Gpu>(
     viewport: Vec2,
     insets: SafeInsets,
 ) {
-    todo!()
+    let Some(found) = layout(edit, editor, viewport, insets) else {
+        return;
+    };
+    let Some(mut shape) = editor.document().get(edit.id).cloned() else {
+        return;
+    };
+    let Some((_, world)) = image_boxes(editor, edit.id) else {
+        return;
+    };
+    if let Shape::Image { a, b, crop, .. } = &mut shape {
+        (*a, *b, *crop) = (world.min, world.max, Crop::FULL);
+    }
+    ctx.draw_image(&shape, editor.camera());
+
+    let (whole, shown) = (found.whole, found.shown);
+    let dim = hex_color_alpha(DIM_RGB, DIM_ALPHA);
+    for (min, max) in [
+        (whole.min, Vec2::new(whole.max.x, shown.min.y)),
+        (Vec2::new(whole.min.x, shown.max.y), whole.max),
+        (
+            Vec2::new(whole.min.x, shown.min.y),
+            Vec2::new(shown.min.x, shown.max.y),
+        ),
+        (
+            Vec2::new(shown.max.x, shown.min.y),
+            Vec2::new(whole.max.x, shown.max.y),
+        ),
+    ] {
+        ui_shapes::rect_xywh(ctx, min.x, min.y, max.x - min.x, max.y - min.y, dim);
+    }
+    let outline = hex_color(theme::SELECTION_OUTLINE);
+    ui_shapes::ring(ctx, shown, 0.0, 2.0, outline);
+    let half = Vec2::new(HANDLE_VISUAL_DP, HANDLE_VISUAL_DP) * 0.5;
+    for center in found.handles {
+        let rect = Aabb::from_corners(center - half, center + half);
+        ui_shapes::fill(ctx, rect, 4.0, hex_color(theme::MENU_ISLAND));
+        ui_shapes::ring(ctx, rect, 4.0, 2.0, outline);
+    }
+
+    let panel = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
+    ui_shapes::fill(ctx, found.bar, 14.0, panel);
+    ui_shapes::ring(ctx, found.bar, 14.0, 1.5, outline);
+    for (kind, rect) in found.buttons {
+        let (back, text) = if kind == CropButton::Done {
+            (theme::TOOLBAR_ACTIVE, theme::TEXT_ON_FILL)
+        } else {
+            (theme::MENU_KEY_FILL, theme::TOOLBAR_TEXT)
+        };
+        ui_shapes::fill(ctx, rect, 12.0, hex_color(back));
+        draw_centered_text(ctx, kind.label(), rect, hex_color(text));
+    }
 }
 
 /// Images on the canvas for the tests of the shell.
