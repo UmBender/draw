@@ -69,6 +69,7 @@ use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
 };
+use crate::shell::insert_menu::ImageDesk;
 use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap, SaveWatch};
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
@@ -1071,20 +1072,39 @@ fn gather_input<P: Platform>(
     }
 }
 
+/// The desks that bring files into the drawing.
+struct Desks {
+    /// PDF pages (T254).
+    pdf: PdfDesk,
+    /// Photos and image files (T259).
+    image: ImageDesk,
+}
+
+impl Desks {
+    /// Both keep their files under the folder of the app.
+    fn new() -> Self {
+        let files = crate::shell::paths::files_dir();
+        Self {
+            pdf: PdfDesk::new(files.as_deref()),
+            image: ImageDesk::new(files.as_deref()),
+        }
+    }
+}
+
 /// Serves the drawings screen, then moves the PDF flow one turn on: the
 /// desk, the previews of an open chooser and the next turn it needs (T254).
-/// Returns whether to draw again.
+/// Places the images that were asked for (T259). Returns whether to draw again.
 fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
-    desk: &mut PdfDesk,
+    desks: &mut Desks,
     shell: &mut TabletShell,
     store: &mut Option<DrawingStore>,
     editor: &mut Editor,
     frame: &mut CachedFrame<G>,
 ) -> bool {
     let mut dirty = serve_drawings(shell, store, editor);
-    dirty |= desk.step(
+    dirty |= desks.pdf.step(
         platform,
         shell,
         store.as_mut(),
@@ -1093,9 +1113,13 @@ fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
         Instant::now(),
     );
     if let PdfFlow::Choosing(chooser) = &shell.pdf {
-        dirty |= frame.previews.pdf.step(ctx, chooser.doc, &mut desk.ready);
+        dirty |= frame
+            .previews
+            .pdf
+            .step(ctx, chooser.doc, &mut desks.pdf.ready);
     }
-    if desk.is_working() {
+    dirty |= desks.image.step(platform, shell, editor, Instant::now());
+    if desks.pdf.is_working() || desks.image.is_working() {
         platform.schedule_update();
     }
     dirty
@@ -1124,7 +1148,7 @@ pub async fn run<P: Platform, G: Gpu>(
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = input_state(&options.e2e, tablet_ui);
-    let mut pdf_desk = PdfDesk::new(crate::shell::paths::files_dir().as_deref());
+    let mut desks = Desks::new();
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
@@ -1160,7 +1184,7 @@ pub async fn run<P: Platform, G: Gpu>(
         gathered.dirty |= serve_drawings_and_pdf(
             &mut platform,
             &mut ctx,
-            &mut pdf_desk,
+            &mut desks,
             &mut input.tablet_shell,
             &mut store,
             &mut editor,
@@ -2458,7 +2482,7 @@ pub(crate) fn step_editor(editor: &mut Editor, event: InputEvent, out: &mut Vec<
 }
 
 /// Applies a shell/toolbar command through the control automaton.
-fn apply_editor(
+pub(super) fn apply_editor(
     editor: &mut Editor,
     command: crate::core::command::Command,
     out: &mut Vec<Effect>,
@@ -2553,6 +2577,8 @@ pub struct TabletShell {
     pub pdf: PdfFlow,
     /// A PDF was asked for, until the loop opens the picker (T254).
     pub pdf_asked: Option<PdfEntry>,
+    /// An image was asked for, until the loop opens the picker (T259).
+    pub image_asked: Option<draw_sys::android::images::ImageSource>,
     /// The document the loop closes next (T254).
     pub pdf_closing: Option<PdfId>,
     /// What the chooser asked for, until the loop does it (T254).
@@ -2704,6 +2730,7 @@ impl TabletShell {
             save_asked: false,
             pdf: PdfFlow::Idle,
             pdf_asked: None,
+            image_asked: None,
             pdf_closing: None,
             pdf_answer: None,
         }
@@ -2962,7 +2989,9 @@ fn tap_message(
             if let Some(doc) = shell.pdf.stop() {
                 shell.pdf_closing = Some(doc);
             }
-        } else if let MessageAction::Unlock { id, page } = action {
+        } else if let MessageAction::Unlock { id, page } | MessageAction::MoveImage { id, page } =
+            action
+        {
             if editor.page() == page {
                 editor.unlock_image(id);
             }
@@ -3188,6 +3217,9 @@ fn serve_route(
             true
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
+        TabletRoute::Insert(item) => {
+            crate::shell::insert_menu::choose(item, editor, shell, effects)
+        }
         TabletRoute::OpenPages => open_pages(editor, shell, effects),
         TabletRoute::CropImage => {
             shell.crop = CropEdit::open(editor);

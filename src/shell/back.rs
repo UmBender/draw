@@ -453,6 +453,18 @@ mod tests {
         assert_eq!(rig.open(), selected);
     }
 
+    /// T259 AC-1.
+    #[test]
+    fn back_closes_the_insert_menu() {
+        let mut rig = Rig::new();
+        rig.shell.ui.popover = ActivePopover::Insert;
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+        assert_eq!(rig.shell.image_asked, None);
+        assert_eq!(rig.topmost(), BackLayer::Canvas);
+    }
+
     /// T254 AC-5.
     #[test]
     fn back_closes_the_chooser() {

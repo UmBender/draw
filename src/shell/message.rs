@@ -47,6 +47,13 @@ pub enum MessageAction {
     RestoreDrawing,
     /// Stop adding the pages of a PDF (T254).
     StopPdf,
+    /// Unlock and select the inserted image `id` of page `page` (T259).
+    MoveImage {
+        /// The locked image.
+        id: ShapeId,
+        /// The page it is on, from 0.
+        page: usize,
+    },
     /// Unlock the image `id` of page `page` (T257).
     Unlock {
         /// The locked image.
@@ -68,6 +75,7 @@ impl MessageAction {
             | Self::ExportAgain(_) => "Try again",
             Self::StopPdf => "Stop",
             Self::Unlock { .. } => "Unlock",
+            Self::MoveImage { .. } => "Move it",
         }
     }
 
@@ -79,9 +87,11 @@ impl MessageAction {
             Self::SaveAgain => Some(Command::SaveFile),
             Self::ExportPngAgain => Some(Command::ExportView),
             Self::ExportSvgAgain => Some(Command::ExportSvg),
-            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf | Self::Unlock { .. } => {
-                None
-            }
+            Self::ExportAgain(_)
+            | Self::RestoreDrawing
+            | Self::StopPdf
+            | Self::MoveImage { .. }
+            | Self::Unlock { .. } => None,
         }
     }
 }
@@ -297,7 +307,9 @@ impl MessageBoard {
                 revision: made,
                 page: on,
             }) => (made, on) != (revision, page),
-            Some(MessageAction::Unlock { page: on, .. }) => on != page,
+            Some(
+                MessageAction::Unlock { page: on, .. } | MessageAction::MoveImage { page: on, .. },
+            ) => on != page,
             _ => false,
         };
         if stale {
@@ -552,6 +564,20 @@ mod tests {
 
             // Assert
             assert_eq!(board.message().is_some(), stays, "{revision} {page}");
+        }
+    }
+
+    /// T259 AC-2.
+    #[test]
+    fn move_it_is_dropped_on_another_page() {
+        let id = crate::core::document::ShapeId(4);
+        let action = MessageAction::MoveImage { id, page: 1 };
+        assert_eq!((action.label(), action.command()), ("Move it", None));
+        for (page, stays) in [(1, true), (0, false), (2, false)] {
+            let mut board = MessageBoard::default();
+            board.show(Message::done("Done").with_action(action), Instant::now());
+            board.drop_stale(7, page);
+            assert_eq!(board.message().is_some(), stays, "{page}");
         }
     }
 

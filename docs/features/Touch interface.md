@@ -32,6 +32,8 @@ desktop UI unchanged when tablet mode is off.
 | Act on one page | Tap `⋯` on its card: **Blank page after**, **Duplicate**, **Move earlier**, **Move later**, **Export this page**, **Clear the page**, **Delete page**. Clear and delete offer **Undo** |
 | Reset zoom, fit view, or pin the minimap | In the wide top dock, tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`); other docks have no zoom pill, so use **Fit** or **Reset view** in the command list |
 | Export the drawing | Tap **Export** on the dock, choose what (**This page**, **On screen**, **Selection**) and the format (**PNG**, with optional **Transparent background**, **SVG** or **.draw**), then **Save to gallery** (PNG only), **Save to folder…** or **Share…** |
+| Bring in a photo, an image or PDF pages | Tap **+** on the dock, just before **Export**: **Photo** (gallery), **Take a photo**, **Image file** (PNG, JPEG, WebP, HEIF), **PDF** (choose which pages; *This drawing* is ticked) or **Paste** (what `draw` copied; disabled with nothing copied) |
+| Write on a photo | On an empty page (no shape, no background) the image fills the view, locked, with the pen ready; **Move it** in the message unlocks and selects it. On a page in use it arrives selected, a third of the view wide, or as tall as the view if it would not fit. One **Undo** removes it |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode). The opposite corner stays, an image keeps its proportions, and one drag is one undo. A finger takes the corners of a selected image also when `Finger draws` is off |
 | Act on a selected image | With one image selected, the selection bar has `Duplicate`, `Copy`, **Crop**, **Dark paper**, `Lock`, `Delete` and `⋯`. **Dark paper** shows as on while the image is dark |
@@ -85,7 +87,7 @@ desktop UI unchanged when tablet mode is off.
   `Expanded` (`>= 840 dp`), `Medium` (`600–839 dp`), and `Compact` (`< 600 dp`)
   widths, while `DockEdge::{Top, Left, Right}` and `Handedness` orient and
   mirror controls (with `snap_dock_edge` for grip drags). Mutually exclusive
-  popovers (`Style`, `Shapes`, `Zoom`, `Export`, `Drawing`) keep the canvas unobstructed.
+  popovers (`Style`, `Shapes`, `Zoom`, `Export`, `Drawing`, `Insert`) keep the canvas unobstructed.
   `layout_selection_bar` floats above (or
   flips below) the selection bounds when selection is non-empty and no drag,
   text edit, or palette is active.
@@ -131,6 +133,12 @@ desktop UI unchanged when tablet mode is off.
   `Platform::request_file`. A platform without file requests (desktop with
   `--tablet-ui`) writes all three destinations to the files folder, and
   `export::write_named` never replaces a file.
+- **Insert menu (`src/shell/insert_menu.rs`, `src/shell/app.rs`):** a choice
+  only sets a request in `TabletShell`. `ImageDesk` asks the platform for the
+  image, reads the PNG as soon as it comes, and keeps it until no gesture, text,
+  crop or Drawings screen is in the way; then `Editor::insert_image` adds it,
+  locked or selected, as one undo step. A failure says why in a message, and
+  cancelling says nothing.
 - **Soft keyboard and TeX bar (`DrawActivity.java`,
   `crates/draw-sys/src/android/ime.rs`, `src/shell/tablet_ui.rs`):** a thin
   Java activity forwards keyboard text to `ImeState`, which turns it into
@@ -185,6 +193,11 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   window `SafeInsets` into `run()` and ergonomic testing on the physical
   Lenovo Tab M11 (TB330FU) are verified on-device after merging the Android
   stack.
+- The image picker is Android's. On desktop with `--tablet-ui` the three image
+  rows take the PNG files of `image-files` in the files folder, one after
+  another.
+- In a window under 404 dp wide the dock has no **+**; **Add PDF pages** stays
+  in the drawing menu, the images are not reachable there.
 - Pages are not reordered by dragging; use **Move earlier** and **Move later**.
 - The number of pages on a card can be low for a drawing with blank pages
   between used ones: a version 1 file says only how many pages are written

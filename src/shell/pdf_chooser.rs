@@ -32,9 +32,9 @@ use crate::shell::ui_shapes;
 use crate::theme;
 
 /// Margin of the chooser and of the view of a page, in dp.
-const MARGIN: f32 = 16.0;
+pub(super) const MARGIN: f32 = 16.0;
 /// Margin of the view of a page on the side of the dock.
-const DOCK_MARGIN: f32 = 72.0;
+pub(super) const DOCK_MARGIN: f32 = 72.0;
 /// How much of a landscape window the page may reach to the right.
 const PAGE_SHARE: f32 = 0.62;
 /// Space between targets.
