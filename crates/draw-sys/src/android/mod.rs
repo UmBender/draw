@@ -24,6 +24,9 @@ pub mod pdf;
 pub mod storage;
 
 use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
+use self::images::{
+    ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
+};
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
@@ -95,6 +98,7 @@ pub struct AndroidPlatform {
     saf_queue: SafQueue,
     file_requests: FileRequests,
     pdf_requests: PdfRequests,
+    image_requests: ImageRequests,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -345,6 +349,13 @@ impl AndroidPlatform {
             self.send_pdf_page();
             self.schedule_update();
         }
+    }
+
+    /// Takes a result of `ImageBridge.java`: it ends the running image request
+    /// `id` and wakes the shell. Another id only has its folder removed, unless
+    /// it is the newest request, whose PNG may still be read (ADR-T258-1).
+    pub fn deliver_image_result(&mut self, id: u64, code: i32, text: &str) {
+        todo!()
     }
 
     /// Makes the folder of `doc`, the only one in the folder of the PDF files,
@@ -625,6 +636,14 @@ impl Platform for AndroidPlatform {
         }
         // A page still being drawn has its folder removed when it arrives.
         self.remove_pdf_folder(doc.get());
+    }
+
+    fn request_image(&mut self, source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
+        todo!()
+    }
+
+    fn poll_image(&mut self) -> Option<ImageResult> {
+        todo!()
     }
 }
 

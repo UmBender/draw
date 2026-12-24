@@ -106,6 +106,13 @@ impl AndroidPaths {
     pub fn pdf_dir(&self) -> PathBuf {
         self.cache_dir().join("pdf")
     }
+
+    /// Directory with one folder for the running image request
+    /// (`<root>/cache/images`, ADR-T258-1).
+    #[must_use]
+    pub fn images_dir(&self) -> PathBuf {
+        todo!()
+    }
 }
 
 /// MIME types requested through Android's Storage Access Framework (SAF).

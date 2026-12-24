@@ -183,7 +183,7 @@ itself, not scaled. A failed file counts as taken. It reuses `png_files` and `pn
 
 - [x] spec — `docs(T258): …`
 - [x] tests — `test(T258): …`
-- [ ] models — `feat(T258): …`
+- [x] models — `feat(T258): …`
 - [ ] behaviour — `feat(T258): …`
 - [ ] quality — `chore(T258): …`
 - [ ] docs — `docs(T258): …`
@@ -218,3 +218,5 @@ No tutorial: the bridge repeats the pattern of T242 and T253.
   `".camera"`, `"cache/images"` and `"original"`.
 - 2026-12-24 — Next step: models. The feature note is [[Background image layer]] unless the docs
   step of T255 to T257 made one for images.
+- 2026-12-24 — Models written. Left for behaviour: the bodies, the `NativeCmd` and native methods
+  in `mod.rs`, `jni.rs`, the Java files, the manifest and the visibility in `pdf_source.rs`.

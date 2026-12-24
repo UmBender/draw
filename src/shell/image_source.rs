@@ -1,6 +1,65 @@
 //! Where a picked image comes from: the platform, or a folder of PNG files
 //! that stands in for it on the desktop (ADR-T258-1).
 
+use std::path::{Path, PathBuf};
+
+use draw_sys::android::images::{
+    ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
+};
+use draw_sys::platform::Platform;
+
+/// Name of the stand-in folder in the files folder of draw.
+pub const STAND_IN_DIR: &str = "image-files";
+
+/// Gives picked images. It asks the platform first; where that has no images,
+/// the PNG files of [`STAND_IN_DIR`] serve every source, in turn.
+#[derive(Debug)]
+pub struct ImagePicker {
+    /// The stand-in folder; `None` when there is none.
+    folder: Option<PathBuf>,
+    /// The requests of the stand-in; empty while the platform has its own.
+    requests: ImageRequests,
+    /// The request of the stand-in that the next poll ends.
+    waiting: Option<ImageRequestId>,
+    /// How many files the stand-in has taken.
+    taken: usize,
+}
+
+impl ImagePicker {
+    /// Creates a picker with its stand-in folder in `files_dir`, or with no
+    /// stand-in for `None`. Reads nothing yet.
+    #[must_use]
+    pub fn new(files_dir: Option<&Path>) -> Self {
+        todo!()
+    }
+
+    /// Asks the platform for an image, or the stand-in folder where the
+    /// platform has none. The result comes from [`ImagePicker::poll`].
+    ///
+    /// # Errors
+    /// The reason the request did not start: [`ImageRequestError::Busy`] while
+    /// one runs, [`ImageRequestError::Unsupported`] with no stand-in either.
+    pub fn request<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        source: ImageSource,
+    ) -> Result<ImageRequestId, ImageRequestError> {
+        todo!()
+    }
+
+    /// Gives the next result. The stand-in reads its file here.
+    pub fn poll<P: Platform>(&mut self, platform: &mut P) -> Option<ImageResult> {
+        todo!()
+    }
+
+    /// Whether the stand-in wants another [`ImagePicker::poll`]. A platform
+    /// wakes the shell on its own.
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

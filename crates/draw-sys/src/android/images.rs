@@ -1,5 +1,199 @@
 //! Photos and image files, asked for one at a time (ADR-T258-1).
 
+use std::collections::VecDeque;
+use std::fmt;
+use std::path::PathBuf;
+
+/// The longest side of a picked image, in pixels.
+pub const MAX_IMAGE_SIDE: u32 = 2560;
+
+/// Where an image is asked from; the number goes over JNI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImageSource {
+    /// The photo picker.
+    Photos = 0,
+    /// An image file of the system file picker.
+    File = 1,
+    /// The camera app.
+    Camera = 2,
+}
+
+impl ImageSource {
+    /// The number `ImageBridge.java` knows the source by.
+    #[must_use]
+    pub fn code(self) -> i32 {
+        todo!()
+    }
+}
+
+/// Identifies one accepted image request, unique in the process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ImageRequestId(u64);
+
+impl ImageRequestId {
+    /// The number sent over JNI, always `>= 1`.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// An image that was picked, ready to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedImage {
+    /// The name of the source file, or "image".
+    pub name: String,
+    /// The PNG file.
+    pub path: PathBuf,
+}
+
+/// Why a picked image did not arrive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageFailure {
+    /// No app takes photos.
+    NoCamera,
+    /// The file is not an image that can be read.
+    Damaged,
+    /// The storage is full.
+    NoSpace,
+    /// Any other reason, as Android words it.
+    Other(String),
+}
+
+impl ImageFailure {
+    /// The failure of a code of `ImageBridge.java`: 3 is no camera, 4 damaged,
+    /// 5 no space, any other keeps `text`.
+    #[must_use]
+    pub fn from_code(code: i32, text: &str) -> Self {
+        todo!()
+    }
+}
+
+impl fmt::Display for ImageFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
+/// How an image request ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageOutcome {
+    /// The image is ready.
+    Done(PickedImage),
+    /// The user gave up.
+    Cancelled,
+    /// There is no image.
+    Failed(ImageFailure),
+}
+
+impl ImageOutcome {
+    /// The outcome of a code of `ImageBridge.java`: 0 is done, with `text` as
+    /// the name (blank becomes "image") and `path` as the file; 1 is
+    /// cancelled; any other failed.
+    #[must_use]
+    pub fn from_code(code: i32, text: &str, path: PathBuf) -> Self {
+        todo!()
+    }
+}
+
+/// The end of one request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageResult {
+    /// The request.
+    pub id: ImageRequestId,
+    /// Where the image was asked from.
+    pub source: ImageSource,
+    /// How it ended.
+    pub outcome: ImageOutcome,
+}
+
+/// Why a request did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageRequestError {
+    /// The platform has no images to give.
+    Unsupported,
+    /// Another request runs.
+    Busy,
+    /// The folder of the request could not be made.
+    Write(String),
+    /// Android did not take the request.
+    Launch,
+}
+
+impl fmt::Display for ImageRequestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
+impl std::error::Error for ImageRequestError {}
+
+/// The size a `width` × `height` image is brought to: at most
+/// [`MAX_IMAGE_SIDE`] a side, each side rounded and at least 1, never larger
+/// than the source. `None` for a side `<= 0`.
+#[must_use]
+pub fn target_size(width: i32, height: i32) -> Option<(u32, u32)> {
+    todo!()
+}
+
+/// Both sides in one number for Java, `width << 32 | height`; 0 for `None`.
+#[must_use]
+pub fn pack_size(size: Option<(u32, u32)>) -> i64 {
+    todo!()
+}
+
+/// The one running image request and the results not yet read (ADR-T258-1).
+#[derive(Debug, Default)]
+pub struct ImageRequests {
+    pending: Option<(ImageRequestId, ImageSource)>,
+    newest: Option<ImageRequestId>,
+    results: VecDeque<ImageResult>,
+}
+
+impl ImageRequests {
+    /// Creates a value with no request and no results.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts a request and returns its id.
+    ///
+    /// # Errors
+    /// [`ImageRequestError::Busy`] while another request runs.
+    pub fn begin(&mut self, source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
+        todo!()
+    }
+
+    /// The running request, if any.
+    #[must_use]
+    pub fn pending(&self) -> Option<ImageRequestId> {
+        todo!()
+    }
+
+    /// The last request begun, running or ended.
+    #[must_use]
+    pub fn newest(&self) -> Option<ImageRequestId> {
+        todo!()
+    }
+
+    /// Forgets the running request `id`, which gives no result.
+    pub fn abort(&mut self, id: ImageRequestId) {
+        todo!()
+    }
+
+    /// Ends the running request `id` with `outcome`. Returns `false`, and
+    /// changes nothing, when that request is not running.
+    pub fn deliver(&mut self, id: u64, outcome: ImageOutcome) -> bool {
+        todo!()
+    }
+
+    /// Pops the oldest result.
+    pub fn poll(&mut self) -> Option<ImageResult> {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
