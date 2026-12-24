@@ -1,7 +1,7 @@
 ---
 id: T272
 title: Study and exam prototypes
-status: in-progress
+status: review
 wave: 142
 branch: task/T272-study-and-exam-prototypes
 depends_on: [T271]
@@ -56,8 +56,8 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 
 ## Subtasks (one commit each)
 
-- [ ] prototypes — `docs(T272): add the study and exam prototypes`
-- [ ] corrections — `docs(T272): correct the proposal from the prototypes`
+- [x] prototypes — `docs(T272): add the study and exam prototypes`
+- [x] corrections — `docs(T272): correct the proposal from the prototypes`
 
 ## Learning path
 
@@ -69,3 +69,12 @@ None: a proposal, no user-facing code.
 - 2026-12-24 — Started. The owner chose C1 *Answer sheet* and C2 *Session that drives draw*; the first
   screen of C3 is a switch. One file with a switch of concept (AC-2). The interface is in Portuguese,
   the language of the owner, who asked for it; the vault stays in English.
+- 2026-12-24 — One file, `study-and-exam-prototype.html`. The side of draw is a stand-in: pen, eraser,
+  undo, pages and a sample PDF.
+- 2026-12-24 — Checked by script in headless Chromium: 13 flows, both concepts, landscape and portrait,
+  a third and half of the screen, 936 views (targets of 48 dp, nothing outside the screen or cut), and
+  40 checks of behaviour. No script error and no network request. Not tried on the tablet.
+- 2026-12-24 — Looking at the pictures found four defects that the script did not see: stretched key
+  cells, unreadable icons, a wrong text in the sample PDF and times in UTC. Fixed, and checked again.
+- 2026-12-24 — Tests, models, behaviour and quality steps skipped: no Rust code.
+- 2026-12-24 — **Waits for the owner** to try it. The feedback goes to [[T273 Study and exam feedback and plan]].
