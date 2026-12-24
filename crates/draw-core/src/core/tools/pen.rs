@@ -131,8 +131,17 @@ fn begin(ctx: &ToolCtx<'_>) -> LiveStroke {
     }
 }
 
-/// The stroke as a shape with the given points.
-fn to_shape(points: Vec<Vec2>, widths: Option<Vec<f32>>, style: Style) -> Shape {
+/// The stroke as a shape with the given points. A dot, all within one width of
+/// its first point, is at least as wide as `style`: the tip lands with almost
+/// no pressure (ADR-T276-1).
+fn to_shape(points: Vec<Vec2>, mut widths: Option<Vec<f32>>, style: Style) -> Shape {
+    let is_dot = (points.first())
+        .is_some_and(|&first| points.iter().all(|p| p.distance(first) <= style.width));
+    if is_dot {
+        for width in widths.iter_mut().flatten() {
+            *width = width.max(1.0);
+        }
+    }
     Shape::Stroke {
         points,
         widths,

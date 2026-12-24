@@ -16,16 +16,36 @@ pub const DEVICES_PATH: &str = "/proc/bus/input/devices";
 pub struct Choice {
     /// Pen taps are held still.
     pub pen: bool,
+    /// The pen draws on the screen itself, one to one.
+    pub on_screen: bool,
     /// One stderr line when pen mode is on.
     pub notice: Option<String>,
 }
 
 impl Choice {
     /// The editor's tap slop for this choice: [`PEN_TAP_SLOP_PX`] in pen
-    /// mode, `0` otherwise.
+    /// mode, [`SCREEN_TAP_SLOP_PX`] for a pen on the screen, `0` otherwise.
     #[must_use]
     pub fn tap_slop_px(&self) -> f32 {
-        if self.pen { PEN_TAP_SLOP_PX } else { 0.0 }
+        match (self.pen, self.on_screen) {
+            (true, true) => SCREEN_TAP_SLOP_PX,
+            (true, false) => PEN_TAP_SLOP_PX,
+            (false, _) => 0.0,
+        }
+    }
+}
+
+/// Slop in logical pixels of a pen on the screen, which does not slip like
+/// the pen of a tablet mapped to a monitor (ADR-T276-1).
+pub const SCREEN_TAP_SLOP_PX: f32 = 4.0;
+
+/// Pen mode for a device whose pen draws on its screen (Android).
+#[must_use]
+pub fn on_screen() -> Choice {
+    Choice {
+        pen: true,
+        on_screen: true,
+        notice: None,
     }
 }
 
@@ -81,6 +101,7 @@ pub fn choose(mode: TabletMode, devices: Option<&str>) -> Choice {
     match mode {
         TabletMode::On => Choice {
             pen: true,
+            on_screen: false,
             notice: Some(format!(
                 "draw: --tablet on: pen taps within {PEN_TAP_SLOP_PX} px are clicks"
             )),
@@ -98,6 +119,7 @@ pub fn choose_named(mode: TabletMode, pen: Option<&str>) -> Choice {
         TabletMode::On | TabletMode::Off => choose(mode, None),
         TabletMode::Auto => Choice {
             pen: pen.is_some(),
+            on_screen: false,
             notice: pen.map(|name| {
                 format!(
                     "draw: pen tablet {name:?} found: taps within {PEN_TAP_SLOP_PX} px \
@@ -324,7 +346,7 @@ B: MSC=10
 
         assert!(choice.pen);
         assert!((choice.tap_slop_px() - SCREEN_TAP_SLOP_PX).abs() < 1e-6);
-        assert!(SCREEN_TAP_SLOP_PX > 0.0 && SCREEN_TAP_SLOP_PX < PEN_TAP_SLOP_PX);
+        const { assert!(SCREEN_TAP_SLOP_PX > 0.0 && SCREEN_TAP_SLOP_PX < PEN_TAP_SLOP_PX) };
     }
 
     #[test]
