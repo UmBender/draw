@@ -1,0 +1,59 @@
+---
+id: T273
+title: Study and exam feedback and plan
+status: todo
+wave: 143
+branch: task/T273-study-and-exam-feedback-and-plan
+depends_on: [T272]
+adrs: []
+feature: ""
+tutorial: ""
+tags: [task, proposal, study]
+---
+
+# T273 Study and exam feedback and plan
+
+## Goal
+
+The owner's feedback on [[T272 Study and exam prototypes]] turned into decisions, and the
+accepted parts turned into tasks for the `implement-task` skill.
+
+Starts only after the owner has tried the prototypes.
+
+## Spec
+
+- **AC-1 (Feedback)** — For each flow and concept: what makes sense, what does not and why, in
+  the owner's words. Unclear points are asked again, as in [[T269 Study and exam interview]].
+- **AC-2 (Rounds)** — What does not make sense is changed in the proposal and the prototypes and
+  shown again, until the owner says it is settled. Each round is dated.
+- **AC-3 (Verdicts)** — Every idea has `accepted`, `later` or `rejected`, every decision has an
+  answer, and the proposal becomes `decided`.
+- **AC-4 (Tasks)** — Every accepted idea is covered by tasks that follow `docs/templates/Task.md`,
+  each small enough for a few short sessions; the first ones give the smallest version worth using.
+- **AC-5** — [[T232 Stroke times and session mode]] and the tasks not built yet are amended where
+  they overlap. New principles for draw, if any, get an ADR.
+
+The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no Rust code.
+
+## Out of scope
+
+- Implementing the tasks.
+
+## Files owned
+
+- `docs/proposals/Study and exam proposal.md`, `docs/proposals/study-and-exam-*.html`
+- the new task notes, and T232 if it needs amending
+
+## Subtasks (one commit each)
+
+- [ ] feedback — `docs(T273): record the study and exam feedback`
+- [ ] verdicts — `docs(T273): record the study and exam verdicts`
+- [ ] tasks — `docs(T273): plan the study and exam tasks`
+
+## Learning path
+
+None: planning only.
+
+## Log
+
+- 2026-12-24 — Written from a request of the owner, before any answer about the feature.

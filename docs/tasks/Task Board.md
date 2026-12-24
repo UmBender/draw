@@ -434,6 +434,14 @@ flowchart TD
   T263 --> T266[T266 Gesture guide]
   T260 --> T266
   T230 --> T267[T267 Eraser area follows the speed]
+  T117 --> T268[T268 Scribble to erase]
+  T267 --> T268
+  T254 --> T269[T269 Study and exam interview]
+  T269 --> T270[T270 Proposal pipeline]
+  T270 --> T271[T271 Study and exam proposal]
+  T269 --> T271
+  T271 --> T272[T272 Study and exam prototypes]
+  T272 --> T273[T273 Study and exam feedback and plan]
   T254 --> T233
 ```
 
@@ -579,6 +587,12 @@ flowchart TD
 | 135 | [[T265 Command list for touch]] |
 | 136 | [[T266 Gesture guide]] |
 | 137 | [[T267 Eraser area follows the speed]] |
+| 138 | [[T268 Scribble to erase]] |
+| 139 | [[T269 Study and exam interview]] |
+| 140 | [[T270 Proposal pipeline]] |
+| 141 | [[T271 Study and exam proposal]] |
+| 142 | [[T272 Study and exam prototypes]] |
+| 143 | [[T273 Study and exam feedback and plan]] |
 
 ## Status
 
@@ -849,3 +863,9 @@ flowchart TD
 | [[T265 Command list for touch]] | ready | T259 | `task/T265-command-list-for-touch` |
 | [[T266 Gesture guide]] | todo | T263, T260 | `task/T266-gesture-guide` |
 | [[T267 Eraser area follows the speed]] | done | T230 | `task/T267-eraser-area-follows-the-speed` |
+| [[T268 Scribble to erase]] | ready | T117, T267 | `task/T268-scribble-to-erase` |
+| [[T269 Study and exam interview]] | ready | T254 | `task/T269-study-and-exam-interview` |
+| [[T270 Proposal pipeline]] | todo | T269 | `task/T270-proposal-pipeline` |
+| [[T271 Study and exam proposal]] | todo | T269, T270 | `task/T271-study-and-exam-proposal` |
+| [[T272 Study and exam prototypes]] | todo | T271 | `task/T272-study-and-exam-prototypes` |
+| [[T273 Study and exam feedback and plan]] | todo | T272 | `task/T273-study-and-exam-feedback-and-plan` |
