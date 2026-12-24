@@ -1692,6 +1692,86 @@ impl Editor {
         self.doc.background()
     }
 
+    /// Gives the unlocked image `id` a new crop at the same scale, as one
+    /// undo step. Returns `false`, with nothing recorded, when nothing
+    /// changes.
+    pub fn crop_image(&mut self, id: ShapeId, crop: crate::core::image::Crop) -> bool {
+        let Some(mut shape) = self.unlocked_image(id) else {
+            return false;
+        };
+        let bounds = shape.bounds();
+        let Shape::Image {
+            a, b, crop: old, ..
+        } = &mut shape
+        else {
+            return false;
+        };
+        if *old == crop {
+            return false;
+        }
+        let shown = crop.shown_box(old.whole_box(bounds));
+        if !(shown.min.is_finite() && shown.max.is_finite()) {
+            return false;
+        }
+        (*a, *b, *old) = (shown.min, shown.max, crop);
+        self.replace_image(id, shape)
+    }
+
+    /// Switches the dark paper of the unlocked image `id`, as one undo step.
+    /// Returns `false`, with nothing recorded, when nothing changes.
+    pub fn set_image_dark(&mut self, id: ShapeId, dark: bool) -> bool {
+        let Some(mut shape) = self.unlocked_image(id) else {
+            return false;
+        };
+        let Shape::Image { dark: old, .. } = &mut shape else {
+            return false;
+        };
+        if *old == dark {
+            return false;
+        }
+        *old = dark;
+        self.replace_image(id, shape)
+    }
+
+    /// A copy of the shape `id`, when it is an unlocked image.
+    fn unlocked_image(&self, id: ShapeId) -> Option<Shape> {
+        self.doc
+            .get(id)
+            .filter(|shape| matches!(shape, Shape::Image { .. }) && !self.doc.is_locked(id))
+            .cloned()
+    }
+
+    /// Replaces the image `id` by `shape` as one undo step, after cancelling
+    /// the gesture.
+    fn replace_image(&mut self, id: ShapeId, shape: Shape) -> bool {
+        self.cancel_gesture();
+        self.track_document(false, |ed| {
+            let tx = tx_replace(&ed.doc, id, shape);
+            !tx.is_empty() && ed.history.commit(&mut ed.doc, tx).is_ok()
+        })
+    }
+
+    /// Unlocks one locked image, takes the Select tool and selects only it,
+    /// as one undo step. Returns `false`, with nothing recorded, when nothing
+    /// changes.
+    pub fn unlock_image(&mut self, id: ShapeId) -> bool {
+        let locked_image =
+            matches!(self.doc.get(id), Some(Shape::Image { .. })) && self.doc.is_locked(id);
+        if !locked_image {
+            return false;
+        }
+        self.apply(Command::SetTool(Tool::Select));
+        self.cancel_gesture();
+        let unlocked = self.track_document(false, |ed| {
+            let tx = Transaction::from(vec![Edit::Lock { id, locked: false }]);
+            ed.history.commit(&mut ed.doc, tx).is_ok()
+        });
+        if unlocked {
+            self.view.selection = vec![id];
+        }
+        unlocked
+    }
+
     /// Turns the active page's background into a locked image shape at the
     /// back, with the same box, data, dark flag and source, as one undoable
     /// edit (ADR-T255-1). Returns `false` on a page without a background.
@@ -12223,6 +12303,149 @@ mod tests {
             assert_eq!(ed.background(), None);
             assert_eq!(contents(&ed), after);
         }
+    }
+
+    // ---- T257 crop, dark paper and unlock --------------------------------------
+
+    fn crop_of(min: (f32, f32), max: (f32, f32)) -> crate::core::image::Crop {
+        crate::core::image::Crop::new(Vec2::new(min.0, min.1), Vec2::new(max.0, max.1))
+            .unwrap_or_else(|| panic!("{min:?} {max:?}"))
+    }
+
+    #[test]
+    fn crop_image_keeps_the_scale() {
+        // Arrange: a dark image of 40 × 20 with a source, below a rectangle.
+        let mut image = image_shape(20.0, 20.0, 40.0, 20.0, &data(4, 2, 100));
+        if let Shape::Image { dark, source, .. } = &mut image {
+            *dark = true;
+            *source = Some(std::sync::Arc::new(crate::core::background::PageSource {
+                name: "a.pdf".to_owned(),
+                page: 3,
+            }));
+        }
+        let shapes = vec![image, rect(300.0, 100.0, 50.0, 50.0)];
+        let mut ed = shape_text_editor(shapes, Tool::Select);
+        let id = ids(&ed)[0];
+
+        // The second crop starts from the first one.
+        for (crop, min, max) in [
+            (
+                crop_of((0.25, 0.5), (0.75, 1.0)),
+                (30.0, 30.0),
+                (50.0, 40.0),
+            ),
+            (crop_of((0.5, 0.0), (1.0, 0.5)), (40.0, 20.0), (60.0, 30.0)),
+        ] {
+            let before = contents(&ed);
+
+            // Act
+            assert!(ed.crop_image(id, crop));
+
+            // Assert: only the box and the crop changed.
+            let after = contents(&ed);
+            let bounds = after.0[0].1.bounds();
+            assert!(bounds.min.approx_eq(Vec2::new(min.0, min.1), 1e-3));
+            assert!(bounds.max.approx_eq(Vec2::new(max.0, max.1), 1e-3));
+            let mut expected = before.clone();
+            if let Shape::Image {
+                a, b, crop: old, ..
+            } = &mut expected.0[0].1
+            {
+                (*a, *b, *old) = (bounds.min, bounds.max, crop);
+            }
+            assert_eq!(after, expected);
+
+            // One step back, and again.
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(contents(&ed), before);
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(contents(&ed), after);
+
+            // The same crop is no change.
+            let revision = ed.document_revision();
+            assert!(!ed.crop_image(id, crop));
+            assert_eq!(ed.document_revision(), revision);
+        }
+
+        // Act / Assert: an unknown id, another shape and a locked image.
+        let crop = crate::core::image::Crop::FULL;
+        let other = ids(&ed)[1];
+        ed.view.selection = vec![id];
+        assert!(ed.apply(Command::LockSelection));
+        let before = contents(&ed);
+        for refused in [ShapeId(u64::MAX), other, id] {
+            assert!(!ed.crop_image(refused, crop), "{refused:?}");
+        }
+        assert_eq!(contents(&ed), before);
+
+        // Act / Assert: the whole image would not be finite.
+        let mut huge = image_shape(0.0, 0.0, 1e38, 10.0, &data(4, 2, 100));
+        if let Shape::Image { crop, .. } = &mut huge {
+            *crop = crop_of((0.5, 0.0), (0.51, 1.0));
+        }
+        let mut ed = editor_with(vec![huge]);
+        let before = contents(&ed);
+        assert!(!ed.crop_image(ids(&ed)[0], crop));
+        assert_eq!(contents(&ed), before);
+    }
+
+    #[test]
+    fn set_image_dark_is_one_undo() {
+        // Arrange
+        let image = image_shape(20.0, 20.0, 40.0, 20.0, &data(4, 2, 100));
+        let shapes = vec![image, rect(300.0, 100.0, 50.0, 50.0)];
+        let mut ed = shape_text_editor(shapes, Tool::Select);
+        let all = ids(&ed);
+        let is_dark = |ed: &Editor| matches!(contents(ed).0[0].1, Shape::Image { dark: true, .. });
+        let light = contents(&ed);
+
+        // Act / Assert: on, back and again.
+        assert!(!ed.set_image_dark(all[0], false), "it is light");
+        assert!(ed.set_image_dark(all[0], true));
+        assert!(is_dark(&ed));
+        assert!(!ed.set_image_dark(all[0], true), "it is dark");
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(contents(&ed), light);
+        assert!(ed.apply(Command::Redo));
+        assert!(is_dark(&ed));
+
+        // Act / Assert: an unknown id, another shape and a locked image.
+        ed.view.selection = vec![all[0]];
+        assert!(ed.apply(Command::LockSelection));
+        for refused in [ShapeId(u64::MAX), all[1], all[0]] {
+            assert!(!ed.set_image_dark(refused, false), "{refused:?}");
+        }
+        assert!(is_dark(&ed));
+    }
+
+    #[test]
+    fn unlock_image_selects_it() {
+        // Arrange: two images and a rectangle, all locked, and the pen.
+        let image = |x| image_shape(x, 20.0, 40.0, 20.0, &data(4, 2, 100));
+        let shapes = vec![image(20.0), image(100.0), rect(300.0, 100.0, 50.0, 50.0)];
+        let mut ed = shape_text_editor(shapes, Tool::Select);
+        let all = ids(&ed);
+        ed.view.selection.clone_from(&all);
+        assert!(ed.apply(Command::LockSelection));
+        ed.apply(Command::SetTool(Tool::Pen));
+        let before = contents(&ed);
+
+        // Act / Assert: neither an unknown id nor another shape.
+        for refused in [ShapeId(u64::MAX), all[2]] {
+            assert!(!ed.unlock_image(refused), "{refused:?}");
+        }
+        assert_eq!((contents(&ed), ed.tool()), (before.clone(), Tool::Pen));
+
+        // Act
+        assert!(ed.unlock_image(all[0]));
+
+        // Assert: only that image is unlocked and selected.
+        assert_eq!(ed.tool(), Tool::Select);
+        assert_eq!(ed.selection(), [all[0]]);
+        assert_eq!(contents(&ed), (before.0.clone(), vec![all[1], all[2]]));
+        assert!(!ed.unlock_image(all[0]), "it is unlocked");
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(contents(&ed), before);
     }
 
     #[test]

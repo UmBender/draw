@@ -10,12 +10,14 @@ use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
+use crate::core::shape::Shape;
 use crate::shell::drawing_menu::{self, DrawingMenuAction, OpenDrawing, SaveState};
 use crate::shell::drawings_screen;
 use crate::shell::export_menu::{
     ExportControl, ExportDestination, ExportFormat, ExportMenu, ExportRequest, ExportWhat,
     control_label,
 };
+use crate::shell::image_edit;
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
@@ -543,6 +545,8 @@ pub fn selection_control_icon(kind: SelectionControlKind) -> Option<Icon> {
         SelectionControlKind::Cut => Some(Icon::Cut),
         SelectionControlKind::ToggleColor | SelectionControlKind::Color(_) => None,
         SelectionControlKind::Lock => Some(Icon::Lock),
+        SelectionControlKind::Crop => Some(Icon::Crop),
+        SelectionControlKind::DarkPaper => Some(Icon::DarkPaper),
         SelectionControlKind::Delete => Some(Icon::Delete),
         SelectionControlKind::ToggleOverflow => Some(Icon::Overflow),
         SelectionControlKind::Paste => Some(Icon::Paste),
@@ -557,6 +561,39 @@ pub fn selection_control_icon(kind: SelectionControlKind) -> Option<Icon> {
         SelectionControlKind::Align(Side::Bottom) => Some(Icon::AlignBottom),
         SelectionControlKind::Distribute(Axis::Horizontal) => Some(Icon::DistributeHorizontal),
         SelectionControlKind::Distribute(Axis::Vertical) => Some(Icon::DistributeVertical),
+    }
+}
+
+/// Whether the selection bar draws the button of `kind` as on.
+#[must_use]
+pub fn selection_control_is_active(
+    kind: SelectionControlKind,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> bool {
+    match kind {
+        SelectionControlKind::ToggleColor => state.selection_popover == SelectionSubPopover::Color,
+        SelectionControlKind::ToggleOverflow => {
+            state.selection_popover == SelectionSubPopover::Overflow
+        }
+        SelectionControlKind::DarkPaper => image_edit::selected_image(editor)
+            .and_then(|id| editor.document().get(id))
+            .is_some_and(|shape| matches!(shape, Shape::Image { dark: true, .. })),
+        SelectionControlKind::Duplicate
+        | SelectionControlKind::Copy
+        | SelectionControlKind::Cut
+        | SelectionControlKind::Lock
+        | SelectionControlKind::Crop
+        | SelectionControlKind::Delete
+        | SelectionControlKind::Color(_)
+        | SelectionControlKind::Paste
+        | SelectionControlKind::SelectAll
+        | SelectionControlKind::Raise
+        | SelectionControlKind::Lower
+        | SelectionControlKind::ToTop
+        | SelectionControlKind::ToBottom
+        | SelectionControlKind::Align(_)
+        | SelectionControlKind::Distribute(_) => false,
     }
 }
 
@@ -621,6 +658,10 @@ pub enum SelectionControlKind {
     ToggleColor,
     /// Lock the selection (`Command::LockSelection`).
     Lock,
+    /// Open the crop of the selected image (T257).
+    Crop,
+    /// Switch the dark paper of the selected image (T257).
+    DarkPaper,
     /// Delete the selection (`Command::DeleteSelection`).
     Delete,
     /// Toggle the overflow action sub-popover (`...`).
@@ -798,6 +839,10 @@ pub enum TabletRoute {
     Apply(Command),
     /// Open the panel of pages (T251).
     OpenPages,
+    /// Open the crop of the selected image (T257).
+    CropImage,
+    /// Switch the dark paper of the selected image (T257).
+    ToggleDarkPaper,
     /// Tablet UI state changed (popover toggled, grip dragged, minimap pinned);
     /// redraw overlay without changing document state.
     Redraw,
@@ -2254,11 +2299,16 @@ pub fn layout_selection_bar(
     let sel = Aabb::from_corners(screen_a, screen_b);
     let safe = safe_rect(viewport, insets);
 
+    let [third, fourth] = if image_edit::selected_image(editor).is_some() {
+        [SelectionControlKind::Crop, SelectionControlKind::DarkPaper]
+    } else {
+        [SelectionControlKind::Cut, SelectionControlKind::ToggleColor]
+    };
     let primary_kinds = [
         SelectionControlKind::Duplicate,
         SelectionControlKind::Copy,
-        SelectionControlKind::Cut,
-        SelectionControlKind::ToggleColor,
+        third,
+        fourth,
         SelectionControlKind::Lock,
         SelectionControlKind::Delete,
         SelectionControlKind::ToggleOverflow,
@@ -2468,6 +2518,14 @@ fn route_selection_control(kind: SelectionControlKind, state: &mut TabletUiState
                 SelectionSubPopover::Overflow
             };
             TabletRoute::Redraw
+        }
+        SelectionControlKind::Crop => {
+            state.selection_popover = SelectionSubPopover::None;
+            TabletRoute::CropImage
+        }
+        SelectionControlKind::DarkPaper => {
+            state.selection_popover = SelectionSubPopover::None;
+            TabletRoute::ToggleDarkPaper
         }
         SelectionControlKind::Color(id) => {
             state.selection_popover = SelectionSubPopover::None;
@@ -2711,7 +2769,12 @@ fn route_page_buttons(
 }
 
 /// Draws a centred ASCII label inside `rect`.
-fn draw_centered_text<G: Gpu>(ctx: &mut RenderCtx<G>, label: &str, rect: Aabb, color: Color) {
+pub(crate) fn draw_centered_text<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    label: &str,
+    rect: Aabb,
+    color: Color,
+) {
     let size = ui_text::measure(label, LABEL_TEXT_PX);
     let x = rect.center().x - size.width * 0.5;
     let y = rect.center().y + size.offset_y * 0.5;
@@ -3124,6 +3187,8 @@ fn selection_overflow_label(kind: SelectionControlKind) -> &'static str {
         | SelectionControlKind::Cut
         | SelectionControlKind::ToggleColor
         | SelectionControlKind::Lock
+        | SelectionControlKind::Crop
+        | SelectionControlKind::DarkPaper
         | SelectionControlKind::Delete
         | SelectionControlKind::ToggleOverflow
         | SelectionControlKind::Color(_) => "",
@@ -3201,16 +3266,7 @@ fn draw_selection_bar_overlay<G: Gpu>(
     ui_shapes::fill(ctx, bar.frame, CARD_RADIUS_DP, panel_bg);
     ui_shapes::ring(ctx, bar.frame, CARD_RADIUS_DP, 1.5, accent);
     for ctrl in &bar.controls {
-        let active = matches!(
-            (ctrl.kind, state.selection_popover),
-            (
-                SelectionControlKind::ToggleColor,
-                SelectionSubPopover::Color
-            ) | (
-                SelectionControlKind::ToggleOverflow,
-                SelectionSubPopover::Overflow
-            )
-        );
+        let active = selection_control_is_active(ctrl.kind, &state, editor);
         if active {
             ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
             ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.5, accent);
@@ -4971,6 +5027,144 @@ mod tests {
             &editor,
             &overflow_bar,
         );
+    }
+
+    /// T257 AC-4.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "one table of the bar and its routes")]
+    fn image_selection_bar_has_its_own_actions() {
+        use crate::shell::image_edit::testkit::{add_image, editor_with_image};
+
+        // Arrange
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets::default();
+        let controls = |editor: &Editor, state: &TabletUiState| {
+            let dock = layout_dock(viewport, insets, state, editor);
+            let bar = layout_selection_bar(viewport, insets, &dock, state, editor);
+            must(bar, "selection bar").controls
+        };
+        let kinds = |editor: &Editor| -> Vec<SelectionControlKind> {
+            let controls = controls(editor, &TabletUiState::default());
+            controls.iter().map(|control| control.kind).collect()
+        };
+        let (mut editor, id) = editor_with_image();
+
+        // Assert: the bar of one image.
+        assert_eq!(
+            kinds(&editor),
+            [
+                SelectionControlKind::Duplicate,
+                SelectionControlKind::Copy,
+                SelectionControlKind::Crop,
+                SelectionControlKind::DarkPaper,
+                SelectionControlKind::Lock,
+                SelectionControlKind::Delete,
+                SelectionControlKind::ToggleOverflow,
+            ]
+        );
+        for kind in kinds(&editor) {
+            assert!(selection_control_icon(kind).is_some(), "{kind:?}");
+        }
+        for (kind, icon) in [
+            (SelectionControlKind::Crop, Icon::Crop),
+            (SelectionControlKind::DarkPaper, Icon::DarkPaper),
+        ] {
+            assert_eq!(selection_control_icon(kind), Some(icon));
+        }
+
+        // Act, Assert: what each button does, with the overflow open.
+        for (kind, expected) in [
+            (
+                SelectionControlKind::Duplicate,
+                TabletRoute::Apply(Command::Duplicate),
+            ),
+            (
+                SelectionControlKind::Copy,
+                TabletRoute::Apply(Command::Copy),
+            ),
+            (SelectionControlKind::Crop, TabletRoute::CropImage),
+            (
+                SelectionControlKind::DarkPaper,
+                TabletRoute::ToggleDarkPaper,
+            ),
+            (
+                SelectionControlKind::Lock,
+                TabletRoute::Apply(Command::LockSelection),
+            ),
+            (
+                SelectionControlKind::Delete,
+                TabletRoute::Apply(Command::DeleteSelection),
+            ),
+            (SelectionControlKind::ToggleOverflow, TabletRoute::Redraw),
+        ] {
+            let mut state = TabletUiState {
+                selection_popover: SelectionSubPopover::Overflow,
+                ..TabletUiState::default()
+            };
+            let controls = controls(&editor, &state);
+            let control = must(controls.iter().find(|c| c.kind == kind), "button");
+            let press = left_down(control.rect.center());
+            let metrics = TouchMetrics::for_dpi(1.0);
+            let found = route(viewport, insets, metrics, &mut state, &editor, press);
+            assert_eq!(found, expected, "{kind:?}");
+            assert_eq!(
+                state.selection_popover,
+                SelectionSubPopover::None,
+                "{kind:?}"
+            );
+        }
+
+        // Assert: which buttons are drawn as on.
+        for (popover, kind) in [
+            (
+                SelectionSubPopover::Overflow,
+                SelectionControlKind::ToggleOverflow,
+            ),
+            (
+                SelectionSubPopover::Color,
+                SelectionControlKind::ToggleColor,
+            ),
+        ] {
+            let mut state = TabletUiState::default();
+            assert!(!selection_control_is_active(kind, &state, &editor));
+            state.selection_popover = popover;
+            assert!(selection_control_is_active(kind, &state, &editor));
+        }
+        let state = TabletUiState::default();
+        for dark in [true, false] {
+            assert!(editor.set_image_dark(id, dark));
+            for (kind, on) in [
+                (SelectionControlKind::DarkPaper, dark),
+                (SelectionControlKind::Crop, false),
+            ] {
+                assert_eq!(selection_control_is_active(kind, &state, &editor), on);
+            }
+        }
+
+        // Assert: the ordinary bar for anything else.
+        let rect = (Vec2::new(900.0, 560.0), Vec2::new(1000.0, 640.0));
+        let mut only_rect = editor_with_viewport(viewport);
+        draw_selected_rect(&mut only_rect, rect.0, rect.1);
+        let (mut two_images, _) = editor_with_image();
+        add_image(&mut two_images, Vec2::new(440.0, 540.0));
+        two_images.apply(Command::SelectAll);
+        let (mut mixed, _) = editor_with_image();
+        draw_selected_rect(&mut mixed, rect.0, rect.1);
+        for (editor, selected) in [(only_rect, 1), (two_images, 2), (mixed, 2)] {
+            assert_eq!(editor.selection().len(), selected);
+            assert_eq!(
+                kinds(&editor),
+                [
+                    SelectionControlKind::Duplicate,
+                    SelectionControlKind::Copy,
+                    SelectionControlKind::Cut,
+                    SelectionControlKind::ToggleColor,
+                    SelectionControlKind::Lock,
+                    SelectionControlKind::Delete,
+                    SelectionControlKind::ToggleOverflow,
+                ]
+            );
+        }
     }
 
     #[test]

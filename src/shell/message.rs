@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::core::command::Command;
+use crate::core::document::ShapeId;
 use crate::shell::export::ExportError;
 use crate::shell::export_menu::ExportRequest;
 
@@ -46,6 +47,13 @@ pub enum MessageAction {
     RestoreDrawing,
     /// Stop adding the pages of a PDF (T254).
     StopPdf,
+    /// Unlock the image `id` of page `page` (T257).
+    Unlock {
+        /// The locked image.
+        id: ShapeId,
+        /// The page it is on, from 0.
+        page: usize,
+    },
 }
 
 impl MessageAction {
@@ -59,6 +67,7 @@ impl MessageAction {
             | Self::ExportSvgAgain
             | Self::ExportAgain(_) => "Try again",
             Self::StopPdf => "Stop",
+            Self::Unlock { .. } => "Unlock",
         }
     }
 
@@ -70,7 +79,9 @@ impl MessageAction {
             Self::SaveAgain => Some(Command::SaveFile),
             Self::ExportPngAgain => Some(Command::ExportView),
             Self::ExportSvgAgain => Some(Command::ExportSvg),
-            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf => None,
+            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf | Self::Unlock { .. } => {
+                None
+            }
         }
     }
 }
@@ -147,6 +158,12 @@ impl Message {
             revision,
             page: shown,
         })
+    }
+
+    /// The locked image `id` of page `page` was tapped.
+    #[must_use]
+    pub fn image_locked(id: ShapeId, page: usize) -> Self {
+        Self::done("It is locked.").with_action(MessageAction::Unlock { id, page })
     }
 
     /// A file was written at `path`: names its folder and the file.
@@ -275,10 +292,14 @@ impl MessageBoard {
 
     /// Closes an Undo message made for another revision or page.
     pub fn drop_stale(&mut self, revision: u64, page: usize) {
-        let stale = matches!(
-            self.message.as_ref().and_then(|message| message.action),
-            Some(MessageAction::Undo { revision: made, page: on }) if (made, on) != (revision, page)
-        );
+        let stale = match self.message.as_ref().and_then(|message| message.action) {
+            Some(MessageAction::Undo {
+                revision: made,
+                page: on,
+            }) => (made, on) != (revision, page),
+            Some(MessageAction::Unlock { page: on, .. }) => on != page,
+            _ => false,
+        };
         if stale {
             self.close();
         }
@@ -508,6 +529,29 @@ mod tests {
             // Assert
             assert_eq!(board.message(), Some(&other));
             assert!(!board.tick(start));
+        }
+    }
+
+    /// T257 AC-5.
+    #[test]
+    fn unlock_message_is_dropped_on_another_page() {
+        let id = crate::core::document::ShapeId(4);
+        let message = Message::image_locked(id, 1);
+        let unlock = MessageAction::Unlock { id, page: 1 };
+        assert_eq!(message, Message::done("It is locked.").with_action(unlock));
+        assert_eq!((unlock.label(), unlock.command()), ("Unlock", None));
+
+        // It belongs to a page, not to a revision.
+        for (revision, page, stays) in [(7, 1, true), (8, 1, true), (7, 0, false), (7, 2, false)] {
+            // Arrange
+            let mut board = MessageBoard::default();
+            board.show(message.clone(), Instant::now());
+
+            // Act
+            board.drop_stale(revision, page);
+
+            // Assert
+            assert_eq!(board.message().is_some(), stays, "{revision} {page}");
         }
     }
 

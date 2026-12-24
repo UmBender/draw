@@ -45,6 +45,7 @@ use crate::core::snapshot_image::{self, ImagePlan};
 use crate::core::svg::document_to_svg;
 use crate::core::tools::Overlay;
 use crate::core::tools::eraser::ERASER_TOLERANCE_PX;
+use crate::core::tools::select::HIT_TOLERANCE_PX;
 use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
@@ -63,6 +64,7 @@ use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
+use crate::shell::image_edit::{self, CropEdit};
 use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
@@ -735,6 +737,19 @@ fn earliest_wake(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
 /// Routes a single-finger [`TouchSample`] directly to the adaptive tablet UI
 /// when it lands on (or is already captured by) a UI surface. Returns
 /// `Some(dirty)` when the sample was consumed by the UI.
+/// Whether a finger at `pos` is for an image: the open crop, or else a corner
+/// handle of the selected image, also when fingers do not draw (T257).
+fn hits_image_ui(editor: &Editor, shell: &TabletShell, dpi: f32, pos: Vec2) -> bool {
+    let metrics = TouchMetrics::for_dpi(dpi);
+    if let Some(edit) = &shell.crop {
+        return image_edit::hits(edit, editor, shell.insets, metrics, pos);
+    }
+    image_edit::selected_image(editor).is_some()
+        && editor.selection_handles().is_some_and(|handles| {
+            tablet_ui::hit_selection_handle(&handles, pos, metrics).is_some()
+        })
+}
+
 fn try_route_finger_to_tablet_ui(
     editor: &mut Editor,
     state: &mut InputState,
@@ -782,7 +797,8 @@ fn try_route_finger_to_tablet_ui(
                     editor,
                     pos,
                 )
-                || state.tablet_shell.message_at(editor, pos).is_some();
+                || state.tablet_shell.message_at(editor, pos).is_some()
+                || hits_image_ui(editor, &state.tablet_shell, safe_dpi, pos);
             if on_ui && state.ui_finger_id.is_none() {
                 state.ui_finger_id = Some(sample.pointer_id);
                 true
@@ -2514,6 +2530,11 @@ pub struct TabletShell {
     export_sent: Option<SentExport>,
     /// The drawings screen, while it is open (T247).
     pub drawings: Option<DrawingsScreen>,
+    /// The crop of an image, while it is open (T257).
+    pub crop: Option<CropEdit>,
+    /// A press that may be a tap on a locked image: the image and where the
+    /// press was (T257).
+    lock_press: Option<(ShapeId, Vec2)>,
     /// The last deleted drawing, for *Undo* (T247).
     pub trashed: Option<Trashed>,
     /// What the screen asked for, until the loop does it (T247).
@@ -2672,6 +2693,8 @@ impl TabletShell {
             export_asked: None,
             export_sent: None,
             drawings: None,
+            crop: None,
+            lock_press: None,
             trashed: None,
             drawing_asked: None,
             open_drawing: OpenDrawing::default(),
@@ -2939,11 +2962,94 @@ fn tap_message(
             if let Some(doc) = shell.pdf.stop() {
                 shell.pdf_closing = Some(doc);
             }
+        } else if let MessageAction::Unlock { id, page } = action {
+            if editor.page() == page {
+                editor.unlock_image(id);
+            }
         } else if let Some(command) = action.command() {
             apply_editor(editor, command, effects);
         }
     }
     true
+}
+
+/// Switches the dark paper of the one selected image. Returns whether it did.
+fn toggle_dark_paper(editor: &mut Editor) -> bool {
+    let Some(id) = image_edit::selected_image(editor) else {
+        return false;
+    };
+    let dark = matches!(
+        editor.document().get(id),
+        Some(Shape::Image { dark: true, .. })
+    );
+    editor.set_image_dark(id, !dark)
+}
+
+/// Follows a press that may be a tap on a locked image (T257). Returns that
+/// image when `event` releases such a tap.
+fn watch_locked_tap(
+    editor: &Editor,
+    shell: &mut TabletShell,
+    event: &InputEvent,
+) -> Option<ShapeId> {
+    match *event {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods,
+        } => {
+            let idle = mods == Modifiers::NONE
+                && editor.tool() == Tool::Select
+                && editor.text_edit().is_none();
+            shell.lock_press = idle
+                .then(|| locked_image_at(editor, pos))
+                .flatten()
+                .map(|id| (id, pos));
+            None
+        }
+        InputEvent::PointerMove { pos, .. } => {
+            if let Some((_, from)) = shell.lock_press
+                && (pos - from).length() > HIT_TOLERANCE_PX
+            {
+                shell.lock_press = None;
+            }
+            None
+        }
+        InputEvent::PointerUp {
+            button: PointerButton::Left,
+            ..
+        } => shell.lock_press.take().map(|(id, _)| id),
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyDown { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_)
+        | InputEvent::Resize { .. } => None,
+    }
+}
+
+/// The topmost locked shape under `pos` (on screen), when it is an image and
+/// no unlocked shape is there.
+fn locked_image_at(editor: &Editor, pos: Vec2) -> Option<ShapeId> {
+    let camera = editor.camera();
+    let at = camera.screen_to_world(pos);
+    let tol = camera.world_len(HIT_TOLERANCE_PX);
+    let doc = editor.document();
+    let mut top = None;
+    for (id, shape) in doc.shapes() {
+        if shape.hit(at, tol) {
+            if !doc.is_locked(id) {
+                return None;
+            }
+            top = Some((id, shape));
+        }
+    }
+    top.filter(|(_, shape)| matches!(shape, Shape::Image { .. }))
+        .map(|(id, _)| id)
 }
 
 /// Routes one [`InputEvent`] through either the adaptive tablet touch
@@ -2958,6 +3064,8 @@ pub fn dispatch_with_shell(
     if !shell.enabled {
         return dispatch(editor, event, effects);
     }
+
+    image_edit::drop_stale(&mut shell.crop, editor);
 
     if editor.palette().is_some() && shell.drawings.is_none() {
         return dispatch_touch_palette(editor, shell, event, effects);
@@ -3002,6 +3110,14 @@ pub fn dispatch_with_shell(
         return drawing_menu::handle_rename(shell, &event, editor.viewport());
     }
 
+    // The window and the view still reach the editor.
+    if shell.crop.is_some()
+        && !matches!(event, InputEvent::Resize { .. } | InputEvent::Scroll { .. })
+    {
+        let metrics = TouchMetrics::for_dpi(shell.dpi);
+        return image_edit::handle(&mut shell.crop, editor, shell.insets, metrics, &event);
+    }
+
     if !matches!(event, InputEvent::Resize { .. })
         && let Some(panel) = shell.pages.take()
     {
@@ -3024,6 +3140,17 @@ pub fn dispatch_with_shell(
     );
     // Opening the menu writes what waits, so *Saved* is true when shown.
     shell.save_asked |= !was_open && shell.ui.popover == ActivePopover::Drawing;
+    serve_route(editor, shell, route, effects)
+}
+
+/// Does what [`tablet_ui::route`] decided for an event. Returns whether the
+/// view needs a redraw.
+fn serve_route(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    route: TabletRoute,
+    effects: &mut Vec<Effect>,
+) -> bool {
     match route {
         TabletRoute::Forward(ev) => {
             shell.canvas_pressed |= matches!(
@@ -3041,9 +3168,15 @@ pub fn dispatch_with_shell(
                             == Some(crate::core::command::Command::ClearAll)
                 );
             let before = editor.document_revision();
+            let tapped = watch_locked_tap(editor, shell, &ev);
             let dirty = step_editor(editor, ev, effects);
             if clears {
                 say_if_cleared(editor, shell, before);
+            }
+            if let Some(id) = tapped {
+                let message = Message::image_locked(id, editor.page());
+                shell.messages.show(message, Instant::now());
+                return true;
             }
             dirty
         }
@@ -3056,6 +3189,11 @@ pub fn dispatch_with_shell(
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
         TabletRoute::OpenPages => open_pages(editor, shell, effects),
+        TabletRoute::CropImage => {
+            shell.crop = CropEdit::open(editor);
+            true
+        }
+        TabletRoute::ToggleDarkPaper => toggle_dark_paper(editor),
         TabletRoute::TexInsert { text, back } => {
             shell.ime_restart = true;
             insert_tex(editor, text, back, effects)
@@ -3862,15 +4000,19 @@ fn draw_tablet_chrome<G: Gpu>(
             std::time::SystemTime::now(),
         );
     } else {
-        tablet_ui::draw(
-            ctx,
-            editor,
-            viewport,
-            tablet_shell.insets,
-            TouchMetrics::for_dpi(tablet_shell.dpi),
-            &tablet_shell.ui,
-            &tablet_shell.open_drawing,
-        );
+        if let Some(edit) = &tablet_shell.crop {
+            image_edit::draw(ctx, edit, editor, viewport, tablet_shell.insets);
+        } else {
+            tablet_ui::draw(
+                ctx,
+                editor,
+                viewport,
+                tablet_shell.insets,
+                TouchMetrics::for_dpi(tablet_shell.dpi),
+                &tablet_shell.ui,
+                &tablet_shell.open_drawing,
+            );
+        }
         if let Some(panel) = &tablet_shell.pages {
             pages_panel::draw(
                 ctx,
@@ -3954,7 +4096,9 @@ fn draw_overlay<G: Gpu>(
         batch.line(top, bottom, CARET_WIDTH_PX, color);
         batch.finish();
     }
+    // The crop draws its own outline and handles.
     if editor.active_gesture().is_none()
+        && tablet_shell.crop.is_none()
         && let Some(bounds) = editor.selection_bounds()
     {
         ctx.draw_selection(bounds, camera);
@@ -8548,6 +8692,252 @@ mod tests {
         for call in ["drawings_asked", "There is no folder for drawings"] {
             assert!(code.contains(call), "app.rs does not use {call}");
         }
+    }
+
+    // ---- images (T257) -------------------------------------------------------
+
+    use crate::core::document::ShapeId;
+    use crate::core::geom::Aabb;
+    use crate::core::shape::Shape;
+    use crate::shell::image_edit::{self, CropButton, CropEdit, testkit::add_image};
+    use crate::shell::tablet_ui::SelectionControlKind;
+
+    /// One image from (440, 300) to (840, 500), the Select tool, and fingers
+    /// that do not draw.
+    fn image_rig(selected: bool) -> (ImeRig, ShapeId) {
+        let mut rig = ImeRig::new(true);
+        let id = add_image(&mut rig.editor, Vec2::new(440.0, 300.0));
+        if selected {
+            rig.editor.apply(Command::SelectAll);
+            assert_eq!(rig.editor.selection(), [id]);
+        }
+        assert!(!rig.state.tablet_shell.finger_draws);
+        (rig, id)
+    }
+
+    /// Locks every shape and selects nothing.
+    fn lock_all(rig: &mut ImeRig) {
+        rig.editor.apply(Command::SelectAll);
+        assert!(rig.editor.apply(Command::LockSelection));
+        rig.editor.apply(Command::SetTool(Tool::Select));
+        rig.editor.apply(Command::Cancel);
+        assert_eq!(rig.editor.selection(), []);
+    }
+
+    fn first_shape(rig: &ImeRig) -> Shape {
+        must(rig.editor.document().shapes().next(), "shape")
+            .1
+            .clone()
+    }
+
+    fn first_bounds(rig: &ImeRig) -> Aabb {
+        first_shape(rig).bounds()
+    }
+
+    fn finger_drag(rig: &mut ImeRig, from: Vec2, to: Vec2) {
+        use draw_sys::android::input::MotionAction;
+
+        for (action, pos, time_ms) in [
+            (MotionAction::Down, from, 1_000),
+            (MotionAction::Move, from + (to - from) * 0.5, 1_020),
+            (MotionAction::Move, to, 1_040),
+            (MotionAction::Up, to, 1_060),
+        ] {
+            rig.queue_touch(action, ToolType::Finger, pos, time_ms);
+            rig.frame();
+        }
+    }
+
+    /// Centre of a button of the selection bar.
+    fn bar_spot(rig: &ImeRig, kind: SelectionControlKind) -> Vec2 {
+        let (viewport, shell) = (rig.editor.viewport(), &rig.state.tablet_shell);
+        let dock = tablet_ui::layout_dock(viewport, shell.insets, &shell.ui, &rig.editor);
+        let bar =
+            tablet_ui::layout_selection_bar(viewport, shell.insets, &dock, &shell.ui, &rig.editor);
+        let bar = must(bar, "selection bar");
+        let control = bar.controls.iter().find(|c| c.kind == kind);
+        must(control, "button").rect.center()
+    }
+
+    #[test]
+    fn finger_takes_the_corner_of_an_image() {
+        // Arrange: a selected rectangle.
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+        rig.editor.apply(Command::SetTool(Tool::Select));
+        rig.editor.apply(Command::SelectAll);
+        let before = first_shape(&rig);
+
+        // Act, Assert: a finger does not take its corner.
+        finger_drag(&mut rig, Vec2::new(500.0, 460.0), Vec2::new(600.0, 560.0));
+        assert_eq!(first_shape(&rig), before);
+
+        // Arrange: a selected image.
+        let (mut rig, id) = image_rig(true);
+        let before = first_shape(&rig);
+        let camera = *rig.editor.camera();
+
+        // Act: from 20 dp off the corner on both axes.
+        finger_drag(&mut rig, Vec2::new(860.0, 520.0), Vec2::new(960.0, 570.0));
+
+        // Assert
+        let bounds = first_bounds(&rig);
+        assert!(bounds.min.approx_eq(before.bounds().min, 1e-2));
+        assert!(bounds.max.x > 900.0, "{bounds:?}");
+        assert_eq!(*rig.editor.camera(), camera);
+        assert_eq!(rig.editor.selection(), [id]);
+        assert!(rig.editor.apply(Command::Undo));
+        assert_eq!(first_shape(&rig), before);
+    }
+
+    #[test]
+    fn finger_drags_a_side_of_the_crop() {
+        // Arrange: the crop opened with its button.
+        let (mut rig, id) = image_rig(true);
+        let spot = bar_spot(&rig, SelectionControlKind::Crop);
+        tap_at(&mut rig, spot);
+        let revision = rig.editor.document_revision();
+        let camera = *rig.editor.camera();
+        let layout = |rig: &ImeRig| {
+            let shell = &rig.state.tablet_shell;
+            let edit = must(shell.crop.as_ref(), "crop");
+            assert_eq!(edit.id(), id);
+            let found = image_edit::layout(edit, &rig.editor, rig.editor.viewport(), shell.insets);
+            must(found, "layout")
+        };
+
+        // Act: the left side, from 10 dp off its handle.
+        let from = layout(&rig).handles[0] + Vec2::new(10.0, 0.0);
+        finger_drag(&mut rig, from, from + Vec2::new(100.0, 0.0));
+
+        // Assert: only the pending crop changed.
+        let pending = rig.state.tablet_shell.crop.as_ref().map(CropEdit::crop);
+        let pending = must(pending, "crop");
+        assert!(pending.min().approx_eq(Vec2::new(0.25, 0.0), 1e-3));
+        assert!(pending.max().approx_eq(Vec2::new(1.0, 1.0), 1e-3));
+        assert_eq!(rig.editor.document_revision(), revision);
+        assert_eq!(*rig.editor.camera(), camera);
+
+        // Act, Assert: a finger taps Done.
+        let buttons = layout(&rig).buttons;
+        let done = buttons.iter().find(|(kind, _)| *kind == CropButton::Done);
+        rig.tap(ToolType::Finger, must(done, "Done").1.center(), 3_000);
+        assert_eq!(rig.state.tablet_shell.crop, None);
+        let bounds = first_bounds(&rig);
+        assert!(bounds.min.approx_eq(Vec2::new(540.0, 300.0), 1e-1));
+        assert!(bounds.max.approx_eq(Vec2::new(840.0, 500.0), 1e-1));
+    }
+
+    #[test]
+    fn dark_paper_button_switches_the_image() {
+        let (mut rig, id) = image_rig(true);
+        for on in [true, false] {
+            // Act
+            let spot = bar_spot(&rig, SelectionControlKind::DarkPaper);
+            tap_at(&mut rig, spot);
+
+            // Assert
+            let shape = first_shape(&rig);
+            assert!(matches!(shape, Shape::Image { dark, .. } if dark == on));
+            let ui = &rig.state.tablet_shell.ui;
+            let kind = SelectionControlKind::DarkPaper;
+            let active = tablet_ui::selection_control_is_active(kind, ui, &rig.editor);
+            assert_eq!(active, on);
+            assert_eq!(rig.editor.selection(), [id]);
+        }
+    }
+
+    #[test]
+    fn locked_image_offers_unlock() {
+        for tool in [None, Some(ToolType::Stylus)] {
+            // Arrange: two locked images.
+            let (mut rig, id) = image_rig(false);
+            let other = add_image(&mut rig.editor, Vec2::new(440.0, 540.0));
+            lock_all(&mut rig);
+            let revision = rig.editor.document_revision();
+            let tap = |rig: &mut ImeRig, pos, time_ms| match tool {
+                Some(tool) => rig.tap(tool, pos, time_ms),
+                None => rig.click(pos),
+            };
+
+            // Act
+            tap(&mut rig, Vec2::new(640.0, 400.0), 1_000);
+
+            // Assert: it only says so.
+            let expected = Message::image_locked(id, 0);
+            let shown = rig.state.tablet_shell.messages.message();
+            assert_eq!(shown, Some(&expected), "{tool:?}");
+            assert_eq!(rig.editor.document_revision(), revision);
+            assert_eq!(rig.editor.selection(), []);
+
+            // Act: the button.
+            let (button, _) = message_spots(&rig);
+            tap(&mut rig, button, 3_000);
+
+            // Assert: that image only, selected, in one step.
+            assert_eq!(said(&rig), None, "{tool:?}");
+            assert!(!rig.editor.document().is_locked(id));
+            assert!(rig.editor.document().is_locked(other));
+            assert_eq!(rig.editor.selection(), [id]);
+            assert!(rig.editor.apply(Command::Undo));
+            assert!(rig.editor.document().is_locked(id));
+            assert!(rig.editor.document().is_locked(other));
+        }
+    }
+
+    #[test]
+    fn locked_image_stays_quiet() {
+        let (from, to) = (Vec2::new(640.0, 400.0), Vec2::new(700.0, 440.0));
+
+        // The pen draws over it.
+        let (mut rig, _) = image_rig(false);
+        lock_all(&mut rig);
+        rig.editor.apply(Command::SetTool(Tool::Pen));
+        rig.drag(RawButton::Left, from, to);
+        assert_eq!((rig.editor.document().len(), said(&rig)), (2, None));
+
+        // A drag that starts on it, also one that comes back.
+        let (mut rig, _) = image_rig(false);
+        lock_all(&mut rig);
+        rig.drag(RawButton::Left, from, to);
+        assert_eq!(said(&rig), None);
+        send(&mut rig, press_at(from));
+        for pos in [to, from] {
+            let mods = Modifiers::NONE;
+            send(&mut rig, InputEvent::PointerMove { pos, mods });
+        }
+        let lift = InputEvent::PointerUp {
+            pos: from,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        };
+        send(&mut rig, lift);
+        assert_eq!(said(&rig), None);
+
+        // A tap on the edge of an unlocked rectangle, above and below it.
+        draw_rect(&mut rig.editor);
+        rig.editor.apply(Command::SetTool(Tool::Select));
+        let rect = rig.editor.document().topmost_unlocked_where(|_| true);
+        let rect = must(rect, "rectangle");
+        for y in [400.0, 430.0] {
+            rig.editor.apply(Command::Cancel);
+            assert_eq!(rig.editor.selection(), []);
+            tap_at(&mut rig, Vec2::new(500.0, y));
+            assert_eq!(rig.editor.selection(), [rect]);
+            assert_eq!(said(&rig), None);
+            rig.editor.apply(Command::SelectionToBottom);
+        }
+
+        // A locked rectangle, beside the image and above it.
+        let (mut rig, _) = image_rig(false);
+        draw_rect(&mut rig.editor);
+        lock_all(&mut rig);
+        for x in [320.0, 500.0] {
+            tap_at(&mut rig, Vec2::new(x, 400.0));
+            assert_eq!(said(&rig), None, "{x}");
+        }
+        tap_at(&mut rig, Vec2::new(700.0, 400.0));
+        assert_eq!(said(&rig), Some("It is locked."));
     }
 
     // ---- export menu (T244) --------------------------------------------------

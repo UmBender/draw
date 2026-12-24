@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::core::background::{
     BackgroundError, DecodedImage, ImageKey, dark_pixel, decode_png, is_opaque,
 };
-use crate::core::geom::Vec2;
+use crate::core::geom::{Aabb, Vec2};
 
 /// A checked PNG and its size, without its pixels (ADR-T252-1).
 ///
@@ -151,6 +151,35 @@ impl Crop {
     pub const fn max(&self) -> Vec2 {
         self.max
     }
+
+    /// Box of the whole image, when `shown` is the box of this crop.
+    #[must_use]
+    pub fn whole_box(self, shown: Aabb) -> Aabb {
+        let size = Vec2::new(
+            (shown.max.x - shown.min.x) / (self.max.x - self.min.x),
+            (shown.max.y - shown.min.y) / (self.max.y - self.min.y),
+        );
+        let min = Vec2::new(
+            shown.min.x - size.x * self.min.x,
+            shown.min.y - size.y * self.min.y,
+        );
+        Aabb {
+            min,
+            max: Vec2::new(min.x + size.x, min.y + size.y),
+        }
+    }
+
+    /// Box of this crop, when `whole` is the box of the whole image.
+    #[must_use]
+    pub fn shown_box(self, whole: Aabb) -> Aabb {
+        let size = Vec2::new(whole.max.x - whole.min.x, whole.max.y - whole.min.y);
+        let at =
+            |part: Vec2| Vec2::new(whole.min.x + size.x * part.x, whole.min.y + size.y * part.y);
+        Aabb {
+            min: at(self.min),
+            max: at(self.max),
+        }
+    }
 }
 
 /// Images for the tests of every module.
@@ -205,7 +234,7 @@ mod tests {
     use super::testkit::{data, grey_png};
     use super::*;
     use crate::core::background::{BackgroundError, MAX_BACKGROUND_SIDE};
-    use crate::core::geom::Vec2;
+    use crate::core::geom::{Aabb, Vec2};
 
     fn v(x: f32, y: f32) -> Vec2 {
         Vec2::new(x, y)
@@ -246,6 +275,35 @@ mod tests {
 
         assert_eq!(Crop::new(v(0.0, 0.0), v(1.0, 1.0)), Some(Crop::FULL));
         assert_eq!(Crop::default(), Crop::FULL);
+    }
+
+    /// T257 AC-3.
+    #[test]
+    fn whole_box_and_shown_box_are_inverse() {
+        // Arrange: a whole image of 400 × 200.
+        let whole = Aabb::from_corners(v(-100.0, 50.0), v(300.0, 250.0));
+        for (min, max, shown_min, shown_max) in [
+            (v(0.0, 0.0), v(1.0, 1.0), whole.min, whole.max),
+            (v(0.25, 0.5), v(0.75, 1.0), v(0.0, 150.0), v(200.0, 250.0)),
+            (
+                v(0.0, 0.0),
+                v(0.125, 0.25),
+                v(-100.0, 50.0),
+                v(-50.0, 100.0),
+            ),
+        ] {
+            let crop = Crop::new(min, max).unwrap_or_else(|| panic!("{min:?} {max:?}"));
+
+            // Act
+            let shown = crop.shown_box(whole);
+            let back = crop.whole_box(shown);
+
+            // Assert
+            assert!(shown.min.approx_eq(shown_min, 1e-3), "{crop:?} {shown:?}");
+            assert!(shown.max.approx_eq(shown_max, 1e-3), "{crop:?} {shown:?}");
+            assert!(back.min.approx_eq(whole.min, 1e-2), "{crop:?} {back:?}");
+            assert!(back.max.approx_eq(whole.max, 1e-2), "{crop:?} {back:?}");
+        }
     }
 
     #[test]

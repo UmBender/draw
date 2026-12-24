@@ -9,6 +9,7 @@ use crate::core::editor::Editor;
 use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::shell::app::{TabletShell, step_editor};
 use crate::shell::drawing_store::DrawingStore;
+use crate::shell::image_edit::{self, CropEdit};
 use crate::shell::message::MessageTap;
 use crate::shell::pages_panel::PagesPanel;
 use crate::shell::pdf_chooser::PdfFlow;
@@ -67,7 +68,8 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
             .message()
             .is_some_and(|message| message.action.is_some())
     };
-    if editor.active_gesture().is_some() || shell.ui.dragging_grip || touching {
+    let cropping = shell.crop.as_ref().is_some_and(CropEdit::is_dragging);
+    if editor.active_gesture().is_some() || shell.ui.dragging_grip || cropping || touching {
         BackLayer::Gesture
     } else if matches!(shell.pdf, PdfFlow::Choosing(_)) {
         BackLayer::Menu
@@ -80,8 +82,9 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
         } else {
             BackLayer::Drawings
         }
-    } else if shell.renaming.is_some() {
-        // The field of the canvas takes every event, above the rest.
+    } else if shell.renaming.is_some() || shell.crop.is_some() {
+        // The field of the canvas, and then the crop, take every event, above
+        // the rest.
         BackLayer::Menu
     } else if let Some(panel) = &shell.pages {
         if panel.menu.is_some() {
@@ -117,6 +120,7 @@ pub fn back(
     shell
         .messages
         .drop_stale(editor.document_revision(), editor.page());
+    image_edit::drop_stale(&mut shell.crop, editor);
     let escape = InputEvent::KeyDown {
         key: Key::Escape,
         mods: Modifiers::NONE,
@@ -141,6 +145,7 @@ pub fn back(
             }
         }
         BackLayer::Menu if shell.renaming.is_some() => shell.renaming = None,
+        BackLayer::Menu if shell.crop.is_some() => shell.crop = None,
         BackLayer::Menu if editor.palette().is_some() || editor.sheet().is_some() => {
             step_editor(editor, escape, effects);
         }
@@ -757,6 +762,67 @@ mod tests {
 
         // Assert
         assert_eq!(platform.leaves, 1);
+    }
+
+    // ---- T257 crop ----------------------------------------------------------
+
+    #[test]
+    fn back_cancels_the_crop() {
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        use crate::shell::app::dispatch_with_shell;
+        use crate::shell::image_edit::{self, CropEdit, testkit::editor_with_image};
+
+        // Arrange: the left side of the crop is held and moved.
+        let mut rig = Rig::new();
+        let (editor, id) = editor_with_image();
+        rig.editor = editor;
+        rig.shell.crop = CropEdit::open(&rig.editor);
+        let revision = rig.editor.document_revision();
+        let layout = rig.shell.crop.as_ref().and_then(|edit| {
+            let viewport = rig.editor.viewport();
+            image_edit::layout(edit, &rig.editor, viewport, SafeInsets::default())
+        });
+        let from = layout.unwrap_or_else(|| panic!("no layout")).handles[0];
+        let to = from + Vec2::new(100.0, 0.0);
+        let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+        for event in [
+            InputEvent::PointerDown {
+                pos: from,
+                button,
+                mods,
+            },
+            InputEvent::PointerMove { pos: to, mods },
+        ] {
+            dispatch_with_shell(&mut rig.editor, &mut rig.shell, event, &mut rig.effects);
+        }
+
+        // Act, Assert: Back is ignored during the drag.
+        let held = rig.shell.crop.clone();
+        assert!(held.as_ref().is_some_and(CropEdit::is_dragging));
+        assert_eq!(rig.topmost(), BackLayer::Gesture);
+        assert_eq!(rig.back(), BackOutcome::Ignored);
+        assert_eq!(rig.shell.crop, held);
+
+        // Act, Assert: then it closes only the crop.
+        let lift = InputEvent::PointerUp {
+            pos: to,
+            button,
+            mods,
+        };
+        dispatch_with_shell(&mut rig.editor, &mut rig.shell, lift, &mut rig.effects);
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.crop, None);
+        assert_eq!(rig.editor.document_revision(), revision);
+        assert_eq!(rig.editor.selection(), [id]);
+        assert_eq!(rig.topmost(), BackLayer::Selection);
+
+        // Act, Assert: a crop without its image is no layer.
+        rig.shell.crop = CropEdit::open(&rig.editor);
+        assert!(rig.editor.apply(Command::DeleteSelection));
+        assert_eq!(rig.back(), BackOutcome::OpenDrawings);
+        assert_eq!(rig.shell.crop, None);
     }
 
     // ---- AC-5 gesture -------------------------------------------------------
