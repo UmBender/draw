@@ -394,6 +394,32 @@ fn regression_T194_nightly_e2e_installs_every_e2e_tool() {
     }
 }
 
+/// T75: with a stale cache the nightly job compiled the release build inside
+/// the memory limit of `e2e.sh`, which is meant for the cases, and was killed.
+#[test]
+#[allow(non_snake_case)] // `regression_<ID>_<slug>` (Workflow)
+fn regression_T75_nightly_builds_e2e_outside_the_memory_limit() {
+    // Arrange
+    let nightly = read(".github/workflows/nightly.yml");
+
+    // Act
+    let build = nightly.find("- run: cargo test --release --test e2e --no-run");
+    let run = nightly.find("- run: scripts/e2e.sh");
+
+    // Assert
+    assert!(build.is_some() && build < run, "{build:?} {run:?}");
+}
+
+/// T236: tests of draw-sys that read or write files stopped Miri, which
+/// isolates a program from the file system unless told not to.
+#[test]
+#[allow(non_snake_case)] // `regression_<ID>_<slug>` (Workflow)
+fn regression_T236_miri_may_use_files() {
+    let script = read("scripts/unsafe-tests.sh");
+
+    assert!(script.contains("-Zmiri-disable-isolation"), "{script}");
+}
+
 /// T194: the X11 run needs the libraries the X11 backend loads.
 #[test]
 fn nightly_e2e_installs_the_runtime_libraries() {
