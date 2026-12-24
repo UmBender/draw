@@ -1,7 +1,7 @@
 ---
 id: T233
 title: PDF pages as backgrounds
-status: todo
+status: ready
 wave: 106
 branch: task/T233-pdf-pages-as-backgrounds
 depends_on: [T228, T227, T254]

@@ -1,7 +1,7 @@
 ---
 id: T242
 title: Files out of the app on Android
-status: review
+status: done
 wave: 112
 branch: task/T242-files-out-of-the-app-on-android
 depends_on: [T241]

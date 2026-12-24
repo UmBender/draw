@@ -1,7 +1,7 @@
 ---
 id: T262
 title: Tool options on a second tap
-status: todo
+status: ready
 wave: 132
 branch: task/T262-tool-options-on-a-second-tap
 depends_on: [T259]

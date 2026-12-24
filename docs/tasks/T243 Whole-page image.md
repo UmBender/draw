@@ -1,7 +1,7 @@
 ---
 id: T243
 title: Whole-page image
-status: review
+status: done
 wave: 113
 branch: task/T243-whole-page-image
 depends_on: [T242]

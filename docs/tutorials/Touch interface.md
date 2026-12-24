@@ -99,7 +99,7 @@ Design choices are recorded in
   around each handle from `Editor::selection_handles()` and returns the nearest
   matching `(index, center)`.
 
-### 2. Adaptive dock, popovers, selection bar, and page drawer (`src/shell/tablet_ui.rs`)
+### 2. Adaptive dock, popovers, selection bar, and page buttons (`src/shell/tablet_ui.rs`)
 
 - `SizeClass::from_width_dp` maps `>= 840.0` to `Expanded`, `600.0..840.0` to
   `Medium`, and `< 600.0` (including non-finite widths) to `Compact`.
@@ -109,12 +109,11 @@ Design choices are recorded in
   island inside `safe_rect`. Dragging `DockControlKind::Grip` calls
   `snap_dock_edge(pos, safe)` to move the dock cleanly between edges.
 - `layout_popover` computes one mutually exclusive `ActivePopover` (`Style`,
-  `Shapes`, `Zoom`, or `Pages`) anchored to the dock and clamped inside
-  `safe_rect`. In `ActivePopover::Pages`, `PageDrawerLayout` builds `PAGE_BUTTONS`
-  (6) `48 dp+` tiles tagged `PageTileState::{Current, Used, Empty}` from
-  `Editor::page()` and `Editor::page_has_shapes(i)`, alongside
-  `BackgroundSummary::from_image(editor.background())` (`T228`) with a
-  dot-grid toggle and Clear background button.
+  `Shapes`, `Zoom`, `Export`, `Drawing`, or `Insert`) anchored to the dock and
+  clamped inside `safe_rect`.
+- `layout_page_buttons` puts `‹ n/m ›` in a bottom corner inside the safe area;
+  the number opens the **Pages** panel (`src/shell/pages_panel.rs`), with a
+  preview of every page.
 - `layout_selection_bar` returns `Some(SelectionBarLayout)` only when the
   selection is non-empty and no gesture drag, text edit, or command palette is
   active. It positions the bar above the selection bounds, flips below if the

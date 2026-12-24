@@ -1,7 +1,7 @@
 ---
 id: T253
 title: PDF pages from Android
-status: review
+status: done
 wave: 123
 branch: task/T253-pdf-pages-from-android
 depends_on: [T252]

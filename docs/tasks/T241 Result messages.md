@@ -1,7 +1,7 @@
 ---
 id: T241
 title: Result messages
-status: review
+status: done
 wave: 111
 branch: task/T241-result-messages
 depends_on: [T240]

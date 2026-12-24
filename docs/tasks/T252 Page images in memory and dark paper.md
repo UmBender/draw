@@ -1,7 +1,7 @@
 ---
 id: T252
 title: Page images in memory and dark paper
-status: review
+status: done
 wave: 122
 branch: task/T252-page-images-in-memory-and-dark-paper
 depends_on: [T251]

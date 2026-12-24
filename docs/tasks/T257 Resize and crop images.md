@@ -1,7 +1,7 @@
 ---
 id: T257
 title: Resize and crop images
-status: review
+status: done
 wave: 127
 branch: task/T257-resize-and-crop-images
 depends_on: [T256]

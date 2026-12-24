@@ -1,7 +1,7 @@
 ---
 id: T265
 title: Command list for touch
-status: todo
+status: ready
 wave: 135
 branch: task/T265-command-list-for-touch
 depends_on: [T259]

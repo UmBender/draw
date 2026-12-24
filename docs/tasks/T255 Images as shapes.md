@@ -1,7 +1,7 @@
 ---
 id: T255
 title: Images as shapes
-status: review
+status: done
 wave: 125
 branch: task/T255-images-as-shapes
 depends_on: [T254]

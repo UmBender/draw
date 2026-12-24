@@ -1,7 +1,7 @@
 ---
 id: T250
 title: Page operations
-status: review
+status: done
 wave: 120
 branch: task/T250-page-operations
 depends_on: [T249]

@@ -1,7 +1,7 @@
 ---
 id: T261
 title: System clipboard on Android
-status: todo
+status: ready
 wave: 131
 branch: task/T261-system-clipboard-on-android
 depends_on: [T259]

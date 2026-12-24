@@ -1,7 +1,7 @@
 ---
 id: T248
 title: Drawing menu on the name
-status: review
+status: done
 wave: 118
 branch: task/T248-drawing-menu-on-the-name
 depends_on: [T247]

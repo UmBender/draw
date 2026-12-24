@@ -87,6 +87,30 @@ All notable changes to draw are listed here. The format follows
 - On Android the Text tool opens the soft keyboard, and a TeX bar above it
   (`$`, `\frac`, `\sum`, Greek letters, text size, Paste, Cancel, Done)
   helps to type formulas; the view moves so the text stays visible.
+- On Android the open drawing saves itself, 2 s after a change and when the
+  app is paused, and opens again at the next start.
+- Tablet: a **Drawings** screen with a preview of each drawing, to open,
+  start, rename, duplicate and delete them; a deleted drawing can be brought
+  back with **Undo**.
+- Tablet: the name of the drawing in the dock opens a menu with rename, new
+  drawing, all drawings, duplicate, fit to screen, settings and all commands.
+- Tablet: an **Export** menu writes the whole page, the screen or the
+  selection as PNG (optionally transparent), SVG or `.draw`; on Android it
+  goes to the gallery, a folder or the share screen.
+- Tablet: short messages say what an action did or why it failed, with
+  **Undo** or **Try again** when it helps.
+- On Android the Back key and gesture close what is on top, one thing at a
+  time; on the bare canvas they open the Drawings screen.
+- A drawing holds up to 500 pages. In the tablet interface pages can be
+  added, duplicated, moved, cleared and deleted, with undo, from page
+  buttons in the corner and a **Pages** panel with previews.
+- On Android a PDF opens as pages to write on: choose its pages, in a new
+  drawing or in the open one.
+- Tablet: a **+** menu brings in a photo, a picture from the camera, an
+  image file, PDF pages or what draw copied. Images are ordinary objects,
+  several per page, that can be resized, cropped and locked.
+- Page images and other images can be shown as dark paper, so that light ink
+  is readable on a white scan.
 
 ### Changed
 
@@ -96,6 +120,12 @@ All notable changes to draw are listed here. The format follows
 - `README.md` is now a short overview pointing to the documentation site.
 - `draw file.draw` opens an empty file as a new drawing, like a missing
   one, and the first `Ctrl+S` writes it; before, it was refused.
+- Drawings with more than six pages, blank pages at the end, images as
+  objects or dark paper are saved as `.draw` file version 2, which older
+  builds refuse with a message. Every other drawing is still written as
+  version 1.
+- Only the images of the pages near the current one are kept uncompressed,
+  so drawings with dozens of page images use much less memory.
 
 ### Fixed
 

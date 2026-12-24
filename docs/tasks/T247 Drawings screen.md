@@ -1,7 +1,7 @@
 ---
 id: T247
 title: Drawings screen
-status: review
+status: done
 wave: 117
 branch: task/T247-drawings-screen
 depends_on: [T246]

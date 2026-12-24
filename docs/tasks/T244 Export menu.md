@@ -1,7 +1,7 @@
 ---
 id: T244
 title: Export menu
-status: review
+status: done
 wave: 114
 branch: task/T244-export-menu
 depends_on: [T243]

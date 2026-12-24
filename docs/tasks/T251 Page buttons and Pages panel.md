@@ -1,7 +1,7 @@
 ---
 id: T251
 title: Page buttons and Pages panel
-status: review
+status: done
 wave: 121
 branch: task/T251-page-buttons-and-pages-panel
 depends_on: [T250]

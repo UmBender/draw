@@ -1,7 +1,7 @@
 ---
 id: T258
 title: Photos and the camera
-status: review
+status: done
 wave: 128
 branch: task/T258-photos-and-the-camera
 depends_on: [T257]

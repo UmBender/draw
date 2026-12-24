@@ -1,7 +1,7 @@
 ---
 id: T260
 title: Settings that are remembered
-status: todo
+status: ready
 wave: 130
 branch: task/T260-settings-that-are-remembered
 depends_on: [T259]

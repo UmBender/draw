@@ -1,7 +1,7 @@
 ---
 id: T245
 title: Back closes the topmost layer
-status: review
+status: done
 wave: 115
 branch: task/T245-back-closes-the-topmost-layer
 depends_on: [T244]

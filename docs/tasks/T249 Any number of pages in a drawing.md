@@ -1,7 +1,7 @@
 ---
 id: T249
 title: Any number of pages in a drawing
-status: review
+status: done
 wave: 119
 branch: task/T249-any-number-of-pages-in-a-drawing
 depends_on: [T248]

@@ -1,7 +1,7 @@
 ---
 id: T246
 title: Drawings on disk
-status: review
+status: done
 wave: 116
 branch: task/T246-drawings-on-disk
 depends_on: [T245]

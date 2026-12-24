@@ -1,7 +1,7 @@
 ---
 id: T254
 title: Solve a list in PDF
-status: review
+status: done
 wave: 124
 branch: task/T254-solve-a-list-in-pdf
 depends_on: [T253]

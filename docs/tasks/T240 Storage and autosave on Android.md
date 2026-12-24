@@ -1,7 +1,7 @@
 ---
 id: T240
 title: Storage and autosave on Android
-status: review
+status: done
 wave: 110
 branch: task/T240-storage-and-autosave-on-android
 depends_on: [T236]

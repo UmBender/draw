@@ -812,37 +812,37 @@ flowchart TD
 | [[T230 Touch and pen input on Android]] | done | T229, T226 | `task/T230-touch-and-pen-input-on-android` |
 | [[T231 Touch interface]] | done | T230, T226 | `task/T231-touch-interface` |
 | [[T232 Stroke times and session mode]] | todo | T228, T229 | `task/T232-stroke-times-and-session-mode` |
-| [[T233 PDF pages as backgrounds]] | todo | T228, T227, T254 | `task/T233-pdf-pages-as-backgrounds` |
+| [[T233 PDF pages as backgrounds]] | ready | T228, T227, T254 | `task/T233-pdf-pages-as-backgrounds` |
 | [[T234 Android rotation and EGL surface resize]] | done | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
 | [[T235 Tablet UI icons and prototype visual parity]] | done | T231 | `task/T235-tablet-ui-icons-and-prototype-parity` |
 | [[T236 Android soft keyboard and TeX accessory bar]] | done | T229, T231 | `task/T236-android-soft-keyboard-and-tex-bar` |
 | [[T237 Tablet flow survey]] | done | T231, T235, T236 | `task/T237-tablet-flow-survey` |
 | [[T238 Tablet flow prototype]] | done | T237 | `task/T238-tablet-flow-prototype` |
 | [[T239 Plan the tablet flow tasks]] | done | T237, T238 | `task/T239-plan-the-tablet-flow-tasks` |
-| [[T240 Storage and autosave on Android]] | todo | T236 | `task/T240-storage-and-autosave-on-android` |
-| [[T241 Result messages]] | todo | T240 | `task/T241-result-messages` |
-| [[T242 Files out of the app on Android]] | todo | T241 | `task/T242-files-out-of-the-app-on-android` |
-| [[T243 Whole-page image]] | todo | T242 | `task/T243-whole-page-image` |
-| [[T244 Export menu]] | todo | T243 | `task/T244-export-menu` |
-| [[T245 Back closes the topmost layer]] | todo | T244 | `task/T245-back-closes-the-topmost-layer` |
-| [[T246 Drawings on disk]] | todo | T245 | `task/T246-drawings-on-disk` |
-| [[T247 Drawings screen]] | todo | T246 | `task/T247-drawings-screen` |
-| [[T248 Drawing menu on the name]] | todo | T247 | `task/T248-drawing-menu-on-the-name` |
-| [[T249 Any number of pages in a drawing]] | todo | T248 | `task/T249-any-number-of-pages-in-a-drawing` |
-| [[T250 Page operations]] | todo | T249 | `task/T250-page-operations` |
-| [[T251 Page buttons and Pages panel]] | todo | T250 | `task/T251-page-buttons-and-pages-panel` |
-| [[T252 Page images in memory and dark paper]] | todo | T251 | `task/T252-page-images-in-memory-and-dark-paper` |
-| [[T253 PDF pages from Android]] | todo | T252 | `task/T253-pdf-pages-from-android` |
-| [[T254 Solve a list in PDF]] | todo | T253 | `task/T254-solve-a-list-in-pdf` |
-| [[T255 Images as shapes]] | todo | T254 | `task/T255-images-as-shapes` |
-| [[T256 Draw and export images]] | todo | T255 | `task/T256-draw-and-export-images` |
-| [[T257 Resize and crop images]] | todo | T256 | `task/T257-resize-and-crop-images` |
-| [[T258 Photos and the camera]] | todo | T257 | `task/T258-photos-and-the-camera` |
-| [[T259 Insert menu]] | todo | T258 | `task/T259-insert-menu` |
-| [[T260 Settings that are remembered]] | todo | T259 | `task/T260-settings-that-are-remembered` |
-| [[T261 System clipboard on Android]] | todo | T259 | `task/T261-system-clipboard-on-android` |
-| [[T262 Tool options on a second tap]] | todo | T259 | `task/T262-tool-options-on-a-second-tap` |
+| [[T240 Storage and autosave on Android]] | done | T236 | `task/T240-storage-and-autosave-on-android` |
+| [[T241 Result messages]] | done | T240 | `task/T241-result-messages` |
+| [[T242 Files out of the app on Android]] | done | T241 | `task/T242-files-out-of-the-app-on-android` |
+| [[T243 Whole-page image]] | done | T242 | `task/T243-whole-page-image` |
+| [[T244 Export menu]] | done | T243 | `task/T244-export-menu` |
+| [[T245 Back closes the topmost layer]] | done | T244 | `task/T245-back-closes-the-topmost-layer` |
+| [[T246 Drawings on disk]] | done | T245 | `task/T246-drawings-on-disk` |
+| [[T247 Drawings screen]] | done | T246 | `task/T247-drawings-screen` |
+| [[T248 Drawing menu on the name]] | done | T247 | `task/T248-drawing-menu-on-the-name` |
+| [[T249 Any number of pages in a drawing]] | done | T248 | `task/T249-any-number-of-pages-in-a-drawing` |
+| [[T250 Page operations]] | done | T249 | `task/T250-page-operations` |
+| [[T251 Page buttons and Pages panel]] | done | T250 | `task/T251-page-buttons-and-pages-panel` |
+| [[T252 Page images in memory and dark paper]] | done | T251 | `task/T252-page-images-in-memory-and-dark-paper` |
+| [[T253 PDF pages from Android]] | done | T252 | `task/T253-pdf-pages-from-android` |
+| [[T254 Solve a list in PDF]] | done | T253 | `task/T254-solve-a-list-in-pdf` |
+| [[T255 Images as shapes]] | done | T254 | `task/T255-images-as-shapes` |
+| [[T256 Draw and export images]] | done | T255 | `task/T256-draw-and-export-images` |
+| [[T257 Resize and crop images]] | done | T256 | `task/T257-resize-and-crop-images` |
+| [[T258 Photos and the camera]] | done | T257 | `task/T258-photos-and-the-camera` |
+| [[T259 Insert menu]] | done | T258 | `task/T259-insert-menu` |
+| [[T260 Settings that are remembered]] | ready | T259 | `task/T260-settings-that-are-remembered` |
+| [[T261 System clipboard on Android]] | ready | T259 | `task/T261-system-clipboard-on-android` |
+| [[T262 Tool options on a second tap]] | ready | T259 | `task/T262-tool-options-on-a-second-tap` |
 | [[T263 Canvas menu on a long press]] | todo | T261 | `task/T263-canvas-menu-on-a-long-press` |
-| [[T264 Open and receive files from other apps]] | todo | T259 | `task/T264-open-and-receive-files-from-other-apps` |
-| [[T265 Command list for touch]] | todo | T259 | `task/T265-command-list-for-touch` |
+| [[T264 Open and receive files from other apps]] | ready | T259 | `task/T264-open-and-receive-files-from-other-apps` |
+| [[T265 Command list for touch]] | ready | T259 | `task/T265-command-list-for-touch` |
 | [[T266 Gesture guide]] | todo | T263, T260 | `task/T266-gesture-guide` |

@@ -33,7 +33,8 @@ It is never stretched: a resize always keeps its proportions. Colour, width and
 fill do not change it, and the eraser passes over it. It is drawn in its place in
 the order of the shapes, so ink can lie over a photo and a photo can hide ink,
 and PNG and SVG exports show it with its crop and dark paper. The minimap shows
-it as a faint box. Nothing in the interface adds one yet ([[T259 Insert menu]]).
+it as a faint box. The **+** menu of the tablet interface adds them
+([[Touch interface]]).
 
 ## How to use
 
@@ -159,7 +160,7 @@ a positional `.png` and `--background` is refused.
   ([[ADR-T258-1 Photos arrive as one PNG file at a time]]).
 - **Desktop stand-in (`src/shell/image_source.rs`):** `ImagePicker` serves the
   PNG files of the folder `image-files`, one for each request, in order of name,
-  as they are. Nothing in the interface calls it yet ([[T259 Insert menu]]).
+  as they are, to the **+** menu.
 - **CLI & export (`src/shell/options.rs`, `src/shell/file.rs`,
   `crates/draw-core/src/core/svg.rs`):** `options::parse` validates
   `--background` and positional paths; `file::open_background` reads and

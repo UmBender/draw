@@ -224,3 +224,17 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 213 | [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]] | accepted | decision | 0003, 0012, 0014, T12-1, T24-2, T24-5, T51-1, T91-1, T110-1, T111-1, T124-1, T125-1, T126-1, T140-1, T154-1, T228-1, T229-1, T230-1 | — |
 | 214 | [[ADR-T234-1 Android rotation and EGL surface resize]] | accepted | decision | 0003, 0014, T24-1, T24-2, T24-5, T26-1, T132-1, T140-1, T145-1, T189-2, T218-1, T227-1, T229-1, T230-1, T231-1 | amends T132-1, T229-1 |
 | 215 | [[ADR-T236-1 Android IME bridge and TeX accessory bar]] | accepted | decision | 0003, 0014, T29-2, T29-3, T31-1, T83-1, T227-1, T229-1, T230-1, T231-1, T234-1 | amends T227-1, T229-1, T231-1 |
+| 216 | [[ADR-T240-1 The open drawing is always in a file]] | accepted | decision | 0014, T12-1, T24-5, T94-1, T108-1, T216-1, T229-1 | amends T12-1, T229-1 |
+| 217 | [[ADR-T242-1 Files leave the app through one request at a time]] | accepted | decision | 0014, T227-1, T229-1, T236-1, T240-1 | amends T229-1, T236-1 |
+| 218 | [[ADR-T243-1 Page images are rendered off screen at a fixed scale]] | accepted | decision | 0014, T92-2, T115-1, T116-1, T228-1 | — |
+| 219 | [[ADR-T246-1 A drawing is named by its file and deleted to a trash folder]] | accepted | decision | T240-1, T108-1 | amends T240-1 |
+| 220 | [[ADR-T247-1 The drawings screen is a layer of the tablet shell]] | accepted | decision | T231-1, T246-1, T243-1, T24-5 | — |
+| 221 | [[ADR-T249-1 Any number of pages and the smallest version that holds them]] | accepted | decision | T108-1, T116-1, T125-1, T246-1 | amends T108-1, T116-1, T125-1 |
+| 222 | [[ADR-T250-1 Page operations sit above the histories of the pages]] | accepted | decision | 0005, T49-1, T74-1, T107-1, T116-1, T249-1 | amends T116-1 |
+| 223 | [[ADR-T252-1 Page images are decoded near the current page]] | accepted | decision | 0003, T131-1, T249-1 | amends T228-1 |
+| 224 | [[ADR-T253-1 PDF pages arrive one at a time as PNG files]] | accepted | decision | 0014, T229-1, T242-1, T252-1 | amends T242-1 |
+| 225 | [[ADR-T254-1 PDF pages join a drawing without an undo step]] | accepted | decision | T228-1, T250-1, T252-1, T253-1 | amends T250-1 |
+| 226 | [[ADR-T255-1 Images are shapes that share their data]] | accepted | decision | T108-1, T228-1, T249-1, T252-1, T107-1, T91-1 | amends T228-1, T249-1 |
+| 227 | [[ADR-T256-1 Images are drawn between the chunks]] | accepted | decision | T255-1, T252-1, T173-1, T180-1, T228-1 | amends T252-1 |
+| 228 | [[ADR-T257-1 Cropping is a mode of the shell]] | accepted | decision | T255-1, T231-1, T91-1 | — |
+| 229 | [[ADR-T258-1 Photos arrive as one PNG file at a time]] | accepted | decision | 0014, T242-1, T253-1 | — |

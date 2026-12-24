@@ -1,7 +1,7 @@
 ---
 id: T259
 title: Insert menu
-status: review
+status: done
 wave: 129
 branch: task/T259-insert-menu
 depends_on: [T258]

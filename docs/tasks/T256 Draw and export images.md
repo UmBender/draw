@@ -1,7 +1,7 @@
 ---
 id: T256
 title: Draw and export images
-status: review
+status: done
 wave: 126
 branch: task/T256-draw-and-export-images
 depends_on: [T255]
