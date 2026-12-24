@@ -10225,7 +10225,7 @@ mod tests {
         fn undo_after_a_scribble_gives_the_drawings_back() {
             // Arrange
             let (mut ed, drawn) = scribbled_out();
-            assert!(shapes_of(&ed).is_empty());
+            assert_eq!(shapes_of(&ed), []);
 
             // Act / Assert: first the drawings, with the scribble as ink.
             assert!(ed.apply(Command::Undo));
@@ -10248,7 +10248,7 @@ mod tests {
             assert!(ed.apply(Command::Redo));
             assert!(ed.apply(Command::Redo));
 
-            assert!(shapes_of(&ed).is_empty());
+            assert_eq!(shapes_of(&ed), []);
             assert!(!ed.can_redo());
         }
 
@@ -10259,7 +10259,7 @@ mod tests {
 
             assert!(!key(&mut ed, Key::Z));
 
-            assert!(shapes_of(&ed).is_empty());
+            assert_eq!(shapes_of(&ed), []);
             assert_eq!(ed.history.undo_len(), undo);
         }
 

@@ -288,10 +288,14 @@ mod tests {
             self.send(Phase::Down, x0, y0);
             let sweeps = ((y1 - y0) / 8.0) as usize;
             for i in 1..=sweeps {
-                let x = if i % 2 == 0 { x0 } else { x1 };
+                let x = if i.is_multiple_of(2) { x0 } else { x1 };
                 self.send(Phase::Move, x, y0 + 8.0 * i as f32);
             }
-            self.send(Phase::Up, if sweeps % 2 == 0 { x0 } else { x1 }, y1);
+            self.send(
+                Phase::Up,
+                if sweeps.is_multiple_of(2) { x0 } else { x1 },
+                y1,
+            );
         }
 
         fn ids(&self) -> Vec<ShapeId> {

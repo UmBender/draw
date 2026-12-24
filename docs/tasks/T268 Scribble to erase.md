@@ -120,6 +120,6 @@ Settled in the spec step.
 - 2026-12-24 — Letters: a joined `mmm` moves on by 0.22 of a sweep, so the limit is 0.2.
 - 2026-12-24 — A scribble over all of 10 000 shapes takes 12.8 ms on the laptop
   (`perf_scribble_over_10k_shapes_is_under_16ms`). Not measured on the tablet.
-- 2026-12-24 — Quality: `scripts/check.sh` green with no code change, so no commit for it.
+- 2026-12-24 — Quality: `scripts/check.sh` green after clippy asked for another form in the tests.
 - 2026-12-24 — AC-8 is left for the owner: the corpus is generated, so real scribbles and
   real handwriting may still differ.
