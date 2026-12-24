@@ -242,3 +242,4 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 231 | [[ADR-T268-1 A dense back-and-forth pen stroke erases]] | accepted | decision | 0003, 0005, T107-1, T109-1, T117-1, T255-1 | — |
 | 232 | [[ADR-T274-1 A book of many pages never holds the loop]] | accepted | decision | T240-1, T252-1, T253-1 | amends T94-1, T240-1, T252-1, T253-1 |
 | 233 | [[ADR-T275-1 The shell times a pointer that rests at the end of a stroke]] | accepted | decision | T109-1, T117-1, T230-1, T240-1 | — |
+| 234 | [[ADR-T276-1 A pen on the screen gets a small tap slop]] | accepted | decision | T230-1 | amends T34-1, T35-2 |

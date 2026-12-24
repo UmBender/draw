@@ -136,6 +136,10 @@ All notable changes to draw are listed here. The format follows
 
 ### Fixed
 
+- On Android, small pen marks are drawn: a dot, a comma or a tiny ring
+  under 16 dp was taken for a tap.
+- A light tap of the pen leaves a dot of the chosen width, not a quarter
+  of it.
 - On Linux, draw now wakes by itself to save after a pause and to hide a
   message whose time is over.
 - On Android, a drawing of hundreds of PDF pages no longer closes draw when

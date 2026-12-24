@@ -439,6 +439,7 @@ flowchart TD
   T267 --> T268
   T254 --> T274[T274 Books of many pages]
   T268 --> T275[T275 Hold to shape on the desktop]
+  T230 --> T276[T276 Small pen dots]
   T254 --> T269[T269 Study and exam interview]
   T269 --> T270[T270 Proposal pipeline]
   T270 --> T271[T271 Study and exam proposal]
@@ -593,6 +594,7 @@ flowchart TD
 | 138 | [[T268 Scribble to erase]] |
 | 139 | [[T274 Books of many pages]] |
 | 140 | [[T275 Hold to shape on the desktop]] |
+| 141 | [[T276 Small pen dots]] |
 | 139 | [[T269 Study and exam interview]] |
 | 140 | [[T270 Proposal pipeline]] |
 | 141 | [[T271 Study and exam proposal]] |
@@ -876,3 +878,4 @@ flowchart TD
 | [[T273 Study and exam feedback and plan]] | done | T272 | `task/T273-study-and-exam-feedback-and-plan` |
 | [[T274 Books of many pages]] | done | T254 | `task/T274-books-of-many-pages` |
 | [[T275 Hold to shape on the desktop]] | done | T230, T268 | `task/T275-hold-to-shape-on-the-desktop` |
+| [[T276 Small pen dots]] | done | T34, T35, T230 | `fix/T276-small-pen-dots` |
