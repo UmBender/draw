@@ -4,7 +4,7 @@
 //! are raw: the shell translates them into editor input.
 
 use std::future::Future;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A seat device of a Wayland seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -309,6 +309,19 @@ pub enum CloseState {
     SessionEnding,
 }
 
+/// The timeout of an idle wait, in milliseconds: 0 when a frame is
+/// `scheduled`, -1 (no limit) without a `wait`, else `wait` rounded up and
+/// at most [`i32::MAX`].
+#[must_use]
+pub fn idle_timeout_ms(scheduled: bool, wait: Option<Duration>) -> i32 {
+    if scheduled {
+        return 0;
+    }
+    wait.map_or(-1, |wait| {
+        i32::try_from(wait.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+    })
+}
+
 /// A window and its input (ADR-T140-1). The shell is generic over it: no
 /// trait objects.
 pub trait Platform {
@@ -379,6 +392,11 @@ pub trait Platform {
     fn take_flush_autosave(&mut self) -> bool {
         false
     }
+
+    /// Makes the next [`Platform::next_idle`] return within `wait`, `None`
+    /// for no limit. The limit holds for that one call. A platform without
+    /// a timed wake keeps the default, which does nothing (ADR-T240-1).
+    fn wake_within(&mut self, _wait: Option<Duration>) {}
 
     /// Returns `true` once when the platform requested an explicit redraw
     /// (e.g. Android `onNativeWindowRedrawNeeded` or lagging `EGLSurface`
@@ -524,6 +542,35 @@ mod tests {
         assert!(platform.ime_inset_bottom_dp().abs() < f32::EPSILON);
         assert_eq!(events, []);
         platform.set_ime_visible(false);
+    }
+
+    #[test]
+    fn idle_timeout_covers_every_wake() {
+        // Arrange: scheduled, limit, timeout in milliseconds.
+        let second = Duration::from_secs(1);
+        let cases = [
+            (true, None, 0),
+            (true, Some(second), 0),
+            (false, None, -1),
+            (false, Some(Duration::ZERO), 0),
+            // Rounded up: a wake before the limit would find nothing to do.
+            (false, Some(Duration::from_nanos(1)), 1),
+            (false, Some(Duration::from_micros(1500)), 2),
+            (false, Some(second * 2), 2000),
+            (false, Some(Duration::MAX), i32::MAX),
+        ];
+
+        // Act, Assert
+        for (scheduled, wait, timeout) in cases {
+            assert_eq!(
+                idle_timeout_ms(scheduled, wait),
+                timeout,
+                "{scheduled} {wait:?}"
+            );
+        }
+        // A platform without a timed wake ignores the limit.
+        Bare.wake_within(Some(second));
+        Bare.wake_within(None);
     }
 
     #[test]

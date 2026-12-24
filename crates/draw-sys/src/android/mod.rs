@@ -35,6 +35,29 @@ enum InsetPolicy {
     EdgeToEdgeFloor,
 }
 
+/// The `onPause` the activity still waits on. It is let go one loop turn
+/// after the shell was asked to flush, when the file is on disk
+/// (ADR-T240-1).
+#[derive(Debug, Default)]
+pub struct PauseAck {
+    seq: Option<u64>,
+}
+
+impl PauseAck {
+    /// Holds the pause number `seq` until [`PauseAck::release`]; of two, the
+    /// higher one, which answers both.
+    pub fn park(&mut self, seq: u64) {
+        self.seq = self.seq.max(Some(seq));
+    }
+
+    /// The number to acknowledge now: `None` while `flush_waits`, that is,
+    /// before the shell has taken the flush request, else the held number,
+    /// once.
+    pub fn release(&mut self, flush_waits: bool) -> Option<u64> {
+        if flush_waits { None } else { self.seq.take() }
+    }
+}
+
 /// Android implementation of [`crate::platform::Platform`] with a pure,
 /// host-testable command/event harness.
 #[derive(Debug, Default)]
@@ -51,6 +74,11 @@ pub struct AndroidPlatform {
     clipboard_text: Option<String>,
     clipboard_png: Vec<u8>,
     update_scheduled: bool,
+    /// The limit of the next idle wait, used once.
+    wake: Option<std::time::Duration>,
+    /// The pause the activity waits on.
+    #[cfg(target_os = "android")]
+    pause_ack: PauseAck,
     ime: ImeState,
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
@@ -310,13 +338,20 @@ impl Platform for AndroidPlatform {
     }
 
     fn next_idle(&mut self) -> impl Future<Output = ()> {
+        let wait = self.wake.take();
         #[cfg(target_os = "android")]
         {
-            let timeout_ms = if self.update_scheduled { 0 } else { -1 };
+            let timeout_ms = crate::platform::idle_timeout_ms(self.update_scheduled, wait);
             self.pump_native(timeout_ms);
         }
+        #[cfg(not(target_os = "android"))]
+        let _ = wait;
         self.update_scheduled = false;
         std::future::ready(())
+    }
+
+    fn wake_within(&mut self, wait: Option<std::time::Duration>) {
+        self.wake = wait;
     }
 
     fn safe_insets(&self) -> SafeInsets {
@@ -541,6 +576,10 @@ mod native_entry {
 
     enum NativeCmd {
         Lifecycle(AppCmd),
+        /// `onPause`, which waits until the drawing is saved (ADR-T240-1).
+        Pause {
+            sync_seq: u64,
+        },
         Ime(ImeEvent),
         RedrawNeeded,
         InitWindow {
@@ -769,6 +808,11 @@ mod native_entry {
             let Some(mut rt) = self.runtime.take() else {
                 return;
             };
+            // The shell flushed right after it took the request, so the
+            // drawing of a held pause is on disk by now.
+            if let Some(seq) = self.pause_ack.release(self.flush_autosave) {
+                rt.bridge.ack_sync(seq);
+            }
             let ident = rt.android.looper_poll_once(timeout_ms);
             if ident == LOOPER_ID_INPUT && !rt.active_input_queue.is_null() {
                 let mut raw_events = Vec::new();
@@ -800,6 +844,10 @@ mod native_entry {
                 match cmd {
                     NativeCmd::Lifecycle(app_cmd) => {
                         let _ = self.push_cmd(app_cmd);
+                    }
+                    NativeCmd::Pause { sync_seq } => {
+                        let _ = self.push_cmd(AppCmd::Pause);
+                        self.pause_ack.park(sync_seq);
                     }
                     NativeCmd::Ime(event) => {
                         self.push_ime(event);
@@ -1032,7 +1080,7 @@ mod native_entry {
         // TEST: lifecycle_pause_and_stop_request_autosave_flush_and_pause_rendering
         // SAFETY: invoked by `NativeActivity` with a valid `activity` pointer.
         if let Some(bridge) = unsafe { bridge_ref(activity) } {
-            bridge.push(NativeCmd::Lifecycle(AppCmd::Pause));
+            bridge.push_sync(|sync_seq| NativeCmd::Pause { sync_seq });
         }
     }
 
@@ -1308,6 +1356,46 @@ mod tests {
     }
 
     fn assert_implements_platform<P: Platform>(_platform: &P) {}
+
+    #[test]
+    fn pause_ack_waits_for_the_next_turn() {
+        // Arrange
+        let mut ack = PauseAck::default();
+        assert_eq!(ack.release(false), None);
+
+        // Act: two pauses in one pump; the higher number covers both.
+        ack.park(4);
+        ack.park(3);
+
+        // Assert: held until the shell has taken the flush request.
+        assert_eq!(ack.release(true), None);
+        assert_eq!(ack.release(true), None);
+        assert_eq!(ack.release(false), Some(4));
+        assert_eq!(ack.release(false), None);
+    }
+
+    /// The source of the function that starts with `head`, up to `end`.
+    fn source_of(head: &str, end: &str) -> &'static str {
+        let source = include_str!("mod.rs");
+        let code = source.split("\nmod tests {").next().unwrap_or(source);
+        let body = code
+            .split(head)
+            .nth(1)
+            .unwrap_or_else(|| panic!("no {head}"));
+        body.split(end).next().unwrap_or(body)
+    }
+
+    #[test]
+    fn on_pause_blocks_until_the_pause_is_acknowledged() {
+        // Arrange: this code only compiles for Android, so read it.
+        let on_pause = source_of("fn on_pause(", "extern \"C\" fn");
+        let pump = source_of("fn pump_native(", "looper_poll_once(");
+
+        // Act, Assert: the answer goes out before the next sleep.
+        assert!(on_pause.contains("push_sync("), "{on_pause}");
+        assert!(pump.contains(".release("), "{pump}");
+        assert!(pump.contains("ack_sync("), "{pump}");
+    }
 
     #[test]
     fn adr_t229_1_exists_and_records_platform_contract() {

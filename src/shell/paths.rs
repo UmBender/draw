@@ -9,6 +9,10 @@
 #[cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::path::PathBuf;
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
+
+use draw_sys::android::storage::AndroidPaths;
 
 /// Why [`files_dir`] has no answer, for the save's log line.
 #[cfg(target_os = "linux")]
@@ -17,6 +21,36 @@ pub const NO_FILES_DIR: &str = "HOME is not set";
 /// Why [`files_dir`] has no answer, for the save's log line.
 #[cfg(not(target_os = "linux"))]
 pub const NO_FILES_DIR: &str = "the Documents folder is not known";
+
+/// The folders of draw on Android (ADR-T240-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AndroidDirs {
+    /// What [`files_dir`] answers.
+    pub files: PathBuf,
+    /// What [`state_dir`] answers.
+    pub state: PathBuf,
+}
+
+/// The folders for the activity's `paths`. Nothing is created.
+#[must_use]
+pub fn android_dirs(paths: &AndroidPaths) -> AndroidDirs {
+    AndroidDirs {
+        files: paths.documents_dir(),
+        state: paths.autosave_dir(),
+    }
+}
+
+/// The folders of this run, set once by `run_android`.
+#[cfg(target_os = "android")]
+static ANDROID_DIRS: OnceLock<AndroidDirs> = OnceLock::new();
+
+/// Sets what [`files_dir`] and [`state_dir`] answer on Android. The first
+/// call wins; call it before anything asks.
+#[cfg(target_os = "android")]
+pub fn set_android_dirs(dirs: AndroidDirs) {
+    // A second call finds the folders already set.
+    let _ = ANDROID_DIRS.set(dirs);
+}
 
 /// draw's state directory: the autosave, the snapshots, the diagnostics
 /// log and dumps, and the crash log. `None` when the system gives no
@@ -34,7 +68,11 @@ pub fn state_dir() -> Option<PathBuf> {
     {
         draw_sys::win32::folders::local_app_data().map(|dir| dir.join("draw"))
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "android")]
+    {
+        ANDROID_DIRS.get().map(|dirs| dirs.state.clone())
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
     {
         None
     }
@@ -79,7 +117,14 @@ pub fn files_dir() -> Option<PathBuf> {
         std::fs::create_dir_all(&dir).ok()?;
         Some(dir)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "android")]
+    {
+        let dir = ANDROID_DIRS.get()?.files.clone();
+        // As on Linux, a failure shows later as the write's own error.
+        let _ = std::fs::create_dir_all(&dir);
+        Some(dir)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
     {
         None
     }
@@ -386,6 +431,29 @@ mod tests {
         assert_eq!(state, Some(local.join("draw")));
         assert_eq!(files, Some(documents.join("draw")));
         assert!(documents.join("draw").is_dir());
+    }
+
+    #[test]
+    fn android_dirs_come_from_the_activity_paths() {
+        // Arrange
+        let external = Path::new("/storage/emulated/0/Android/data/app/files");
+        let internal = Path::new("/data/user/0/app/files");
+        let roots = [
+            (Some(external), Some(internal), external),
+            (None, Some(internal), internal),
+        ];
+
+        for (ext, int, root) in roots {
+            let paths = draw_sys::android::storage::AndroidPaths::from_activity_dirs(ext, int)
+                .unwrap_or_else(|err| panic!("{err}"));
+
+            // Act
+            let dirs = android_dirs(&paths);
+
+            // Assert
+            assert_eq!(dirs.files, root.join("documents"));
+            assert_eq!(dirs.state, root.join("autosave"));
+        }
     }
 
     /// The source files of the workspace, `src/` and `crates/*/src/`.

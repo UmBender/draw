@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::egl::{ContextError, EglContext, GlContext};
-use crate::platform::{Platform, RawEvent, WindowMetrics};
+use crate::platform::{Platform, RawEvent, WindowMetrics, idle_timeout_ms};
 use crate::wayland::connection::{Connection, WaylandError};
 use crate::wayland::transfer::Payload;
 use crate::wayland::window::{Mapped, Window};
@@ -60,6 +60,8 @@ pub struct WaylandPlatform {
     reported: WindowMetrics,
     size: Rc<Cell<(u32, u32)>>,
     update_scheduled: bool,
+    /// The limit of the next idle wait, used once.
+    wake: Option<Duration>,
 }
 
 impl WaylandPlatform {
@@ -104,6 +106,7 @@ impl WaylandPlatform {
             window,
             connection,
             update_scheduled: false,
+            wake: None,
         };
         platform.pump();
         platform.reported = metrics(&platform.window);
@@ -241,7 +244,15 @@ impl Platform for WaylandPlatform {
         self.pump();
     }
 
+    fn wake_within(&mut self, wait: Option<Duration>) {
+        self.wake = wait;
+    }
+
     fn next_idle(&mut self) -> impl std::future::Future<Output = ()> {
+        let deadline = self
+            .wake
+            .take()
+            .and_then(|wait| Instant::now().checked_add(wait));
         if std::mem::take(&mut self.update_scheduled)
             || self.window.close_requested()
             || self.connection.shared.input.has_events()
@@ -251,10 +262,11 @@ impl Platform for WaylandPlatform {
         }
         let was_paused = self.paused();
         loop {
+            let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
             let timeout_ms = if self.connection.shared.input.has_held_key() {
                 REPEAT_WAIT_MS
             } else {
-                -1
+                idle_timeout_ms(false, left)
             };
             let wake_fd = crate::signal::wake_fd();
             if self
@@ -274,6 +286,7 @@ impl Platform for WaylandPlatform {
                 || self.paused() != was_paused
                 || metrics(&self.window) != self.reported
                 || crate::signal::peek().is_some()
+                || deadline.is_some_and(|d| Instant::now() >= d)
             {
                 break;
             }

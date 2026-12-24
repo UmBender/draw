@@ -112,3 +112,12 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   stack.
 - PDF page selection in the `Pages` drawer awaits [[T233 PDF pages as backgrounds]],
   which plugs into `BackgroundSummary`.
+- The open drawing is saved on its own, without **Save**, 2 s after the last
+  change and when the app is paused, and it opens again at the next start
+  ([[ADR-T240-1 The open drawing is always in a file]]). A pan or zoom alone is
+  written only on pause and on exit.
+- A failed save is logged and tried again, but the interface does not show it
+  until [[T241 Result messages]].
+- With `--tablet-ui` on Windows the save waits for the first input after the
+  2 s, or for exit.
+- Saving when Android pauses the app can only be verified on the tablet.
