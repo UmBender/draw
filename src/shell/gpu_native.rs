@@ -299,6 +299,10 @@ impl<P: CloseRequest> draw_sys::platform::Platform for Closing<P> {
         self.inner.paused()
     }
 
+    fn wake_within(&mut self, wait: Option<std::time::Duration>) {
+        self.inner.wake_within(wait);
+    }
+
     async fn next_frame(&mut self) {
         self.inner.next_frame().await;
         if self.inner.close_requested() || draw_sys::signal::peek().is_some() {

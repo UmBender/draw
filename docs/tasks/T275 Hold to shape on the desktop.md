@@ -1,7 +1,7 @@
 ---
 id: T275
 title: Hold to shape on the desktop
-status: in-progress
+status: review
 wave: 140
 branch: task/T275-hold-to-shape-on-the-desktop
 depends_on: [T230, T268]
@@ -29,17 +29,21 @@ stroke becomes a line, a rectangle or an ellipse. Scribbling to erase works ther
 ## Files owned
 
 - `src/shell/hold.rs` (new), `src/shell/mod.rs`, `src/shell/app.rs`
+- `src/shell/gpu_native.rs` (the lost wake, found on the way)
 - `tests/e2e/hold-to-shape/` (new), `tests/e2e.rs`, `tests/e2e_windows.rs`, `tests/common/e2e.rs`
 - `crates/draw-sys/src/win32/platform.rs` (`wake_within`)
 
 ## Subtasks (one commit each)
 
-- [ ] spec
-- [ ] tests
-- [ ] behaviour
-- [ ] quality
-- [ ] docs
+- [x] spec
+- [x] tests
+- [x] behaviour
+- [x] quality
+- [x] docs
 
 ## Log
 
 - 2026-12-24 — Asked by the owner. The desktop build they run is of 2026-12-20, before [[T268 Scribble to erase]]: scribbling needs no new code, only a test through the desktop input and a new package.
+- 2026-12-24 — Found by running the app without the end-to-end hooks: on Linux `Closing` did not pass `wake_within` on, so no timed wake ever worked there, neither for the autosave after a pause nor for a message whose time is over. Fixed, with `regression_t275_closing_passes_the_wake_on`; there is no snapshot, since the state is not at fault.
+- 2026-12-24 — Checked on X11 with real pointer events and the sleeping loop: a line, a wobbly line and a box became shapes while the button was still down. Windows was only compiled.
+- 2026-12-24 — With medium or high smoothing a loose scribble may stay as ink: smoothing shortens its sweeps. A dense one erases at every level.
