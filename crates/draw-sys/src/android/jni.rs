@@ -1,5 +1,6 @@
 //! Minimal JNI calls by function-table slot for the soft keyboard
-//! (ADR-T236-1). Compiled only on `target_os = "android"`.
+//! (ADR-T236-1) and for files on their way out of the app (ADR-T242-1).
+//! Compiled only on `target_os = "android"`.
 
 #![allow(unsafe_code)]
 
@@ -10,8 +11,10 @@ use super::ffi::{JNIEnv, JavaVM};
 use super::ime::{
     JNI_CALL_VOID_METHOD_A, JNI_DELETE_LOCAL_REF, JNI_EXCEPTION_CHECK, JNI_EXCEPTION_CLEAR,
     JNI_GET_METHOD_ID, JNI_GET_OBJECT_CLASS, JNI_GET_STRING_LENGTH, JNI_GET_STRING_REGION,
-    JNI_REGISTER_NATIVES, JNI_VM_ATTACH_CURRENT_THREAD, JNI_VM_DETACH_CURRENT_THREAD,
+    JNI_NEW_STRING, JNI_REGISTER_NATIVES, JNI_VM_ATTACH_CURRENT_THREAD,
+    JNI_VM_DETACH_CURRENT_THREAD,
 };
+use super::storage::FileTarget;
 
 /// `JNI_OK`.
 const JNI_OK: i32 = 0;
@@ -31,11 +34,13 @@ pub struct NativeMethod {
     pub function: *const c_void,
 }
 
-/// JNI `jvalue`: eight bytes, of which a `jboolean` uses the first.
+/// JNI `jvalue`: eight bytes, of which a shorter type uses the first.
 #[repr(C)]
 union JValue {
     boolean: u8,
+    int: i32,
     long: i64,
+    object: JObject,
 }
 
 /// Reads entry `slot` of the function table `handle` points to.
@@ -89,8 +94,6 @@ unsafe fn with_class<R>(
     // TEST: jni_slots_match_the_jni_specification
     type GetObjectClass = unsafe extern "C" fn(*mut JNIEnv, JObject) -> JObject;
     // TEST: jni_slots_match_the_jni_specification
-    type DeleteLocalRef = unsafe extern "C" fn(*mut JNIEnv, JObject);
-    // TEST: jni_slots_match_the_jni_specification
     // SAFETY: caller guarantees `env` and `object`.
     let class = unsafe { entry::<GetObjectClass, _>(env, JNI_GET_OBJECT_CLASS)(env, object) };
     if class.is_null() {
@@ -99,8 +102,51 @@ unsafe fn with_class<R>(
     let result = f(class);
     // TEST: jni_slots_match_the_jni_specification
     // SAFETY: `class` is a local reference created above and released once.
-    unsafe { entry::<DeleteLocalRef, _>(env, JNI_DELETE_LOCAL_REF)(env, class) };
+    unsafe { delete_local(env, class) };
     Some(result)
+}
+
+/// Releases the local reference `object`. An attached native thread never
+/// returns to Java, which would release it otherwise.
+///
+/// # Safety
+/// `env` must be the live `JNIEnv` of the current thread and `object` a local
+/// reference of it, or null, that is not used again.
+// TEST: jni_slots_match_the_jni_specification
+unsafe fn delete_local(env: *mut JNIEnv, object: JObject) {
+    // TEST: jni_slots_match_the_jni_specification
+    type DeleteLocalRef = unsafe extern "C" fn(*mut JNIEnv, JObject);
+    if object.is_null() {
+        return;
+    }
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: caller guarantees `env` and `object`.
+    unsafe { entry::<DeleteLocalRef, _>(env, JNI_DELETE_LOCAL_REF)(env, object) };
+}
+
+/// Makes a Java string, a local reference; null when Java has no memory.
+///
+/// # Safety
+/// `env` must be the live `JNIEnv` of the current thread, with no exception
+/// pending.
+// TEST: jni_slots_match_the_jni_specification
+unsafe fn new_string(env: *mut JNIEnv, text: &str) -> JObject {
+    // TEST: jni_slots_match_the_jni_specification
+    type NewString = unsafe extern "C" fn(*mut JNIEnv, *const u16, i32) -> JObject;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let Ok(len) = i32::try_from(units.len()) else {
+        return null_mut();
+    };
+    // TEST: jni_slots_match_the_jni_specification
+    // SAFETY: caller guarantees `env`; `units` holds `len` UTF-16 units.
+    unsafe {
+        let string = entry::<NewString, _>(env, JNI_NEW_STRING)(env, units.as_ptr(), len);
+        if clear_exception(env) {
+            null_mut()
+        } else {
+            string
+        }
+    }
 }
 
 /// Registers `methods` on the class of `object`. Returns whether it worked.
@@ -184,6 +230,7 @@ pub struct JavaActivity {
     activity: JObject,
     set_ime_visible: *mut c_void,
     restart_ime: *mut c_void,
+    send_file: *mut c_void,
 }
 
 impl JavaActivity {
@@ -216,9 +263,14 @@ impl JavaActivity {
             activity,
             set_ime_visible: null_mut(),
             restart_ime: null_mut(),
+            send_file: null_mut(),
         };
         java.set_ime_visible = java.method(c"setImeVisible", c"(Z)V")?;
         java.restart_ime = java.method(c"restartIme", c"()V")?;
+        java.send_file = java.method(
+            c"sendFile",
+            c"(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+        )?;
         Some(java)
     }
 
@@ -243,20 +295,22 @@ impl JavaActivity {
         id.filter(|id| !id.is_null())
     }
 
-    fn call(&self, method: *mut c_void, arg: &JValue) {
+    /// Calls `method`, which takes exactly `args`. Returns whether it threw no
+    /// exception.
+    fn call(&self, method: *mut c_void, args: &[JValue]) -> bool {
         // TEST: jni_slots_match_the_jni_specification
         type CallVoid = unsafe extern "C" fn(*mut JNIEnv, JObject, *mut c_void, *const JValue);
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
-        // SAFETY: `method` was looked up on this activity's class and takes at
-        // most the one argument `arg` holds.
+        // SAFETY: `method` was looked up on this activity's class, and each
+        // caller below passes the arguments of its signature.
         unsafe {
             entry::<CallVoid, _>(self.env, JNI_CALL_VOID_METHOD_A)(
                 self.env,
                 self.activity,
                 method,
-                arg,
+                args.as_ptr(),
             );
-            clear_exception(self.env);
+            !clear_exception(self.env)
         }
     }
 
@@ -264,12 +318,51 @@ impl JavaActivity {
     pub fn set_ime_visible(&self, visible: bool) {
         let mut arg = JValue { long: 0 };
         arg.boolean = u8::from(visible);
-        self.call(self.set_ime_visible, &arg);
+        self.call(self.set_ime_visible, &[arg]);
     }
 
     /// Asks the activity to restart the keyboard's input connection.
     pub fn restart_ime(&self) {
-        self.call(self.restart_ime, &JValue { long: 0 });
+        self.call(self.restart_ime, &[]);
+    }
+
+    /// Asks the activity to take the file at `path` to `target`. Returns
+    /// whether it accepted; the result comes later through
+    /// `nativeFileResult`.
+    #[must_use]
+    pub fn send_file(
+        &self,
+        id: u64,
+        target: FileTarget,
+        path: &str,
+        name: &str,
+        mime: &str,
+    ) -> bool {
+        let Ok(id) = i64::try_from(id) else {
+            return false;
+        };
+        // TEST: android_file_bridge_reports_exceptions_as_failures
+        // SAFETY: `env` belongs to this attached thread, and every call here
+        // clears its exceptions.
+        let strings = [path, name, mime].map(|text| unsafe { new_string(self.env, text) });
+        let [path, name, mime] = strings;
+        let sent = strings.iter().all(|string| !string.is_null())
+            && self.call(
+                self.send_file,
+                &[
+                    JValue { long: id },
+                    JValue { int: target as i32 },
+                    JValue { object: path },
+                    JValue { object: name },
+                    JValue { object: mime },
+                ],
+            );
+        for string in strings {
+            // TEST: jni_slots_match_the_jni_specification
+            // SAFETY: made above on this thread and not used after this.
+            unsafe { delete_local(self.env, string) };
+        }
+        sent
     }
 }
 

@@ -28,6 +28,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Read by the app a person shares with, one granted address at a time. -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
     </application>
 
 </manifest>

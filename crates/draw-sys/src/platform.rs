@@ -6,6 +6,8 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use crate::android::storage::{FileRequest, FileRequestError, FileRequestId, FileResult};
+
 /// A seat device of a Wayland seat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Device {
@@ -424,6 +426,23 @@ pub trait Platform {
     fn ime_inset_bottom_dp(&self) -> f32 {
         0.0
     }
+
+    /// Hands a file out of the app: to the gallery, a chosen folder or the
+    /// share screen (ADR-T242-1). The result comes later, from
+    /// [`Platform::poll_file_result`].
+    ///
+    /// # Errors
+    /// The reason the request did not start; always
+    /// [`FileRequestError::Unsupported`] on desktop platforms.
+    fn request_file(&mut self, _request: FileRequest) -> Result<FileRequestId, FileRequestError> {
+        Err(FileRequestError::Unsupported)
+    }
+
+    /// Pops the oldest result of [`Platform::request_file`]; defaults to
+    /// `None` on desktop platforms.
+    fn poll_file_result(&mut self) -> Option<FileResult> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -542,6 +561,29 @@ mod tests {
         assert!(platform.ime_inset_bottom_dp().abs() < f32::EPSILON);
         assert_eq!(events, []);
         platform.set_ime_visible(false);
+    }
+
+    /// T242 AC-1: a desktop platform refuses file requests and has no results.
+    #[test]
+    fn platform_file_request_defaults_are_no_ops() {
+        use crate::android::storage::{FileRequest, FileRequestError, FileTarget, SafMimeType};
+
+        for target in [FileTarget::Gallery, FileTarget::Folder, FileTarget::Share] {
+            // Arrange
+            let mut platform = Bare;
+
+            // Act
+            let answer = platform.request_file(FileRequest {
+                target,
+                name: "graph.png".to_owned(),
+                mime_type: SafMimeType::PngImage,
+                bytes: vec![1, 2, 3],
+            });
+
+            // Assert
+            assert_eq!(answer, Err(FileRequestError::Unsupported));
+            assert_eq!(platform.poll_file_result(), None);
+        }
     }
 
     #[test]

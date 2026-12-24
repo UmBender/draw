@@ -17,6 +17,8 @@ pub const JNI_GET_OBJECT_CLASS: usize = 31;
 pub const JNI_GET_METHOD_ID: usize = 33;
 /// `JNIEnv` slot of `CallVoidMethodA`.
 pub const JNI_CALL_VOID_METHOD_A: usize = 63;
+/// `JNIEnv` slot of `NewString`.
+pub const JNI_NEW_STRING: usize = 163;
 /// `JNIEnv` slot of `GetStringLength`.
 pub const JNI_GET_STRING_LENGTH: usize = 164;
 /// `JNIEnv` slot of `RegisterNatives`.
@@ -544,6 +546,7 @@ mod tests {
         assert_eq!(JNI_GET_OBJECT_CLASS, 31);
         assert_eq!(JNI_GET_METHOD_ID, 33);
         assert_eq!(JNI_CALL_VOID_METHOD_A, 63);
+        assert_eq!(JNI_NEW_STRING, 163);
         assert_eq!(JNI_GET_STRING_LENGTH, 164);
         assert_eq!(JNI_REGISTER_NATIVES, 215);
         assert_eq!(JNI_GET_STRING_REGION, 220);

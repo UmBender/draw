@@ -4,6 +4,7 @@
 #![cfg_attr(target_os = "android", allow(unsafe_code))]
 
 use std::collections::VecDeque;
+use std::fs;
 use std::future::Future;
 
 use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
@@ -23,7 +24,10 @@ use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
-use self::storage::{AndroidPaths, SafQueue};
+use self::storage::{
+    AndroidPaths, FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests,
+    FileResult, SafQueue,
+};
 
 /// Policy for applying the Android 15 edge-to-edge safe-area inset floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,6 +86,7 @@ pub struct AndroidPlatform {
     ime: ImeState,
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
+    file_requests: FileRequests,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -285,6 +290,55 @@ impl AndroidPlatform {
     pub fn saf_queue_mut(&mut self) -> &mut SafQueue {
         &mut self.saf_queue
     }
+
+    /// Ends the file request `id` with `outcome`: removes its outbox file and
+    /// wakes the shell. A result for any other id is ignored (ADR-T242-1).
+    pub fn deliver_file_result(&mut self, id: u64, outcome: FileOutcome) {
+        if !self.file_requests.deliver(id, outcome) {
+            return;
+        }
+        if let Some(paths) = self.paths.as_ref() {
+            // A file that stays behind goes with the next request.
+            let _ = fs::remove_file(paths.outbox_dir().join(id.to_string()));
+        }
+        self.schedule_update();
+    }
+
+    /// Writes the bytes of the request `id` to an empty outbox and, on
+    /// Android, hands the file to `DrawActivity`.
+    fn start_file_request(
+        &self,
+        id: FileRequestId,
+        request: &FileRequest,
+    ) -> Result<(), FileRequestError> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Err(FileRequestError::Write("no storage folder".to_owned()));
+        };
+        let outbox = paths.outbox_dir();
+        let file = outbox.join(id.get().to_string());
+        // Usually there is nothing to remove; a real problem shows up below.
+        let _ = fs::remove_dir_all(&outbox);
+        fs::create_dir_all(&outbox)
+            .and_then(|()| fs::write(&file, &request.bytes))
+            .map_err(|err| FileRequestError::Write(err.to_string()))?;
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            let sent = java.zip(file.to_str()).is_some_and(|(java, path)| {
+                java.send_file(
+                    id.get(),
+                    request.target,
+                    path,
+                    &storage::clean_file_name(&request.name),
+                    request.mime_type.as_str(),
+                )
+            });
+            if !sent {
+                return Err(FileRequestError::Launch);
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Platform for AndroidPlatform {
@@ -394,6 +448,21 @@ impl Platform for AndroidPlatform {
         self.ime
             .inset_bottom_dp(self.lifecycle.window_metrics().scale)
     }
+
+    fn request_file(&mut self, request: FileRequest) -> Result<FileRequestId, FileRequestError> {
+        let id = self
+            .file_requests
+            .begin(request.target, request.mime_type)?;
+        if let Err(err) = self.start_file_request(id, &request) {
+            self.file_requests.abort(id);
+            return Err(err);
+        }
+        Ok(id)
+    }
+
+    fn poll_file_result(&mut self) -> Option<FileResult> {
+        self.file_requests.poll()
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -415,7 +484,7 @@ mod native_entry {
     use super::ime::ImeEvent;
     use super::jni::{self, JObject, JavaActivity, NativeMethod};
     use super::lifecycle::{AppCmd, ContentRect};
-    use super::storage::AndroidPaths;
+    use super::storage::{AndroidPaths, FileOutcome};
     use crate::platform::{CloseState, Platform};
 
     const LOOPER_ID_INPUT: c_int = 1;
@@ -482,19 +551,42 @@ mod native_entry {
     // wait on the bridge `Condvar` before Android destroys any native handle.
     unsafe impl<T> Send for SendPtr<T> {}
 
-    /// Bridge of the current activity, for the keyboard callbacks: they carry
-    /// no `ANativeActivity`, and may arrive after it is gone.
+    /// Bridge of the current activity, for the keyboard and file callbacks:
+    /// they carry no `ANativeActivity`, and may arrive after it is gone.
     static IME_BRIDGE: Mutex<Option<Weak<NativeAppBridge>>> = Mutex::new(None);
 
     fn push_ime_event(event: ImeEvent) {
+        push_to_current(NativeCmd::Ime(event));
+    }
+
+    /// Queues `cmd` for the current activity, if there is one.
+    fn push_to_current(cmd: NativeCmd) {
         let bridge = IME_BRIDGE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .and_then(Weak::upgrade);
         if let Some(bridge) = bridge {
-            bridge.push(NativeCmd::Ime(event));
+            bridge.push(cmd);
         }
+    }
+
+    // TEST: file_outcome_from_code_maps_every_code
+    unsafe extern "C" fn file_result(
+        env: *mut JNIEnv,
+        _class: JObject,
+        id: i64,
+        outcome: i32,
+        text: JObject,
+    ) {
+        // TEST: file_outcome_from_code_maps_every_code
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let text = unsafe { jni::read_string(env, text) };
+        push_to_current(NativeCmd::FileResult {
+            // No request has the id 0.
+            id: u64::try_from(id).unwrap_or(0),
+            outcome: FileOutcome::from_code(outcome, text),
+        });
     }
 
     // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
@@ -540,8 +632,8 @@ mod native_entry {
         push_ime_event(ImeEvent::Inset { bottom_px });
     }
 
-    /// Registers the keyboard callbacks of `DrawActivity` and points them at
-    /// `bridge`.
+    /// Registers the keyboard and file callbacks of `DrawActivity` and points
+    /// them at `bridge`.
     ///
     /// # Safety
     /// `activity` must be the valid activity of the running `onCreate`.
@@ -567,6 +659,11 @@ mod native_entry {
             row(c"nativeImeDelete", c"(II)V", ime_delete as *const c_void),
             row(c"nativeImeKey", c"(III)V", ime_key as *const c_void),
             row(c"nativeImeInset", c"(I)V", ime_inset as *const c_void),
+            row(
+                c"nativeFileResult",
+                c"(JILjava/lang/String;)V",
+                file_result as *const c_void,
+            ),
         ];
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
         // SAFETY: caller guarantees `activity`, whose `env` is this thread's;
@@ -581,6 +678,11 @@ mod native_entry {
             sync_seq: u64,
         },
         Ime(ImeEvent),
+        /// How a file request ended (ADR-T242-1).
+        FileResult {
+            id: u64,
+            outcome: FileOutcome,
+        },
         RedrawNeeded,
         InitWindow {
             window: SendPtr<ANativeWindow>,
@@ -852,6 +954,9 @@ mod native_entry {
                     NativeCmd::Ime(event) => {
                         self.push_ime(event);
                         self.schedule_update();
+                    }
+                    NativeCmd::FileResult { id, outcome } => {
+                        self.deliver_file_result(id, outcome);
                     }
                     NativeCmd::RedrawNeeded => {
                         let _ = self.push_cmd(AppCmd::RedrawNeeded);
@@ -1348,6 +1453,9 @@ mod tests {
     use std::path::Path;
 
     use super::lifecycle::{AppCmd, ContentRect, SafeInsets, SurfaceAction};
+    use super::storage::{
+        FileOutcome, FileRequest, FileRequestError, FileResult, FileTarget, SafMimeType,
+    };
     use super::*;
     use crate::platform::{CloseState, Platform, RawEvent};
 
@@ -1574,6 +1682,163 @@ mod tests {
         platform.push_ime(ImeEvent::Commit("çã".to_owned()));
         platform.poll(&mut events);
         assert_eq!(typed(&events), "çã");
+    }
+
+    /// An empty folder for one test, removed when the value goes away.
+    struct TempRoot(std::path::PathBuf);
+
+    impl TempRoot {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("draw-T242-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap_or_else(|err| panic!("{}: {err}", root.display()));
+            Self(root)
+        }
+
+        /// Storage paths with `root` as the files folder of the app.
+        fn paths(root: &Path) -> AndroidPaths {
+            AndroidPaths::from_activity_dirs(Some(root), None)
+                .unwrap_or_else(|err| panic!("{}: {err}", root.display()))
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn png_request(target: FileTarget, bytes: &[u8]) -> FileRequest {
+        FileRequest {
+            target,
+            name: "graph.png".to_owned(),
+            mime_type: SafMimeType::PngImage,
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    /// The names of the files in `dir`; none when it does not exist.
+    fn names_in(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir).map_or_else(
+            |_| Vec::new(),
+            |entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            },
+        )
+    }
+
+    /// T242 AC-1: the bytes wait in the outbox until the result arrives.
+    #[test]
+    fn file_request_writes_the_outbox_file_and_removes_it() {
+        // Arrange: a file left there by an earlier run.
+        let root = TempRoot::new("outbox");
+        let outbox = root.0.join("cache").join("outbox");
+        let paths = TempRoot::paths(&root.0);
+        assert_eq!(paths.outbox_dir(), outbox);
+        fs::create_dir_all(&outbox).unwrap_or_else(|err| panic!("{}: {err}", outbox.display()));
+        fs::write(outbox.join("leftover"), b"old")
+            .unwrap_or_else(|err| panic!("{}: {err}", outbox.display()));
+        let mut platform = AndroidPlatform::new();
+        platform.set_paths(paths);
+
+        for (target, outcome) in [
+            (
+                FileTarget::Gallery,
+                FileOutcome::Done {
+                    place: "Pictures/draw".to_owned(),
+                },
+            ),
+            (FileTarget::Folder, FileOutcome::Cancelled),
+            (
+                FileTarget::Share,
+                FileOutcome::Failed {
+                    reason: "no app".to_owned(),
+                },
+            ),
+        ] {
+            // Act
+            let id = platform
+                .request_file(png_request(target, b"png bytes"))
+                .unwrap_or_else(|err| panic!("{target:?} was refused: {err}"));
+
+            // Assert: only this request is there, with its bytes.
+            let file = outbox.join(id.get().to_string());
+            assert_eq!(names_in(&outbox), [id.get().to_string()]);
+            assert_eq!(fs::read(&file).ok().as_deref(), Some(&b"png bytes"[..]));
+            assert_eq!(platform.poll_file_result(), None);
+
+            // A refused request leaves the file of the running one alone.
+            assert_eq!(
+                platform.request_file(png_request(FileTarget::Share, b"other")),
+                Err(FileRequestError::Busy)
+            );
+            assert_eq!(fs::read(&file).ok().as_deref(), Some(&b"png bytes"[..]));
+
+            // So does a result nobody asked for, which wakes nobody.
+            platform.update_scheduled = false;
+            platform.deliver_file_result(id.get() + 1, FileOutcome::Cancelled);
+            assert!(file.exists());
+            assert!(!platform.update_scheduled);
+            assert_eq!(platform.poll_file_result(), None);
+
+            // The result removes the file and wakes the shell.
+            platform.deliver_file_result(id.get(), outcome.clone());
+            assert!(!file.exists());
+            assert!(platform.update_scheduled);
+            assert_eq!(
+                platform.poll_file_result(),
+                Some(FileResult { id, outcome })
+            );
+            assert_eq!(platform.poll_file_result(), None);
+        }
+    }
+
+    /// T242 AC-5: a request that cannot start says so and blocks nothing.
+    #[test]
+    fn file_request_that_cannot_be_written_is_refused() {
+        // Arrange: a root that is a file, so no folder fits in it.
+        let root = TempRoot::new("refused");
+        let blocked = root.0.join("not-a-folder");
+        fs::write(&blocked, b"").unwrap_or_else(|err| panic!("{}: {err}", blocked.display()));
+        let mut platform = AndroidPlatform::new();
+
+        // Act
+        let without_paths = platform.request_file(png_request(FileTarget::Folder, b"a"));
+        platform.set_paths(TempRoot::paths(&blocked));
+        let without_folder = platform.request_file(png_request(FileTarget::Folder, b"a"));
+
+        // Assert
+        assert!(
+            matches!(without_paths, Err(FileRequestError::Write(_))),
+            "{without_paths:?}"
+        );
+        assert!(
+            matches!(without_folder, Err(FileRequestError::Write(_))),
+            "{without_folder:?}"
+        );
+        assert_eq!(platform.poll_file_result(), None);
+
+        // A wrong type writes nothing, and the next good request starts.
+        platform.set_paths(TempRoot::paths(&root.0));
+        let mut wrong_type = png_request(FileTarget::Gallery, b"a");
+        wrong_type.mime_type = SafMimeType::SvgImage;
+        assert_eq!(
+            platform.request_file(wrong_type),
+            Err(FileRequestError::GalleryNeedsPng)
+        );
+        assert_eq!(
+            names_in(&root.0.join("cache").join("outbox")),
+            Vec::<String>::new()
+        );
+        assert!(
+            platform
+                .request_file(png_request(FileTarget::Folder, b"a"))
+                .is_ok()
+        );
     }
 
     #[test]

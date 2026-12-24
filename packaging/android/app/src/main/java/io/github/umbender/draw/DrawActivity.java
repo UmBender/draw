@@ -2,6 +2,7 @@ package io.github.umbender.draw;
 
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
@@ -18,11 +19,14 @@ import android.view.inputmethod.InputMethodManager;
 /**
  * NativeActivity plus a soft keyboard: a 1x1 view owns the input connection and
  * forwards every edit to Rust, which registers the native methods
- * (ADR-T236-1). Stock SDK only.
+ * (ADR-T236-1). Files leave the app through FileBridge. Stock SDK only.
  */
 public final class DrawActivity extends NativeActivity {
     /** Wait before asking once more, when the view was not ready to be served. */
     private static final long SHOW_RETRY_MS = 100;
+
+    /** Made before Rust starts, which may send a file at any time. */
+    private final FileBridge files = new FileBridge(this);
 
     private ImeView imeView;
     private boolean imeWanted;
@@ -39,6 +43,9 @@ public final class DrawActivity extends NativeActivity {
     private static native void nativeImeKey(int action, int keyCode, int metaState);
 
     private static native void nativeImeInset(int bottomPx);
+
+    /** How the file request {@code id} ended; from any thread. */
+    static native void nativeFileResult(long id, int outcome, String text);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,6 +86,23 @@ public final class DrawActivity extends NativeActivity {
     /** Called from Rust on the app thread, after the text changed by other means. */
     void restartIme() {
         runOnUiThread(() -> inputMethodManager().restartInput(imeView));
+    }
+
+    /** Called from Rust on the app thread; ends in nativeFileResult (ADR-T242-1). */
+    void sendFile(long id, int target, String path, String name, String mime) {
+        files.send(id, target, path, name, mime);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        files.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onDestroy() {
+        files.close();
+        super.onDestroy();
     }
 
     private InputMethodManager inputMethodManager() {
