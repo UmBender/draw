@@ -4,12 +4,15 @@
 //! world positions, `Up` finishes the stroke and commits it as one undo step
 //! (ADR-0007, ADR-T08-1). The width is chosen in screen pixels and stored in
 //! world units at the zoom of the `Down` (ADR-0013). A pen with pressure
-//! gives every point a width factor (ADR-T35-2).
+//! gives every point a width factor (ADR-T35-2). A stroke that scribbles other
+//! shapes out erases them (ADR-T268-1).
 
+use super::eraser::erasable;
 use super::{Overlay, Phase, Pointer, ToolCtx, ToolView};
-use crate::core::document::tx_insert;
+use crate::core::document::{Document, ShapeId, tx_insert, tx_remove};
 use crate::core::geom::Vec2;
 use crate::core::pressure::width_factor;
+use crate::core::scribble::Scribble;
 use crate::core::shape::{Shape, Style};
 use crate::core::smoothing::Smoother;
 use crate::core::snapshot::{Reader, SnapshotError, Writer};
@@ -33,7 +36,8 @@ struct LiveStroke {
 /// Handles one pointer event of a gesture. Returns whether a redraw is needed.
 ///
 /// `Down` starts a stroke (restarting any stale one), `Move` extends it and
-/// `Up` commits it as one undo step. `Move` and `Up` without a stroke are
+/// `Up` commits it as one undo step. A scribble over other shapes then
+/// removes them and itself, as a second step (ADR-T268-1). `Move` and `Up` without a stroke are
 /// ignored.
 pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) -> bool {
     let world = ctx.camera.screen_to_world(pointer.pos);
@@ -63,11 +67,30 @@ pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) ->
             if !shape.is_finite() {
                 return true;
             }
+            let covered = scribbled_out(ctx.doc, &shape);
             let tx = tx_insert(ctx.doc, [shape]);
-            ctx.commit(tx);
+            if ctx.commit(tx) && !covered.is_empty() {
+                // A second undo step: the first undo gives the drawings back
+                // and leaves the scribble as ink (ADR-T268-1).
+                let gone: Vec<ShapeId> = (covered.into_iter())
+                    .chain(ctx.doc.topmost_where(|_| true))
+                    .collect();
+                let tx = tx_remove(ctx.doc, &gone);
+                ctx.commit(tx);
+            }
             true
         }
     }
+}
+
+/// What `stroke` scribbles out: nothing if it is not a scribble.
+fn scribbled_out(doc: &Document, stroke: &Shape) -> Vec<ShapeId> {
+    Scribble::detect(stroke).map_or_else(Vec::new, |scribble| {
+        erasable(doc)
+            .filter(|(_, shape)| scribble.covers(shape))
+            .map(|(id, _)| id)
+            .collect()
+    })
 }
 
 /// What the gesture in progress draws on top of the document: the live

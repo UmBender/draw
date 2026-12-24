@@ -10197,7 +10197,16 @@ mod tests {
 
         // ---- T268: scribble to erase ----
 
-        /// A circle and a line with [`scribble_path`] over them both.
+        /// [`scribble_path`] with the events of a real pen, about 9 px apart:
+        /// with only the turns, the smoothing would halve the sweeps.
+        fn scribble_events() -> Vec<Vec2> {
+            scribble_path(300.0, 300.0)
+                .windows(2)
+                .flat_map(|w| (0..=20).map(|k| w[0].lerp(w[1], k as f32 / 20.0)))
+                .collect()
+        }
+
+        /// A circle and a line with a scribble over them both.
         fn scribbled_out() -> (Editor, Vec<(ShapeId, Shape)>) {
             let mut ed = pen_editor();
             let ring: Vec<Vec2> = circle_path(400.0, 400.0)
@@ -10208,7 +10217,7 @@ mod tests {
             drag_through(&mut ed, &[Vec2::new(340.0, 350.0), Vec2::new(440.0, 430.0)]);
             let drawn = shapes_of(&ed);
             assert_eq!(drawn.len(), 2);
-            drag_through(&mut ed, &scribble_path(300.0, 300.0));
+            drag_through(&mut ed, &scribble_events());
             (ed, drawn)
         }
 
@@ -10260,7 +10269,7 @@ mod tests {
             let mut ed = pen_editor();
             drag_through(&mut ed, &[Vec2::new(340.0, 350.0), Vec2::new(440.0, 430.0)]);
             let drawn = shapes_of(&ed);
-            let path = scribble_path(300.0, 300.0);
+            let path = scribble_events();
             down(&mut ed, PointerButton::Left, path[0].x, path[0].y);
             for p in &path[1..] {
                 move_to(&mut ed, p.x, p.y);

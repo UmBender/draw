@@ -29,7 +29,7 @@ clock, so the speed of the hand is not known.
    - it turns back at least 5 times,
    - its sweeps are nearly straight: together at least `0.8` of the length of the path,
      which leaves out circles drawn over and over, spirals and springs, and
-   - they are close together: from one sweep to the next it moves on by at most `0.25`
+   - they are close together: from one sweep to the next it moves on by at most `0.2`
      of a sweep, which leaves out waves and words in joined letters.
 
    Every limit is a ratio, so zoom and size do not matter.

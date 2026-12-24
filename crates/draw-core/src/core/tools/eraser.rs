@@ -143,8 +143,8 @@ fn clear_at(shape: &Shape, p: Vec2) -> Option<Shape> {
 }
 
 /// The unlocked shapes of `doc`, bottom first: the only ones the eraser
-/// touches (ADR-T107-1). It never touches an image (ADR-T255-1).
-fn erasable(doc: &Document) -> impl Iterator<Item = (ShapeId, &Shape)> {
+/// and a scribble touch (ADR-T107-1). It never touches an image (ADR-T255-1).
+pub(super) fn erasable(doc: &Document) -> impl Iterator<Item = (ShapeId, &Shape)> {
     doc.shapes()
         .filter(|(id, shape)| !shape.is_image() && !doc.is_locked(*id))
 }

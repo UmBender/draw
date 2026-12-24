@@ -1,26 +1,338 @@
 //! Scribbling something out: whether a pen stroke is a scribble, and which
 //! shapes it covers (ADR-T268-1).
+//!
+//! The stroke is measured along its main direction and cut into sweeps
+//! where it turns back. Every limit is a ratio of the stroke's own lengths,
+//! so the answer does not depend on zoom. The maths runs in `f64`, so huge
+//! coordinates cannot overflow.
 
-use crate::core::shape::Shape;
+use std::f64::consts::TAU;
 
-/// A pen stroke that was recognised as a scribble.
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::shape::{Shape, grid_lines};
+
+/// A scribble turns back at least this many times.
+pub const MIN_REVERSALS: usize = 5;
+/// The sweeps, end to end, are at least this fraction of the path: loops
+/// and springs are longer than the sweeps they are cut into.
+pub const MIN_STRAIGHTNESS: f64 = 0.8;
+/// From one sweep to the next, a scribble moves on by at most this fraction
+/// of a sweep: waves and joined letters move on by more.
+pub const MAX_ADVANCE: f64 = 0.2;
+/// A shape is erased when at least this fraction of its outline is covered.
+pub const MIN_COVERED: f64 = 0.5;
+
+/// How far the pen must come back to count as turning, as fractions of the
+/// stroke's extent along its main direction. The smaller ones are for
+/// scribbles that move on in that direction too.
+const TURN_BACK: [f64; 3] = [0.25, 0.125, 0.0625];
+/// Points of an outline that are checked.
+const SAMPLES: usize = 48;
+/// Points checked per line of a grid, and the most lines that are checked.
+const GRID_SAMPLES: usize = 8;
+const GRID_LINES: usize = 32;
+/// Points checked across and down the box of a text block.
+const TEXT_SAMPLES: [usize; 2] = [8, 4];
+
+/// A point in `f64`.
+type P = [f64; 2];
+/// The smallest and largest corner of a box.
+type Box2 = [P; 2];
+
+/// A pen stroke that was recognised as a scribble: the area it covers.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Scribble {}
+pub struct Scribble {
+    /// The strip between the sweeps, as triangles with the box of each.
+    strip: Vec<([P; 3], Box2)>,
+    /// The segments of the ink, with the box of each.
+    ink: Vec<([P; 2], Box2)>,
+    /// Half the width of the ink.
+    half_width: f64,
+    /// Everything above lies in this box.
+    bounds: Aabb,
+}
 
 impl Scribble {
-    /// The scribble that `shape` is, if it is one.
+    /// The scribble that `shape` is, if it is one. Only pen strokes are.
     #[must_use]
     pub fn detect(shape: &Shape) -> Option<Self> {
-        let _ = shape;
-        None
+        let Shape::Stroke { points, style, .. } = shape else {
+            return None;
+        };
+        if !shape.is_finite() {
+            return None;
+        }
+        let path: Vec<P> = points.iter().map(|&p| wide(p)).collect();
+        let turns = turning_points(&path)?;
+        let half_width = f64::from(style.width) / 2.0;
+        Some(Self {
+            strip: (turns.windows(3).map(|t| [t[0], t[1], t[2]]))
+                .map(|t| (t, box_of(&t, 0.0)))
+                .collect(),
+            ink: (path.windows(2).map(|w| [w[0], w[1]]))
+                .map(|s| (s, box_of(&s, half_width)))
+                .collect(),
+            half_width,
+            bounds: shape.bounds(),
+        })
     }
 
-    /// Whether the scribble goes over enough of `shape` to erase it.
+    /// Whether the scribble goes over at least [`MIN_COVERED`] of the
+    /// outline of `shape`, or of the box of a text block. Never for images.
     #[must_use]
     pub fn covers(&self, shape: &Shape) -> bool {
-        let _ = shape;
+        let bounds = shape.bounds();
+        if shape.is_image() || !self.bounds.intersects(&bounds) {
+            return false;
+        }
+        let near = self.near(&bounds);
+        let samples = outline(shape);
+        // Stop as soon as the answer is known.
+        let needed = ((MIN_COVERED * samples.len() as f64).ceil() as usize).max(1);
+        let mut covered = 0;
+        for (i, &p) in samples.iter().enumerate() {
+            covered += usize::from(near.contains(p));
+            if covered >= needed {
+                return true;
+            }
+            if covered + (samples.len() - i - 1) < needed {
+                return false;
+            }
+        }
         false
     }
+
+    /// The parts of the area that can reach into `bounds`.
+    fn near(&self, bounds: &Aabb) -> Near {
+        let bounds = [wide(bounds.min), wide(bounds.max)];
+        Near {
+            strip: (self.strip.iter())
+                .filter(|(_, b)| overlap(b, &bounds))
+                .map(|(t, _)| *t)
+                .collect(),
+            ink: (self.ink.iter())
+                .filter(|(_, b)| overlap(b, &bounds))
+                .map(|(s, _)| *s)
+                .collect(),
+            half_width: self.half_width,
+        }
+    }
+}
+
+/// The parts of a scribble near one shape.
+struct Near {
+    strip: Vec<[P; 3]>,
+    ink: Vec<[P; 2]>,
+    half_width: f64,
+}
+
+impl Near {
+    fn contains(&self, p: P) -> bool {
+        self.strip.iter().any(|t| in_triangle(p, t))
+            || (self.ink.iter()).any(|&[a, b]| distance_to_segment(p, a, b) <= self.half_width)
+    }
+}
+
+/// Where the path turns back, with its two ends, if it is a scribble.
+fn turning_points(path: &[P]) -> Option<Vec<P>> {
+    let length: f64 = path.windows(2).map(|w| distance(w[0], w[1])).sum();
+    if length <= 0.0 {
+        return None;
+    }
+    let axis = main_direction(path);
+    let along: Vec<f64> = path
+        .iter()
+        .map(|p| p[0] * axis[0] + p[1] * axis[1])
+        .collect();
+    let (low, high) = (along.iter()).fold((f64::MAX, f64::MIN), |(low, high), &u| {
+        (low.min(u), high.max(u))
+    });
+    TURN_BACK.iter().find_map(|part| {
+        let turns: Vec<P> = (sweep_ends(&along, part * (high - low)).into_iter())
+            .map(|i| path[i])
+            .collect();
+        is_dense(&turns, length).then_some(turns)
+    })
+}
+
+/// The direction most of the path runs in, either way.
+fn main_direction(path: &[P]) -> P {
+    // Doubling the angle makes the two ways of one direction add up:
+    // `len · (cos 2a, sin 2a)` is `(dx² − dy², 2 dx dy) / len`.
+    let (x, y) = path.windows(2).fold((0.0, 0.0), |(x, y), w| {
+        let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let len = dx.hypot(dy);
+        if len > 0.0 {
+            (x + (dx * dx - dy * dy) / len, y + 2.0 * dx * dy / len)
+        } else {
+            (x, y)
+        }
+    });
+    let (sin, cos) = (y.atan2(x) / 2.0).sin_cos();
+    [cos, sin]
+}
+
+/// The indices where `along` starts, turns back by more than `back`, and
+/// ends.
+fn sweep_ends(along: &[f64], back: f64) -> Vec<usize> {
+    let mut ends = Vec::new();
+    // The lowest and highest place since the last turn.
+    let (mut low, mut high) = (0, 0);
+    let mut rising = None;
+    for (i, &u) in along.iter().enumerate() {
+        if u < along[low] {
+            low = i;
+        }
+        if u > along[high] {
+            high = i;
+        }
+        if rising != Some(true) && u - along[low] > back {
+            ends.push(low);
+            (rising, high) = (Some(true), i);
+        } else if rising != Some(false) && along[high] - u > back {
+            ends.push(high);
+            (rising, low) = (Some(false), i);
+        }
+    }
+    match rising {
+        Some(true) => ends.push(high),
+        Some(false) => ends.push(low),
+        None => {}
+    }
+    ends
+}
+
+/// Whether the sweeps between `turns` make a scribble of a path of `length`.
+fn is_dense(turns: &[P], length: f64) -> bool {
+    if turns.len() < MIN_REVERSALS + 2 {
+        return false;
+    }
+    let sweeps: f64 = turns.windows(2).map(|w| distance(w[0], w[1])).sum();
+    let (moved, swept) = turns.windows(3).fold((0.0, 0.0), |(moved, swept), t| {
+        (
+            moved + distance(t[0], t[2]),
+            swept + distance(t[0], t[1]) + distance(t[1], t[2]),
+        )
+    });
+    sweeps >= MIN_STRAIGHTNESS * length && moved <= MAX_ADVANCE * swept
+}
+
+/// Points spread evenly over the outline of `shape`, or over the box of a
+/// text block.
+fn outline(shape: &Shape) -> Vec<P> {
+    match shape {
+        Shape::Stroke { points, .. } => {
+            let path: Vec<P> = points.iter().map(|&p| wide(p)).collect();
+            spread(&path, SAMPLES)
+        }
+        Shape::Line { a, b, .. } | Shape::Arrow { a, b, .. } => {
+            spread(&[wide(*a), wide(*b)], SAMPLES)
+        }
+        Shape::Rect { a, b, .. } => {
+            let (a, b) = (wide(*a), wide(*b));
+            spread(&[a, [b[0], a[1]], b, [a[0], b[1]], a], SAMPLES)
+        }
+        Shape::Ellipse { a, b, .. } => {
+            let (a, b) = (wide(*a), wide(*b));
+            let at = |k: usize, unit: f64| f64::midpoint(a[k], b[k]) + (b[k] - a[k]) / 2.0 * unit;
+            (0..SAMPLES)
+                .map(|i| {
+                    let (sin, cos) = (TAU * i as f64 / SAMPLES as f64).sin_cos();
+                    [at(0, cos), at(1, sin)]
+                })
+                .collect()
+        }
+        Shape::Grid {
+            a, b, cols, rows, ..
+        } => {
+            let lines: Vec<[Vec2; 2]> = grid_lines(*a, *b, *cols, *rows).collect();
+            (lines
+                .iter()
+                .step_by(lines.len().div_ceil(GRID_LINES).max(1)))
+            .flat_map(|&[from, to]| spread(&[wide(from), wide(to)], GRID_SAMPLES))
+            .collect()
+        }
+        Shape::Text { .. } => {
+            let bounds = shape.bounds();
+            let (min, max) = (wide(bounds.min), wide(bounds.max));
+            let [across, down] = TEXT_SAMPLES;
+            let at = |k: usize, i: usize, n: usize| {
+                min[k] + (max[k] - min[k]) * (i as f64 + 0.5) / n as f64
+            };
+            (0..across * down)
+                .map(|i| [at(0, i % across, across), at(1, i / across, down)])
+                .collect()
+        }
+        Shape::Image { .. } => Vec::new(),
+    }
+}
+
+/// `n` points evenly spaced along `path`, each in the middle of its part; a
+/// path without length gives its first point.
+fn spread(path: &[P], n: usize) -> Vec<P> {
+    let length: f64 = path.windows(2).map(|w| distance(w[0], w[1])).sum();
+    if length <= 0.0 {
+        return path.first().copied().into_iter().collect();
+    }
+    let part = length / n as f64;
+    let mut out = Vec::with_capacity(n);
+    // Path length up to the segment, and the place of the next point.
+    let (mut walked, mut next) = (0.0, part / 2.0);
+    for w in path.windows(2) {
+        let step = distance(w[0], w[1]);
+        while next <= walked + step && out.len() < n {
+            let t = (next - walked) / step;
+            out.push([
+                w[0][0] + (w[1][0] - w[0][0]) * t,
+                w[0][1] + (w[1][1] - w[0][1]) * t,
+            ]);
+            next += part;
+        }
+        walked += step;
+    }
+    out
+}
+
+fn wide(p: Vec2) -> P {
+    [f64::from(p.x), f64::from(p.y)]
+}
+
+/// The box around `points`, grown by `by`.
+fn box_of(points: &[P], by: f64) -> Box2 {
+    let start = [[f64::MAX; 2], [f64::MIN; 2]];
+    points.iter().fold(start, |[min, max], p| {
+        [
+            [min[0].min(p[0] - by), min[1].min(p[1] - by)],
+            [max[0].max(p[0] + by), max[1].max(p[1] + by)],
+        ]
+    })
+}
+
+fn overlap([a, b]: &Box2, [c, d]: &Box2) -> bool {
+    a[0] <= d[0] && c[0] <= b[0] && a[1] <= d[1] && c[1] <= b[1]
+}
+
+fn distance(a: P, b: P) -> f64 {
+    // Cannot overflow: the coordinates come from `f32`.
+    let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn distance_to_segment(p: P, a: P, b: P) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len_sq = dx * dx + dy * dy;
+    if len_sq <= 0.0 {
+        return distance(p, a);
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len_sq).clamp(0.0, 1.0);
+    distance(p, [a[0] + dx * t, a[1] + dy * t])
+}
+
+/// Whether `p` is in the triangle or on its edge, whichever way it turns.
+fn in_triangle(p: P, [a, b, c]: &[P; 3]) -> bool {
+    let side = |a: &P, b: &P| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let sides = [side(a, b), side(b, c), side(c, a)];
+    sides.iter().all(|&s| s >= 0.0) || sides.iter().all(|&s| s <= 0.0)
 }
 
 #[cfg(test)]
