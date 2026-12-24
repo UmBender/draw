@@ -83,7 +83,13 @@ hints at the correction of the block; after a crash it comes back paused.
 
 ### 6. Correction
 
-*Not asked yet.*
+- Question site: it corrects by itself; the owner only marks right or wrong.
+- Book with only the letters of the key: at the end of the block the owner types the letters in
+  sequence, and the tool compares.
+- PDF whose key is already in a catalog: corrected by the tool.
+- Written mathematics: the owner judges, and AI helps later, on the computer.
+- Reasons for an error, one short list: missing basics, trick of the question, misread, wrong
+  calculation, ran out of time.
 
 ### 7. After
 
@@ -91,6 +97,9 @@ hints at the correction of the block; after a crash it comes back paused.
   whole, with the time of each question.
 - The owner wants to see how long was really spent studying.
 - Spaced repetition: the tool keeps track of what was done and shows what to review first.
+- A wrong question comes back, **and** the review leans towards the topics with more errors,
+  bringing other questions of them. So each question needs a topic. To watch: a repeated
+  multiple-choice question can be answered from memory of the letter.
 
 *Not asked yet:* the rest of the topic (study plan, history).
 
@@ -116,12 +125,15 @@ hints at the correction of the block; after a crash it comes back paused.
   hand while solving.
 - Work with printed books and question sites, not only PDFs. *Case:* a printed book and a
   question site are in use now.
-- Track what was done and show what to review first, by spaced repetition. *Case:* a book has
+- Track what was done and show what to review first, by spaced repetition, leaning towards the
+  topics with more errors. *Case:* a book has
   too many questions per topic to do them all.
 - Results, with the time of each question, in a format that AI tools can read. *Case:* the
   owner already analyses the times with a tool of their own, and uses AI to judge the results.
 - A time limit for each mathematics question. *Case:* the owner already plans study sessions with
   one.
+- Correct a block quickly by typing the key in sequence, with a reason for each error. *Case:*
+  the book in use has only the letters in its key.
 - A mock exam with the rules of topic 5. *Case:* none yet; the owner has not done a full one.
 - Total time really spent studying. *Case:* still to ask.
 
