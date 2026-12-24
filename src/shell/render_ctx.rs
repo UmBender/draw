@@ -7,7 +7,7 @@
 //! `app::run` owns one `RenderCtx<G>` and passes it down (T166, T167), after
 //! [`RenderCtx::sync_window`] with the platform's metrics.
 
-use draw_gfx::background::BackgroundLayer;
+use draw_gfx::background::{BackgroundLayer, Picture};
 use draw_gfx::gpu::{
     Blend, Camera as GfxCamera, Color as GfxColor, Command, CommandList, CommandOf, Geometry, Gpu,
     PipelineDesc, Vertex, View,
@@ -17,7 +17,9 @@ use draw_sys::platform::WindowMetrics;
 
 use crate::core::background::{BackgroundImage, DecodedImage, ImageKey};
 use crate::core::camera::Camera;
-use crate::core::geom::Aabb;
+use crate::core::document::Document;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::shape::Shape;
 use crate::shell::glyphs::{GlyphAtlas, GlyphTextures};
 use crate::shell::render::{texture_quad, wrap_pass};
 use crate::shell::ui_text::MenuGlyphs;
@@ -63,6 +65,15 @@ pub enum WorldDraw<'a, B> {
     Glyphs {
         /// Page index in `RenderCtx::textures`.
         page: u32,
+        /// World-space vertices.
+        vertices: &'a [Vertex],
+        /// Triangle list indices into `vertices`.
+        indices: &'a [u32],
+    },
+    /// The quad of one image shape (`Blend::Alpha`, ADR-T256-1).
+    Image {
+        /// The image, which names the texture.
+        picture: &'a Picture,
         /// World-space vertices.
         vertices: &'a [Vertex],
         /// Triangle list indices into `vertices`.
@@ -229,6 +240,7 @@ impl<G: Gpu> RenderCtx<G> {
                         });
                     }
                 }
+                WorldDraw::Image { .. } => todo!(),
                 WorldDraw::Glyphs {
                     page,
                     vertices,
@@ -352,6 +364,40 @@ impl<G: Gpu> RenderCtx<G> {
     #[must_use]
     pub fn background_ready(&self, background: Option<&BackgroundImage>) -> bool {
         !self.decode_ahead || background.is_none_or(|bg| self.background.get(&bg.key()).is_some())
+    }
+
+    /// Desktop: the pictures that drawing the background does not drop.
+    /// Nothing with decode ahead.
+    pub fn keep_images(&mut self, document: &Document) {
+        todo!()
+    }
+
+    /// Whether drawing `picture` shows its image, not its paper.
+    #[must_use]
+    pub fn picture_ready(&self, picture: &Picture) -> bool {
+        !self.decode_ahead || self.background.get(&picture.key()).is_some()
+    }
+
+    /// Whether all the pictures of `document` are ready.
+    #[must_use]
+    pub fn page_ready(&self, document: Option<&Document>) -> bool {
+        todo!()
+    }
+
+    /// Draws one image in screen space through `camera`; nothing for another
+    /// shape.
+    pub fn draw_image(&mut self, shape: &Shape, camera: &Camera) {
+        todo!()
+    }
+
+    /// Draws `shapes` with every image decoded; new textures are not kept.
+    pub fn draw_shapes_now<'a>(
+        &mut self,
+        shapes: impl IntoIterator<Item = &'a Shape>,
+        camera: &Camera,
+        viewport: Vec2,
+    ) {
+        todo!()
     }
 
     /// Uploads `image` and keeps its texture; whether it is there now.

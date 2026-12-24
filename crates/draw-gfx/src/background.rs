@@ -1,11 +1,85 @@
 //! GPU texture cache and textured quad helpers for the per-page background
 //! image layer (T228, ADR-T228-1, ADR-T252-1).
 
-use draw_core::core::background::{BackgroundImage, DecodedImage, ImageKey};
+use draw_core::core::background::{
+    BackgroundError, BackgroundImage, DecodedImage, ImageKey, dark_pixel,
+};
 use draw_core::core::camera::Camera;
+use draw_core::core::document::Document;
 use draw_core::core::geom::Aabb;
+use draw_core::core::image::ImageData;
+use draw_core::core::shape::Shape;
 
 use crate::gpu::{Command, CommandOf, Filter, Geometry, Gpu, GpuError, TextureDesc, Vertex};
+
+/// One image to show: of the background or of an image shape (T256).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    /// The PNG and its size.
+    pub data: ImageData,
+    /// Whether it is shown as dark paper.
+    pub dark: bool,
+}
+
+impl Picture {
+    /// The picture of the background of a page.
+    #[must_use]
+    pub fn of_background(background: &BackgroundImage) -> Self {
+        Self {
+            data: background.data().clone(),
+            dark: background.is_dark(),
+        }
+    }
+
+    /// The picture of a finite image shape; `None` for any other shape.
+    #[must_use]
+    pub fn of_shape(shape: &Shape) -> Option<Self> {
+        match shape {
+            Shape::Image { data, dark, .. } if shape.is_finite() => Some(Self {
+                data: data.clone(),
+                dark: *dark,
+            }),
+            _ => None,
+        }
+    }
+
+    /// What its texture is cached by.
+    #[must_use]
+    pub fn key(&self) -> ImageKey {
+        self.data.key(self.dark)
+    }
+
+    /// The pixels, with dark paper applied.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if the PNG cannot be decoded.
+    pub fn decode(&self) -> Result<DecodedImage, BackgroundError> {
+        self.data.decode(self.dark)
+    }
+
+    /// The colour shown until it is ready: none for an image with holes.
+    #[must_use]
+    pub fn paper(&self) -> Option<[u8; 4]> {
+        let white = [255; 4];
+        let paper = if self.dark { dark_pixel(white) } else { white };
+        self.data.is_opaque().then_some(paper)
+    }
+}
+
+/// The pictures of a page: the background, then the images from the bottom;
+/// each key once.
+#[must_use]
+pub fn page_pictures(document: &Document) -> Vec<Picture> {
+    todo!()
+}
+
+/// The world-space quad of a finite image shape, with its crop as uv and
+/// white vertices; `None` for any other shape.
+#[must_use]
+pub fn image_quad(shape: &Shape) -> Option<([Vertex; 4], [u32; 6])> {
+    todo!()
+}
 
 /// One uploaded background texture and the key of its image.
 struct CachedBackground<G: Gpu> {
@@ -67,6 +141,17 @@ impl<G: Gpu> BackgroundLayer<G> {
         }
         self.cached.retain(|entry| entry.key == key);
         Ok(self.get(&key))
+    }
+
+    /// The texture of `picture`, decoded and uploaded if it is missing.
+    /// Drops nothing.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`], and
+    /// answers [`GpuError::Backend`] when the image cannot be decoded.
+    pub fn load(&mut self, gpu: &mut G, picture: &Picture) -> Result<&G::Texture, GpuError> {
+        todo!()
     }
 
     /// The texture of the image with `key`, if it is there.

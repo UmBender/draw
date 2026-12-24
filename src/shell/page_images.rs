@@ -4,9 +4,10 @@
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
 
+use draw_gfx::background::Picture;
 use draw_gfx::gpu::Gpu;
 
-use crate::core::background::{BackgroundImage, DecodedImage, ImageKey, nearby_pages};
+use crate::core::background::{DecodedImage, ImageKey, nearby_pages};
 use crate::core::editor::Editor;
 use crate::shell::render_ctx::RenderCtx;
 
@@ -28,7 +29,7 @@ pub struct ImagesTurn {
 #[derive(Debug)]
 pub struct PageImages {
     /// The images to decode. The worker ends when this is dropped.
-    jobs: Sender<BackgroundImage>,
+    jobs: Sender<Picture>,
     /// What the worker made: `None` for an image that failed.
     done: Receiver<Option<DecodedImage>>,
     /// The image being decoded.
@@ -38,7 +39,7 @@ pub struct PageImages {
 }
 
 impl PageImages {
-    /// Decodes with [`BackgroundImage::decode`].
+    /// Decodes with [`Picture::decode`].
     #[must_use]
     pub fn new() -> Self {
         Self::with_decoder(|image| image.decode().ok())
@@ -48,9 +49,9 @@ impl PageImages {
     #[must_use]
     pub fn with_decoder<D>(decode: D) -> Self
     where
-        D: Fn(&BackgroundImage) -> Option<DecodedImage> + Send + 'static,
+        D: Fn(&Picture) -> Option<DecodedImage> + Send + 'static,
     {
-        let (jobs, todo) = channel::<BackgroundImage>();
+        let (jobs, todo) = channel::<Picture>();
         let (finished, done) = channel();
         let worker = std::thread::Builder::new().name("page-images".to_owned());
         // It ends when either channel closes. Nobody waits for it.
@@ -84,12 +85,14 @@ impl PageImages {
     ) -> ImagesTurn {
         let image_of = |page| {
             let document = editor.page_document(page);
-            document.and_then(|document| document.background())
+            document
+                .and_then(|document| document.background())
+                .map(Picture::of_background)
         };
-        let near: Vec<&BackgroundImage> = nearby_pages(editor.page(), editor.page_count())
+        let near: Vec<Picture> = nearby_pages(editor.page(), editor.page_count())
             .filter_map(image_of)
             .collect();
-        let mut keep: Vec<ImageKey> = near.iter().map(|image| image.key()).collect();
+        let mut keep: Vec<ImageKey> = near.iter().map(Picture::key).collect();
         let extra = extra
             .and_then(image_of)
             .filter(|image| !keep.contains(&image.key()));
@@ -98,14 +101,14 @@ impl PageImages {
         // are decoded.
         let arrived = self.take_done();
         if self.first_missing(ctx, &near).is_none() {
-            keep.extend(extra.map(BackgroundImage::key));
+            keep.extend(extra.as_ref().map(Picture::key));
         }
         ctx.retain_backgrounds(&keep);
 
         let mut turn = ImagesTurn::default();
         let mut extra_arrived = false;
         if let Some(image) = arrived {
-            let is_extra = extra.is_some_and(|extra| extra.key() == image.key);
+            let is_extra = extra.as_ref().is_some_and(|extra| extra.key() == image.key);
             if is_extra || keep.contains(&image.key) {
                 if ctx.put_background(&image) {
                     extra_arrived = is_extra;
@@ -135,16 +138,15 @@ impl PageImages {
     fn first_missing<'a, G: Gpu>(
         &self,
         ctx: &RenderCtx<G>,
-        images: &[&'a BackgroundImage],
-    ) -> Option<&'a BackgroundImage> {
+        images: &'a [Picture],
+    ) -> Option<&'a Picture> {
         images
             .iter()
-            .copied()
-            .find(|image| !ctx.background_ready(Some(image)) && !self.failed.contains(&image.key()))
+            .find(|image| !ctx.picture_ready(image) && !self.failed.contains(&image.key()))
     }
 
     /// Hands `image` to the worker.
-    fn start(&mut self, image: &BackgroundImage) {
+    fn start(&mut self, image: &Picture) {
         if self.jobs.send(image.clone()).is_ok() {
             self.running = Some(image.key());
         } else {

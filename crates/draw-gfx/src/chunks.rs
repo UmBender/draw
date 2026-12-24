@@ -34,6 +34,13 @@ pub struct Chunk {
     bounds: Option<Aabb>,
 }
 
+/// The chunks of `items`: [`CHUNK_LEN`] at a time, with each image alone in
+/// its chunk (ADR-T256-1).
+#[must_use]
+pub fn groups<'i, 'a>(items: &'i [Item<'a>]) -> Vec<&'i [Item<'a>]> {
+    todo!()
+}
+
 impl Chunk {
     /// Monotonic revision bumped whenever this chunk is built or rebuilt.
     #[must_use]

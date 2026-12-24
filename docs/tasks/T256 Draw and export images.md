@@ -151,7 +151,7 @@ Image { picture: &'a Picture, vertices: &'a [Vertex], indices: &'a [u32] }
 
 - [x] spec — `docs(T256): …`
 - [x] tests — `test(T256): …`
-- [ ] models — `feat(T256): …`
+- [x] models — `feat(T256): …`
 - [ ] behaviour — `feat(T256): …`
 - [ ] quality — `chore(T256): …`
 - [ ] docs — `docs(T256): …`
@@ -174,3 +174,6 @@ No tutorial: the texture cache and the chunks were already taught.
 - 2026-12-23 — Failing tests written. `draw-gfx` and `draw` do not compile until the
   types above exist; the SVG tests fail on their assertions. With temporary stubs (not
   committed) every arrange step ran, and each test failed only on missing behaviour.
+- 2026-12-23 — Models done, `cargo build` passes. Left for behaviour: every `todo!()`;
+  `PageImages::step` still wants only the backgrounds (switch `near`, `extra` and
+  `changed` to `page_pictures`); `IMAGE_FILL_ALPHA` and the wiring of the spec.
