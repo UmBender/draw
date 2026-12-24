@@ -299,6 +299,10 @@ impl<P: CloseRequest> draw_sys::platform::Platform for Closing<P> {
         self.inner.paused()
     }
 
+    fn wake_within(&mut self, wait: Option<std::time::Duration>) {
+        self.inner.wake_within(wait);
+    }
+
     async fn next_frame(&mut self) {
         self.inner.next_frame().await;
         if self.inner.close_requested() || draw_sys::signal::peek().is_some() {
@@ -402,5 +406,65 @@ mod tests {
         shared.set_size((0, 0));
         assert_eq!(gpu.resize_window((1200, 1920)), Ok(()));
         assert_eq!(gpu.window_size(), (1200, 1920));
+    }
+
+    /// A platform that keeps the last limit it was given.
+    #[cfg(target_os = "linux")]
+    #[derive(Default)]
+    struct Waits(Option<std::time::Duration>);
+
+    #[cfg(target_os = "linux")]
+    impl super::CloseRequest for Waits {
+        fn close_requested(&self) -> bool {
+            false
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl draw_sys::platform::Platform for Waits {
+        fn poll(&mut self, _out: &mut Vec<draw_sys::platform::RawEvent>) {}
+
+        fn window(&mut self) -> draw_sys::platform::WindowMetrics {
+            draw_sys::platform::WindowMetrics {
+                width: 1.0,
+                height: 1.0,
+                scale: 1.0,
+            }
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn wake_within(&mut self, wait: Option<std::time::Duration>) {
+            self.0 = wait;
+        }
+    }
+
+    /// The wrapper dropped the limit, so the loop slept until the next input.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn regression_t275_closing_passes_the_wake_on() {
+        use draw_sys::platform::Platform;
+
+        // Arrange
+        let wait = Some(std::time::Duration::from_millis(350));
+        let mut platform = super::Closing::new(Waits::default(), |_| {});
+
+        // Act
+        platform.wake_within(wait);
+
+        // Assert
+        assert_eq!(platform.inner.0, wait);
     }
 }

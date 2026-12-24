@@ -65,6 +65,7 @@ use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
+use crate::shell::hold::HoldSnap;
 use crate::shell::image_edit::{self, CropEdit};
 use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
@@ -691,6 +692,8 @@ struct InputState {
     touch_router: TouchRouter,
     /// Finger pointer id currently captured by the tablet touch UI.
     ui_finger_id: Option<i32>,
+    /// Times a mouse or pen that rests at the end of a stroke (T275).
+    hold: HoldSnap,
     /// Whether the last gesture command changed the drawing (T241).
     command_changed: bool,
     /// Pending hold-at-end shape recognition pulse positions.
@@ -721,6 +724,7 @@ impl Default for InputState {
             touch_actions: Vec::new(),
             touch_router: TouchRouter::new(TouchConfig::default()),
             ui_finger_id: None,
+            hold: HoldSnap::default(),
             command_changed: false,
             pending_pulses: Vec::new(),
             eraser_pace: EraserPace::default(),
@@ -732,6 +736,27 @@ impl Default for InputState {
             lift_key: None,
         }
     }
+}
+
+/// Turns the stroke of a mouse or pen that rested until `now` into the shape
+/// it looks like (T275, ADR-T275-1). Returns whether it did.
+fn snap_held_stroke(editor: &mut Editor, state: &mut InputState, now: Instant) -> bool {
+    let Some(pos) = state.hold.take_due(now, || is_preview_recognizable(editor)) else {
+        return false;
+    };
+    let lift = InputEvent::PointerUp {
+        pos,
+        button: PointerButton::Left,
+        mods: Modifiers::NONE,
+    };
+    for action in [
+        TouchAction::Input(lift),
+        TouchAction::Command(crate::core::command::Command::RecognizeShape),
+        TouchAction::ShapeRecognizedFeedback { pos },
+    ] {
+        apply_touch_action(editor, state, action);
+    }
+    true
 }
 
 /// The sooner of two waits for the sleeping loop, or the one there is.
@@ -1030,6 +1055,7 @@ fn gather_input<P: Platform>(
             continue;
         }
         had_input = true;
+        state.hold.observe(&event, editor.tool(), Instant::now());
         let editing = editor.text_edit().is_some();
         if wants_clipboard(&event, editing) {
             dirty |= paste_clipboard(platform, editor, paste_event, &mut state.effects);
@@ -1045,6 +1071,10 @@ fn gather_input<P: Platform>(
             dirty |=
                 dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
+    }
+    if snap_held_stroke(editor, state, Instant::now()) {
+        dirty = true;
+        had_input = true;
     }
     let (touch_dirty, touch_had_input) =
         process_android_motion_batches(platform, editor, state, dpi);
@@ -1676,7 +1706,7 @@ fn tick_store<P: Platform>(
 ) -> bool {
     let now = Instant::now();
     let shell = &mut input.tablet_shell;
-    let mut wake = image_wake;
+    let mut wake = earliest_wake(image_wake, input.hold.wake_in(now));
     if let Some(store) = store {
         wake = earliest_wake(wake, store.tick(editor, now));
         let news = input
@@ -8443,6 +8473,181 @@ mod tests {
         assert_eq!(code.matches(".wake_within(").count(), 1);
         for gone in ["pending_notices", "set_notice"] {
             assert!(!code.contains(gone), "app.rs still has {gone}");
+        }
+    }
+
+    // ---- Hold and scribble on the desktop (T275) ------------------------------
+
+    /// The classic desktop with the pen tool.
+    fn desktop_pen() -> ImeRig {
+        let mut rig = ImeRig::new(false);
+        rig.editor
+            .apply(crate::core::command::Command::SetTool(Tool::Pen));
+        rig
+    }
+
+    /// Presses the left button and moves through `points`, one frame each.
+    fn mouse_path(rig: &mut ImeRig, points: &[Vec2]) {
+        for (at, pos) in points.iter().enumerate() {
+            let (x, y) = (pos.x, pos.y);
+            rig.platform.events.push(RawEvent::PointerMove { x, y });
+            if at == 0 {
+                rig.platform.events.push(mouse_button(*pos, true));
+            }
+            rig.frame();
+        }
+    }
+
+    fn mouse_button(pos: Vec2, down: bool) -> RawEvent {
+        RawEvent::Button {
+            button: RawButton::Left,
+            x: pos.x,
+            y: pos.y,
+            down,
+        }
+    }
+
+    fn mouse_lift(rig: &mut ImeRig, pos: Vec2) {
+        rig.platform.events.push(mouse_button(pos, false));
+        rig.frame();
+    }
+
+    /// Points along the straight lines between `corners`.
+    fn along(corners: &[Vec2]) -> Vec<Vec2> {
+        let sides = corners.windows(2).flat_map(|side| {
+            (0..10).map(|step| side[0] + (side[1] - side[0]) * (step as f32 / 10.0))
+        });
+        sides.chain(corners.last().copied()).collect()
+    }
+
+    fn only_shape(rig: &ImeRig) -> Shape {
+        let mut shapes = rig.editor.document().shapes();
+        let (Some((_, shape)), None) = (shapes.next(), shapes.next()) else {
+            panic!("not one shape: {}", rig.editor.document().len());
+        };
+        shape.clone()
+    }
+
+    #[test]
+    fn held_mouse_stroke_becomes_a_shape() {
+        // Arrange
+        let at = Vec2::new;
+        let line = along(&[at(300.0, 300.0), at(600.0, 310.0)]);
+        let rect = along(&[
+            at(300.0, 300.0),
+            at(600.0, 300.0),
+            at(600.0, 500.0),
+            at(300.0, 500.0),
+            at(300.0, 300.0),
+        ]);
+        let circle: Vec<Vec2> = (0..=48)
+            .map(|step| {
+                let angle = step as f32 / 48.0 * std::f32::consts::TAU;
+                at(500.0 + 120.0 * angle.cos(), 400.0 + 120.0 * angle.sin())
+            })
+            .collect();
+        let is_line: fn(&Shape) -> bool = |shape| matches!(shape, Shape::Line { .. });
+        let is_rect: fn(&Shape) -> bool = |shape| matches!(shape, Shape::Rect { .. });
+        let is_ellipse: fn(&Shape) -> bool = |shape| matches!(shape, Shape::Ellipse { .. });
+
+        for (path, expected) in [(line, is_line), (rect, is_rect), (circle, is_ellipse)] {
+            let mut rig = desktop_pen();
+            let end = path[path.len() - 1];
+
+            // Act: too early nothing happens.
+            mouse_path(&mut rig, &path);
+            assert!(!snap_held_stroke(
+                &mut rig.editor,
+                &mut rig.state,
+                Instant::now()
+            ));
+            let later = Instant::now() + Duration::from_secs(1);
+            assert!(snap_held_stroke(&mut rig.editor, &mut rig.state, later));
+
+            // Assert: the rest of the press adds nothing.
+            mouse_path(&mut rig, &[]);
+            mouse_lift(&mut rig, end);
+            let shape = only_shape(&rig);
+            assert!(expected(&shape), "{shape:?}");
+            assert_eq!(rig.state.pending_pulses.len(), 1);
+
+            // Assert: one undo gives the ink back.
+            rig.editor.apply(crate::core::command::Command::Undo);
+            assert!(matches!(only_shape(&rig), Shape::Stroke { .. }));
+        }
+    }
+
+    #[test]
+    fn held_mouse_squiggle_goes_on() {
+        // Arrange: an open corner is no shape.
+        let at = Vec2::new;
+        let mut rig = desktop_pen();
+        let path = along(&[at(300.0, 300.0), at(500.0, 300.0), at(500.0, 500.0)]);
+        mouse_path(&mut rig, &path);
+
+        // Act
+        let later = Instant::now() + Duration::from_secs(1);
+        let snapped = snap_held_stroke(&mut rig.editor, &mut rig.state, later);
+
+        // Assert
+        assert!(!snapped);
+        assert!(rig.editor.document().is_empty());
+        mouse_lift(&mut rig, at(500.0, 500.0));
+        assert!(matches!(only_shape(&rig), Shape::Stroke { .. }));
+    }
+
+    #[test]
+    fn held_stroke_wakes_the_loop() {
+        // Arrange
+        let mut rig = desktop_pen();
+        let path = along(&[Vec2::new(300.0, 300.0), Vec2::new(600.0, 310.0)]);
+        assert_eq!(rig.state.hold.wake_in(Instant::now()), None);
+
+        // Act
+        mouse_path(&mut rig, &path);
+
+        // Assert
+        let wake = rig.state.hold.wake_in(Instant::now());
+        assert!(wake.is_some_and(|wait| wait <= crate::shell::hold::DWELL));
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+        assert!(code.contains("hold.wake_in("));
+
+        // Act, Assert: nothing is left to wait for.
+        mouse_lift(&mut rig, Vec2::new(600.0, 310.0));
+        assert_eq!(rig.state.hold.wake_in(Instant::now()), None);
+    }
+
+    #[test]
+    fn mouse_scribble_erases_on_the_desktop() {
+        // At every smoothing level: smoothing shortens the sweeps.
+        for level in 0..4 {
+            // Arrange: a short word of ink.
+            let at = Vec2::new;
+            let mut rig = desktop_pen();
+            for _ in 0..level {
+                rig.editor
+                    .apply(crate::core::command::Command::CycleSmoothing);
+            }
+            let word = along(&[at(320.0, 300.0), at(340.0, 320.0), at(380.0, 300.0)]);
+            mouse_path(&mut rig, &word);
+            mouse_lift(&mut rig, at(380.0, 300.0));
+            assert_eq!(rig.editor.document().len(), 1);
+
+            // Act: back and forth over it.
+            let turns: Vec<Vec2> = (0..20)
+                .map(|turn| {
+                    let y = if turn % 2 == 0 { 270.0 } else { 350.0 };
+                    at(305.0 + turn as f32 * 5.0, y)
+                })
+                .collect();
+            mouse_path(&mut rig, &along(&turns));
+            mouse_lift(&mut rig, turns[19]);
+
+            // Assert
+            assert!(rig.editor.document().is_empty(), "smoothing {level}");
+            rig.editor.apply(crate::core::command::Command::Undo);
+            assert_eq!(rig.editor.document().len(), 2);
         }
     }
 

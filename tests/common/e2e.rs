@@ -20,6 +20,8 @@ pub enum Step {
     Output(u32, u32),
     /// Compare the state with `<name>.snap` here.
     Checkpoint(String),
+    /// Let this many milliseconds go by without any input (T275).
+    Wait(u32),
     /// End the seat's active keyboard, then type through a new one (T79).
     EndKeyboard,
     /// Put this text on the system clipboard (ADR-T83-1).
@@ -197,6 +199,7 @@ fn parse_line(line: &str, case: &mut Case) -> Result<(), String> {
         ("wheel", ["down"]) => case.steps.push(Step::Wheel(1)),
         ("resize", [w, h]) => case.steps.push(Step::Output(number(w)?, number(h)?)),
         ("checkpoint", [name]) => case.steps.push(Step::Checkpoint((*name).to_owned())),
+        ("wait", [ms]) => case.steps.push(Step::Wait(number(ms)?)),
         ("end-keyboard", []) => case.steps.push(Step::EndKeyboard),
         ("close", []) => case.ending = Ending::Close,
         ("sigint", []) => case.ending = Ending::Sigint,
@@ -411,6 +414,7 @@ pub fn last_pointer(steps: &[Step], start: (i32, i32)) -> (i32, i32) {
             | Step::Wheel(_)
             | Step::Output(..)
             | Step::Checkpoint(_)
+            | Step::Wait(_)
             | Step::EndKeyboard
             | Step::Clipboard(_) => None,
         })

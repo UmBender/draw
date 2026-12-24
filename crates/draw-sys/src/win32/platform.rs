@@ -198,6 +198,8 @@ pub struct Win32Platform {
     closing: CloseState,
     minimized: bool,
     update_scheduled: bool,
+    /// The limit of the next idle wait (T275).
+    wake: Option<Duration>,
     /// The platform's own duplicate of the swap chain's frame-latency
     /// waitable object, as its raw `HANDLE` value; closed on drop
     /// (ADR-T189-1).
@@ -334,6 +336,7 @@ impl Win32Platform {
             closing: CloseState::Open,
             minimized: false,
             update_scheduled: false,
+            wake: None,
             latency: None,
             pen: AtomicUsize::new(0),
             pen_contact: AtomicBool::new(false),
@@ -1201,9 +1204,14 @@ impl Platform for Win32Platform {
         ready(())
     }
 
+    fn wake_within(&mut self, wait: Option<Duration>) {
+        self.wake = wait;
+    }
+
     fn next_idle(&mut self) -> impl Future<Output = ()> {
+        let wait = self.wake.take();
         if !std::mem::take(&mut self.update_scheduled) && !self.close_requested() {
-            wait_any(&[&self.shared.wake], None);
+            wait_any(&[&self.shared.wake], wait);
         }
         ready(())
     }

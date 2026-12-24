@@ -28,6 +28,7 @@ see the shape being drawn; releasing commits it as a single undo step.
 | Abandon the shape being drawn | `Esc` or switch tool |
 | Undo the last shape | `Ctrl+Z` (one shape per gesture) |
 | Clean up the last pen stroke | `Z` right after drawing it: a shaky line, box or circle becomes a line, rectangle or ellipse ([[T109 Shape recognition]]) |
+| The same without a key | at the end of the stroke keep the button or the pen down and still for about a third of a second ([[T275 Hold to shape on the desktop]]) |
 
 ### Shape recognition
 
@@ -59,6 +60,8 @@ Both tools implement the tool API of
 [[ADR-T08-1 Tool context and gesture overlay]] (`on_pointer`, `preview`,
 `cancel`) and keep their gesture in their own `State`.
 
+- `src/shell/hold.rs` — times the mouse or pen that rests at the end of a stroke
+  and then does what `Z` does ([[ADR-T275-1 The shell times a pointer that rests at the end of a stroke]]).
 - `src/core/tools/pen.rs` — on `Down` a `Smoother` is created with the current
   `SmoothingLevel` and `px_to_world = 1 / zoom`
   ([[ADR-0007 Anti-tremor pipeline]]); every event pushes its world position;

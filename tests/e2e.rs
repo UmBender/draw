@@ -985,6 +985,11 @@ impl Running<'_> {
                     update_requested(),
                 )
             }
+            Step::Wait(ms) => {
+                // No sync after it: its key would be input.
+                std::thread::sleep(Duration::from_millis((*ms).into()));
+                Ok(())
+            }
             Step::EndKeyboard => {
                 // X11 has no keymap hand-over to lose.
                 if self.session.backend == Backend::Wayland {
@@ -1665,6 +1670,8 @@ mod self_tests {
 
     #[test]
     fn parse_input_end_keyboard_is_one_step() {
+        assert_eq!(parsed("wait 600\n").steps, [Step::Wait(600)]);
+        assert!(parse_input("wait\n").is_err());
         assert_eq!(parsed("end-keyboard\n").steps, [Step::EndKeyboard]);
         assert!(parse_input("end-keyboard now\n").is_err());
     }
