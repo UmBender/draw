@@ -183,7 +183,7 @@ pub fn image_box(size: Vec2, camera: &Camera, free: Aabb, fill: bool) -> Option<
 /// Whether the page has no shape and no background.
 #[must_use]
 pub fn is_empty_page(editor: &Editor) -> bool {
-    editor.document().len() == 0 && editor.background().is_none()
+    editor.document().is_empty() && editor.background().is_none()
 }
 
 /// What the messages call an image of `source`.

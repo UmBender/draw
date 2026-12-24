@@ -164,7 +164,7 @@ works; the route calls `insert_menu::choose`.
 - [x] tests — `test(T259): …`
 - [x] models — `feat(T259): …`
 - [x] behaviour — `feat(T259): …`
-- [ ] quality — `chore(T259): …`
+- [x] quality — `chore(T259): …`
 - [ ] docs — `docs(T259): …`
 
 ## Learning path
@@ -201,3 +201,4 @@ No tutorial: the menu and the desk repeat the patterns of T248 and T254.
   `app.rs`, so `serve_drawings_and_pdf` keeps its number of arguments. Next step: quality. Left, from
   clippy: `is_empty` in `is_empty_page`, two equal match arms in `dock_control_icon` and `icon_triangles`
   over 100 lines. The icons and the rows of the menu have not been looked at on a screen.
+- 2026-12-24 — Quality: the three clippy findings are fixed and `scripts/check.sh` passes. Next step: docs.

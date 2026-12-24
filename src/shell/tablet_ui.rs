@@ -523,7 +523,6 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         DockControlKind::Grip => Some(Icon::Grip),
         DockControlKind::Tool(tool) | DockControlKind::Shape(tool) => Some(Icon::from_tool(tool)),
         DockControlKind::OpenPopover(ActivePopover::Export) => Some(Icon::Export),
-        DockControlKind::OpenPopover(ActivePopover::Insert) => Some(Icon::Plus),
         DockControlKind::Insert(item) => Some(item.icon()),
         DockControlKind::OpenPopover(ActivePopover::Shapes) => Some(Icon::Shapes),
         DockControlKind::OpenPopover(ActivePopover::Style) => Some(Icon::Style),
@@ -538,7 +537,9 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
             (DockEdge::Left, true) | (DockEdge::Right, false) => Icon::ChevronRight,
         }),
         DockControlKind::WidthDown => Some(Icon::Minus),
-        DockControlKind::WidthUp => Some(Icon::Plus),
+        DockControlKind::OpenPopover(ActivePopover::Insert) | DockControlKind::WidthUp => {
+            Some(Icon::Plus)
+        }
         DockControlKind::SmartSnap => Some(Icon::SmartSnap),
         DockControlKind::GridSnap => Some(Icon::GridSnap),
         DockControlKind::Numbering => Some(Icon::Numbering),
