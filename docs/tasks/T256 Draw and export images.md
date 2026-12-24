@@ -153,7 +153,7 @@ Image { picture: &'a Picture, vertices: &'a [Vertex], indices: &'a [u32] }
 - [x] tests — `test(T256): …`
 - [x] models — `feat(T256): …`
 - [x] behaviour — `feat(T256): …`
-- [ ] quality — `chore(T256): …`
+- [x] quality — `chore(T256): …`
 - [ ] docs — `docs(T256): …`
 
 ## Learning path
@@ -178,3 +178,10 @@ No tutorial: the texture cache and the chunks were already taught.
   `PageImages::step` still wants only the backgrounds (switch `near`, `extra` and
   `changed` to `page_pictures`); `IMAGE_FILL_ALPHA` and the wiring of the spec.
 - 2026-12-24 — Behaviour done, `cargo test --workspace` green. Left: quality and docs.
+- 2026-12-24 — UNATTENDED CHOICE (review): clippy rejected three places of the committed
+  tests, so only their form changed: the last match arm of `textured` in
+  `tests/background.rs` names its variants, and `background_is_decoded_before_the_images`
+  of `page_images` has longer binding names and uses `slice::from_ref`. No input, expected
+  value or case changed.
+- 2026-12-24 — Quality done: `scripts/check.sh` and `scripts/android.sh check` are green.
+  Left: the docs step.

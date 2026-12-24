@@ -422,7 +422,9 @@ fn textured(calls: &[GpuCall]) -> Vec<bool> {
         if let GpuCall::Submit { commands } = call {
             found.extend(commands.iter().filter_map(|command| match command {
                 GpuCommand::Draw { texture, .. } => Some(texture.is_some()),
-                _ => None,
+                GpuCommand::BeginPass { .. } | GpuCommand::SetCamera(_) | GpuCommand::EndPass => {
+                    None
+                }
             }));
         }
     }

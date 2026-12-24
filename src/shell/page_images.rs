@@ -83,8 +83,11 @@ impl PageImages {
         editor: &Editor,
         extra: Option<usize>,
     ) -> ImagesTurn {
-        let pictures_of =
-            |page| -> Vec<Picture> { editor.page_document(page).map_or_else(Vec::new, page_pictures) };
+        let pictures_of = |page| -> Vec<Picture> {
+            editor
+                .page_document(page)
+                .map_or_else(Vec::new, page_pictures)
+        };
         let mut near: Vec<Picture> = Vec::new();
         let mut keep: Vec<ImageKey> = Vec::new();
         for image in nearby_pages(editor.page(), editor.page_count()).flat_map(pictures_of) {
@@ -687,17 +690,31 @@ mod tests {
     #[test]
     fn background_is_decoded_before_the_images() {
         // Arrange
-        let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|i| image([i, 0, 0, 255]));
+        let [back, low, high, next_back, next_low] = [1, 2, 3, 4, 5].map(|i| image([i, 0, 0, 255]));
         let mut editor = Editor::new();
-        fill(&mut editor, &[b.clone(), c.clone()], Some(a.clone()));
+        fill(
+            &mut editor,
+            &[low.clone(), high.clone()],
+            Some(back.clone()),
+        );
         editor.apply(Command::GoToPage(1));
-        fill(&mut editor, &[e.clone()], Some(d.clone()));
+        fill(
+            &mut editor,
+            std::slice::from_ref(&next_low),
+            Some(next_back.clone()),
+        );
         editor.apply(Command::GoToPage(0));
         let mut ctx = ahead();
         let (mut images, held) = held();
 
         // Act, Assert: each one of the page shown changes it when it arrives.
-        let order = [(a, false), (b, true), (c, true), (d, true), (e, false)];
+        let order = [
+            (back, false),
+            (low, true),
+            (high, true),
+            (next_back, true),
+            (next_low, false),
+        ];
         for (wanted, shown_arrived) in order {
             let next = held.next(&mut images, &mut ctx, &editor, None);
             assert_eq!(next, (wanted.key(), shown_arrived));

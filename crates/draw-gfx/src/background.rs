@@ -34,13 +34,13 @@ impl Picture {
     /// The picture of a finite image shape; `None` for any other shape.
     #[must_use]
     pub fn of_shape(shape: &Shape) -> Option<Self> {
-        match shape {
-            Shape::Image { data, dark, .. } if shape.is_finite() => Some(Self {
-                data: data.clone(),
-                dark: *dark,
-            }),
-            _ => None,
-        }
+        let Shape::Image { data, dark, .. } = shape else {
+            return None;
+        };
+        shape.is_finite().then(|| Self {
+            data: data.clone(),
+            dark: *dark,
+        })
     }
 
     /// What its texture is cached by.

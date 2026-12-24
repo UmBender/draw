@@ -382,6 +382,21 @@ impl<'o, O: Outlines> Writer<'o, O> {
         ));
     }
 
+    fn arrow(&mut self, a: Vec2, b: Vec2, width: f32, color: Rgba) {
+        let [tip, left, right] = arrow_head(a, b, width);
+        self.line(a, left.lerp(right, 0.5), width, color, "round");
+        self.emit(format_args!(
+            "<polygon points=\"{},{} {},{} {},{}\" fill=\"{}\"/>\n",
+            number(tip.x),
+            number(tip.y),
+            number(left.x),
+            number(left.y),
+            number(right.x),
+            number(right.y),
+            hex(color),
+        ));
+    }
+
     fn shape(&mut self, shape: &Shape) {
         let style = shape.style();
         let width = style.width;
@@ -391,20 +406,7 @@ impl<'o, O: Outlines> Writer<'o, O> {
                 self.stroke(points, widths.as_deref(), width, color);
             }
             Shape::Line { a, b, .. } => self.line(*a, *b, width, color, "round"),
-            Shape::Arrow { a, b, .. } => {
-                let [tip, left, right] = arrow_head(*a, *b, width);
-                self.line(*a, left.lerp(right, 0.5), width, color, "round");
-                self.emit(format_args!(
-                    "<polygon points=\"{},{} {},{} {},{}\" fill=\"{}\"/>\n",
-                    number(tip.x),
-                    number(tip.y),
-                    number(left.x),
-                    number(left.y),
-                    number(right.x),
-                    number(right.y),
-                    hex(color),
-                ));
-            }
+            Shape::Arrow { a, b, .. } => self.arrow(*a, *b, width, color),
             Shape::Rect { a, b, fill, .. } => {
                 let rect = Aabb::from_corners(*a, *b);
                 self.emit(format_args!(
