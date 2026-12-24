@@ -101,11 +101,19 @@ hints at the correction of the block; after a crash it comes back paused.
   bringing other questions of them. So each question needs a topic. To watch: a repeated
   multiple-choice question can be answered from memory of the letter.
 
-*Not asked yet:* the rest of the topic (study plan, history).
+- A question comes back after 7, 21 and 60 days, and starts again from 7 if it is wrong. What
+  enters the queue: wrong, guessed, slow, or solved with a hint.
+- Three numbers are shown: right answers by topic, time per question against the target, and
+  hours studied per week by subject. No daily streak and no pressure to keep one.
+- The tool shows the reviews that are due and the weak topics; the owner chooses. The weekly
+  plan stays in Obsidian.
 
 ### 8. Devices
 
-*Not asked yet.*
+- Tablet for solving, recording and mock exams; computer for the analysis with AI.
+- The question site is opened on the computer. It also has a tablet app.
+
+*Not asked yet:* moving data between the two, and use without a network.
 
 ### 9. Limits
 
@@ -135,7 +143,8 @@ hints at the correction of the block; after a crash it comes back paused.
 - Correct a block quickly by typing the key in sequence, with a reason for each error. *Case:*
   the book in use has only the letters in its key.
 - A mock exam with the rules of topic 5. *Case:* none yet; the owner has not done a full one.
-- Total time really spent studying. *Case:* still to ask.
+- Total time really spent studying. *Case:* the
+  owner wants to know the real hours, by week and subject.
 
 ## Nice to have
 
