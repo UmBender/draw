@@ -162,7 +162,7 @@ works; the route calls `insert_menu::choose`.
 
 - [x] spec — `docs(T259): …`
 - [x] tests — `test(T259): …`
-- [ ] models — `feat(T259): …`
+- [x] models — `feat(T259): …`
 - [ ] behaviour — `feat(T259): …`
 - [ ] quality — `chore(T259): …`
 - [ ] docs — `docs(T259): …`
@@ -192,4 +192,8 @@ No tutorial: the menu and the desk repeat the patterns of T248 and T254.
   no test contradicts another. It is in the stash `batch-T259-2026-12-24` for reference, not to commit: it has no
   real icons, no drawing of the rows, no wiring of `ImageDesk` in the loop and no docs. `Effect` is
   `draw_core::machine::Effect`. `choose` needs `app::apply_editor`, which becomes `pub(super)`.
-- 2026-12-24 — Next step: models.
+- 2026-12-24 — Models written: the build and `cargo test --no-run` pass, the new bodies are `todo!()`.
+  Next step: behaviour. Left: the bodies of `insert_menu.rs` and of `Editor::{has_copied, insert_image}`,
+  `MoveImage` in `drop_stale`, the `+` in the three dock lists and its trimming in `dock_kinds`, the rows of
+  the menu, the three icons (also in `Icon::ALL`; their arm is `todo!()`), and `ImageDesk` in
+  `serve_drawings_and_pdf`.

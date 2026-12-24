@@ -311,6 +311,12 @@ pub enum Icon {
     ClearPage,
     /// The pages of a PDF (T254).
     Pdf,
+    /// A photo (T259).
+    Photo,
+    /// The camera (T259).
+    Camera,
+    /// An image file (T259).
+    ImageFile,
 }
 
 impl Icon {
@@ -1086,6 +1092,7 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
         Icon::AlignBottom => build_align_vertical(c, &mut out, true),
         Icon::DistributeHorizontal => build_distribute(c, &mut out, false),
         Icon::DistributeVertical => build_distribute(c, &mut out, true),
+        Icon::Photo | Icon::Camera | Icon::ImageFile => todo!(),
         Icon::Export => {
             c.seg(&mut out, (12.0, 15.0), (12.0, 4.0));
             c.poly(&mut out, &[(7.5, 8.5), (12.0, 4.0), (16.5, 8.5)], false);

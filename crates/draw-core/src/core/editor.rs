@@ -1772,6 +1772,26 @@ impl Editor {
         unlocked
     }
 
+    /// Whether something was copied.
+    #[must_use]
+    pub fn has_copied(&self) -> bool {
+        todo!()
+    }
+
+    /// Adds `image` on top as an image shape in the box `bounds`, as one undo
+    /// step, after cancelling the gesture. Unlocked: takes the Select tool and
+    /// selects only it. Locked: empties the selection and keeps the tool.
+    /// Returns `None`, with nothing changed, when `bounds` is not finite or has
+    /// no area (T259).
+    pub fn insert_image(
+        &mut self,
+        image: &BackgroundImage,
+        bounds: crate::core::geom::Aabb,
+        locked: bool,
+    ) -> Option<ShapeId> {
+        todo!()
+    }
+
     /// Turns the active page's background into a locked image shape at the
     /// back, with the same box, data, dark flag and source, as one undoable
     /// edit (ADR-T255-1). Returns `false` on a page without a background.

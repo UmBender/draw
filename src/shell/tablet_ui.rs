@@ -18,6 +18,7 @@ use crate::shell::export_menu::{
     control_label,
 };
 use crate::shell::image_edit;
+use crate::shell::insert_menu::InsertItem;
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
@@ -186,6 +187,8 @@ pub enum ActivePopover {
     Export,
     /// The menu on the name of the drawing (T248).
     Drawing,
+    /// The insert menu (T259).
+    Insert,
 }
 
 /// Sub-popover attached to the floating contextual selection bar (M2).
@@ -374,6 +377,8 @@ pub enum DockControlKind {
     Export(ExportControl),
     /// A control of the drawing menu (T248).
     DrawingMenu(DrawingMenuAction),
+    /// A row of the insert menu (T259).
+    Insert(InsertItem),
 }
 
 /// One laid-out control inside the floating dock or a popover.
@@ -442,7 +447,10 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap => DockGroup::Navigation,
         DockControlKind::ToggleCollapse
-        | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Export)
+        | DockControlKind::OpenPopover(
+            ActivePopover::None | ActivePopover::Export | ActivePopover::Insert,
+        )
+        | DockControlKind::Insert(_)
         | DockControlKind::Export(_) => DockGroup::Menu,
         DockControlKind::OpenPopover(ActivePopover::Drawing) | DockControlKind::DrawingMenu(_) => {
             DockGroup::Drawing
@@ -467,10 +475,12 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
         | DockControlKind::Tool(_)
         | DockControlKind::Shape(_)
         | DockControlKind::Export(_)
+        | DockControlKind::Insert(_)
         | DockControlKind::OpenPopover(
             ActivePopover::None
             | ActivePopover::Style
             | ActivePopover::Shapes
+            | ActivePopover::Insert
             | ActivePopover::Export,
         )
         | DockControlKind::Undo
@@ -506,6 +516,8 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         DockControlKind::Grip => Some(Icon::Grip),
         DockControlKind::Tool(tool) | DockControlKind::Shape(tool) => Some(Icon::from_tool(tool)),
         DockControlKind::OpenPopover(ActivePopover::Export) => Some(Icon::Export),
+        DockControlKind::OpenPopover(ActivePopover::Insert) => Some(Icon::Plus),
+        DockControlKind::Insert(item) => Some(item.icon()),
         DockControlKind::OpenPopover(ActivePopover::Shapes) => Some(Icon::Shapes),
         DockControlKind::OpenPopover(ActivePopover::Style) => Some(Icon::Style),
         DockControlKind::Undo => Some(Icon::Undo),
@@ -833,6 +845,8 @@ pub fn page_label(editor: &Editor) -> String {
 /// Outcome of routing one [`InputEvent`] through the tablet touch interface.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabletRoute {
+    /// A choice of the insert menu (T259).
+    Insert(InsertItem),
     /// Tablet chrome did not consume the event; forward it to the editor.
     Forward(InputEvent),
     /// Apply an editor [`Command`].
@@ -2159,6 +2173,7 @@ pub fn layout_popover(
         ActivePopover::Shapes => layout_shapes_popover(editor),
         ActivePopover::Zoom => layout_zoom_popover(),
         ActivePopover::Export => layout_export_popover(dock.safe),
+        ActivePopover::Insert => crate::shell::insert_menu::layout(dock.safe),
     };
 
     let origin = anchor_popover_origin(dock, kind, size);
@@ -2414,6 +2429,14 @@ fn route_dock_control(
         }
         DockControlKind::Export(control) => route_export_control(control, state, editor),
         DockControlKind::DrawingMenu(action) => TabletRoute::DrawingMenu(action),
+        DockControlKind::Insert(item) => {
+            if item.is_enabled(editor.has_copied()) {
+                state.popover = ActivePopover::None;
+                TabletRoute::Insert(item)
+            } else {
+                TabletRoute::Swallow
+            }
+        }
         DockControlKind::Grip => {
             state.popover = ActivePopover::None;
             state.selection_popover = SelectionSubPopover::None;
@@ -2867,6 +2890,7 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::DrawingMenu(_)
+        | DockControlKind::Insert(_)
         | DockControlKind::ToggleCollapse => false,
     }
 }
@@ -2896,6 +2920,7 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
         | DockControlKind::DrawingMenu(_)
+        | DockControlKind::Insert(_)
         | DockControlKind::ToggleCollapse => false,
     }
 }
@@ -2919,8 +2944,10 @@ fn dock_control_label<'a>(
             | ActivePopover::Style
             | ActivePopover::Shapes
             | ActivePopover::Export
+            | ActivePopover::Insert
             | ActivePopover::Drawing,
         )
+        | DockControlKind::Insert(_)
         | DockControlKind::Undo
         | DockControlKind::Redo
         | DockControlKind::WidthDown

@@ -2458,7 +2458,7 @@ pub(crate) fn step_editor(editor: &mut Editor, event: InputEvent, out: &mut Vec<
 }
 
 /// Applies a shell/toolbar command through the control automaton.
-fn apply_editor(
+pub(super) fn apply_editor(
     editor: &mut Editor,
     command: crate::core::command::Command,
     out: &mut Vec<Effect>,
@@ -2553,6 +2553,8 @@ pub struct TabletShell {
     pub pdf: PdfFlow,
     /// A PDF was asked for, until the loop opens the picker (T254).
     pub pdf_asked: Option<PdfEntry>,
+    /// An image was asked for, until the loop opens the picker (T259).
+    pub image_asked: Option<draw_sys::android::images::ImageSource>,
     /// The document the loop closes next (T254).
     pub pdf_closing: Option<PdfId>,
     /// What the chooser asked for, until the loop does it (T254).
@@ -2704,6 +2706,7 @@ impl TabletShell {
             save_asked: false,
             pdf: PdfFlow::Idle,
             pdf_asked: None,
+            image_asked: None,
             pdf_closing: None,
             pdf_answer: None,
         }
@@ -2962,7 +2965,9 @@ fn tap_message(
             if let Some(doc) = shell.pdf.stop() {
                 shell.pdf_closing = Some(doc);
             }
-        } else if let MessageAction::Unlock { id, page } = action {
+        } else if let MessageAction::Unlock { id, page } | MessageAction::MoveImage { id, page } =
+            action
+        {
             if editor.page() == page {
                 editor.unlock_image(id);
             }
@@ -3188,6 +3193,9 @@ fn serve_route(
             true
         }
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
+        TabletRoute::Insert(item) => {
+            crate::shell::insert_menu::choose(item, editor, shell, effects)
+        }
         TabletRoute::OpenPages => open_pages(editor, shell, effects),
         TabletRoute::CropImage => {
             shell.crop = CropEdit::open(editor);

@@ -47,6 +47,13 @@ pub enum MessageAction {
     RestoreDrawing,
     /// Stop adding the pages of a PDF (T254).
     StopPdf,
+    /// Unlock and select the inserted image `id` of page `page` (T259).
+    MoveImage {
+        /// The locked image.
+        id: ShapeId,
+        /// The page it is on, from 0.
+        page: usize,
+    },
     /// Unlock the image `id` of page `page` (T257).
     Unlock {
         /// The locked image.
@@ -68,6 +75,7 @@ impl MessageAction {
             | Self::ExportAgain(_) => "Try again",
             Self::StopPdf => "Stop",
             Self::Unlock { .. } => "Unlock",
+            Self::MoveImage { .. } => "Move it",
         }
     }
 
@@ -79,9 +87,11 @@ impl MessageAction {
             Self::SaveAgain => Some(Command::SaveFile),
             Self::ExportPngAgain => Some(Command::ExportView),
             Self::ExportSvgAgain => Some(Command::ExportSvg),
-            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf | Self::Unlock { .. } => {
-                None
-            }
+            Self::ExportAgain(_)
+            | Self::RestoreDrawing
+            | Self::StopPdf
+            | Self::MoveImage { .. }
+            | Self::Unlock { .. } => None,
         }
     }
 }

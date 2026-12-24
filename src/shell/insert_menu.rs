@@ -1,5 +1,147 @@
 //! The insert menu: photos, image files, PDF pages and what draw copied (T259).
 
+use std::collections::VecDeque;
+use std::path::Path;
+use std::time::Instant;
+
+use draw_core::machine::Effect;
+use draw_sys::android::images::ImageSource;
+use draw_sys::android::lifecycle::SafeInsets;
+use draw_sys::platform::Platform;
+
+use crate::core::background::BackgroundImage;
+use crate::core::camera::Camera;
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::shell::app::TabletShell;
+use crate::shell::image_source::ImagePicker;
+use crate::shell::tablet_ui::{DockControl, DockEdge};
+use crate::shell::ui_shapes::Icon;
+
+/// One row of the insert menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsertItem {
+    /// An image from the gallery.
+    Photo,
+    /// A new photo from the camera.
+    Camera,
+    /// An image from a file.
+    File,
+    /// Pages of a PDF.
+    Pdf,
+    /// The shapes draw copied.
+    Paste,
+}
+
+impl InsertItem {
+    /// Every row, in the order of the menu.
+    pub const ALL: [Self; 5] = [
+        Self::Photo,
+        Self::Camera,
+        Self::File,
+        Self::Pdf,
+        Self::Paste,
+    ];
+
+    /// The text of the row.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        todo!()
+    }
+
+    /// The muted text under the label; `copied` says whether draw copied something.
+    #[must_use]
+    pub const fn note(self, copied: bool) -> &'static str {
+        todo!()
+    }
+
+    /// The icon of the row.
+    #[must_use]
+    pub const fn icon(self) -> Icon {
+        todo!()
+    }
+
+    /// Whether the row can be chosen; only *Paste* depends on `copied`.
+    #[must_use]
+    pub const fn is_enabled(self, copied: bool) -> bool {
+        todo!()
+    }
+}
+
+/// The controls of the popover, in local coordinates, and its size: one column
+/// of rows 56 dp high, 350 dp wide or as wide as `safe`.
+#[must_use]
+pub fn layout(safe: Aabb) -> (Vec2, Vec<DockControl>) {
+    todo!()
+}
+
+/// Runs a choice; returns whether to draw again.
+pub fn choose(
+    item: InsertItem,
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    todo!()
+}
+
+/// The screen rectangle an image may use: the safe area less the margin, and
+/// less the dock margin on the side of the dock. The safe area when that leaves
+/// nothing.
+#[must_use]
+pub fn free_view(viewport: Vec2, insets: SafeInsets, dock: DockEdge) -> Aabb {
+    todo!()
+}
+
+/// The world box of an image of `size` pixels, centred in `free`: as large as
+/// it allows when `fill`, else a third of its width. `None` for a size or a view
+/// that is not finite and positive.
+#[must_use]
+pub fn image_box(size: Vec2, camera: &Camera, free: Aabb, fill: bool) -> Option<Aabb> {
+    todo!()
+}
+
+/// Whether the page has no shape and no background.
+#[must_use]
+pub fn is_empty_page(editor: &Editor) -> bool {
+    todo!()
+}
+
+/// Asks for images and puts the ones read on the page.
+#[derive(Debug)]
+pub struct ImageDesk {
+    /// The requests to the system.
+    picker: ImagePicker,
+    /// Read images that wait for their place.
+    waiting: VecDeque<(ImageSource, BackgroundImage)>,
+}
+
+impl ImageDesk {
+    /// A desk whose picker keeps its files under `files_dir`.
+    #[must_use]
+    pub fn new(files_dir: Option<&Path>) -> Self {
+        todo!()
+    }
+
+    /// Takes the request of `shell`, reads the results and places what waits.
+    /// Returns whether to draw again.
+    pub fn step<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        editor: &mut Editor,
+        now: Instant,
+    ) -> bool {
+        todo!()
+    }
+
+    /// Whether a request is still running.
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
