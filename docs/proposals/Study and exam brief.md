@@ -62,7 +62,24 @@ needed to integrate.
 
 ### 5. Exam
 
-*Not asked yet.*
+The owner has not done a full mock exam yet, so this topic is a supposition for the prototypes
+to test.
+
+- The whole time of the exam, counting down. **No pause.** Anything that happened meanwhile is
+  written by the owner in the analysis afterwards.
+- Free order: skip, come back, change an answer.
+- Answer key and hints are locked until the end. The time of each question is measured
+  silently and shown only afterwards.
+- At the end of the time the exam closes, and what is missing stays blank.
+- If the tool closes or the battery dies, the exam goes on from where it was, and the clock
+  did not stop.
+- An exam can have a written part. Its mark is given by the owner and counts beside the mark
+  of the multiple-choice part.
+- The time to fill the answer sheet and to make the clean copy of the written part is taken off
+  the exam time, from an average, instead of being simulated.
+
+In practice outside an exam: time per question counting up and visible, pause allowed, key and
+hints at the correction of the block; after a crash it comes back paused.
 
 ### 6. Correction
 
@@ -105,11 +122,12 @@ needed to integrate.
   owner already analyses the times with a tool of their own, and uses AI to judge the results.
 - A time limit for each mathematics question. *Case:* the owner already plans study sessions with
   one.
+- A mock exam with the rules of topic 5. *Case:* none yet; the owner has not done a full one.
 - Total time really spent studying. *Case:* still to ask.
 
 ## Nice to have
 
-*To fill.*
+- Making the clean copy of the written part in the tool (see *Open questions*).
 
 ## Not wanted
 
@@ -131,3 +149,7 @@ needed to integrate.
   ([[T232 Stroke times and session mode]] is close to this). To weigh against the wish for one
   place: two applications can bring the back and forth again. For
   [[T271 Study and exam proposal]] to compare.
+- **Where is the clean copy of the written part made?** In the tool, or on paper with a pen, to
+  practise the mistakes that ink does not forgive. The owner is undecided.
+- **How long do the answer sheet and the clean copy take?** The average to take off the exam
+  time has to be measured once.
