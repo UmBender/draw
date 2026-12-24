@@ -1775,7 +1775,7 @@ impl Editor {
     /// Whether something was copied.
     #[must_use]
     pub fn has_copied(&self) -> bool {
-        todo!()
+        !self.clipboard.shapes().is_empty()
     }
 
     /// Adds `image` on top as an image shape in the box `bounds`, as one undo
@@ -1789,7 +1789,41 @@ impl Editor {
         bounds: crate::core::geom::Aabb,
         locked: bool,
     ) -> Option<ShapeId> {
-        todo!()
+        let has_area = bounds.min.is_finite()
+            && bounds.max.is_finite()
+            && bounds.width() > 0.0
+            && bounds.height() > 0.0;
+        if !has_area {
+            return None;
+        }
+        self.cancel_gesture();
+        if !locked {
+            self.apply(Command::SetTool(Tool::Select));
+        }
+        let shape = Shape::Image {
+            a: bounds.min,
+            b: bounds.max,
+            data: image.data().clone(),
+            crop: crate::core::image::Crop::FULL,
+            dark: image.is_dark(),
+            source: image.source().cloned().map(std::sync::Arc::new),
+        };
+        let id = self.doc.next_id();
+        let index = self.doc.len();
+        let done = self.track_document(false, |ed| {
+            let mut edits = vec![Edit::Insert { index, id, shape }];
+            if locked {
+                edits.push(Edit::Lock { id, locked: true });
+            }
+            ed.history
+                .commit(&mut ed.doc, Transaction::from(edits))
+                .is_ok()
+        });
+        if !done {
+            return None;
+        }
+        self.view.selection = if locked { Vec::new() } else { vec![id] };
+        Some(id)
     }
 
     /// Turns the active page's background into a locked image shape at the

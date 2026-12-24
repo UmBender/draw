@@ -163,7 +163,7 @@ works; the route calls `insert_menu::choose`.
 - [x] spec — `docs(T259): …`
 - [x] tests — `test(T259): …`
 - [x] models — `feat(T259): …`
-- [ ] behaviour — `feat(T259): …`
+- [x] behaviour — `feat(T259): …`
 - [ ] quality — `chore(T259): …`
 - [ ] docs — `docs(T259): …`
 
@@ -197,3 +197,7 @@ No tutorial: the menu and the desk repeat the patterns of T248 and T254.
   `MoveImage` in `drop_stale`, the `+` in the three dock lists and its trimming in `dock_kinds`, the rows of
   the menu, the three icons (also in `Icon::ALL`; their arm is `todo!()`), and `ImageDesk` in
   `serve_drawings_and_pdf`.
+- 2026-12-24 — Behaviour written; `cargo test --workspace` passes. The two desks are one `Desks` in
+  `app.rs`, so `serve_drawings_and_pdf` keeps its number of arguments. Next step: quality. Left, from
+  clippy: `is_empty` in `is_empty_page`, two equal match arms in `dock_control_icon` and `icon_triangles`
+  over 100 lines. The icons and the rows of the menu have not been looked at on a screen.

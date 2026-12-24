@@ -298,7 +298,11 @@ fn dock_kinds(
     // If the safe area is extremely cramped, trim intermediate controls while
     // keeping at least the name and ToggleCollapse.
     while kinds.len() > 1 && (kinds.len() as f32 * MIN_TARGET_DP) > avail_span {
-        let other = kinds.iter().position(|&kind| kind != NAME_KIND);
+        // The `+` goes before the tools (T259).
+        let other = kinds
+            .iter()
+            .position(|&kind| kind == INSERT_KIND)
+            .or_else(|| kinds.iter().position(|&kind| kind != NAME_KIND));
         let index = if kinds.len() > 2 { other } else { None };
         kinds.remove(index.unwrap_or(0));
     }
@@ -308,6 +312,9 @@ fn dock_kinds(
     }
     (kinds, name_width)
 }
+
+/// The `+`, which opens the insert menu (T259).
+const INSERT_KIND: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Insert);
 
 /// The name button, which opens the drawing menu.
 const NAME_KIND: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Drawing);
@@ -1705,6 +1712,7 @@ fn expanded_dock_kinds(shape: Tool) -> Vec<DockControlKind> {
         DockControlKind::Undo,
         DockControlKind::Redo,
         DockControlKind::OpenPopover(ActivePopover::Zoom),
+        INSERT_KIND,
         DockControlKind::OpenPopover(ActivePopover::Export),
         DockControlKind::ToggleCollapse,
     ]
@@ -1722,6 +1730,7 @@ fn medium_dock_kinds(editor: &Editor) -> Vec<DockControlKind> {
         DockControlKind::OpenPopover(ActivePopover::Style),
         DockControlKind::Undo,
         DockControlKind::Redo,
+        INSERT_KIND,
         DockControlKind::OpenPopover(ActivePopover::Export),
         DockControlKind::ToggleCollapse,
     ]
@@ -1735,6 +1744,7 @@ fn compact_dock_kinds() -> Vec<DockControlKind> {
         DockControlKind::Tool(Tool::Eraser),
         DockControlKind::OpenPopover(ActivePopover::Style),
         DockControlKind::Undo,
+        INSERT_KIND,
         DockControlKind::OpenPopover(ActivePopover::Export),
         DockControlKind::ToggleCollapse,
     ]
@@ -2903,6 +2913,7 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         DockControlKind::Export(control) => !state
             .export
             .is_enabled(control, editor.selection_bounds().is_some()),
+        DockControlKind::Insert(item) => !item.is_enabled(editor.has_copied()),
         DockControlKind::Grip
         | DockControlKind::Shape(_)
         | DockControlKind::Tool(_)
@@ -2920,7 +2931,6 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
         | DockControlKind::DrawingMenu(_)
-        | DockControlKind::Insert(_)
         | DockControlKind::ToggleCollapse => false,
     }
 }
@@ -3134,6 +3144,44 @@ fn draw_dock_control<G: Gpu>(
     draw_centered_text(ctx, label, ctrl.rect, fg);
 }
 
+/// Draws a row of the insert menu as those of the drawing menu, with the note
+/// under the label (T259).
+fn draw_insert_row<G: Gpu>(ctx: &mut RenderCtx<G>, item: InsertItem, rect: Aabb, copied: bool) {
+    let (color, note_color) = if item.is_enabled(copied) {
+        (
+            hex_color(theme::TOOLBAR_TEXT),
+            hex_color(theme::MENU_DIM_TEXT),
+        )
+    } else {
+        let dim = hex_color_alpha(theme::TOOLBAR_TEXT, theme::TOOLBAR_DISABLED_ALPHA);
+        (dim, dim)
+    };
+    let icon_left = rect.min.x + MENU_ROW_INSET_DP;
+    let half = POPOVER_ICON_SIZE_DP * 0.5;
+    let icon_box = Aabb::from_corners(
+        Vec2::new(icon_left, rect.center().y - half),
+        Vec2::new(icon_left + POPOVER_ICON_SIZE_DP, rect.center().y + half),
+    );
+    ui_shapes::icon(ctx, item.icon(), icon_box, POPOVER_ICON_STROKE_DP, color);
+
+    let x = icon_box.max.x + MENU_ROW_INSET_DP;
+    let width = rect.max.x - x;
+    let mut line = |label: &str, center_y: f32, color: Color| {
+        let label = drawings_screen::cut(label, LABEL_TEXT_PX, width);
+        let size = ui_text::measure(&label, LABEL_TEXT_PX);
+        let baseline = center_y + size.offset_y * 0.5;
+        ctx.draw_menu_label(&label, x, baseline, LABEL_TEXT_PX, color);
+    };
+    let cy = rect.center().y;
+    let note = item.note(copied);
+    if note.is_empty() {
+        line(item.label(), cy, color);
+    } else {
+        line(item.label(), cy - 10.0, color);
+        line(note, cy + 12.0, note_color);
+    }
+}
+
 /// Draws the 4-tier visual stroke-thickness bar strip between `WidthDown` and
 /// `WidthUp` inside the Style popover.
 fn draw_stroke_width_strip<G: Gpu>(ctx: &mut RenderCtx<G>, popover: &PopoverLayout, width_px: f32) {
@@ -3268,6 +3316,8 @@ fn draw_popover_overlay<G: Gpu>(
     for ctrl in &popover.controls {
         if let DockControlKind::DrawingMenu(action) = ctrl.kind {
             draw_menu_row(ctx, action, ctrl.rect, drawing);
+        } else if let DockControlKind::Insert(item) = ctrl.kind {
+            draw_insert_row(ctx, item, ctrl.rect, editor.has_copied());
         } else {
             draw_dock_control(ctx, ctrl, editor, state, dock.edge, dock.collapsed, true);
         }

@@ -307,7 +307,9 @@ impl MessageBoard {
                 revision: made,
                 page: on,
             }) => (made, on) != (revision, page),
-            Some(MessageAction::Unlock { page: on, .. }) => on != page,
+            Some(
+                MessageAction::Unlock { page: on, .. } | MessageAction::MoveImage { page: on, .. },
+            ) => on != page,
             _ => false,
         };
         if stale {

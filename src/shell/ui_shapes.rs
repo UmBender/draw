@@ -380,6 +380,9 @@ impl Icon {
         Self::Commands,
         Self::ClearPage,
         Self::Pdf,
+        Self::Photo,
+        Self::Camera,
+        Self::ImageFile,
     ];
 
     /// Maps an editor [`Tool`] to its corresponding vector [`Icon`].
@@ -1092,7 +1095,37 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
         Icon::AlignBottom => build_align_vertical(c, &mut out, true),
         Icon::DistributeHorizontal => build_distribute(c, &mut out, false),
         Icon::DistributeVertical => build_distribute(c, &mut out, true),
-        Icon::Photo | Icon::Camera | Icon::ImageFile => todo!(),
+        Icon::Photo => {
+            c.rect_ring(&mut out, 3.0, 4.0, 21.0, 20.0, 2.0);
+            c.dot(&mut out, 8.5, 9.0, 1.8);
+            c.poly(&mut out, &[(4.0, 18.0), (9.5, 12.5), (15.0, 20.0)], false);
+            c.poly(&mut out, &[(13.0, 17.0), (16.5, 13.5), (21.0, 18.0)], false);
+        }
+        Icon::Camera => {
+            c.rect_ring(&mut out, 3.0, 7.0, 21.0, 20.0, 2.0);
+            c.poly(
+                &mut out,
+                &[(8.0, 7.0), (9.5, 4.0), (14.5, 4.0), (16.0, 7.0)],
+                false,
+            );
+            c.ring(&mut out, 12.0, 13.5, 3.5);
+        }
+        Icon::ImageFile => {
+            c.poly(
+                &mut out,
+                &[
+                    (14.0, 3.0),
+                    (5.0, 3.0),
+                    (5.0, 21.0),
+                    (19.0, 21.0),
+                    (19.0, 8.0),
+                ],
+                true,
+            );
+            c.poly(&mut out, &[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)], false);
+            c.poly(&mut out, &[(7.5, 18.0), (11.0, 13.5), (16.5, 18.0)], false);
+            c.dot(&mut out, 14.5, 12.5, 1.4);
+        }
         Icon::Export => {
             c.seg(&mut out, (12.0, 15.0), (12.0, 4.0));
             c.poly(&mut out, &[(7.5, 8.5), (12.0, 4.0), (16.5, 8.5)], false);

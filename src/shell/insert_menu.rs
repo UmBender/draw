@@ -5,17 +5,20 @@ use std::path::Path;
 use std::time::Instant;
 
 use draw_core::machine::Effect;
-use draw_sys::android::images::ImageSource;
+use draw_sys::android::images::{ImageOutcome, ImageSource};
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::Platform;
 
 use crate::core::background::BackgroundImage;
 use crate::core::camera::Camera;
+use crate::core::command::{Command, Tool};
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::shell::app::TabletShell;
+use crate::shell::app::{TabletShell, apply_editor};
 use crate::shell::image_source::ImagePicker;
-use crate::shell::tablet_ui::{DockControl, DockEdge};
+use crate::shell::message::{Message, MessageAction};
+use crate::shell::pdf_chooser::{DOCK_MARGIN, MARGIN, PdfEntry};
+use crate::shell::tablet_ui::{ActivePopover, DockControl, DockControlKind, DockEdge, safe_rect};
 use crate::shell::ui_shapes::Icon;
 
 /// One row of the insert menu.
@@ -46,33 +49,72 @@ impl InsertItem {
     /// The text of the row.
     #[must_use]
     pub const fn label(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Photo => "Photo",
+            Self::Camera => "Take a photo",
+            Self::File => "Image file",
+            Self::Pdf => "PDF",
+            Self::Paste => "Paste",
+        }
     }
 
     /// The muted text under the label; `copied` says whether draw copied something.
     #[must_use]
     pub const fn note(self, copied: bool) -> &'static str {
-        todo!()
+        match self {
+            Self::Photo => "From the gallery",
+            Self::Camera => "",
+            Self::File => "PNG, JPEG, WebP, HEIF",
+            Self::Pdf => "Choose which pages",
+            Self::Paste if copied => "Copied shapes",
+            Self::Paste => "Nothing copied",
+        }
     }
 
     /// The icon of the row.
     #[must_use]
     pub const fn icon(self) -> Icon {
-        todo!()
+        match self {
+            Self::Photo => Icon::Photo,
+            Self::Camera => Icon::Camera,
+            Self::File => Icon::ImageFile,
+            Self::Pdf => Icon::Pdf,
+            Self::Paste => Icon::Paste,
+        }
     }
 
     /// Whether the row can be chosen; only *Paste* depends on `copied`.
     #[must_use]
     pub const fn is_enabled(self, copied: bool) -> bool {
-        todo!()
+        copied || !matches!(self, Self::Paste)
     }
 }
+
+/// Width of the popover when the window has room for it.
+const WIDTH: f32 = 350.0;
+/// Height of one row.
+const ROW: f32 = 56.0;
+/// Room around the rows.
+const PAD: f32 = 8.0;
 
 /// The controls of the popover, in local coordinates, and its size: one column
 /// of rows 56 dp high, 350 dp wide or as wide as `safe`.
 #[must_use]
 pub fn layout(safe: Aabb) -> (Vec2, Vec<DockControl>) {
-    todo!()
+    let width = safe.width().min(WIDTH);
+    let mut bottom = PAD;
+    let rows = InsertItem::ALL
+        .into_iter()
+        .map(|item| {
+            let min = Vec2::new(PAD, bottom);
+            bottom += ROW;
+            DockControl {
+                kind: DockControlKind::Insert(item),
+                rect: Aabb::from_corners(min, Vec2::new(width - PAD, bottom)),
+            }
+        })
+        .collect();
+    (Vec2::new(width, bottom + PAD), rows)
 }
 
 /// Runs a choice; returns whether to draw again.
@@ -82,7 +124,18 @@ pub fn choose(
     shell: &mut TabletShell,
     effects: &mut Vec<Effect>,
 ) -> bool {
-    todo!()
+    shell.ui.popover = ActivePopover::None;
+    match item {
+        InsertItem::Photo => shell.image_asked = Some(ImageSource::Photos),
+        InsertItem::Camera => shell.image_asked = Some(ImageSource::Camera),
+        InsertItem::File => shell.image_asked = Some(ImageSource::File),
+        InsertItem::Pdf => shell.pdf_asked = Some(PdfEntry::Canvas),
+        InsertItem::Paste => {
+            apply_editor(editor, Command::SetTool(Tool::Select), effects);
+            apply_editor(editor, Command::Paste, effects);
+        }
+    }
+    true
 }
 
 /// The screen rectangle an image may use: the safe area less the margin, and
@@ -90,7 +143,15 @@ pub fn choose(
 /// nothing.
 #[must_use]
 pub fn free_view(viewport: Vec2, insets: SafeInsets, dock: DockEdge) -> Aabb {
-    todo!()
+    let safe = safe_rect(viewport, insets);
+    let margin = |side| if dock == side { DOCK_MARGIN } else { MARGIN };
+    let min = safe.min + Vec2::new(margin(DockEdge::Left), margin(DockEdge::Top));
+    let max = safe.max - Vec2::new(margin(DockEdge::Right), MARGIN);
+    if min.x < max.x && min.y < max.y {
+        Aabb { min, max }
+    } else {
+        safe
+    }
 }
 
 /// The world box of an image of `size` pixels, centred in `free`: as large as
@@ -98,13 +159,92 @@ pub fn free_view(viewport: Vec2, insets: SafeInsets, dock: DockEdge) -> Aabb {
 /// that is not finite and positive.
 #[must_use]
 pub fn image_box(size: Vec2, camera: &Camera, free: Aabb, fill: bool) -> Option<Aabb> {
-    todo!()
+    let usable = |v: f32| v.is_finite() && v > 0.0;
+    if ![size.x, size.y, free.width(), free.height()]
+        .into_iter()
+        .all(usable)
+    {
+        return None;
+    }
+    let width = if fill {
+        free.width()
+    } else {
+        free.width() / 3.0
+    };
+    let scale = (width / size.x).min(free.height() / size.y);
+    let half = size * (scale * 0.5);
+    let center = free.center();
+    Some(Aabb::from_corners(
+        camera.screen_to_world(center - half),
+        camera.screen_to_world(center + half),
+    ))
 }
 
 /// Whether the page has no shape and no background.
 #[must_use]
 pub fn is_empty_page(editor: &Editor) -> bool {
-    todo!()
+    editor.document().len() == 0 && editor.background().is_none()
+}
+
+/// What the messages call an image of `source`.
+const fn what(source: ImageSource) -> &'static str {
+    match source {
+        ImageSource::Photos | ImageSource::Camera => "photo",
+        ImageSource::File => "image",
+    }
+}
+
+/// Says why the image of `source` was not inserted.
+fn fail(shell: &mut TabletShell, source: ImageSource, reason: &str, now: Instant) {
+    let text = format!("Could not insert the {}: {reason}", what(source));
+    shell.say(Message::failed(text), now);
+}
+
+/// The image of an outcome, read from its file; the reason when there is none.
+fn read(outcome: ImageOutcome) -> Option<Result<BackgroundImage, String>> {
+    match outcome {
+        ImageOutcome::Cancelled => None,
+        ImageOutcome::Failed(error) => Some(Err(error.to_string())),
+        ImageOutcome::Done(image) => Some(
+            std::fs::read(&image.path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    BackgroundImage::from_png(bytes, Vec2::ZERO, 1.0)
+                        .map_err(|error| error.to_string())
+                }),
+        ),
+    }
+}
+
+/// Puts `image` on the page shown: locked and filling it when the page is empty.
+fn place(
+    source: ImageSource,
+    image: &BackgroundImage,
+    shell: &mut TabletShell,
+    editor: &mut Editor,
+    now: Instant,
+) {
+    let empty = is_empty_page(editor);
+    let free = free_view(editor.viewport(), shell.insets, shell.ui.dock_edge);
+    let bounds = image.bounds();
+    let id = image_box(bounds.max - bounds.min, editor.camera(), free, empty)
+        .and_then(|bounds| editor.insert_image(image, bounds, empty));
+    match id {
+        None => fail(shell, source, "there is no room", now),
+        Some(id) if empty => {
+            editor.apply(Command::SetTool(Tool::Pen));
+            let text = format!(
+                "The {} fills the page and is locked. Write on it.",
+                what(source)
+            );
+            let page = editor.page();
+            shell.say(
+                Message::done(text).with_action(MessageAction::MoveImage { id, page }),
+                now,
+            );
+        }
+        Some(_) => {}
+    }
 }
 
 /// Asks for images and puts the ones read on the page.
@@ -120,7 +260,10 @@ impl ImageDesk {
     /// A desk whose picker keeps its files under `files_dir`.
     #[must_use]
     pub fn new(files_dir: Option<&Path>) -> Self {
-        todo!()
+        Self {
+            picker: ImagePicker::new(files_dir),
+            waiting: VecDeque::new(),
+        }
     }
 
     /// Takes the request of `shell`, reads the results and places what waits.
@@ -132,13 +275,41 @@ impl ImageDesk {
         editor: &mut Editor,
         now: Instant,
     ) -> bool {
-        todo!()
+        let mut changed = false;
+        if let Some(source) = shell.image_asked.take()
+            && let Err(error) = self.picker.request(platform, source)
+        {
+            fail(shell, source, &error.to_string(), now);
+            changed = true;
+        }
+        while let Some(result) = self.picker.poll(platform) {
+            match read(result.outcome) {
+                Some(Ok(image)) => self.waiting.push_back((result.source, image)),
+                Some(Err(reason)) => {
+                    fail(shell, result.source, &reason, now);
+                    changed = true;
+                }
+                None => {}
+            }
+        }
+        while editor.active_gesture().is_none()
+            && editor.text_edit().is_none()
+            && shell.crop.is_none()
+            && shell.drawings.is_none()
+        {
+            let Some((source, image)) = self.waiting.pop_front() else {
+                break;
+            };
+            place(source, &image, shell, editor, now);
+            changed = true;
+        }
+        changed
     }
 
     /// Whether a request is still running.
     #[must_use]
     pub fn is_working(&self) -> bool {
-        todo!()
+        self.picker.is_working()
     }
 }
 
