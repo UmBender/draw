@@ -33,6 +33,8 @@ const MAX_WIDTH_DP: f32 = 760.0;
 const MENU_DP: f32 = 220.0;
 const DOTS_DP: f32 = 200.0;
 const CLEAR_DP: f32 = 250.0;
+/// Width of the dark paper switches.
+const DARK_DP: f32 = 180.0;
 const WHEEL_DP: f32 = 60.0;
 const RADIUS: f32 = 14.0;
 const ICON_DP: f32 = 20.0;
@@ -282,6 +284,16 @@ impl PagesPanel {
         if found.clear_background.is_some_and(|r| r.contains(pos)) {
             return Target::Ask(PagesRequest::ClearBackground);
         }
+        if let Some(image) = editor.background()
+            && found.dark_page.is_some_and(|r| r.contains(pos))
+        {
+            return Target::Ask(PagesRequest::DarkPaper(!image.is_dark()));
+        }
+        if found.dark_all.is_some_and(|r| r.contains(pos)) {
+            // On while some image is not dark.
+            let on = papers(editor).any(|dark| !dark);
+            return Target::Ask(PagesRequest::DarkPaperAll(on));
+        }
         if !found.frame.contains(pos) {
             return Target::Ask(PagesRequest::Close);
         }
@@ -439,8 +451,30 @@ pub fn layout(
         menu,
         dots,
         clear_background,
-        dark_page: None,
-        dark_all: None,
+        dark_page: editor
+            .background()
+            .map(|_| area(left, low - TARGET_DP - GAP_DP, DARK_DP, TARGET_DP)),
+        dark_all: papers(editor).next().map(|_| {
+            let x = left + DARK_DP + GAP_DP;
+            area(x, low - TARGET_DP - GAP_DP, DARK_DP, TARGET_DP)
+        }),
+    }
+}
+
+/// Whether each image of the drawing is dark paper, by page with an image.
+fn papers(editor: &Editor) -> impl Iterator<Item = bool> {
+    (0..editor.page_count()).filter_map(|page| {
+        let image = editor.page_document(page)?.background()?;
+        Some(image.is_dark())
+    })
+}
+
+/// The footer has a second row, for dark paper, when some page has an image.
+fn footer_height(editor: &Editor) -> f32 {
+    if papers(editor).next().is_some() {
+        FOOTER_DP + TARGET_DP + GAP_DP
+    } else {
+        FOOTER_DP
     }
 }
 
@@ -475,6 +509,7 @@ fn area(x: f32, y: f32, width: f32, height: f32) -> Aabb {
 
 /// The measures of the grid: it does not depend on the scroll.
 struct Grid {
+    // The footer is taller with the dark paper row (T254).
     frame: Aabb,
     clip: Aabb,
     columns: usize,
@@ -497,7 +532,7 @@ impl Grid {
             frame.min.x + PAD_DP,
             frame.min.y + HEADER_DP,
             width - PAD_DP * 2.0,
-            (height - HEADER_DP - FOOTER_DP).max(0.0),
+            (height - HEADER_DP - footer_height(editor)).max(0.0),
         );
         let columns: usize = if viewport.x <= NARROW_DP { 2 } else { 3 };
         let wide = (clip.width() - GAP_DP * (columns - 1) as f32) / columns as f32;
@@ -728,6 +763,19 @@ pub fn draw<G: Gpu>(
     if let Some(clear) = found.clear_background {
         boxed(ctx, clear);
         centred(ctx, "Remove the background image", clear, text);
+    }
+    let dark = editor.background().is_some_and(|image| image.is_dark());
+    let all_dark = papers(editor).all(|dark| dark);
+    for (rect, name, on) in [
+        (found.dark_page, "Dark paper", dark),
+        (found.dark_all, "On all pages", all_dark),
+    ] {
+        let Some(rect) = rect else { continue };
+        boxed(ctx, rect);
+        if on {
+            ui_shapes::ring(ctx, rect, RADIUS, 2.0, accent);
+        }
+        centred(ctx, name, rect, text);
     }
 
     if let Some((rows, page)) = found.menu.zip(panel.menu) {

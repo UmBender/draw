@@ -75,7 +75,7 @@ use crate::shell::page_images::PageImages;
 use crate::shell::pages_panel::{self, PageMenuAction, PagePreviews, PagesPanel, PagesRequest};
 #[cfg(target_os = "android")]
 use crate::shell::paths::{android_dirs, set_android_dirs};
-use crate::shell::pdf_chooser::{ChooserRequest, PdfEntry, PdfFlow};
+use crate::shell::pdf_chooser::{self, ChooserRequest, PdfDesk, PdfEntry, PdfFlow};
 use crate::shell::render::{
     self, Batch, CtxSink, TextStats, hex_color, hex_color_alpha, rgba_color,
 };
@@ -1086,6 +1086,7 @@ pub async fn run<P: Platform, G: Gpu>(
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = input_state(&e2e_files, tablet_ui);
+    let mut pdf_desk = PdfDesk::new(crate::shell::paths::files_dir().as_deref());
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
@@ -1119,6 +1120,25 @@ pub async fn run<P: Platform, G: Gpu>(
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
         gathered.dirty |= serve_drawings(&mut input.tablet_shell, &mut store, &mut editor);
+        gathered.dirty |= pdf_desk.step(
+            &mut platform,
+            &mut input.tablet_shell,
+            store.as_mut(),
+            &mut editor,
+            crate::shell::paths::files_dir().as_deref(),
+            Instant::now(),
+        );
+        if let PdfFlow::Choosing(chooser) = &input.tablet_shell.pdf
+            && frame
+                .previews
+                .pdf
+                .step(&mut ctx, chooser.doc, &mut pdf_desk.ready)
+        {
+            gathered.dirty = true;
+        }
+        if pdf_desk.is_working() {
+            platform.schedule_update();
+        }
         let image_wake = turn_page_images(&platform, &mut ctx, &mut frame, &input, &editor);
         gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input, image_wake);
         if gathered.leave {
@@ -2761,7 +2781,16 @@ fn dispatch_pages(
             shell.pages = Some(panel);
             return true;
         }
-        Some(PagesRequest::DarkPaper(_) | PagesRequest::DarkPaperAll(_)) => todo!(),
+        Some(PagesRequest::DarkPaper(dark)) => {
+            editor.set_dark_paper(dark);
+            shell.pages = Some(panel);
+            return true;
+        }
+        Some(PagesRequest::DarkPaperAll(dark)) => {
+            editor.set_dark_paper_on_all(dark);
+            shell.pages = Some(panel);
+            return true;
+        }
         Some(PagesRequest::Menu(action, page)) => (action, page),
     };
     let on_page = |action| Command::Page(action, Some(page));
@@ -2912,11 +2941,26 @@ pub fn dispatch_with_shell(
                 shell.export_asked = Some(request);
             } else if action == MessageAction::RestoreDrawing {
                 shell.drawing_asked = shell.trashed.take().map(ScreenRequest::Restore);
+            } else if action == MessageAction::StopPdf {
+                if let Some(doc) = shell.pdf.stop() {
+                    shell.pdf_closing = Some(doc);
+                }
             } else if let Some(command) = action.command() {
                 apply_editor(editor, command, effects);
             }
         }
         return true;
+    }
+
+    // The chooser of a PDF covers the drawings screen and the canvas.
+    if !matches!(event, InputEvent::Resize { .. })
+        && let PdfFlow::Choosing(chooser) = &mut shell.pdf
+    {
+        let (changed, request) = chooser.handle(&event, editor.viewport(), shell.insets);
+        if request.is_some() {
+            shell.pdf_answer = request;
+        }
+        return changed;
     }
 
     // The window still has to reach the editor.
@@ -3780,7 +3824,9 @@ fn draw_tablet_chrome<G: Gpu>(
     previews: &Previews<G>,
     page_previews: &PagePreviews<G>,
 ) {
-    if let Some(screen) = &tablet_shell.drawings {
+    if let PdfFlow::Choosing(chooser) = &tablet_shell.pdf {
+        pdf_chooser::draw(ctx, chooser, &previews.pdf, editor, tablet_shell.insets);
+    } else if let Some(screen) = &tablet_shell.drawings {
         drawings_screen::draw(
             ctx,
             screen,

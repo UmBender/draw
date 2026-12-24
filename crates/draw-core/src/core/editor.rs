@@ -1697,20 +1697,77 @@ impl Editor {
     /// [`Editor::set_dark_paper`] on every page with an image; the page shown
     /// stays. Returns whether anything changed.
     pub fn set_dark_paper_on_all(&mut self, dark: bool) -> bool {
-        todo!()
+        let mut stored_changed = false;
+        // The current page has no slot, so it is not in the loop.
+        for stored in self.pages.slots.iter_mut().flatten() {
+            let Some(image) = stored
+                .doc
+                .background()
+                .filter(|image| image.is_dark() != dark)
+            else {
+                continue;
+            };
+            let image = image.clone().with_dark(dark);
+            let tx = crate::core::document::tx_set_background(&stored.doc, Some(image));
+            if stored.history.commit(&mut stored.doc, tx).is_ok() {
+                stored.stamp = PageStamp::next();
+                stored_changed = true;
+            }
+        }
+        if stored_changed {
+            self.page_log.clear();
+            self.redraw_document();
+        }
+        let shown_changed = self.set_dark_paper(dark);
+        stored_changed || shown_changed
     }
 
     /// Adds a page with a background image at place `at` without showing it
     /// and without an undo step (ADR-T254-1). `false` at [`PAGE_LIMIT`] or
     /// for a place past the end.
     pub fn insert_image_page(&mut self, at: usize, image: BackgroundImage, camera: Camera) -> bool {
-        todo!()
+        let count = self.pages.count();
+        if at > count || count >= PAGE_LIMIT || !image.is_finite() {
+            return false;
+        }
+        let mut page = Page::fresh(self.style.helpers.first_number());
+        page.doc.set_background_direct(Some(image));
+        page.camera = camera;
+        self.pages.slots.insert(at, Some(Box::new(page)));
+        if at <= self.pages.current {
+            self.pages.current += 1;
+        }
+        self.page_log.clear();
+        self.redraw_document();
+        true
     }
 
     /// Gives the blank page `page` a background image without an undo step
     /// (ADR-T254-1). `false` when there is no such page or it is not blank.
     pub fn fill_blank_page(&mut self, page: usize, image: BackgroundImage, camera: Camera) -> bool {
-        todo!()
+        if page >= self.pages.count() || !image.is_finite() {
+            return false;
+        }
+        if page == self.pages.current {
+            if self.doc != Document::new() {
+                return false;
+            }
+            self.doc.set_background_direct(Some(image));
+            self.view.camera = camera;
+            self.stamp = PageStamp::next();
+        } else {
+            let first = self.style.helpers.first_number();
+            let stored = self.pages.slots[page].get_or_insert_with(|| Box::new(Page::fresh(first)));
+            if stored.doc != Document::new() {
+                return false;
+            }
+            stored.doc.set_background_direct(Some(image));
+            stored.camera = camera;
+            stored.stamp = PageStamp::next();
+        }
+        self.page_log.clear();
+        self.redraw_document();
+        true
     }
 
     /// Sets an initial background image on the active page without adding an

@@ -1098,7 +1098,12 @@ pub fn icon_triangles(icon: Icon, bounds: Aabb, stroke_width: f32) -> Vec<Triang
         Icon::Settings => build_settings(c, &mut out),
         Icon::Commands => build_commands(c, &mut out),
         Icon::ClearPage => build_clear_page(c, &mut out),
-        Icon::Pdf => todo!(),
+        Icon::Pdf => {
+            c.rect_ring(&mut out, 5.0, 3.0, 19.0, 21.0, 2.0);
+            c.seg(&mut out, (8.5, 9.0), (15.5, 9.0));
+            c.seg(&mut out, (8.5, 13.0), (15.5, 13.0));
+            c.seg(&mut out, (8.5, 17.0), (12.5, 17.0));
+        }
     }
     out
 }

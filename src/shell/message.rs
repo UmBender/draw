@@ -120,7 +120,7 @@ impl Message {
     #[must_use]
     pub fn lifetime(&self) -> Option<Duration> {
         match (self.kind, self.action) {
-            (MessageKind::Failed, _) => None,
+            (MessageKind::Failed, _) | (_, Some(MessageAction::StopPdf)) => None,
             (MessageKind::Done, Some(_)) => Some(SHOWN_WITH_ACTION),
             (MessageKind::Done, None) => Some(SHOWN),
         }
@@ -176,7 +176,7 @@ impl Message {
     /// Page `done` of `total` of a PDF is being added; stays, with *Stop*.
     #[must_use]
     pub fn pdf_progress(done: usize, total: usize) -> Self {
-        todo!()
+        Self::done(format!("Page {done} of {total}")).with_action(MessageAction::StopPdf)
     }
 
     /// How the export of a `format` file went; `again` retries it.

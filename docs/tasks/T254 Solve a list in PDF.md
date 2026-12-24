@@ -157,7 +157,7 @@ Other files:
 - [x] spec — `docs(T254): …`
 - [x] tests — `test(T254): …`
 - [x] models — `feat(T254): …`
-- [ ] behaviour — `feat(T254): …`
+- [x] behaviour — `feat(T254): …`
 - [ ] quality — `chore(T254): …`
 - [ ] docs — `docs(T254): …`
 
@@ -176,3 +176,5 @@ No tutorial: no new Rust idea; the worker thread is the one of [[T252 Page image
 - 2026-12-23 — Tests read again against the code they call, still not compiled: `drawing_menu::menu_has_no_save_button` still asked for 7 rows and now asks for 8 (9 with *Try again*). No other test found that pins the 7 rows.
 - 2026-12-23 — For the tests step: the signatures above were settled from the code of T247 to T253, but whether `PdfId` can be made in a test of the shell, and which derives `TabletShell` has, was not checked. Correct the note in the tests commit if they force a change. Existing tests that pin the 7 menu rows and the lone *New drawing* change with it.
 - 2026-12-23 — Models in; the workspace tests compile with them. Placeholders for the behaviour step: `ScreenLayout::pdf_button` is empty, `PanelLayout::{dark_page, dark_all}` are `None`, and new match arms are `todo!()` (also `Icon::Pdf`). `PdfDesk` gets its worker fields there.
+- 2026-12-23 — Behaviour step, in progress (uncommitted): `editor.rs`, `message.rs`, `pdf_chooser.rs` and the chooser events in `app.rs` are written, not compiled. All behaviour and wiring is written and `cargo build` passes; 950 tests of one binary pass, the full run exceeded 600 s and was not seen to the end. Left: `cargo test --workspace` (in the background, filter `FAILED|panicked|test result`), fix, commit `feat(T254)`, tick *behaviour*.
+- 2026-12-23 — Behaviour done: `cargo test --workspace` passes with no failure.

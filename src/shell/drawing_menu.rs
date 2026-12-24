@@ -211,7 +211,9 @@ pub fn choose(
         }
         DrawingMenuAction::New => shell.drawing_asked = Some(ScreenRequest::New),
         DrawingMenuAction::AllDrawings => shell.drawings_asked = true,
-        DrawingMenuAction::AddPdf => todo!(),
+        DrawingMenuAction::AddPdf => {
+            shell.pdf_asked = Some(crate::shell::pdf_chooser::PdfEntry::Canvas);
+        }
         DrawingMenuAction::FitToScreen => {
             apply_and_report(editor, shell, Command::FitView, effects);
         }

@@ -11,6 +11,7 @@ use crate::shell::app::{TabletShell, step_editor};
 use crate::shell::drawing_store::DrawingStore;
 use crate::shell::message::MessageTap;
 use crate::shell::pages_panel::PagesPanel;
+use crate::shell::pdf_chooser::PdfFlow;
 use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
 
 /// What is on top, the thing one Back acts on.
@@ -68,6 +69,8 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     };
     if editor.active_gesture().is_some() || shell.ui.dragging_grip || touching {
         BackLayer::Gesture
+    } else if matches!(shell.pdf, PdfFlow::Choosing(_)) {
+        BackLayer::Menu
     } else if let Some(screen) = &shell.drawings {
         // It covers the canvas and everything on it.
         if screen.menu.is_some() || screen.rename.is_some() {
@@ -122,6 +125,9 @@ pub fn back(
         BackLayer::Gesture => return BackOutcome::Ignored,
         BackLayer::Text => {
             step_editor(editor, escape, effects);
+        }
+        BackLayer::Menu if matches!(shell.pdf, PdfFlow::Choosing(_)) => {
+            shell.pdf_closing = shell.pdf.stop();
         }
         BackLayer::SubMenu | BackLayer::Menu if shell.pages.is_some() => {
             if !shell.pages.as_mut().is_some_and(PagesPanel::close_top) {

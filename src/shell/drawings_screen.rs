@@ -16,6 +16,7 @@ use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::TabletShell;
+use crate::shell::pdf_chooser::{PdfEntry, PdfPreviews};
 use crate::shell::diag::file::utc_stamp;
 use crate::shell::drawing_store::DrawingStore;
 use crate::shell::drawings::{self, DrawingEntry, DrawingError, MAX_NAME_CHARS, Trashed};
@@ -261,6 +262,9 @@ impl DrawingsScreen {
         if found.new_button.contains(pos) {
             return Target::New;
         }
+        if found.pdf_button.contains(pos) {
+            return Target::OpenPdf;
+        }
         if !found.clip.contains(pos) {
             return Target::Nothing;
         }
@@ -294,6 +298,7 @@ impl DrawingsScreen {
         match target {
             Target::Nothing | Target::Panel => (false, None),
             Target::New => (true, Some(ScreenRequest::New)),
+            Target::OpenPdf => (true, Some(ScreenRequest::OpenPdf)),
             Target::Card(index) => {
                 let entry = self.entries.get(index);
                 let open = entry.map(|entry| ScreenRequest::Open(entry.path.clone()));
@@ -362,6 +367,7 @@ const ROW: f32 = 48.0;
 const CARD_MIN: f32 = 240.0;
 const FOOTER: f32 = 64.0;
 const NEW_WIDTH: f32 = 180.0;
+const PDF_WIDTH: f32 = 140.0;
 const MENU_WIDTH: f32 = 200.0;
 const PANEL_WIDTH: f32 = 420.0;
 const PANEL_HEIGHT: f32 = 192.0;
@@ -377,6 +383,7 @@ const TITLE_PX: u16 = 22;
 enum Target {
     Nothing,
     New,
+    OpenPdf,
     Card(usize),
     More(usize),
     Item(CardAction),
@@ -551,7 +558,13 @@ pub fn layout(screen: &DrawingsScreen, viewport: Vec2, insets: SafeInsets) -> Sc
         .map(|index| grid.menu(grid.card(index, screen.scroll, false).more));
     ScreenLayout {
         new_button: grid.new_button,
-        pdf_button: Aabb::from_corners(Vec2::ZERO, Vec2::ZERO),
+        pdf_button: {
+            let new = grid.new_button;
+            Aabb::from_corners(
+                Vec2::new(new.min.x - 12.0 - PDF_WIDTH, new.min.y),
+                Vec2::new(new.min.x - 12.0, new.max.y),
+            )
+        },
         clip: grid.clip,
         columns: grid.columns,
         max_scroll: grid.max_scroll,
@@ -602,11 +615,23 @@ pub fn serve(
     unix_secs: u64,
     now: Instant,
 ) {
+    // Another drawing must not get the pages of a PDF.
+    let leaves = match &request {
+        ScreenRequest::Open(_) | ScreenRequest::New => true,
+        ScreenRequest::Delete(path) => store.path() == Some(path.as_path()),
+        _ => false,
+    };
+    if leaves && let Some(doc) = shell.pdf.stop() {
+        shell.pdf_closing = Some(doc);
+    }
     let done = match request {
         ScreenRequest::Open(path) => store.switch(editor, Some(&path)).map(|()| {
             shell.drawings = None;
         }),
-        ScreenRequest::OpenPdf => todo!(),
+        ScreenRequest::OpenPdf => {
+            shell.pdf_asked = Some(PdfEntry::Drawings);
+            Ok(())
+        }
         ScreenRequest::New => store.switch(editor, None).map(|()| {
             editor.apply(Command::SetTool(Tool::Pen));
             shell.drawings = None;
@@ -713,6 +738,8 @@ pub struct Previews<G: Gpu> {
     /// By [`preview_file`]; `None` is a drawing that has no preview.
     textures: HashMap<String, Option<G::Texture>>,
     rendered: u32,
+    /// The page previews of the PDF chooser (T254).
+    pub pdf: PdfPreviews<G>,
 }
 
 impl<G: Gpu> Previews<G> {
@@ -723,6 +750,7 @@ impl<G: Gpu> Previews<G> {
             dir,
             textures: HashMap::new(),
             rendered: 0,
+            pdf: PdfPreviews::new(),
         }
     }
 
@@ -864,18 +892,18 @@ pub(crate) fn cut(text: &str, px: u16, width: f32) -> String {
 }
 
 /// `text` with its left end at `x`, centred on the height `middle`.
-fn label<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, x: f32, middle: f32, px: u16, color: Color) {
+pub(crate) fn label<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, x: f32, middle: f32, px: u16, color: Color) {
     let y = middle + ui_text::measure("A", px).offset_y * 0.5;
     ctx.draw_menu_label(text, x, y, px, color);
 }
 
-fn centred<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, rect: Aabb, color: Color) {
+pub(crate) fn centred<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, rect: Aabb, color: Color) {
     let x = rect.center().x - ui_text::measure(text, TEXT_PX).width * 0.5;
     label(ctx, text, x, rect.center().y, TEXT_PX, color);
 }
 
 /// A rounded box with a border.
-fn boxed<G: Gpu>(ctx: &mut RenderCtx<G>, rect: Aabb) {
+pub(crate) fn boxed<G: Gpu>(ctx: &mut RenderCtx<G>, rect: Aabb) {
     ui_shapes::fill(ctx, rect, RADIUS, hex_color(theme::MENU_ISLAND));
     ui_shapes::ring(ctx, rect, RADIUS, 1.0, hex_color(theme::MENU_BORDER));
 }
@@ -975,6 +1003,12 @@ pub fn draw<G: Gpu>(
     ui_shapes::icon(ctx, Icon::Plus, plus, 2.0, text);
     let x = plus.max.x + 10.0;
     label(ctx, "New drawing", x, new.center().y, TEXT_PX, text);
+    let pdf = found.pdf_button;
+    boxed(ctx, pdf);
+    let mark = area(pdf.min.x + 16.0, pdf.center().y - 10.0, 20.0, 20.0);
+    ui_shapes::icon(ctx, Icon::Pdf, mark, 2.0, text);
+    let x = mark.max.x + 10.0;
+    label(ctx, "Open PDF", x, pdf.center().y, TEXT_PX, text);
 
     if let Some(items) = found.menu {
         let whole = Aabb {

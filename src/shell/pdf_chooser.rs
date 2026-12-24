@@ -2,24 +2,55 @@
 //! at a time (ADR-T254-1).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::Instant;
 
 use draw_gfx::gpu::Gpu;
 use draw_sys::android::lifecycle::SafeInsets;
-use draw_sys::android::pdf::{PdfId, PdfInfo};
+use draw_sys::android::pdf::{
+    PdfError, PdfEvent, PdfId, PdfInfo, PdfPageRequest, PdfScale,
+};
 use draw_sys::platform::Platform;
 
-use crate::core::background::{BackgroundError, BackgroundImage, DecodedImage};
+use crate::core::background::{BackgroundError, BackgroundImage, DecodedImage, PageSource};
 use crate::core::camera::Camera;
-use crate::core::editor::Editor;
+use crate::core::command::{Command, Tool};
+use crate::core::document::Document;
+use crate::core::editor::{Editor, PAGE_LIMIT};
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
+use crate::core::input::{InputEvent, PointerButton};
 use crate::shell::app::TabletShell;
 use crate::shell::drawing_store::DrawingStore;
+use crate::shell::drawings;
+use crate::shell::drawings_screen::{boxed, centred, cut, label, upload};
+use crate::shell::message::{Message, MessageAction};
 use crate::shell::pdf_source::PdfSource;
+use crate::shell::render::hex_color;
 use crate::shell::render_ctx::RenderCtx;
-use crate::shell::tablet_ui::DockEdge;
+use crate::shell::tablet_ui::{DockEdge, safe_rect};
+use crate::shell::ui_shapes;
+use crate::theme;
+
+/// Margin of the chooser and of the view of a page, in dp.
+const MARGIN: f32 = 16.0;
+/// Margin of the view of a page on the side of the dock.
+const DOCK_MARGIN: f32 = 72.0;
+/// How much of a landscape window the page may reach to the right.
+const PAGE_SHARE: f32 = 0.62;
+/// Space between targets.
+const GAP: f32 = 12.0;
+/// Height of a button.
+const BUTTON: f32 = 48.0;
+/// Width of *All* and *None*.
+const SMALL: f32 = 80.0;
+/// The narrowest card before the grid takes one column less.
+const CARD_WIDTH: f32 = 180.0;
+/// A finger that moved more than this scrolls.
+const DRAG_SLOP: f32 = 8.0;
+/// Size of the text.
+const TEXT_PX: u16 = 16;
 
 /// The width of a PDF page on the canvas, in world units.
 pub const PAGE_WIDTH: f32 = 480.0;
@@ -79,13 +110,26 @@ impl PdfChooser {
     /// Every page ticked; the target follows `entry`.
     #[must_use]
     pub fn new(doc: PdfId, info: PdfInfo, entry: PdfEntry) -> Self {
-        todo!()
+        let ticked = vec![true; info.pages.len()];
+        let target = match entry {
+            PdfEntry::Drawings => PdfTarget::NewDrawing,
+            PdfEntry::Canvas => PdfTarget::ThisDrawing,
+        };
+        Self {
+            doc,
+            info,
+            ticked,
+            target,
+            scroll: 0.0,
+            press: None,
+        }
     }
 
     /// The ticked pages, from 0, in order.
     #[must_use]
     pub fn chosen(&self) -> Vec<usize> {
-        todo!()
+        let ticked = self.ticked.iter().enumerate();
+        ticked.filter_map(|(page, &on)| on.then_some(page)).collect()
     }
 
     /// Handles an event: whether to draw again, and what is asked for.
@@ -95,7 +139,65 @@ impl PdfChooser {
         viewport: Vec2,
         insets: SafeInsets,
     ) -> (bool, Option<ChooserRequest>) {
-        todo!()
+        match *event {
+            InputEvent::PointerDown {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => {
+                self.press = Some(Press {
+                    start: pos,
+                    scroll: self.scroll,
+                    moved: false,
+                });
+                (false, None)
+            }
+            InputEvent::PointerMove { pos, .. } => {
+                let found = layout(self, viewport, insets);
+                let Some(press) = &mut self.press else {
+                    return (false, None);
+                };
+                press.moved |= (pos - press.start).length() > DRAG_SLOP;
+                if !press.moved || !found.clip.contains(press.start) {
+                    return (false, None);
+                }
+                let scroll = press.scroll + press.start.y - pos.y;
+                self.scroll = scroll.clamp(0.0, found.max_scroll);
+                (true, None)
+            }
+            InputEvent::PointerUp {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => match self.press.take() {
+                Some(press) if !press.moved => (true, self.tap(pos, viewport, insets)),
+                _ => (false, None),
+            },
+            _ => (false, None),
+        }
+    }
+
+    fn tap(&mut self, pos: Vec2, viewport: Vec2, insets: SafeInsets) -> Option<ChooserRequest> {
+        let found = layout(self, viewport, insets);
+        let card = found.cards.iter().find(|(_, card)| card.contains(pos));
+        if let Some(&(page, _)) = card.filter(|_| found.clip.contains(pos)) {
+            if let Some(ticked) = self.ticked.get_mut(page) {
+                *ticked = !*ticked;
+            }
+        } else if found.all.contains(pos) {
+            self.ticked.fill(true);
+        } else if found.none.contains(pos) {
+            self.ticked.fill(false);
+        } else if found.new_drawing.contains(pos) {
+            self.target = PdfTarget::NewDrawing;
+        } else if found.this_drawing.contains(pos) {
+            self.target = PdfTarget::ThisDrawing;
+        } else if found.cancel.contains(pos) {
+            return Some(ChooserRequest::Cancel);
+        } else if found.confirm.contains(pos) && self.ticked.contains(&true) {
+            return Some(ChooserRequest::Confirm);
+        }
+        None
     }
 
     /// Forgets the finger that is down.
@@ -132,7 +234,54 @@ pub struct ChooserLayout {
 /// Where `chooser` puts everything.
 #[must_use]
 pub fn layout(chooser: &PdfChooser, viewport: Vec2, insets: SafeInsets) -> ChooserLayout {
-    todo!()
+    let frame = safe_rect(viewport, insets);
+    let (left, right) = (frame.min.x + MARGIN, frame.max.x - MARGIN);
+    let width = (right - left).max(0.0);
+    let button = |x: f32, y: f32, width: f32| {
+        Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + width, y + BUTTON))
+    };
+    let header = frame.min.y + GAP;
+    let targets = header + BUTTON + GAP;
+    let footer = frame.max.y - GAP - BUTTON;
+    let half = ((width - GAP) * 0.5).clamp(0.0, 200.0);
+    let clip = Aabb::from_corners(
+        Vec2::new(left, targets + BUTTON + GAP),
+        Vec2::new(right, (footer - GAP).max(targets + BUTTON + GAP)),
+    );
+
+    let columns = ((width + GAP) / (CARD_WIDTH + GAP)).floor().max(2.0);
+    let card_width = ((width - GAP * (columns - 1.0)) / columns).max(0.0);
+    let card = Vec2::new(card_width, card_width * 1.3);
+    let columns = columns as usize;
+    let pages = chooser.info.pages.len();
+    let content = pages.div_ceil(columns) as f32 * (card.y + GAP) - GAP;
+    let max_scroll = (content - clip.height()).max(0.0);
+    let scroll = chooser.scroll.clamp(0.0, max_scroll);
+    let cards = (0..pages)
+        .filter_map(|page| {
+            let cell = Vec2::new((page % columns) as f32, (page / columns) as f32);
+            let min = Vec2::new(
+                left + cell.x * (card.x + GAP),
+                clip.min.y + cell.y * (card.y + GAP) - scroll,
+            );
+            let place = Aabb::from_corners(min, min + card);
+            let shows = place.max.y > clip.min.y && place.min.y < clip.max.y;
+            shows.then_some((page, place))
+        })
+        .collect();
+
+    ChooserLayout {
+        frame,
+        clip,
+        max_scroll,
+        cards,
+        all: button(right - 2.0 * SMALL - GAP, header, SMALL),
+        none: button(right - SMALL, header, SMALL),
+        new_drawing: button(left, targets, half),
+        this_drawing: button(left + half + GAP, targets, half),
+        cancel: button(left, footer, 140.0),
+        confirm: button(right - 220.0, footer, 220.0),
+    }
 }
 
 /// Pages on their way into the drawing.
@@ -169,7 +318,12 @@ pub enum PdfFlow {
 impl PdfFlow {
     /// Goes to [`PdfFlow::Idle`] and returns the document to close.
     pub fn stop(&mut self) -> Option<PdfId> {
-        todo!()
+        match std::mem::take(self) {
+            Self::Idle => None,
+            Self::Opening(doc, _) => Some(doc),
+            Self::Choosing(chooser) => Some(chooser.doc),
+            Self::Importing(import) => Some(import.doc),
+        }
     }
 }
 
@@ -180,13 +334,47 @@ pub fn pages_that_fit(
     editor: &Editor,
     target: PdfTarget,
 ) -> (Vec<usize>, Option<String>) {
-    todo!()
+    let room = match target {
+        PdfTarget::NewDrawing => PAGE_LIMIT,
+        PdfTarget::ThisDrawing => {
+            let blank = usize::from(*editor.document() == Document::new());
+            PAGE_LIMIT.saturating_sub(editor.page_count()) + blank
+        }
+    };
+    if chosen.len() <= room {
+        return (chosen.to_vec(), None);
+    }
+    let message = format!(
+        "Only {room} of {} pages fit: a drawing has at most {PAGE_LIMIT}",
+        chosen.len()
+    );
+    (chosen.iter().copied().take(room).collect(), Some(message))
 }
 
 /// The camera that shows `page` with room to write beside it.
 #[must_use]
 pub fn pdf_page_view(page: Aabb, viewport: Vec2, insets: SafeInsets, dock: DockEdge) -> Camera {
-    todo!()
+    let positive = |size: Vec2| size.is_finite() && size.x > 0.0 && size.y > 0.0;
+    let size = Vec2::new(page.width(), page.height());
+    if !positive(viewport) || !positive(size) || !page.min.is_finite() {
+        return Camera::default();
+    }
+    let safe = safe_rect(viewport, insets);
+    let margin = |side| if dock == side { DOCK_MARGIN } else { MARGIN };
+    let left = margin(DockEdge::Left);
+    let top = margin(DockEdge::Top);
+    let width = safe.width() - left - margin(DockEdge::Right);
+    let zoom = if safe.width() > safe.height() {
+        let beside = safe.width() * PAGE_SHARE - left;
+        ((safe.height() - top - MARGIN) / size.y).min(beside / size.x)
+    } else {
+        width / size.x
+    };
+    if zoom <= 0.0 {
+        return Camera::default();
+    }
+    let corner = safe.min + Vec2::new(left, top);
+    Camera::new(page.min - corner / zoom, zoom)
 }
 
 /// The background of page `page` (from 0) of the PDF `name`.
@@ -199,7 +387,14 @@ pub fn pdf_page_image(
     name: &str,
     page: usize,
 ) -> Result<BackgroundImage, BackgroundError> {
-    todo!()
+    // Loaded again with the scale that gives the page its width.
+    let scale = PAGE_WIDTH / BackgroundImage::from_png(png.clone(), Vec2::ZERO, 1.0)?.bounds().width();
+    let source = PageSource {
+        name: name.to_owned(),
+        page: u32::try_from(page.saturating_add(1)).unwrap_or(u32::MAX),
+    };
+    let image = BackgroundImage::from_png(png, Vec2::ZERO, scale)?;
+    Ok(image.with_dark(true).with_source(Some(source)))
 }
 
 /// Puts the next page of `import` in the drawing; `false` when it does not fit.
@@ -209,7 +404,104 @@ pub fn place(
     image: BackgroundImage,
     camera: Camera,
 ) -> bool {
-    todo!()
+    let Some(&page) = import.pages.get(import.done) else {
+        return false;
+    };
+    let none_placed = import.done == import.failed.len();
+    let mut at = import.next_at.min(editor.page_count());
+    // The user may have moved the last page placed: follow it.
+    let last = import.pages[..import.done]
+        .iter()
+        .rev()
+        .find(|page| !import.failed.contains(page));
+    if let Some(&last) = last {
+        let is_last = |place: &usize| {
+            let image = editor
+                .page_document(*place)
+                .and_then(Document::background);
+            image
+                .and_then(BackgroundImage::source)
+                .is_some_and(|source| {
+                    source.name == import.name && source.page as usize == last + 1
+                })
+        };
+        let expected = at.checked_sub(1).filter(is_last);
+        if let Some(found) = expected.or_else(|| (0..editor.page_count()).find(is_last)) {
+            at = found + 1;
+        }
+    }
+    let fills = none_placed && at == editor.page() && *editor.document() == Document::new();
+    let placed = if fills {
+        editor.fill_blank_page(at, image, camera)
+    } else {
+        editor.insert_image_page(at, image, camera)
+    };
+    if placed {
+        debug_assert!(page < usize::MAX);
+        import.done += 1;
+        import.next_at = at + 1;
+    }
+    placed
+}
+
+/// A file the worker reads for [`PdfDesk`].
+#[derive(Debug)]
+struct Job {
+    doc: PdfId,
+    page: usize,
+    scale: PdfScale,
+    /// The name of the PDF, for a large page.
+    name: String,
+    /// `None` for a page that was not drawn.
+    path: Option<PathBuf>,
+}
+
+/// What the worker made of a [`Job`].
+#[derive(Debug)]
+enum Done {
+    Preview(PdfId, usize, Option<DecodedImage>),
+    Page(PdfId, usize, Option<BackgroundImage>),
+}
+
+fn work(job: Job) -> Done {
+    let png = job.path.and_then(|path| std::fs::read(path).ok());
+    match job.scale {
+        PdfScale::Preview => {
+            let image = png.and_then(|png| BackgroundImage::from_png(png, Vec2::ZERO, 1.0).ok());
+            let pixels = image.and_then(|image| image.decode().ok());
+            Done::Preview(job.doc, job.page, pixels)
+        }
+        PdfScale::Page => {
+            let image = png.and_then(|png| pdf_page_image(png, &job.name, job.page).ok());
+            Done::Page(job.doc, job.page, image)
+        }
+    }
+}
+
+/// The thread that reads the files of the pages, one at a time.
+#[derive(Debug)]
+struct Worker {
+    jobs: Sender<Job>,
+    done: Receiver<Done>,
+}
+
+impl Worker {
+    /// `None` when no thread can be started.
+    fn start() -> Option<Self> {
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        let (outbox, done) = mpsc::channel();
+        thread::Builder::new()
+            .name("pdf-pages".to_owned())
+            .spawn(move || {
+                for job in inbox {
+                    if outbox.send(work(job)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { jobs, done })
+    }
 }
 
 /// What the loop keeps to serve a PDF.
@@ -218,13 +510,28 @@ pub struct PdfDesk {
     source: PdfSource,
     /// Decoded previews that wait to be uploaded, by page.
     pub ready: VecDeque<(usize, DecodedImage)>,
+    /// Started with the first file.
+    worker: Option<Worker>,
+    /// Jobs the worker has not answered.
+    pending: usize,
+    /// Large pages that wait to be placed, in order.
+    waiting: VecDeque<(PdfId, usize, Option<BackgroundImage>)>,
+    /// Said when the import ends: not all chosen pages fit.
+    cut: Option<String>,
 }
 
 impl PdfDesk {
     /// A desk over the files of `files_dir`.
     #[must_use]
     pub fn new(files_dir: Option<&Path>) -> Self {
-        todo!()
+        Self {
+            source: PdfSource::new(files_dir),
+            ready: VecDeque::new(),
+            worker: None,
+            pending: 0,
+            waiting: VecDeque::new(),
+            cut: None,
+        }
     }
 
     /// Does what the shell asks and takes what arrived; `true` to draw again.
@@ -237,14 +544,311 @@ impl PdfDesk {
         files_dir: Option<&Path>,
         now: Instant,
     ) -> bool {
-        todo!()
+        let mut changed = self.close_asked(platform, shell);
+        if let Some(entry) = shell.pdf_asked.take() {
+            changed = true;
+            let opened = if shell.pdf == PdfFlow::Idle {
+                self.source.open(platform)
+            } else {
+                Err(PdfError::Busy)
+            };
+            match opened {
+                Ok(doc) => shell.pdf = PdfFlow::Opening(doc, entry),
+                Err(error) => fail(shell, &format!("Could not open a PDF: {error}"), now),
+            }
+        }
+        match shell.pdf_answer.take() {
+            Some(ChooserRequest::Cancel) => {
+                changed = true;
+                shell.pdf_closing = shell.pdf.stop();
+                self.close_asked(platform, shell);
+            }
+            Some(ChooserRequest::Confirm) => {
+                changed = true;
+                self.confirm(platform, shell, store, editor, files_dir, now);
+            }
+            None => {}
+        }
+        while let Some(event) = self.source.poll(platform) {
+            changed |= self.take_event(platform, shell, event, now);
+        }
+        changed |= self.take_done(shell);
+        changed |= self.place_waiting(platform, shell, editor, now);
+        // The progress goes away with the import, however it ended.
+        let stale = shell
+            .messages
+            .message()
+            .is_some_and(|message| message.action == Some(MessageAction::StopPdf));
+        if stale && !matches!(shell.pdf, PdfFlow::Importing(_)) {
+            shell.say(Message::done("PDF import stopped"), now);
+            changed = true;
+        }
+        changed
     }
 
     /// Whether the loop has to come back.
     #[must_use]
     pub fn is_working(&self) -> bool {
-        todo!()
+        self.pending > 0 || !self.ready.is_empty() || self.source.is_working()
     }
+
+    /// Closes the document that the shell gave up.
+    fn close_asked<P: Platform>(&mut self, platform: &mut P, shell: &mut TabletShell) -> bool {
+        let Some(doc) = shell.pdf_closing.take() else {
+            return false;
+        };
+        self.close(platform, doc);
+        true
+    }
+
+    fn close<P: Platform>(&mut self, platform: &mut P, doc: PdfId) {
+        self.source.close(platform, doc);
+        self.ready.clear();
+        self.waiting.clear();
+    }
+
+    fn confirm<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        store: Option<&mut DrawingStore>,
+        editor: &mut Editor,
+        files_dir: Option<&Path>,
+        now: Instant,
+    ) {
+        let PdfFlow::Choosing(chooser) = &shell.pdf else {
+            return;
+        };
+        let (doc, target, name) = (chooser.doc, chooser.target, chooser.info.name.clone());
+        let (pages, cut) = pages_that_fit(&chooser.chosen(), editor, target);
+        if pages.is_empty() {
+            if let Some(cut) = cut {
+                fail(shell, &cut, now);
+            }
+            return;
+        }
+        if target == PdfTarget::NewDrawing
+            && let Err(reason) = new_drawing(store, editor, files_dir, &name)
+        {
+            fail(shell, &reason, now);
+            return;
+        }
+        shell.drawings = None;
+        let blank = *editor.document() == Document::new();
+        let next_at = editor.page() + usize::from(!blank);
+        for &page in &pages {
+            let request = PdfPageRequest {
+                doc,
+                page,
+                scale: PdfScale::Page,
+            };
+            if self.source.request_page(platform, request).is_err() {
+                // Counted as failed, in its turn.
+                self.waiting.push_back((doc, page, None));
+            }
+        }
+        self.ready.clear();
+        self.cut = cut;
+        shell.say(Message::pdf_progress(1, pages.len()), now);
+        shell.pdf = PdfFlow::Importing(PdfImport {
+            doc,
+            name,
+            pages,
+            done: 0,
+            failed: Vec::new(),
+            next_at,
+        });
+    }
+
+    fn take_event<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        event: PdfEvent,
+        now: Instant,
+    ) -> bool {
+        match event {
+            PdfEvent::Opened { doc, info } => {
+                let PdfFlow::Opening(opening, entry) = shell.pdf else {
+                    return false;
+                };
+                if opening != doc {
+                    return false;
+                }
+                for page in 0..info.pages.len() {
+                    let request = PdfPageRequest {
+                        doc,
+                        page,
+                        scale: PdfScale::Preview,
+                    };
+                    // A preview that cannot be asked keeps its number.
+                    let _ = self.source.request_page(platform, request);
+                }
+                shell.pdf = PdfFlow::Choosing(PdfChooser::new(doc, info, entry));
+            }
+            PdfEvent::OpenCancelled { doc } => {
+                if !matches!(shell.pdf, PdfFlow::Opening(opening, _) if opening == doc) {
+                    return false;
+                }
+                shell.pdf = PdfFlow::Idle;
+                self.close(platform, doc);
+            }
+            PdfEvent::OpenFailed { doc, failure } => {
+                if !matches!(shell.pdf, PdfFlow::Opening(opening, _) if opening == doc) {
+                    return false;
+                }
+                shell.pdf = PdfFlow::Idle;
+                self.close(platform, doc);
+                fail(shell, &format!("Could not open the PDF: {failure}"), now);
+            }
+            PdfEvent::PageReady { request, path } => self.send(shell, request, Some(path)),
+            PdfEvent::PageFailed { request, .. } => self.send(shell, request, None),
+        }
+        true
+    }
+
+    /// Gives the file of a page to the worker, when somebody still wants it.
+    fn send(&mut self, shell: &TabletShell, request: PdfPageRequest, path: Option<PathBuf>) {
+        let PdfPageRequest { doc, page, scale } = request;
+        let name = match (&shell.pdf, scale) {
+            (PdfFlow::Choosing(chooser), PdfScale::Preview) if chooser.doc == doc => String::new(),
+            (PdfFlow::Importing(import), PdfScale::Page) if import.doc == doc => {
+                import.name.clone()
+            }
+            _ => return,
+        };
+        let job = Job {
+            doc,
+            page,
+            scale,
+            name,
+            path,
+        };
+        if self.worker.is_none() {
+            self.worker = Worker::start();
+        }
+        match &self.worker {
+            Some(worker) if worker.jobs.send(job).is_ok() => self.pending += 1,
+            _ if scale == PdfScale::Page => self.waiting.push_back((doc, page, None)),
+            _ => {}
+        }
+    }
+
+    /// Takes what the worker made.
+    fn take_done(&mut self, shell: &TabletShell) -> bool {
+        let mut changed = false;
+        while let Some(done) = self
+            .worker
+            .as_ref()
+            .and_then(|worker| worker.done.try_recv().ok())
+        {
+            self.pending = self.pending.saturating_sub(1);
+            match done {
+                Done::Preview(doc, page, Some(pixels)) => {
+                    if matches!(&shell.pdf, PdfFlow::Choosing(chooser) if chooser.doc == doc) {
+                        self.ready.push_back((page, pixels));
+                        changed = true;
+                    }
+                }
+                Done::Preview(..) => {}
+                Done::Page(doc, page, image) => self.waiting.push_back((doc, page, image)),
+            }
+        }
+        changed
+    }
+
+    /// Places the pages that wait, unless a gesture or a text edit is open.
+    fn place_waiting<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        editor: &mut Editor,
+        now: Instant,
+    ) -> bool {
+        let mut changed = false;
+        while editor.active_gesture().is_none() && editor.text_edit().is_none() {
+            let PdfFlow::Importing(import) = &mut shell.pdf else {
+                break;
+            };
+            let Some((doc, page, image)) = self.waiting.pop_front() else {
+                break;
+            };
+            if doc != import.doc {
+                continue;
+            }
+            changed = true;
+            let full = if let Some(image) = image {
+                let camera = pdf_page_view(
+                    image.bounds(),
+                    editor.viewport(),
+                    shell.insets,
+                    shell.ui.dock_edge,
+                );
+                !place(editor, import, image, camera)
+            } else {
+                import.failed.push(page);
+                import.done += 1;
+                false
+            };
+            let (done, total) = (import.done, import.pages.len());
+            if !full && done < total {
+                shell.say(Message::pdf_progress(done + 1, total), now);
+                continue;
+            }
+            let failed: Vec<String> = import
+                .failed
+                .iter()
+                .map(|page| (page + 1).to_string())
+                .collect();
+            let added = done - failed.len();
+            let cut = self.cut.take();
+            shell.pdf = PdfFlow::Idle;
+            self.close(platform, doc);
+            if full {
+                fail(shell, "The drawing has no room for more pages", now);
+            } else if !failed.is_empty() {
+                let text = format!("Could not add page {} of the PDF", failed.join(", "));
+                fail(shell, &text, now);
+            } else if let Some(cut) = cut {
+                fail(shell, &cut, now);
+            } else {
+                shell.say(Message::done(format!("Pages added: {added}")), now);
+            }
+        }
+        changed
+    }
+}
+
+fn fail(shell: &mut TabletShell, text: &str, now: Instant) {
+    shell.say(Message::failed(text), now);
+}
+
+/// Opens a new drawing named after the PDF `name`.
+fn new_drawing(
+    store: Option<&mut DrawingStore>,
+    editor: &mut Editor,
+    files_dir: Option<&Path>,
+    name: &str,
+) -> Result<(), String> {
+    let (Some(store), Some(dir)) = (store, files_dir) else {
+        return Err("No folder for drawings".to_owned());
+    };
+    store
+        .switch(editor, None)
+        .map_err(|error| error.to_string())?;
+    editor.apply(Command::SetTool(Tool::Pen));
+    let stem = match name.len().checked_sub(4).and_then(|at| name.split_at_checked(at)) {
+        Some((stem, end)) if end.eq_ignore_ascii_case(".pdf") => stem,
+        _ => name,
+    };
+    let Some(stem) = drawings::safe_name(stem) else {
+        return Ok(());
+    };
+    let path = drawings::free_path(dir, &stem);
+    let free = path.file_stem().and_then(|stem| stem.to_str());
+    store
+        .rename_open(editor, free.unwrap_or(&stem))
+        .map_err(|error| error.to_string())
 }
 
 /// The preview textures of one document.
@@ -283,7 +887,19 @@ impl<G: Gpu> PdfPreviews<G> {
         doc: PdfId,
         ready: &mut VecDeque<(usize, DecodedImage)>,
     ) -> bool {
-        todo!()
+        if self.doc != Some(doc) {
+            self.textures.clear();
+            self.doc = Some(doc);
+        }
+        let Some((page, image)) = ready.pop_front() else {
+            return false;
+        };
+        let size = (image.width, image.height);
+        let Some(texture) = upload(ctx, size, &image.rgba) else {
+            return false;
+        };
+        self.textures.insert(page, texture);
+        true
     }
 }
 
@@ -301,7 +917,71 @@ pub fn draw<G: Gpu>(
     editor: &Editor,
     insets: SafeInsets,
 ) {
-    todo!()
+    let viewport = editor.viewport();
+    let found = layout(chooser, viewport, insets);
+    let background = hex_color(theme::CANVAS);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let screen = |height: f32| Aabb::from_corners(Vec2::ZERO, Vec2::new(viewport.x, height));
+    ui_shapes::fill(ctx, screen(viewport.y), 0.0, background);
+    for &(page, card) in &found.cards {
+        boxed(ctx, card);
+        if let Some(texture) = previews.textures.get(&page) {
+            let inner = Vec2::new(card.width() - 12.0, card.height() - 36.0);
+            let size = chooser.info.pages.get(page);
+            let ratio = size.map_or(1.0, |size| size.height / size.width.max(1.0));
+            let width = inner.x.min(inner.y / ratio.max(0.01));
+            let min = Vec2::new(card.center().x - width * 0.5, card.min.y + 6.0);
+            let shown = Aabb::from_corners(min, min + Vec2::new(width, width * ratio));
+            ctx.draw_texture_quad(texture, shown, false);
+        }
+        let number = (page + 1).to_string();
+        let middle = card.max.y - 16.0;
+        label(ctx, &number, card.min.x + 12.0, middle, TEXT_PX, text);
+        if chooser.ticked.get(page) == Some(&true) {
+            ui_shapes::ring(ctx, card, 8.0, 3.0, accent);
+            let min = card.max - Vec2::new(28.0, 26.0);
+            let mark = Aabb::from_corners(min, min + Vec2::new(16.0, 16.0));
+            ui_shapes::fill(ctx, mark, 4.0, accent);
+        }
+    }
+
+    // The header and the footer cover the cards scrolled under them.
+    ui_shapes::fill(ctx, screen(found.clip.min.y), 0.0, background);
+    let footer = Aabb::from_corners(Vec2::new(0.0, found.clip.max.y), viewport);
+    ui_shapes::fill(ctx, footer, 0.0, background);
+    let count = chooser.chosen().len();
+    let title = format!("{count} of {} pages", chooser.info.pages.len());
+    let title = format!("{} · {title}", chooser.info.name);
+    let x = found.clip.min.x;
+    let title = cut(&title, TEXT_PX, (found.all.min.x - x - GAP).max(0.0));
+    label(ctx, &title, x, found.all.center().y, TEXT_PX, text);
+
+    let confirm = match chooser.target {
+        PdfTarget::NewDrawing => "Create drawing".to_owned(),
+        PdfTarget::ThisDrawing => format!("Add after page {}", editor.page() + 1),
+    };
+    let new = chooser.target == PdfTarget::NewDrawing;
+    for (rect, name, on) in [
+        (found.all, "All", false),
+        (found.none, "None", false),
+        (found.new_drawing, "New drawing", new),
+        (found.this_drawing, "This drawing", !new),
+        (found.cancel, "Cancel", false),
+        (found.confirm, confirm.as_str(), false),
+    ] {
+        boxed(ctx, rect);
+        if on {
+            ui_shapes::ring(ctx, rect, 8.0, 2.0, accent);
+        }
+        let dim = count == 0 && rect == found.confirm;
+        let color = if dim {
+            hex_color(theme::MENU_DIM_TEXT)
+        } else {
+            text
+        };
+        centred(ctx, name, rect, color);
+    }
 }
 
 #[cfg(test)]
