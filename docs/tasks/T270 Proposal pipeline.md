@@ -1,7 +1,7 @@
 ---
 id: T270
 title: Proposal pipeline
-status: ready
+status: review
 wave: 140
 branch: task/T270-proposal-pipeline
 depends_on: [T269]
@@ -35,15 +35,22 @@ feature is the first to use it.
 - **AC-1** — The pipeline has these stages, each with input, output file, who acts, and the
   condition to go on: interview → brief → research → concepts → proposal → prototypes →
   feedback → verdicts → tasks.
+  *Check:* script: nine rows in this order, no empty cell.
 - **AC-2** — It says where the owner decides, and that nothing goes past those points without
   an answer. It says how to go back a stage when the feedback breaks a concept.
+  *Check:* reading; every stage marked as the owner's names the answer it waits for.
 - **AC-3** — Templates for the brief, for a concept and for a feedback round are in
   `docs/templates/`, made from what [[T269 Study and exam interview]] needed.
+  *Check:* script: every section of [[Study and exam brief]] has its place in the brief template;
+  the concept template has what AC-2 to AC-4 of [[T271 Study and exam proposal]] ask for.
 - **AC-4** — Rules for a prototype: one HTML file, no network, sample data marked as such,
   real sizes and theme, open decisions as switches, a list of flows, a way to note feedback
   on each flow and copy it out.
+  *Check:* reading, against AC-1 to AC-7 of [[T272 Study and exam prototypes]].
 - **AC-5** — Every stage writes to a file, so that a new session can go on from the files alone.
+  *Check:* the note says how to find the current stage from the files.
 - **AC-6** — It fits on about two pages, and [[Workflow]] links to it.
+  *Check:* script: at most 1000 words, and every wikilink of the changed notes resolves.
 
 The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no Rust code.
 
@@ -59,8 +66,10 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 
 ## Subtasks (one commit each)
 
-- [ ] pipeline — `docs(T270): describe the proposal pipeline`
-- [ ] templates — `docs(T270): add the brief, concept and feedback templates`
+- [x] spec — `docs(T270): specify the pipeline acceptance criteria`
+- [x] pipeline — `docs(T270): describe the proposal pipeline`
+- [x] templates — `docs(T270): add the brief, concept and feedback templates`
+- [x] docs — `docs(T270): close the pipeline task note`
 
 ## Learning path
 
@@ -69,3 +78,10 @@ None: process only.
 ## Log
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
+- 2026-12-24 — Started. Each criterion got a check, by script or by reading.
+- 2026-12-24 — The pipeline has 962 words. A concept and a feedback round are sections inside the
+  proposal, not files of their own, because T271 and T273 own only the proposal.
+- 2026-12-24 — One stop was added that the tasks did not have: after the proposal, the owner says
+  which concepts to prototype. T271 has to end with that question.
+- 2026-12-24 — AC-1, AC-3 and AC-6 checked by script, AC-2, AC-4 and AC-5 by reading;
+  `scripts/check.sh` is green. Tests, models, behaviour and quality steps skipped: no Rust code.
