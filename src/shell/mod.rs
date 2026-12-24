@@ -17,6 +17,7 @@ pub mod input_map;
 pub mod message;
 pub mod minimap;
 pub mod options;
+pub mod page_image;
 pub mod paths;
 #[cfg(any(target_os = "linux", windows))]
 pub mod preflight;

@@ -672,6 +672,21 @@ impl Editor {
         Ok(ed)
     }
 
+    /// The document of page `page` (`0` is page 1); `None` for a page that
+    /// was never stored or does not exist. The current page is always
+    /// `Some`.
+    #[must_use]
+    pub fn page_document(&self, page: usize) -> Option<&Document> {
+        if page == self.pages.current {
+            return Some(&self.doc);
+        }
+        self.pages
+            .slots
+            .get(page)
+            .and_then(Option::as_ref)
+            .map(|stored| &stored.doc)
+    }
+
     /// Whether page `page` (`0` is page 1) holds a shape; `false` for a
     /// page out of range (ADR-T124-1).
     #[must_use]
@@ -10172,6 +10187,25 @@ mod tests {
         ed.apply(Command::SelectAll);
         go(&mut ed, 0);
         assert!(ed.page_has_shapes(0));
+    }
+
+    #[test]
+    fn page_document_reads_any_page() {
+        // Arrange: a shape on page 1, page 3 shown, page 5 never visited.
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+        let first = ed.document().clone();
+        assert_eq!(ed.page_document(0), Some(&first));
+        go(&mut ed, 2);
+        let before = ed.clone();
+
+        // Act and assert: a stored page, the current one, one never stored
+        // and two that do not exist.
+        assert_eq!(ed.page_document(0), Some(&first));
+        assert_eq!(ed.page_document(2), Some(ed.document()));
+        assert_eq!(ed.page_document(4), None);
+        assert_eq!(ed.page_document(PAGE_COUNT), None);
+        assert_eq!(ed.page_document(usize::MAX), None);
+        assert_eq!(ed, before);
     }
 
     #[test]

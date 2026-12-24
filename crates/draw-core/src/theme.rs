@@ -23,6 +23,8 @@
 
 /// Canvas background.
 pub const CANVAS: u32 = 0x181616;
+/// Black, used with alpha 0 to clear a transparent image.
+pub const TRANSPARENT: u32 = 0x000000;
 /// Numbers, text and the text caret on a filled shape or grid cell.
 pub const TEXT_ON_FILL: u32 = 0x181616;
 

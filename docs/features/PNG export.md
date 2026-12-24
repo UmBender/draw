@@ -1,7 +1,7 @@
 ---
 title: PNG export
 task: "[[T92 Export the view to PNG]]"
-adrs: ["[[ADR-T92-1 The png crate as a direct dependency]]", "[[ADR-T92-2 Ctrl+E reads back the document layer]]", "[[ADR-T114-1 The ttf-parser crate as a direct dependency]]", "[[ADR-T114-2 SVG export is a pure writer over glyph outlines]]"]
+adrs: ["[[ADR-T92-1 The png crate as a direct dependency]]", "[[ADR-T92-2 Ctrl+E reads back the document layer]]", "[[ADR-T114-1 The ttf-parser crate as a direct dependency]]", "[[ADR-T114-2 SVG export is a pure writer over glyph outlines]]", "[[ADR-T243-1 Page images are rendered off screen at a fixed scale]]"]
 tutorial: ""
 shortcuts: ["Ctrl+E", "Ctrl+Shift+E"]
 tags: [feature]
@@ -52,15 +52,26 @@ glyph is one `<path>` in `<defs>`, reused with `<use>`. See
 [[ADR-T114-1 The ttf-parser crate as a direct dependency]] and
 [[ADR-T114-2 SVG export is a pure writer over glyph outlines]].
 
+`shell::page_image::render` makes an image of any page, or of the selection,
+whatever the zoom and the position of the view ([[T243 Whole-page image]]). No
+key or button calls it yet: [[T244 Export menu]] is its first caller. It draws
+off screen the box of the shapes and the background, plus 32 canvas units on
+each side, at 2 pixels per unit, scaled down to stay inside 8192 px a side and
+16 000 000 pixels. The canvas colour or a transparent background lies behind.
+The current page, view and undo history do not change, and an empty page is
+refused. See [[ADR-T243-1 Page images are rendered off screen at a fixed scale]].
+
 Goldens are in `tests/svg/`; rewrite them on purpose with
 `cargo test --test svg -- --ignored regenerate`.
 
 ## Limits
 
-- The PNG has only the view; the SVG has every shape.
-- The PNG has the window's size in physical pixels, so a HiDPI window gives
+- The `Ctrl+E` PNG has only the view; the SVG has every shape.
+- The `Ctrl+E` PNG has the window's size in physical pixels, so a HiDPI window gives
   a larger image.
-- The dot grid is in the PNG while grid snap is on; the SVG has none.
+- The dot grid is in the `Ctrl+E` PNG while grid snap is on; the SVG and the
+  whole-page image have none.
+- A whole-page image of the selection leaves the background picture out.
 - A stroke drawn with pen pressure is exported as one round-capped segment per
   pair of points, each at the mean width of its ends: the closest SVG form.
 - Labels and axis indices are exported at the size they have at zoom 1, whether
