@@ -1138,6 +1138,62 @@ mod tests {
         Ok(())
     }
 
+    /// T254 AC-6.
+    #[test]
+    fn dark_paper_switch_can_apply_to_all() {
+        // Assert: no image, no switch.
+        let mut editor = paged(2, 0, false);
+        let found = laid(&opened(&editor), &editor);
+        assert_eq!((found.dark_page, found.dark_all), (None, None));
+
+        let png = must(encode_png(2, 2, &[200; 16]).ok(), "PNG");
+        let image = must(
+            BackgroundImage::from_png(png, Vec2::ZERO, 1.0).ok(),
+            "image",
+        );
+        editor.load_background(image);
+        for dark in [false, true] {
+            editor.set_dark_paper(dark);
+            for view in [VIEW, Vec2::new(540.0, 900.0)] {
+                let insets = SafeInsets::default();
+                let panel = PagesPanel::open(&editor, view, insets, HAND);
+                let found = layout(&panel, &editor, view, insets, HAND);
+                let page = must(found.dark_page, "dark paper");
+                let all = must(found.dark_all, "on all pages");
+                let clear = must(found.clear_background, "remove the background");
+                let targets = [page, all, clear, found.dots];
+                for (index, &target) in targets.iter().enumerate() {
+                    assert!(is_target(target) && inside(found.frame, target));
+                    assert!(apart(target, found.clip));
+                    for &other in &targets[index + 1..] {
+                        assert!(apart(target, other), "{view:?}");
+                    }
+                }
+            }
+
+            // Act, Assert: the opposite of what the page has.
+            let mut panel = opened(&editor);
+            let found = laid(&panel, &editor);
+            for (target, request) in [
+                (found.dark_page, PagesRequest::DarkPaper(!dark)),
+                (found.dark_all, PagesRequest::DarkPaperAll(!dark)),
+            ] {
+                let pos = must(target, "switch").center();
+                assert_eq!(tap(&mut panel, &editor, pos), Some(request));
+            }
+        }
+
+        // Assert: from a page with no image, only the one for all pages, which
+        // turns the dark paper off when every image has it.
+        editor.apply(Command::GoToPage(1));
+        let mut panel = opened(&editor);
+        let found = laid(&panel, &editor);
+        assert_eq!(found.dark_page, None);
+        let all = must(found.dark_all, "on all pages").center();
+        let request = PagesRequest::DarkPaperAll(false);
+        assert_eq!(tap(&mut panel, &editor, all), Some(request));
+    }
+
     // ---- AC-4 page menu -----------------------------------------------------
 
     #[test]

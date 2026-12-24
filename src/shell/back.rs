@@ -195,7 +195,10 @@ mod tests {
     use std::time::Instant;
 
     use draw_core::machine::Effect;
+    use draw_sys::android::pdf::{PdfInfo, PdfRequests};
     use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
+
+    use crate::shell::pdf_chooser::{PdfChooser, PdfEntry, PdfFlow};
 
     use super::{BackLayer, BackOutcome, BackTurn, back, leave, serve, topmost};
     use crate::core::command::{Command, Tool};
@@ -437,6 +440,31 @@ mod tests {
         assert_eq!(rig.back(), BackOutcome::Closed);
         assert_eq!(rig.shell.renaming, None);
         assert_eq!(rig.open(), selected);
+    }
+
+    /// T254 AC-5.
+    #[test]
+    fn back_closes_the_chooser() {
+        // Arrange: the chooser over the drawings screen.
+        let mut rig = Rig::new();
+        rig.shell.drawings = Some(drawings_screen());
+        let doc = PdfRequests::new()
+            .begin_open()
+            .unwrap_or_else(|err| panic!("document: {err}"));
+        let info = PdfInfo {
+            name: "Lista.pdf".to_owned(),
+            pages: Vec::new(),
+        };
+        let chooser = PdfChooser::new(doc, info, PdfEntry::Drawings);
+        rig.shell.pdf = PdfFlow::Choosing(chooser);
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+
+        // Act, Assert
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        assert_eq!(rig.shell.pdf_closing, Some(doc));
+        assert_eq!(rig.editor.page_count(), 1);
+        assert_eq!(rig.topmost(), BackLayer::Drawings);
     }
 
     #[test]

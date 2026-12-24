@@ -598,6 +598,22 @@ mod tests {
         );
     }
 
+    /// T254 AC-5.
+    #[test]
+    fn pdf_progress_stays_and_stops() {
+        let message = Message::pdf_progress(2, 12);
+        assert_eq!(message.text, "Page 2 of 12");
+        assert_eq!(message.action, Some(MessageAction::StopPdf));
+        assert_eq!(MessageAction::StopPdf.label(), "Stop");
+        assert_eq!(MessageAction::StopPdf.command(), None);
+
+        let now = Instant::now();
+        let mut board = MessageBoard::default();
+        board.show(message, now);
+        board.tick(now + HOUR);
+        assert_eq!(shown(&board), Some("Page 2 of 12"));
+    }
+
     #[test]
     fn actions_name_their_button_and_command() {
         let undo = MessageAction::Undo {

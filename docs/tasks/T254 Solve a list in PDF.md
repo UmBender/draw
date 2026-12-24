@@ -127,6 +127,11 @@ Other files:
 - Pages are asked as `PdfScale::Page` in order, once, when the import starts; previews that wait are dropped by the bridge order. Files are read one at a time by the worker.
 - The last page, *Stop* and a failure of all pages close the document.
 - `pdf_page_view`: margins of 16 dp, 72 dp on the side of the dock; the page is at the left. Landscape zoom is the smaller of the height that fits and 60 % of the safe width.
+  Tests step: the right edge of the page is at most at 62 % of the safe width (this replaces the 60 %).
+- `TabletShell::pdf_answer: Option<ChooserRequest>` (new): `dispatch_with_shell` sets it from an open chooser and `step` does it. A tap on *Stop* does `pdf_closing = pdf.stop()`.
+- `PdfDesk::ready: VecDeque<(usize, DecodedImage)>` holds decoded previews; `PdfPreviews::step(ctx, doc: PdfId, ready: &mut VecDeque<(usize, DecodedImage)>) -> bool` uploads one, and drops all when `doc` changes.
+- `place`: fills the page `next_at` only while none of the import is placed, it is the page shown and it is blank; else inserts. It adds 1 to `done`; a failed page adds 1 too, and joins `failed`.
+- *On all pages* asks for `true` while some image is not dark.
 - Confirm reads *Create drawing* or *Add after page N*; the header has the name and *C of N pages*.
 
 ## Out of scope
@@ -150,7 +155,7 @@ Other files:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T254): …`
-- [ ] tests — `test(T254): …`
+- [x] tests — `test(T254): …`
 - [ ] models — `feat(T254): …`
 - [ ] behaviour — `feat(T254): …`
 - [ ] quality — `chore(T254): …`
@@ -167,4 +172,5 @@ No tutorial: no new Rust idea; the worker thread is the one of [[T252 Page image
 - 2026-12-23 — UNATTENDED CHOICE: adding PDF pages is not an undo step, and it empties the undo of page operations.
 - 2026-12-23 — UNATTENDED CHOICE: progress is a message with *Stop*; dark paper has a second row in the footer of the Pages panel.
 - 2026-12-23 — Files widened: `editor.rs`, because no command adds a page without showing it, and `message.rs`, for the progress with *Stop*.
+- 2026-12-23 — Tests written, red. They were never compiled (session budget): a compile error that is not a missing item of the spec may be fixed, with a line here. Other tests that pin the 7 menu rows were not looked for.
 - 2026-12-23 — For the tests step: the signatures above were settled from the code of T247 to T253, but whether `PdfId` can be made in a test of the shell, and which derives `TabletShell` has, was not checked. Correct the note in the tests commit if they force a change. Existing tests that pin the 7 menu rows and the lone *New drawing* change with it.

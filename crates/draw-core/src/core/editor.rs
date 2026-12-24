@@ -11703,6 +11703,93 @@ mod tests {
             .unwrap_or_else(|err| panic!("background: {err}"))
     }
 
+    /// T254 AC-5.
+    #[test]
+    fn image_pages_join_without_moving_the_user() {
+        let image = || background_image(4, 4, Vec2::ZERO, 1.0, [200; 4]);
+        let camera = Camera::new(Vec2::new(7.0, 8.0), 1.5);
+        // Two pages with shapes, the second shown: before, at and after it.
+        for (at, shown) in [(0, 2), (1, 2), (2, 1)] {
+            let mut ed = paged_editor(&[1, 2], 1);
+            ed.apply(Command::SetTool(Tool::Rect));
+            down(&mut ed, PointerButton::Left, 300.0, 300.0);
+            move_to(&mut ed, 400.0, 380.0);
+            let before = (*ed.camera(), ed.selection().to_vec(), ed.active_gesture());
+            assert!(before.2.is_some());
+            let revision = ed.document_revision();
+
+            assert!(ed.insert_image_page(at, image(), camera));
+
+            let after = (*ed.camera(), ed.selection().to_vec(), ed.active_gesture());
+            assert_eq!(after, before);
+            assert_eq!((ed.page(), ed.page_count()), (shown, 3));
+            assert!(ed.document_revision() > revision);
+            let added = ed.page_document(at).and_then(Document::background);
+            assert_eq!(added, Some(&image()));
+
+            // The history is the one of the shapes, and the page has its view.
+            up(&mut ed, PointerButton::Left, 400.0, 380.0);
+            assert_eq!(ed.document().len(), 3);
+            assert!(ed.apply(Command::Undo) && ed.apply(Command::Undo));
+            assert_eq!((ed.document().len(), ed.page_count()), (1, 3));
+            go(&mut ed, at);
+            assert_eq!(*ed.camera(), camera);
+            assert!(!ed.can_undo());
+        }
+
+        // A blank page, shown or not, takes the image; one with something not.
+        for current in [0, 1] {
+            let mut ed = paged_editor(&[1, 0], current);
+            assert!(!ed.fill_blank_page(0, image(), camera), "it has a shape");
+            assert!(!ed.fill_blank_page(2, image(), camera), "no such page");
+            let revision = ed.document_revision();
+            assert!(ed.fill_blank_page(1, image(), camera));
+            assert!(ed.document_revision() > revision);
+            assert!(!ed.fill_blank_page(1, image(), camera), "it has an image");
+            assert_eq!((ed.page(), ed.page_count()), (current, 2));
+            go(&mut ed, 1);
+            assert_eq!(ed.background(), Some(&image()));
+            // The user has not moved: the blank page shown takes the view too.
+            assert_eq!(*ed.camera(), camera);
+            assert!(!ed.can_undo());
+        }
+
+        // Refused: past the end, and at the limit.
+        let mut ed = paged_editor(&[1], 0);
+        assert!(!ed.insert_image_page(2, image(), camera));
+        go(&mut ed, PAGE_LIMIT - 1);
+        assert!(!ed.insert_image_page(0, image(), camera));
+        assert_eq!(ed.page_count(), PAGE_LIMIT);
+    }
+
+    /// T254 AC-6.
+    #[test]
+    fn dark_paper_on_all_pages() {
+        let image = background_image(4, 4, Vec2::ZERO, 1.0, [200; 4]);
+        let mut ed = paged_editor(&[0, 1, 0], 1);
+        for page in [0, 2] {
+            assert!(ed.fill_blank_page(page, image.clone(), Camera::default()));
+        }
+        let dark = |ed: &Editor| {
+            let is_dark = |page| {
+                let image = ed.page_document(page).and_then(Document::background);
+                image.map(crate::core::background::BackgroundImage::is_dark)
+            };
+            [0, 1, 2].map(is_dark)
+        };
+        assert!(!ed.set_dark_paper_on_all(false), "no change");
+        assert!(ed.set_dark_paper_on_all(true));
+        assert_eq!(dark(&ed), [Some(true), None, Some(true)]);
+        assert_eq!(ed.page(), 1);
+        assert!(!ed.set_dark_paper_on_all(true), "no change");
+
+        // A step in the history of its own page.
+        go(&mut ed, 2);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(dark(&ed), [Some(true), None, Some(false)]);
+        assert!(!paged_editor(&[1, 0], 0).set_dark_paper_on_all(true));
+    }
+
     #[test]
     fn editor_set_background_is_undoable_and_bumps_base_revision() {
         // Arrange

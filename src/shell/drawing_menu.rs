@@ -519,6 +519,7 @@ mod tests {
             (Action::Rename, "Rename", Icon::Rename),
             (Action::New, "New drawing", Icon::Plus),
             (Action::AllDrawings, "All drawings", Icon::Drawings),
+            (Action::AddPdf, "Add PDF pages", Icon::Pdf),
             (Action::Duplicate, "Duplicate", Icon::Duplicate),
             (Action::FitToScreen, "Fit to screen", Icon::FitView),
             (Action::Settings, "Settings", Icon::Settings),
@@ -533,10 +534,10 @@ mod tests {
 
         // Act, Assert: one column, or two when the window is too low.
         for (width, height, menu) in [
-            (1440.0, 868.0, (330.0, 368.0)),
-            (540.0, 876.0, (330.0, 368.0)),
-            (300.0, 876.0, (300.0, 368.0)),
-            (900.0, 360.0, (330.0, 224.0)),
+            (1440.0, 868.0, (330.0, 416.0)),
+            (540.0, 876.0, (330.0, 416.0)),
+            (300.0, 876.0, (300.0, 416.0)),
+            (900.0, 360.0, (330.0, 272.0)),
         ] {
             for save_failed in [false, true] {
                 let corner = Vec2::new(10.0, 24.0);
@@ -577,7 +578,7 @@ mod tests {
             };
             let dock = layout_dock(viewport, insets, &ui, &editor);
             let menu = must(layout_popover(&dock, &ui, &editor), "menu");
-            assert_eq!(menu.controls.len(), 7);
+            assert_eq!(menu.controls.len(), 8);
             assert!(inside(safe_rect(viewport, insets), menu.frame));
             for control in &menu.controls {
                 assert!(inside(menu.frame, control.rect), "{control:?}");
@@ -609,6 +610,12 @@ mod tests {
         rig.choose(DrawingMenuAction::AllDrawings);
         assert_eq!(rig.shell.ui.popover, ActivePopover::None);
         assert!(std::mem::take(&mut rig.shell.drawings_asked));
+
+        // Act, Assert: the pages of a PDF (T254 AC-1).
+        rig.choose(DrawingMenuAction::AddPdf);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+        let asked = rig.shell.pdf_asked.take();
+        assert_eq!(asked, Some(crate::shell::pdf_chooser::PdfEntry::Canvas));
 
         // Act, Assert: a duplicate, and `A` stays open.
         rig.choose(DrawingMenuAction::Duplicate);

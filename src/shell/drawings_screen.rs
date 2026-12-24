@@ -1405,6 +1405,18 @@ mod tests {
             tap(&mut screen, mid(found.new_button)),
             Some(ScreenRequest::New)
         );
+
+        // T254 AC-1: *Open PDF* beside it, in every window.
+        let pdf = mid(found.pdf_button);
+        assert_eq!(tap(&mut screen, pdf), Some(ScreenRequest::OpenPdf));
+        for view in [VIEW, Vec2::new(800.0, 1280.0), Vec2::new(540.0, 900.0)] {
+            let found = layout(&screen, view, SafeInsets::default());
+            let (new, pdf) = (found.new_button, found.pdf_button);
+            assert!(is_target(pdf) && near(pdf.min.y, new.min.y));
+            assert!(inside(Aabb::from_corners(Vec2::ZERO, view), pdf));
+            let gap = (pdf.min.x - new.max.x).max(new.min.x - pdf.max.x);
+            assert!(gap >= 7.9, "{view:?}");
+        }
     }
 
     #[test]
