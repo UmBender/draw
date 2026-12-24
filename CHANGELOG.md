@@ -134,6 +134,8 @@ All notable changes to draw are listed here. The format follows
 
 ### Fixed
 
+- On Android, all the chosen pages of a PDF join the drawing: only the
+  first one arrived.
 - `draw.exe` shows its frames: the window stayed blank on Windows, as
   nothing presented what was drawn.
 - The Flatpak can write to the home again: without a filesystem grant,
