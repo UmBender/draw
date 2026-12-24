@@ -8635,14 +8635,14 @@ mod tests {
             assert_eq!(rig.editor.document().len(), 1);
 
             // Act: back and forth over it.
-            let turns: Vec<Vec2> = (0..12)
+            let turns: Vec<Vec2> = (0..20)
                 .map(|turn| {
-                    let y = if turn % 2 == 0 { 280.0 } else { 340.0 };
-                    at(300.0 + turn as f32 * 9.0, y)
+                    let y = if turn % 2 == 0 { 270.0 } else { 350.0 };
+                    at(305.0 + turn as f32 * 5.0, y)
                 })
                 .collect();
             mouse_path(&mut rig, &along(&turns));
-            mouse_lift(&mut rig, turns[11]);
+            mouse_lift(&mut rig, turns[19]);
 
             // Assert
             assert!(rig.editor.document().is_empty(), "smoothing {level}");
