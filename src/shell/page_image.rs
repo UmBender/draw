@@ -119,6 +119,18 @@ pub fn render<G: Gpu>(
     let plan = content_box(editor, content)
         .and_then(plan)
         .ok_or(ExportError::Empty)?;
+    paint(ctx, editor, content, backdrop, samples, &plan)
+}
+
+/// Draws `content` as `plan` says and reads the pixels back.
+fn paint<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    content: Content,
+    backdrop: Backdrop,
+    samples: u8,
+    plan: &ImagePlan,
+) -> Result<PageImage, ExportError> {
     let (width, height) = plan.size;
     // Start from an atlas with room, so no glyph is dropped.
     let _ = render::begin_text_frame();
@@ -184,6 +196,43 @@ pub fn render<G: Gpu>(
         size: plan.size,
         scaled_down: plan.scaled_down,
     })
+}
+
+/// Page `page` as an image of exactly `size`: content and margin centred, and
+/// never above [`PIXELS_PER_UNIT`].
+///
+/// # Errors
+///
+/// As [`render()`].
+pub fn thumbnail<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    page: usize,
+    size: (u32, u32),
+    samples: u8,
+) -> Result<PageImage, ExportError> {
+    let content = Content::Page(page);
+    let framed = content_box(editor, content)
+        .and_then(plan)
+        .ok_or(ExportError::Empty)?
+        .world;
+    let pixels = Vec2::new(size.0 as f32, size.1 as f32);
+    let shown = framed.max - framed.min;
+    let scale = PIXELS_PER_UNIT
+        .min(pixels.x / shown.x)
+        .min(pixels.y / shown.y);
+    let middle = (framed.min + framed.max) * 0.5;
+    let half = pixels * (0.5 / scale);
+    let plan = ImagePlan {
+        world: Aabb {
+            min: middle - half,
+            max: middle + half,
+        },
+        scale,
+        size,
+        scaled_down: scale < PIXELS_PER_UNIT,
+    };
+    paint(ctx, editor, content, Backdrop::Canvas, samples, &plan)
 }
 
 #[cfg(test)]
@@ -323,6 +372,64 @@ mod tests {
         calls
             .iter()
             .any(|call| matches!(call, GpuCall::CreateTexture { .. }))
+    }
+
+    // ---- thumbnails (T247) -------------------------------------------------
+
+    #[test]
+    fn thumbnail_fits_the_page_in_the_size() {
+        let size = (480_u32, 300_u32);
+        for (to, wanted_scale) in [
+            // Small: not above two pixels per unit.
+            ((140.0, 130.0), Some(PIXELS_PER_UNIT)),
+            // Wide and tall: scaled down.
+            ((900.0, 200.0), None),
+            ((200.0, 700.0), None),
+        ] {
+            // Arrange
+            let mut ed = Editor::new();
+            draw_rect(&mut ed, (100.0, 100.0), to);
+            let content = bounds_of(&ed, Content::Page(0));
+            let mut ctx = ctx();
+            ctx.gpu_mut().take_calls();
+
+            // Act
+            let image = thumbnail(&mut ctx, &ed, 0, size, SAMPLES)
+                .unwrap_or_else(|err| panic!("{to:?}: {err}"));
+
+            // Assert: the size, whatever the page.
+            assert_eq!(image.size, size, "{to:?}");
+            assert_eq!(image.rgba.len(), 480 * 300 * 4, "{to:?}");
+
+            // Assert: the shape is whole, in the middle.
+            let calls = ctx.gpu_mut().take_calls();
+            let commands = only_pass(&calls);
+            let (view, clear) = pass_of(commands);
+            assert_eq!(clear, Some(hex_color(theme::CANVAS)));
+            let pixel = 480.0 / view.width;
+            assert!((300.0 / view.height - pixel).abs() < 0.01, "{view:?}");
+            let drawn = drawn_box(commands);
+            let (min, max) = (drawn.min * pixel, drawn.max * pixel);
+            assert!(min.x >= 0.0 && min.y >= 0.0, "{to:?}: {min:?}");
+            assert!(max.x <= 480.0 && max.y <= 300.0, "{to:?}: {max:?}");
+            let middle = (min + max) * 0.5;
+            assert!((middle.x - 240.0).abs() < 5.0, "{to:?}: {middle:?}");
+            assert!((middle.y - 150.0).abs() < 5.0, "{to:?}: {middle:?}");
+
+            // Assert: the scale that shows content and margin.
+            let world = content.max - content.min;
+            let margins = Vec2::new(2.0 * MARGIN, 2.0 * MARGIN);
+            let fit = (480.0 / (world.x + margins.x)).min(300.0 / (world.y + margins.y));
+            let scale = wanted_scale.unwrap_or(fit);
+            let width = max.x - min.x;
+            assert!((width - world.x * scale).abs() < 8.0, "{to:?}: {width}");
+        }
+
+        // Act, Assert: a page with nothing on it, and one that is not there.
+        for page in [0, 99] {
+            let empty = thumbnail(&mut ctx(), &Editor::new(), page, size, SAMPLES);
+            assert!(matches!(empty, Err(ExportError::Empty)), "{page}");
+        }
     }
 
     // ---- AC-1 bounds -------------------------------------------------------

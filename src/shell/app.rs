@@ -54,6 +54,8 @@ use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
 use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
+use crate::shell::drawings::Trashed;
+use crate::shell::drawings_screen::{self, DrawingsScreen, Previews, ScreenRequest};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
@@ -534,6 +536,22 @@ pub fn on_fatal_signal(signal: FatalSignal) {
     }
 }
 
+/// The input state at startup.
+fn input_state(e2e_files: &crate::shell::options::E2eFiles, tablet_ui: bool) -> InputState {
+    InputState {
+        hooks: e2e::Hooks::from_files(e2e_files),
+        tablet_shell: TabletShell::new(tablet_ui),
+        ..InputState::default()
+    }
+}
+
+/// A render context over `gpu`, with the fonts loaded.
+fn render_ctx<G: Gpu>(gpu: G) -> RenderCtx<G> {
+    let mut ctx = RenderCtx::new(gpu);
+    load_fonts(&mut ctx);
+    ctx
+}
+
 /// Loads the embedded fonts into the renderer's glyph atlas.
 fn load_fonts<G: Gpu>(ctx: &mut RenderCtx<G>) {
     match GlyphAtlas::new(TEXT_FONT) {
@@ -639,6 +657,8 @@ struct Gathered {
     had_input: bool,
     /// Back was pressed on the bare canvas (T245).
     leave: bool,
+    /// Back was pressed on the bare canvas: open the drawings (T247).
+    open_drawings: bool,
     /// Effects queued by the control automaton during this frame's input.
     effects: Vec<Effect>,
 }
@@ -712,13 +732,37 @@ fn try_route_finger_to_tablet_ui(
     sample: TouchSample,
     safe_dpi: f32,
 ) -> Option<bool> {
-    if !state.tablet_shell.enabled || sample.tool != ToolType::Finger {
+    // The drawings screen covers the canvas: every tool is the interface's.
+    let screen = state.tablet_shell.drawings.is_some();
+    if !state.tablet_shell.enabled || (sample.tool != ToolType::Finger && !screen) {
         return None;
     }
     let pos = Vec2::new(sample.x / safe_dpi, sample.y / safe_dpi);
+    if screen {
+        let first = state.ui_finger_id;
+        match sample.phase {
+            TouchPhase::Down if first.is_none() => {}
+            TouchPhase::Move | TouchPhase::Up if first == Some(sample.pointer_id) => {}
+            TouchPhase::Cancel if first == Some(sample.pointer_id) => {
+                state.ui_finger_id = None;
+                if let Some(screen) = &mut state.tablet_shell.drawings {
+                    screen.cancel_press();
+                }
+                return Some(false);
+            }
+            TouchPhase::Down
+            | TouchPhase::Move
+            | TouchPhase::Up
+            | TouchPhase::Cancel
+            | TouchPhase::HoverEnter
+            | TouchPhase::HoverMove
+            | TouchPhase::HoverExit => return Some(false),
+        }
+    }
     let captured = match sample.phase {
         TouchPhase::Down => {
-            let on_ui = editor.palette().is_some()
+            let on_ui = screen
+                || editor.palette().is_some()
                 || tablet_ui::hits_ui(
                     editor.viewport(),
                     state.tablet_shell.insets,
@@ -994,6 +1038,7 @@ fn gather_input<P: Platform>(
         mark_asked,
         had_input,
         leave: backs.leave,
+        open_drawings: backs.open_drawings,
         effects: std::mem::take(&mut state.effects),
     }
 }
@@ -1017,8 +1062,7 @@ pub async fn run<P: Platform, G: Gpu>(
         tablet_ui,
         ..
     } = options;
-    let mut ctx = RenderCtx::new(gpu);
-    load_fonts(&mut ctx);
+    let mut ctx = render_ctx(gpu);
     let mut collector = input_collector(backend, &tablet);
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
     let state_dir = crate::shell::paths::state_dir();
@@ -1028,34 +1072,21 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
     let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
     let mut recorder = FrameRecorder::new(&editor);
-    let mut input = InputState {
-        hooks: e2e::Hooks::from_files(&e2e_files),
-        tablet_shell: TabletShell::new(tablet_ui),
-        ..InputState::default()
-    };
+    let mut input = input_state(&e2e_files, tablet_ui);
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
     let mut output = Presenter::default();
     output.pace(&mut platform, ctx.gpu());
     loop {
-        let mut gathered = gather_input(
+        let mut gathered = turn_input(
             &mut platform,
             &mut collector,
             &mut editor,
             &mut input,
             &mut laser,
-        );
-        frame.rerender |= gathered.redraw_needed;
-        gathered.dirty |= tick_turn_overlays(
-            &mut platform,
-            gathered.mark_asked,
-            &mut collector,
-            &editor,
             &mut recorder,
             &mut frame,
-            &mut laser,
-            &mut input,
             &mut autosaver,
             &mut store,
         );
@@ -1074,10 +1105,21 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input.tablet_shell,
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
+        gathered.dirty |= serve_drawings(&mut input.tablet_shell, &mut store, &mut editor);
         gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input);
         if gathered.leave {
             back::leave(&mut platform, &mut store, &editor);
         }
+        gathered.dirty |= show_drawings(
+            &mut platform,
+            &mut ctx,
+            &mut input,
+            &mut store,
+            &editor,
+            &mut frame,
+            gathered.open_drawings,
+            msaa_samples,
+        );
         let drawing = open_drawing_name(store.as_ref(), save_path.as_deref());
         let _ = present_turn(
             &mut platform,
@@ -1177,6 +1219,95 @@ pub fn run_android(platform: draw_sys::android::AndroidPlatform) {
 
 /// Builds the initial [`CachedFrame`], enabling the retained scene when
 /// `--renderer retained` is selected.
+/// Does what the drawings screen asked for. True when it did something.
+fn serve_drawings(
+    shell: &mut TabletShell,
+    store: &mut Option<DrawingStore>,
+    editor: &mut Editor,
+) -> bool {
+    let Some(request) = shell.drawing_asked.take() else {
+        return false;
+    };
+    let (Some(store), Some(dir)) = (store.as_mut(), crate::shell::paths::files_dir()) else {
+        return false;
+    };
+    let unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let now = Instant::now();
+    drawings_screen::serve(request, shell, store, editor, &dir, unix_secs, now);
+    true
+}
+
+/// Opens the drawings screen when Back asked for it, and makes its next
+/// preview. Returns whether what is shown changed.
+#[allow(clippy::too_many_arguments)]
+fn show_drawings<P: Platform, G: Gpu>(
+    platform: &mut P,
+    ctx: &mut RenderCtx<G>,
+    input: &mut InputState,
+    store: &mut Option<DrawingStore>,
+    editor: &Editor,
+    frame: &mut CachedFrame<G>,
+    asked: bool,
+    samples: i32,
+) -> bool {
+    let shell = &mut input.tablet_shell;
+    let mut dirty = false;
+    if asked {
+        if open_drawings(shell, store, editor, &frame.previews) {
+            dirty = true;
+        } else {
+            // With no folder there is no screen, and Back still leaves.
+            back::leave(platform, store, editor);
+        }
+    }
+    if step_previews(ctx, &mut frame.previews, shell, editor, samples) {
+        platform.schedule_update();
+        dirty = true;
+    }
+    dirty
+}
+
+/// Saves the open drawing and shows the drawings screen. False with no
+/// folder for drawings.
+fn open_drawings<G: Gpu>(
+    shell: &mut TabletShell,
+    store: &mut Option<DrawingStore>,
+    editor: &Editor,
+    previews: &Previews<G>,
+) -> bool {
+    let (Some(store), Some(dir)) = (store.as_mut(), crate::shell::paths::files_dir()) else {
+        return false;
+    };
+    store.flush(editor);
+    let screen = DrawingsScreen::new(&dir, store.path());
+    previews.prune(&screen.entries);
+    shell.drawings = Some(screen);
+    true
+}
+
+/// Makes one missing preview of the cards in view. True when one was
+/// missing.
+fn step_previews<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    previews: &mut Previews<G>,
+    shell: &TabletShell,
+    editor: &Editor,
+    samples: i32,
+) -> bool {
+    let Some(screen) = &shell.drawings else {
+        return false;
+    };
+    let found = drawings_screen::layout(screen, editor.viewport(), shell.insets);
+    let cards: Vec<_> = found
+        .cards
+        .iter()
+        .filter_map(|card| screen.entries.get(card.index))
+        .collect();
+    previews.step(ctx, &cards, u8::try_from(samples).unwrap_or(1))
+}
+
 fn init_cached_frame<G: Gpu>(
     msaa_samples: i32,
     frame_times: bool,
@@ -1187,6 +1318,36 @@ fn init_cached_frame<G: Gpu>(
         frame.retained = Some(RetainedScene::new());
     }
     frame
+}
+
+/// Reads the input of one turn and advances the overlays it moves.
+#[allow(clippy::too_many_arguments)]
+fn turn_input<P: Platform, G: Gpu>(
+    platform: &mut P,
+    collector: &mut Collector,
+    editor: &mut Editor,
+    input: &mut InputState,
+    laser: &mut LaserLayer,
+    recorder: &mut FrameRecorder,
+    frame: &mut CachedFrame<G>,
+    autosaver: &mut Autosaver,
+    store: &mut Option<DrawingStore>,
+) -> Gathered {
+    let mut gathered = gather_input(platform, collector, editor, input, laser);
+    frame.rerender |= gathered.redraw_needed;
+    gathered.dirty |= tick_turn_overlays(
+        platform,
+        gathered.mark_asked,
+        collector,
+        editor,
+        recorder,
+        frame,
+        laser,
+        input,
+        autosaver,
+        store,
+    );
+    gathered
 }
 
 /// Advances per-turn mark badge and laser trail timers, scheduling a wake
@@ -2209,6 +2370,12 @@ pub struct TabletShell {
     export_asked: Option<ExportRequest>,
     /// The export the platform is doing (T244).
     export_sent: Option<SentExport>,
+    /// The drawings screen, while it is open (T247).
+    pub drawings: Option<DrawingsScreen>,
+    /// The last deleted drawing, for *Undo* (T247).
+    pub trashed: Option<Trashed>,
+    /// What the screen asked for, until the loop does it (T247).
+    pub drawing_asked: Option<ScreenRequest>,
 }
 
 /// An export handed to the platform, until its result arrives (T244).
@@ -2344,6 +2511,9 @@ impl TabletShell {
             ime_restart: false,
             export_asked: None,
             export_sent: None,
+            drawings: None,
+            trashed: None,
+            drawing_asked: None,
         }
     }
 
@@ -2500,7 +2670,7 @@ pub fn dispatch_with_shell(
         return dispatch(editor, event, effects);
     }
 
-    if editor.palette().is_some() {
+    if editor.palette().is_some() && shell.drawings.is_none() {
         return dispatch_touch_palette(editor, shell, event, effects);
     }
 
@@ -2517,11 +2687,24 @@ pub fn dispatch_with_shell(
         if let Some(action) = shell.messages.tap(tap) {
             if let MessageAction::ExportAgain(request) = action {
                 shell.export_asked = Some(request);
+            } else if action == MessageAction::RestoreDrawing {
+                shell.drawing_asked = shell.trashed.take().map(ScreenRequest::Restore);
             } else if let Some(command) = action.command() {
                 apply_editor(editor, command, effects);
             }
         }
         return true;
+    }
+
+    // The window still has to reach the editor.
+    if !matches!(event, InputEvent::Resize { .. })
+        && let Some(screen) = &mut shell.drawings
+    {
+        let (changed, request) = screen.handle(&event, editor.viewport(), shell.insets);
+        if request.is_some() {
+            shell.drawing_asked = request;
+        }
+        return changed;
     }
 
     let metrics = TouchMetrics::for_dpi(shell.dpi);
@@ -2579,22 +2762,27 @@ pub fn dispatch_with_shell(
         }
         TabletRoute::ClearBackground => editor.set_background(None),
         TabletRoute::TexInsert { text, back } => {
-            let mut dirty = step_editor(editor, InputEvent::Paste(text.to_owned()), effects);
-            for _ in 0..back {
-                let left = InputEvent::KeyDown {
-                    key: Key::ArrowLeft,
-                    mods: Modifiers::NONE,
-                };
-                dirty |= step_editor(editor, left, effects);
-            }
             shell.ime_restart = true;
-            dirty
+            insert_tex(editor, text, back, effects)
         }
         TabletRoute::PasteClipboard => {
             shell.paste_asked = true;
             true
         }
     }
+}
+
+/// Types `text` at the caret, then moves the caret `back` places left.
+fn insert_tex(editor: &mut Editor, text: &str, back: u8, effects: &mut Vec<Effect>) -> bool {
+    let mut dirty = step_editor(editor, InputEvent::Paste(text.to_owned()), effects);
+    for _ in 0..back {
+        let left = InputEvent::KeyDown {
+            key: Key::ArrowLeft,
+            mods: Modifiers::NONE,
+        };
+        dirty |= step_editor(editor, left, effects);
+    }
+    dirty
 }
 
 /// Decides when to show or hide the soft keyboard, so the platform is only
@@ -2650,7 +2838,8 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
     }
     let tapped = std::mem::take(&mut state.tablet_shell.canvas_pressed);
     let was_editing = state.ime_sync.editing;
-    let editing = editor.text_edit().is_some();
+    let renaming = state.tablet_shell.drawings.as_ref();
+    let editing = editor.text_edit().is_some() || renaming.is_some_and(|s| s.rename.is_some());
     if let Some(visible) = state.ime_sync.step(editing, tapped) {
         platform.set_ime_visible(visible);
     }
@@ -2811,6 +3000,9 @@ struct CachedFrame<G: Gpu> {
     badge: MarkBadge,
     /// Touch/pen hover cursor and hold-at-end confirmation pulse (T230, ADR-T230-1).
     touch_overlay: TouchOverlay,
+    /// The preview textures of the drawings screen; a lost device drops them
+    /// with the frame (T247).
+    previews: Previews<G>,
 }
 
 impl<G: Gpu> CachedFrame<G> {
@@ -2837,6 +3029,9 @@ impl<G: Gpu> CachedFrame<G> {
             retained: None,
             badge: MarkBadge::default(),
             touch_overlay: TouchOverlay::default(),
+            previews: Previews::new(
+                crate::shell::paths::state_dir().map(|dir| dir.join(drawings_screen::PREVIEWS_DIR)),
+            ),
         }
     }
 
@@ -2942,6 +3137,7 @@ impl<G: Gpu> CachedFrame<G> {
             viewport,
             self.preview_aa,
             tablet_shell,
+            &self.previews,
         );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
@@ -3098,6 +3294,7 @@ impl<G: Gpu> CachedFrame<G> {
             viewport,
             self.preview_aa,
             tablet_shell,
+            &self.previews,
         );
         draw_touch_overlay(ctx, editor, &self.touch_overlay, started);
         draw_laser(ctx, trail);
@@ -3321,6 +3518,58 @@ fn effective_minimap(
     })
 }
 
+/// Draws the tablet interface: the drawings screen or the dock, then the
+/// message and the palette over it.
+fn draw_tablet_chrome<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    viewport: Vec2,
+    tablet_shell: &TabletShell,
+    previews: &Previews<G>,
+) {
+    if let Some(screen) = &tablet_shell.drawings {
+        drawings_screen::draw(
+            ctx,
+            screen,
+            previews,
+            viewport,
+            tablet_shell.insets,
+            std::time::SystemTime::now(),
+        );
+    } else {
+        tablet_ui::draw(
+            ctx,
+            editor,
+            viewport,
+            tablet_shell.insets,
+            TouchMetrics::for_dpi(tablet_shell.dpi),
+            &tablet_shell.ui,
+        );
+    }
+    if let Some(message) = tablet_shell.messages.message() {
+        let layout = tablet_ui::layout_message(
+            viewport,
+            tablet_shell.insets,
+            &tablet_shell.ui,
+            editor,
+            message,
+        );
+        tablet_ui::draw_message(ctx, &layout, message);
+    }
+    if let Some(palette) = editor.palette() {
+        command_palette::draw_touch(
+            ctx,
+            palette,
+            viewport,
+            tablet_shell.insets,
+            &tablet_shell.palette,
+            tablet_shell.finger_draws,
+            tablet_shell.ui.dock_edge,
+            tablet_shell.ui.handedness,
+        );
+    }
+}
+
 /// Draws what lies above the document: gesture overlay, guides, selection,
 /// marquee and toolbar.
 fn draw_overlay<G: Gpu>(
@@ -3330,6 +3579,7 @@ fn draw_overlay<G: Gpu>(
     viewport: Vec2,
     preview_aa: PreviewAa,
     tablet_shell: &TabletShell,
+    previews: &Previews<G>,
 ) {
     let camera = editor.camera();
     // The open text block shows its source, formulas untypeset (ADR-T30-1).
@@ -3389,36 +3639,7 @@ fn draw_overlay<G: Gpu>(
         batch.finish();
     }
     if tablet_shell.enabled {
-        tablet_ui::draw(
-            ctx,
-            editor,
-            viewport,
-            tablet_shell.insets,
-            TouchMetrics::for_dpi(tablet_shell.dpi),
-            &tablet_shell.ui,
-        );
-        if let Some(message) = tablet_shell.messages.message() {
-            let layout = tablet_ui::layout_message(
-                viewport,
-                tablet_shell.insets,
-                &tablet_shell.ui,
-                editor,
-                message,
-            );
-            tablet_ui::draw_message(ctx, &layout, message);
-        }
-        if let Some(palette) = editor.palette() {
-            command_palette::draw_touch(
-                ctx,
-                palette,
-                viewport,
-                tablet_shell.insets,
-                &tablet_shell.palette,
-                tablet_shell.finger_draws,
-                tablet_shell.ui.dock_edge,
-                tablet_shell.ui.handedness,
-            );
-        }
+        draw_tablet_chrome(ctx, editor, viewport, tablet_shell, previews);
     } else {
         if editor.toolbar_visible() {
             toolbar::draw(ctx, editor, viewport);
@@ -7403,7 +7624,16 @@ mod tests {
         let mut rig = ImeRig::new(true);
         rig.platform.backs = 1;
 
-        // Act, Assert: a Back on the bare canvas asks to leave, once.
+        // Act, Assert: a Back on the bare canvas asks for the drawings, once.
+        let gathered = rig.gather();
+        assert!(gathered.open_drawings && !gathered.leave);
+        let gathered = rig.gather();
+        assert!(!gathered.open_drawings && !gathered.leave);
+
+        // Act, Assert: a Back on the drawings asks to leave, once.
+        let screen = DrawingsScreen::new(Path::new("no-such-folder"), None);
+        rig.state.tablet_shell.drawings = Some(screen);
+        rig.platform.backs = 1;
         assert!(rig.gather().leave);
         assert!(!rig.gather().leave);
 
@@ -7420,6 +7650,124 @@ mod tests {
         assert!(at("tick_store(&mut platform") < at("gathered.leave"));
         assert!(at("gathered.leave") < at("back::leave("));
         assert!(at("back::leave(") < at("should_exit(platform.close_state()"));
+
+        // Assert: the loop opens the drawings, serves them and makes previews.
+        for call in [
+            "gathered.open_drawings",
+            "drawings_screen::serve(",
+            "drawings_screen::draw(",
+            ".prune(",
+        ] {
+            assert!(code.contains(call), "app.rs does not use {call}");
+        }
+    }
+
+    // ---- drawings screen (T247) ----------------------------------------------
+
+    use crate::shell::drawings::DrawingEntry;
+    use crate::shell::drawings_screen::{self, DrawingsScreen, RenameField, ScreenRequest};
+
+    /// A rig with the drawings screen open over one drawing, and the middle
+    /// of its preview.
+    fn drawings_rig() -> (ImeRig, Vec2) {
+        let mut rig = ImeRig::new(true);
+        let mut screen = DrawingsScreen::new(Path::new("no-such-folder"), None);
+        screen.entries.push(DrawingEntry {
+            path: PathBuf::from("A.draw"),
+            name: "A".to_owned(),
+            modified: std::time::SystemTime::UNIX_EPOCH,
+            bytes: 1,
+            pages: Ok(1),
+        });
+        let insets = rig.state.tablet_shell.insets;
+        let layout = drawings_screen::layout(&screen, rig.editor.viewport(), insets);
+        let card = must(layout.cards.first(), "card").preview.center();
+        rig.state.tablet_shell.drawings = Some(screen);
+        (rig, card)
+    }
+
+    #[test]
+    fn the_drawings_screen_takes_every_touch() {
+        use draw_sys::android::input::MotionAction;
+
+        let open = Some(ScreenRequest::Open(PathBuf::from("A.draw")));
+        for tool in [None, Some(ToolType::Finger), Some(ToolType::Stylus)] {
+            // Arrange: the Text tool opens a text wherever the canvas is hit.
+            let (mut rig, card) = drawings_rig();
+            let camera = *rig.editor.camera();
+            for (pos, asked) in [(ImeRig::TEXT_POS, None), (card, open.clone())] {
+                // Act
+                match tool {
+                    Some(tool) => rig.tap(tool, pos, 1_000),
+                    None => rig.click(pos),
+                }
+
+                // Assert
+                assert_eq!(rig.state.tablet_shell.drawing_asked, asked, "{tool:?}");
+                assert!(rig.editor.text_edit().is_none(), "{tool:?}");
+            }
+            assert_eq!(rig.editor.document().len(), 0, "{tool:?}");
+            assert_eq!(*rig.editor.camera(), camera, "{tool:?}");
+        }
+
+        // Act: a second finger, while the first one rests on the card.
+        let (mut rig, card) = drawings_rig();
+        let camera = *rig.editor.camera();
+        rig.queue_touch(MotionAction::Down, ToolType::Finger, card, 1_000);
+        rig.frame();
+        for (action, x, time_ms) in [
+            (MotionAction::PointerDown, 640.0, 1_010),
+            (MotionAction::Move, 900.0, 1_020),
+            (MotionAction::PointerUp, 900.0, 1_030),
+        ] {
+            rig.queue_touch(action, ToolType::Finger, card, time_ms);
+            let batch = must(rig.platform.batches.last_mut(), "batch");
+            let mut second = batch.current[0];
+            second.pointer_id = 1;
+            (second.x, second.y) = (x, 600.0);
+            batch.current.push(second);
+            batch.action_index = 1;
+            rig.frame();
+        }
+
+        // Assert: it reaches neither the canvas nor the card.
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(*rig.editor.camera(), camera);
+        assert_eq!(rig.state.tablet_shell.drawing_asked, None);
+
+        // Act, Assert: a cancelled finger opens nothing.
+        rig.queue_touch(MotionAction::Cancel, ToolType::Finger, card, 1_040);
+        rig.frame();
+        assert_eq!(rig.state.tablet_shell.drawing_asked, None);
+        assert!(rig.state.tablet_shell.drawings.is_some());
+    }
+
+    #[test]
+    fn the_keyboard_follows_the_rename_field() {
+        // Arrange
+        let (mut rig, _) = drawings_rig();
+        rig.frame();
+        assert_eq!(rig.platform.ime_calls, [] as [bool; 0]);
+
+        // Act, Assert: it opens with the field, once.
+        let screen = must(rig.state.tablet_shell.drawings.as_mut(), "screen");
+        screen.rename = Some(RenameField {
+            path: PathBuf::from("A.draw"),
+            text: "A".to_owned(),
+            error: None,
+        });
+        rig.settle();
+        assert_eq!(rig.platform.ime_calls, [true]);
+
+        // Act, Assert: the keys go to the field.
+        rig.type_char('b');
+        let screen = must(rig.state.tablet_shell.drawings.as_ref(), "screen");
+        assert_eq!(must(screen.rename.as_ref(), "field").text, "Ab");
+
+        // Act, Assert: Back closes the field and the keyboard in one turn.
+        rig.platform.backs = 1;
+        assert!(!rig.gather().leave);
+        assert_eq!(rig.platform.ime_calls, [true, false]);
     }
 
     // ---- export menu (T244) --------------------------------------------------

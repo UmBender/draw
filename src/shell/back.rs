@@ -29,6 +29,8 @@ pub enum BackLayer {
     Selection,
     /// Nothing but the canvas.
     Canvas,
+    /// The drawings screen (T247).
+    Drawings,
 }
 
 /// What one Back did.
@@ -40,6 +42,8 @@ pub enum BackOutcome {
     Closed,
     /// There was no layer: the app has to go to the background.
     Leave,
+    /// The canvas was bare: the drawings screen has to open (T247).
+    OpenDrawings,
 }
 
 /// What the Backs of one turn of the loop did together.
@@ -49,6 +53,8 @@ pub struct BackTurn {
     pub dirty: bool,
     /// The app has to go to the background.
     pub leave: bool,
+    /// The drawings screen has to open.
+    pub open_drawings: bool,
 }
 
 /// What one Back would act on. `touching`: a finger is down on the interface.
@@ -61,6 +67,15 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     };
     if editor.active_gesture().is_some() || shell.ui.dragging_grip || touching {
         BackLayer::Gesture
+    } else if let Some(screen) = &shell.drawings {
+        // It covers the canvas and everything on it.
+        if screen.menu.is_some() || screen.rename.is_some() {
+            BackLayer::Menu
+        } else if offers_choice() {
+            BackLayer::Message
+        } else {
+            BackLayer::Drawings
+        }
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
@@ -99,6 +114,11 @@ pub fn back(
             step_editor(editor, escape, effects);
         }
         BackLayer::SubMenu => shell.ui.selection_popover = SelectionSubPopover::None,
+        BackLayer::Menu if shell.drawings.is_some() => {
+            if let Some(screen) = &mut shell.drawings {
+                screen.close_top();
+            }
+        }
         BackLayer::Menu if editor.palette().is_some() || editor.sheet().is_some() => {
             step_editor(editor, escape, effects);
         }
@@ -110,7 +130,8 @@ pub fn back(
         BackLayer::Selection => {
             editor.apply(Command::Cancel);
         }
-        BackLayer::Canvas => return BackOutcome::Leave,
+        BackLayer::Canvas => return BackOutcome::OpenDrawings,
+        BackLayer::Drawings => return BackOutcome::Leave,
     }
     BackOutcome::Closed
 }
@@ -126,13 +147,15 @@ pub fn serve<P: Platform>(
 ) -> BackTurn {
     let mut turn = BackTurn::default();
     while platform.take_back() {
-        if turn.leave {
+        // The screen is not open yet, so another Back has nothing to act on.
+        if turn.leave || turn.open_drawings {
             continue;
         }
         match back(editor, shell, touching, effects) {
             BackOutcome::Ignored => {}
             BackOutcome::Closed => turn.dirty = true,
             BackOutcome::Leave => turn.leave = true,
+            BackOutcome::OpenDrawings => turn.open_drawings = true,
         }
     }
     turn
@@ -152,7 +175,7 @@ mod tests {
     use std::fs;
     use std::future::Future;
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::Instant;
 
     use draw_core::machine::Effect;
@@ -165,6 +188,7 @@ mod tests {
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::shell::app::TabletShell;
     use crate::shell::drawing_store::DrawingStore;
+    use crate::shell::drawings_screen::{DrawingsScreen, RenameField};
     use crate::shell::message::Message;
     use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
 
@@ -344,9 +368,75 @@ mod tests {
             assert_eq!(rig.open(), left, "{layer:?}");
         }
         assert_eq!(rig.topmost(), BackLayer::Canvas);
-        assert_eq!(rig.back(), BackOutcome::Leave);
+        assert_eq!(rig.back(), BackOutcome::OpenDrawings);
         assert_eq!(rig.editor.document().len(), 1);
         assert_eq!(rig.effects, [] as [Effect; 0]);
+    }
+
+    /// The drawings screen with no drawing in it.
+    fn drawings_screen() -> DrawingsScreen {
+        DrawingsScreen::new(Path::new("no-such-folder"), None)
+    }
+
+    #[test]
+    fn back_goes_to_the_drawings_then_leaves() {
+        // Arrange
+        let mut rig = Rig::new();
+        assert_eq!(rig.topmost(), BackLayer::Canvas);
+
+        // Act, Assert: the loop opens the screen, not `back`.
+        assert_eq!(rig.back(), BackOutcome::OpenDrawings);
+        assert_eq!(rig.shell.drawings, None);
+
+        // Arrange: the screen covers a menu and a selection.
+        rig.select_all();
+        rig.shell.ui.popover = ActivePopover::Style;
+        rig.shell.drawings = Some(drawings_screen());
+        assert_eq!(rig.topmost(), BackLayer::Drawings);
+
+        // Act, Assert: a finger on the screen comes first.
+        assert_eq!(rig.back_touching(true), BackOutcome::Ignored);
+
+        // Act, Assert
+        assert_eq!(rig.back(), BackOutcome::Leave);
+        assert_eq!(rig.open(), [false, true, false, true]);
+        assert_eq!(rig.shell.drawings, Some(drawings_screen()));
+    }
+
+    #[test]
+    fn back_closes_the_rename_field_and_the_card_menu_first() {
+        // Arrange
+        let mut rig = Rig::new();
+        let mut screen = drawings_screen();
+        screen.menu = Some(0);
+        screen.rename = Some(RenameField {
+            path: PathBuf::from("A.draw"),
+            text: "A".to_owned(),
+            error: None,
+        });
+        rig.shell.drawings = Some(screen);
+        rig.show(Message::save_failed("no folder"));
+        let left = |rig: &Rig| {
+            let screen = rig.shell.drawings.as_ref();
+            (
+                screen.is_some_and(|screen| screen.rename.is_some()),
+                screen.is_some_and(|screen| screen.menu.is_some()),
+                rig.shell.messages.message().is_some(),
+            )
+        };
+
+        for (layer, open) in [
+            (BackLayer::Menu, (false, true, true)),
+            (BackLayer::Menu, (false, false, true)),
+            (BackLayer::Message, (false, false, false)),
+        ] {
+            // Act, Assert
+            assert_eq!(rig.topmost(), layer);
+            assert_eq!(rig.back(), BackOutcome::Closed, "{layer:?}");
+            assert_eq!(left(&rig), open, "{layer:?}");
+        }
+        assert_eq!(rig.topmost(), BackLayer::Drawings);
+        assert_eq!(rig.back(), BackOutcome::Leave);
     }
 
     #[test]
@@ -411,7 +501,7 @@ mod tests {
             false,
             revision.wrapping_add(1),
         ));
-        assert_eq!(rig.back(), BackOutcome::Leave);
+        assert_eq!(rig.back(), BackOutcome::OpenDrawings);
         assert_eq!(rig.shell.messages.message(), None);
     }
 
@@ -424,7 +514,7 @@ mod tests {
 
             // Act, Assert
             assert_eq!(rig.topmost(), BackLayer::Canvas);
-            assert_eq!(rig.back(), BackOutcome::Leave);
+            assert_eq!(rig.back(), BackOutcome::OpenDrawings);
             assert_eq!(rig.shell.messages.message(), Some(&message));
         }
     }
@@ -446,7 +536,7 @@ mod tests {
         // Assert
         let closed = BackTurn {
             dirty: true,
-            leave: false,
+            ..BackTurn::default()
         };
         assert_eq!(turn, closed);
         assert_eq!(rig.open(), [false; 4]);
@@ -454,12 +544,27 @@ mod tests {
         // Act, Assert: no Back waits.
         assert_eq!(rig.serve(&mut platform), BackTurn::default());
 
-        // Act, Assert: what waits after the one that leaves is dropped.
+        // Act, Assert: what waits after the one that opens the drawings is
+        // dropped, so it does not leave.
         rig.select_all();
+        platform.backs = 4;
+        let opened = BackTurn {
+            dirty: true,
+            leave: false,
+            open_drawings: true,
+        };
+        assert_eq!(rig.serve(&mut platform), opened);
+        assert_eq!(platform.backs, 0);
+
+        // Act, Assert: the same after the one that leaves.
+        let mut screen = drawings_screen();
+        screen.menu = Some(0);
+        rig.shell.drawings = Some(screen);
         platform.backs = 4;
         let left = BackTurn {
             dirty: true,
             leave: true,
+            open_drawings: false,
         };
         assert_eq!(rig.serve(&mut platform), left);
         assert_eq!(platform.backs, 0);
@@ -528,9 +633,13 @@ mod tests {
             ..BackPlatform::default()
         };
 
-        // Act
+        // Act: the first Back opens the drawings, the next one leaves.
         let turn = rig.serve(&mut platform);
-        assert!(turn.leave);
+        assert!(turn.open_drawings && !turn.leave);
+        rig.shell.drawings = Some(drawings_screen());
+        platform.backs = 1;
+        let turn = rig.serve(&mut platform);
+        assert!(turn.leave && !turn.open_drawings);
         leave(&mut platform, &mut store, &rig.editor);
 
         // Assert: the file was complete before the app left.
