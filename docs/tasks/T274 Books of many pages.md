@@ -1,7 +1,7 @@
 ---
 id: T274
 title: Books of many pages
-status: in-progress
+status: review
 wave: 130
 branch: task/T274-books-of-many-pages
 depends_on: [T254]
@@ -41,13 +41,17 @@ pages never stop the app.
 
 ## Subtasks (one commit each)
 
-- [ ] spec
-- [ ] tests
-- [ ] behaviour
-- [ ] quality
-- [ ] docs
+- [x] spec
+- [x] tests
+- [x] behaviour
+- [x] quality
+- [x] docs
 
 ## Log
 
 - 2026-12-24 — Reported by the owner: the app closed on the list, pages convert and turn slowly. The trace of Android (ANR) shows `open_drawings` → `DrawingStore::flush` → `encode_base64`.
 - 2026-12-24 — No snapshot for the regression: the bug is the time a save takes, which the test makes long.
+- 2026-12-24 — Models and behaviour are one commit: the new types are private.
+- 2026-12-24 — Measured on the tablet (TB330FU). Compressing a page: 527 → 38 to 53 ms, the same pixels in 60 pages of two books. Reading the drawing of 329 pages: 21 → 1.2 s, and the page shows about 3 s after the start. Pages turn in one frame, five fast taps in 0.35 s, and the drawings screen opens at once.
+- 2026-12-24 — Not measured on the tablet: a whole import, which would leave a drawing there. The owner checks it.
+- 2026-12-24 — Left for a later task: a change still rewrites the whole file. Pages stored apart from the drawing would end that.
