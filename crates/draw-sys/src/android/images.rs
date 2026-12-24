@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The longest side of a picked image, in pixels.
 pub const MAX_IMAGE_SIDE: u32 = 2560;
@@ -22,7 +23,7 @@ impl ImageSource {
     /// The number `ImageBridge.java` knows the source by.
     #[must_use]
     pub fn code(self) -> i32 {
-        todo!()
+        self as i32
     }
 }
 
@@ -65,13 +66,24 @@ impl ImageFailure {
     /// 5 no space, any other keeps `text`.
     #[must_use]
     pub fn from_code(code: i32, text: &str) -> Self {
-        todo!()
+        match code {
+            3 => Self::NoCamera,
+            4 => Self::Damaged,
+            5 => Self::NoSpace,
+            _ => Self::Other(text.to_owned()),
+        }
     }
 }
 
 impl fmt::Display for ImageFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        f.write_str(match self {
+            Self::NoCamera => "there is no camera app",
+            Self::Damaged => "the image is damaged",
+            Self::NoSpace => "there is no space left",
+            Self::Other(reason) if reason.trim().is_empty() => "Android gave no reason",
+            Self::Other(reason) => reason,
+        })
     }
 }
 
@@ -92,7 +104,21 @@ impl ImageOutcome {
     /// cancelled; any other failed.
     #[must_use]
     pub fn from_code(code: i32, text: &str, path: PathBuf) -> Self {
-        todo!()
+        match code {
+            0 => {
+                let name = if text.trim().is_empty() {
+                    "image"
+                } else {
+                    text
+                };
+                Self::Done(PickedImage {
+                    name: name.to_owned(),
+                    path,
+                })
+            }
+            1 => Self::Cancelled,
+            _ => Self::Failed(ImageFailure::from_code(code, text)),
+        }
     }
 }
 
@@ -122,7 +148,12 @@ pub enum ImageRequestError {
 
 impl fmt::Display for ImageRequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        match self {
+            Self::Unsupported => f.write_str("there are no images here"),
+            Self::Busy => f.write_str("another image is on its way"),
+            Self::Write(reason) => write!(f, "no folder for the image: {reason}"),
+            Self::Launch => f.write_str("Android did not take the request"),
+        }
     }
 }
 
@@ -133,14 +164,32 @@ impl std::error::Error for ImageRequestError {}
 /// than the source. `None` for a side `<= 0`.
 #[must_use]
 pub fn target_size(width: i32, height: i32) -> Option<(u32, u32)> {
-    todo!()
+    let width = u32::try_from(width).ok().filter(|&side| side > 0)?;
+    let height = u32::try_from(height).ok().filter(|&side| side > 0)?;
+    let longest = width.max(height);
+    if longest <= MAX_IMAGE_SIDE {
+        return Some((width, height));
+    }
+    let scale = |side: u32| {
+        let longest = u64::from(longest);
+        let scaled = (u64::from(side) * u64::from(MAX_IMAGE_SIDE) + longest / 2) / longest;
+        // At most `MAX_IMAGE_SIDE`, for no side is longer than `longest`.
+        u32::try_from(scaled).unwrap_or(MAX_IMAGE_SIDE).max(1)
+    };
+    Some((scale(width), scale(height)))
 }
 
 /// Both sides in one number for Java, `width << 32 | height`; 0 for `None`.
 #[must_use]
 pub fn pack_size(size: Option<(u32, u32)>) -> i64 {
-    todo!()
+    size.map_or(0, |(width, height)| {
+        (i64::from(width) << 32) | i64::from(height)
+    })
 }
+
+/// The next [`ImageRequestId`]. One counter for the process, so a late result
+/// of an earlier activity never matches a new request.
+static NEXT_IMAGE_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// The one running image request and the results not yet read (ADR-T258-1).
 #[derive(Debug, Default)]
@@ -162,35 +211,52 @@ impl ImageRequests {
     /// # Errors
     /// [`ImageRequestError::Busy`] while another request runs.
     pub fn begin(&mut self, source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
-        todo!()
+        if self.pending.is_some() {
+            return Err(ImageRequestError::Busy);
+        }
+        let id = ImageRequestId(NEXT_IMAGE_REQUEST.fetch_add(1, Ordering::Relaxed));
+        self.pending = Some((id, source));
+        self.newest = Some(id);
+        Ok(id)
     }
 
     /// The running request, if any.
     #[must_use]
     pub fn pending(&self) -> Option<ImageRequestId> {
-        todo!()
+        self.pending.map(|(id, _)| id)
     }
 
     /// The last request begun, running or ended.
     #[must_use]
     pub fn newest(&self) -> Option<ImageRequestId> {
-        todo!()
+        self.newest
     }
 
     /// Forgets the running request `id`, which gives no result.
     pub fn abort(&mut self, id: ImageRequestId) {
-        todo!()
+        if self.pending() == Some(id) {
+            self.pending = None;
+        }
     }
 
     /// Ends the running request `id` with `outcome`. Returns `false`, and
     /// changes nothing, when that request is not running.
     pub fn deliver(&mut self, id: u64, outcome: ImageOutcome) -> bool {
-        todo!()
+        let Some((id, source)) = self.pending.filter(|(running, _)| running.get() == id) else {
+            return false;
+        };
+        self.pending = None;
+        self.results.push_back(ImageResult {
+            id,
+            source,
+            outcome,
+        });
+        true
     }
 
     /// Pops the oldest result.
     pub fn poll(&mut self) -> Option<ImageResult> {
-        todo!()
+        self.results.pop_front()
     }
 }
 

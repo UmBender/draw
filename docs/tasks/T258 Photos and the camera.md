@@ -184,7 +184,7 @@ itself, not scaled. A failed file counts as taken. It reuses `png_files` and `pn
 - [x] spec — `docs(T258): …`
 - [x] tests — `test(T258): …`
 - [x] models — `feat(T258): …`
-- [ ] behaviour — `feat(T258): …`
+- [x] behaviour — `feat(T258): …`
 - [ ] quality — `chore(T258): …`
 - [ ] docs — `docs(T258): …`
 
@@ -220,3 +220,6 @@ No tutorial: the bridge repeats the pattern of T242 and T253.
   step of T255 to T257 made one for images.
 - 2026-12-24 — Models written. Left for behaviour: the bodies, the `NativeCmd` and native methods
   in `mod.rs`, `jni.rs`, the Java files, the manifest and the visibility in `pdf_source.rs`.
+- 2026-12-24 — Behaviour written; the workspace tests pass and `scripts/android.sh build` succeeds.
+  Not run on a device: the owner checks the three sources, the rotation of a camera photo and
+  cancelling the camera on the tablet. Next step: quality.

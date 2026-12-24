@@ -492,10 +492,7 @@ pub trait Platform {
     /// # Errors
     /// The reason the request did not start; always
     /// [`ImageRequestError::Unsupported`] on desktop platforms.
-    fn request_image(
-        &mut self,
-        _source: ImageSource,
-    ) -> Result<ImageRequestId, ImageRequestError> {
+    fn request_image(&mut self, _source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
         Err(ImageRequestError::Unsupported)
     }
 

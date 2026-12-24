@@ -111,7 +111,7 @@ impl AndroidPaths {
     /// (`<root>/cache/images`, ADR-T258-1).
     #[must_use]
     pub fn images_dir(&self) -> PathBuf {
-        todo!()
+        self.cache_dir().join("images")
     }
 }
 

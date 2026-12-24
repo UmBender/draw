@@ -25,7 +25,7 @@ pub mod storage;
 
 use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::images::{
-    ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
+    ImageOutcome, ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
 };
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
@@ -355,7 +355,70 @@ impl AndroidPlatform {
     /// `id` and wakes the shell. Another id only has its folder removed, unless
     /// it is the newest request, whose PNG may still be read (ADR-T258-1).
     pub fn deliver_image_result(&mut self, id: u64, code: i32, text: &str) {
-        todo!()
+        if self.image_requests.pending().map(ImageRequestId::get) != Some(id) {
+            if self.image_requests.newest().map(ImageRequestId::get) != Some(id) {
+                self.remove_image_folder(id);
+            }
+            return;
+        }
+        // No request starts without the paths.
+        let Some(folder) = self.image_folder(id) else {
+            return;
+        };
+        let outcome = ImageOutcome::from_code(code, text, folder.join("image.png"));
+        if matches!(outcome, ImageOutcome::Done(_)) {
+            // A file that stays behind goes with the next request.
+            let _ = fs::remove_file(folder.join("original"));
+        } else {
+            self.remove_image_folder(id);
+        }
+        if self.image_requests.deliver(id, outcome) {
+            self.schedule_update();
+        }
+    }
+
+    /// The folder of the image request `id`; `None` with no storage paths.
+    fn image_folder(&self, id: u64) -> Option<PathBuf> {
+        self.paths
+            .as_ref()
+            .map(|paths| paths.images_dir().join(id.to_string()))
+    }
+
+    fn remove_image_folder(&self, id: u64) {
+        if let Some(folder) = self.image_folder(id) {
+            // A folder that stays behind goes with the next request.
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+
+    /// Makes the folder of the request `id`, the only one in the folder of the
+    /// images, and on Android hands it to `DrawActivity`.
+    fn start_image_request(
+        &self,
+        id: ImageRequestId,
+        source: ImageSource,
+    ) -> Result<(), ImageRequestError> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Err(ImageRequestError::Write("no storage folder".to_owned()));
+        };
+        let images_dir = paths.images_dir();
+        let folder = images_dir.join(id.get().to_string());
+        // Usually there is nothing to remove; a real problem shows up below.
+        let _ = fs::remove_dir_all(&images_dir);
+        fs::create_dir_all(&folder).map_err(|err| ImageRequestError::Write(err.to_string()))?;
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            let sent = java
+                .zip(folder.to_str())
+                .is_some_and(|(java, folder)| java.pick_image(id.get(), source.code(), folder));
+            if !sent {
+                return Err(ImageRequestError::Launch);
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = source;
+        Ok(())
     }
 
     /// Makes the folder of `doc`, the only one in the folder of the PDF files,
@@ -639,11 +702,17 @@ impl Platform for AndroidPlatform {
     }
 
     fn request_image(&mut self, source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
-        todo!()
+        let id = self.image_requests.begin(source)?;
+        if let Err(err) = self.start_image_request(id, source) {
+            self.image_requests.abort(id);
+            self.remove_image_folder(id.get());
+            return Err(err);
+        }
+        Ok(id)
     }
 
     fn poll_image(&mut self) -> Option<ImageResult> {
-        todo!()
+        self.image_requests.poll()
     }
 }
 
@@ -663,6 +732,7 @@ mod native_entry {
         AAssetManager, AInputQueue, ALooper, ANativeActivity, ANativeWindow, ARect, AndroidLib,
         JNIEnv, JavaVM,
     };
+    use super::images::{pack_size, target_size};
     use super::ime::ImeEvent;
     use super::jni::{self, JObject, JavaActivity, NativeMethod};
     use super::lifecycle::{AppCmd, ContentRect};
@@ -772,6 +842,31 @@ mod native_entry {
     }
 
     // TEST: failures_have_a_reason
+    unsafe extern "C" fn image_result(
+        env: *mut JNIEnv,
+        _class: JObject,
+        id: i64,
+        code: i32,
+        text: JObject,
+    ) {
+        // TEST: failures_have_a_reason
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let text = unsafe { jni::read_string(env, text) };
+        push_to_current(NativeCmd::ImageResult {
+            // No request has the id 0.
+            id: u64::try_from(id).unwrap_or(0),
+            code,
+            text,
+        });
+    }
+
+    /// Runs on the worker thread of `ImageBridge.java`, so it touches no state.
+    // TEST: target_size_is_limited
+    extern "C" fn image_target(_env: *mut JNIEnv, _class: JObject, width: i32, height: i32) -> i64 {
+        pack_size(target_size(width, height))
+    }
+
+    // TEST: failures_have_a_reason
     unsafe extern "C" fn pdf_result(
         env: *mut JNIEnv,
         _class: JObject,
@@ -870,6 +965,16 @@ mod native_entry {
                 c"(JILjava/lang/String;)V",
                 pdf_result as *const c_void,
             ),
+            row(
+                c"nativeImageResult",
+                c"(JILjava/lang/String;)V",
+                image_result as *const c_void,
+            ),
+            row(
+                c"nativeImageTarget",
+                c"(II)J",
+                image_target as *const c_void,
+            ),
         ];
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
         // SAFETY: caller guarantees `activity`, whose `env` is this thread's;
@@ -888,6 +993,12 @@ mod native_entry {
         FileResult {
             id: u64,
             outcome: FileOutcome,
+        },
+        /// How an image request ended (ADR-T258-1).
+        ImageResult {
+            id: u64,
+            code: i32,
+            text: String,
         },
         /// How the opening or a page of a PDF ended (ADR-T253-1).
         PdfResult {
@@ -1170,6 +1281,9 @@ mod native_entry {
                     }
                     NativeCmd::FileResult { id, outcome } => {
                         self.deliver_file_result(id, outcome);
+                    }
+                    NativeCmd::ImageResult { id, code, text } => {
+                        self.deliver_image_result(id, code, &text);
                     }
                     NativeCmd::PdfResult { doc, code, text } => {
                         self.deliver_pdf_result(doc, code, &text);

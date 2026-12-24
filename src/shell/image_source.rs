@@ -4,9 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use draw_sys::android::images::{
-    ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
+    ImageFailure, ImageOutcome, ImageRequestError, ImageRequestId, ImageRequests, ImageResult,
+    ImageSource, PickedImage,
 };
 use draw_sys::platform::Platform;
+
+use super::pdf_source::{png_files, png_pixels};
 
 /// Name of the stand-in folder in the files folder of draw.
 pub const STAND_IN_DIR: &str = "image-files";
@@ -30,7 +33,12 @@ impl ImagePicker {
     /// stand-in for `None`. Reads nothing yet.
     #[must_use]
     pub fn new(files_dir: Option<&Path>) -> Self {
-        todo!()
+        Self {
+            folder: files_dir.map(|dir| dir.join(STAND_IN_DIR)),
+            requests: ImageRequests::new(),
+            waiting: None,
+            taken: 0,
+        }
     }
 
     /// Asks the platform for an image, or the stand-in folder where the
@@ -44,19 +52,59 @@ impl ImagePicker {
         platform: &mut P,
         source: ImageSource,
     ) -> Result<ImageRequestId, ImageRequestError> {
-        todo!()
+        match platform.request_image(source) {
+            Err(ImageRequestError::Unsupported) if self.folder.is_some() => {
+                let id = self.requests.begin(source)?;
+                self.waiting = Some(id);
+                Ok(id)
+            }
+            answer => answer,
+        }
     }
 
     /// Gives the next result. The stand-in reads its file here.
     pub fn poll<P: Platform>(&mut self, platform: &mut P) -> Option<ImageResult> {
-        todo!()
+        platform.poll_image().or_else(|| self.poll_stand_in())
+    }
+
+    /// Ends the request of the stand-in, if one waits.
+    fn poll_stand_in(&mut self) -> Option<ImageResult> {
+        if let Some(id) = self.waiting.take() {
+            let outcome = self.take_file();
+            self.requests.deliver(id.get(), outcome);
+        }
+        self.requests.poll()
+    }
+
+    /// The next PNG file of the folder in order of name, the first one after
+    /// the last. A file that fails counts as taken.
+    fn take_file(&mut self) -> ImageOutcome {
+        let failed = |reason| ImageOutcome::Failed(ImageFailure::Other(reason));
+        let Some(folder) = self.folder.as_deref() else {
+            return failed("no stand-in folder".to_owned());
+        };
+        let mut files = match png_files(folder) {
+            Ok(files) => files,
+            Err(reason) => return failed(reason),
+        };
+        // `png_files` gives at least one file.
+        let path = files.swap_remove(self.taken % files.len());
+        self.taken = self.taken.wrapping_add(1);
+        if png_pixels(&path).is_none() {
+            return ImageOutcome::Failed(ImageFailure::Damaged);
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        ImageOutcome::Done(PickedImage {
+            name: name.into_owned(),
+            path,
+        })
     }
 
     /// Whether the stand-in wants another [`ImagePicker::poll`]. A platform
     /// wakes the shell on its own.
     #[must_use]
     pub fn is_working(&self) -> bool {
-        todo!()
+        self.waiting.is_some()
     }
 }
 
