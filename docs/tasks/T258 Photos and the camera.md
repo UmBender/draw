@@ -185,7 +185,7 @@ itself, not scaled. A failed file counts as taken. It reuses `png_files` and `pn
 - [x] tests — `test(T258): …`
 - [x] models — `feat(T258): …`
 - [x] behaviour — `feat(T258): …`
-- [ ] quality — `chore(T258): …`
+- [x] quality — `chore(T258): …`
 - [ ] docs — `docs(T258): …`
 
 ## Learning path
@@ -223,3 +223,6 @@ No tutorial: the bridge repeats the pattern of T242 and T253.
 - 2026-12-24 — Behaviour written; the workspace tests pass and `scripts/android.sh build` succeeds.
   Not run on a device: the owner checks the three sources, the rotation of a camera photo and
   cancelling the camera on the tablet. Next step: quality.
+- 2026-12-24 — Quality: `scripts/check.sh` is green and `scripts/android.sh check` gives no
+  warning; no code changed. Clippy run for Android, outside the gates, reports only errors in code
+  older than this task (`ffi.rs`, `close_pdf`, the length of `pump_native`). Next step: docs.
