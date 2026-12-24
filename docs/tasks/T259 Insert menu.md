@@ -1,7 +1,7 @@
 ---
 id: T259
 title: Insert menu
-status: in-progress
+status: review
 wave: 129
 branch: task/T259-insert-menu
 depends_on: [T258]
@@ -165,7 +165,7 @@ works; the route calls `insert_menu::choose`.
 - [x] models — `feat(T259): …`
 - [x] behaviour — `feat(T259): …`
 - [x] quality — `chore(T259): …`
-- [ ] docs — `docs(T259): …`
+- [x] docs — `docs(T259): …`
 
 ## Learning path
 
@@ -202,3 +202,6 @@ No tutorial: the menu and the desk repeat the patterns of T248 and T254.
   clippy: `is_empty` in `is_empty_page`, two equal match arms in `dock_control_icon` and `icon_triangles`
   over 100 lines. The icons and the rows of the menu have not been looked at on a screen.
 - 2026-12-24 — Quality: the three clippy findings are fixed and `scripts/check.sh` passes. Next step: docs.
+- 2026-12-24 — Docs: [[Touch interface]] updated; no tutorial; no ADR. `scripts/android.sh check` passes.
+  To check by hand on the tablet: the icons of *Photo*, *Take a photo* and *Image file*; the rows of the menu;
+  each source, *PDF* and *Paste*; *Move it*; the time to read a large photo.
