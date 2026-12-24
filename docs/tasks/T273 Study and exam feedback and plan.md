@@ -47,7 +47,7 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 ## Subtasks (one commit each)
 
 - [x] feedback — `docs(T273): record the study and exam feedback`
-- [ ] verdicts — `docs(T273): record the study and exam verdicts`
+- [x] verdicts — `docs(T273): record the study and exam verdicts`
 - [ ] tasks — `docs(T273): plan the study and exam tasks`
 
 ## Learning path
@@ -59,3 +59,5 @@ None: planning only.
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
 - 2026-12-24 — One round. The owner tried the prototype and said that it makes sense, as a whole and
   without notes per flow. The options shown first are the starting point where nothing was chosen.
+- 2026-12-24 — Verdicts: C1 now, C2 later, C3 dropped. Nine ideas accepted, six for later, one rejected.
+  Building waits for the owner's sessions with OMR Master.
