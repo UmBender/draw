@@ -1,7 +1,7 @@
 ---
 id: T273
 title: Study and exam feedback and plan
-status: ready
+status: review
 wave: 143
 branch: task/T273-study-and-exam-feedback-and-plan
 depends_on: [T272]
@@ -46,9 +46,9 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 
 ## Subtasks (one commit each)
 
-- [ ] feedback — `docs(T273): record the study and exam feedback`
-- [ ] verdicts — `docs(T273): record the study and exam verdicts`
-- [ ] tasks — `docs(T273): plan the study and exam tasks`
+- [x] feedback — `docs(T273): record the study and exam feedback`
+- [x] verdicts — `docs(T273): record the study and exam verdicts`
+- [x] tasks — `docs(T273): plan the study and exam tasks`
 
 ## Learning path
 
@@ -57,3 +57,12 @@ None: planning only.
 ## Log
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
+- 2026-12-24 — One round. The owner tried the prototype and said that it makes sense, as a whole and
+  without notes per flow. The options shown first are the starting point where nothing was chosen.
+- 2026-12-24 — Verdicts: C1 now, C2 later, C3 dropped. Nine ideas accepted, six for later, one rejected.
+  Building waits for the owner's sessions with OMR Master.
+- 2026-12-24 — The tasks of the new tool are in its own repository, as decided, so AC-4 is met there and
+  not in `docs/tasks`. The proposal says which task covers which idea.
+- 2026-12-24 — [[T232 Stroke times and session mode]] amended for D1 to D3; it now also depends on
+  [[T264 Open and receive files from other apps]]. No new principle for draw, so no ADR.
+- 2026-12-24 — Tests, models, behaviour and quality steps skipped: no Rust code.

@@ -2,7 +2,7 @@
 title: Study and exam proposal
 task: "[[T271 Study and exam proposal]]"
 date: 2026-12-24
-status: awaiting-verdicts
+status: decided
 tags: [proposal, study]
 ---
 
@@ -11,8 +11,8 @@ tags: [proposal, study]
 Three ways to build the study tool of the [[Study and exam brief]] and its link with draw.
 
 The owner is asked first **which concepts to prototype** in [[T272 Study and exam prototypes]]
-(see [Recommendation](#recommendation)): answered, C1 and C2. The verdicts of the ranking come after
-trying them.
+(see [Recommendation](#recommendation)): answered, C1 and C2. After trying them the owner
+accepted C1 now and C2 later (see [Ranking](#ranking)).
 
 This repository is public: the proposal describes the tool and the integration, not the owner's
 goals or sources.
@@ -164,7 +164,7 @@ queue of what is left to do (C3).
 
 ### C1 Answer sheet
 
-- **Status** — chosen for prototype (2026-12-24).
+- **Status** — accepted (2026-12-24).
 - **In one sentence** — A narrow answer sheet beside draw that knows nothing about draw; it bets
   that recording and review matter more than the link.
 - **How it works** — The first screen has *New session*, *Mock exam*, the reviews that are due and
@@ -214,7 +214,7 @@ queue of what is left to do (C3).
 
 ### C2 Session that drives draw
 
-- **Status** — chosen for prototype (2026-12-24).
+- **Status** — accepted for later, after C1 is in use (2026-12-24).
 - **In one sentence** — The sheet of C1, with draw turning the page by itself for each question;
   it bets that the working tied to its question is worth changing draw.
 - **How it works** — Starting a session opens draw beside the tool, in a drawing of that session.
@@ -269,7 +269,8 @@ queue of what is left to do (C3).
 
 ### C3 Prepared block
 
-- **Status** — proposed.
+- **Status** — dropped (2026-12-24): most work before the first question, and the owner chooses what to
+  study. Its map of a source (R2) stays for later.
 - **In one sentence** — The tool knows what each book and PDF contains, and offers a ready block to
   solve; it bets that deciding what to do is a bigger cost than recording it.
 - **How it works** — Each source is registered once: chapters, topics, ranges of questions, which
@@ -380,6 +381,47 @@ is from 2026-12-19, before PDFs, pages without limit and drawings on disk. To be
 
 The command-line flags for the desktop stay: they are how the link is tested without a tablet.
 
+## Feedback
+
+### Round 1 — 2026-12-24
+
+- **Status** — settled (the owner tried the prototype and said that it makes sense, 2026-12-24).
+- **Tried** — `study-and-exam-prototype.html` at `30d6743`. Device and window sizes were not said.
+
+#### Flows
+
+The owner judged the whole at once, *"parece fazer sentido a proposta"*, and confirmed having tried
+it. No flow was marked by itself, and there are no notes.
+
+| Flow | Concept | Verdict | Note |
+|------|---------|---------|------|
+| F1 to F13 | C1 and C2 | makes sense, as a whole | none |
+
+#### Decisions tried as switches
+
+The owner chose no option by name. What the prototype shows first is **taken as the starting point,
+not as an answer**, and may change with use.
+
+| Decision | Options | Starting point |
+|----------|---------|----------------|
+| Part of the screen for the tool | a third, half | a third |
+| Marking a guess | before the letter, after, holding | before the letter |
+| C2: draw turns the page | by itself, asks | open: decided with C2 |
+| C2: paper | a page per question, one long page | open: decided with C2 |
+| Exam: marking | numbers and letters, all the rows | numbers and letters |
+| Mathematics: end of the limit | changes colour, warns on screen | changes colour |
+| Streak | days with rest days, weeks | days with rest days |
+| First screen | the owner chooses, prepared block | the owner chooses |
+| Reminder of a review | none, calendar, notification | none |
+
+#### What changes
+
+Nothing. No flow was refused.
+
+#### Next
+
+Settled: no other round.
+
 ## How the ideas are scored
 
 - **Value** 1–5 for the person using the feature.
@@ -388,27 +430,28 @@ The command-line flags for the desktop stay: they are how the link is tested wit
 
 ## Ranking
 
-The owner fills *Verdict* with `accepted`, `later` or `rejected`, after the prototypes. The score is
-not the order of the build: S1 comes first, because everything else needs it.
+Verdicts of the owner on 2026-12-24, after trying the prototype. **Nothing is built before some real
+sessions with OMR Master**: if nothing is missed in it, the new tool is not built. The score is not the
+order of the build: S1 comes first, because everything else needs it.
 
 | # | Idea | Value | Size | Risk | Cost | Score | Verdict |
 |---|------|-------|------|------|------|-------|---------|
-| 1 | S2 Correction in sequence, with reasons | 5 | S | low | 1 | 5.00 | pending |
-| 2 | S3 One open record per session | 5 | S | low | 1 | 5.00 | pending |
-| 3 | S4 Mathematics in the same sheet | 4 | S | low | 1 | 4.00 | pending |
-| 4 | N1 Three numbers and the hours | 4 | S | low | 1 | 4.00 | pending |
-| 5 | N3 Weekly report by AI on the computer | 3 | S | low | 1 | 3.00 | pending |
-| 6 | S1 Session and answer sheet | 5 | M | low | 2 | 2.50 | pending |
-| 7 | R1 Review queue of 7, 21 and 60 days | 5 | M | low | 2 | 2.50 | pending |
-| 8 | S5 Records to the computer through a folder | 4 | S | medium | 2 | 2.00 | pending |
-| 9 | N4 Reminders in the calendar | 2 | S | low | 1 | 2.00 | pending |
-| 10 | N2 Streak that forgives | 3 | S | medium | 2 | 1.50 | pending |
-| 11 | E1 Mock exam | 4 | M | medium | 3 | 1.33 | pending |
-| 12 | R2 Map of a source | 4 | M | medium | 3 | 1.33 | pending |
-| 13 | D1 draw follows the question | 4 | M | medium | 3 | 1.33 | pending |
-| 14 | D2 Times of the strokes | 3 | M | medium | 3 | 1.00 | pending |
-| 15 | D3 The working beside the result | 3 | M | medium | 3 | 1.00 | pending |
-| 16 | S6 Floating sheet over draw | 2 | M | high | 4 | 0.50 | pending |
+| 1 | S2 Correction in sequence, with reasons | 5 | S | low | 1 | 5.00 | accepted |
+| 2 | S3 One open record per session | 5 | S | low | 1 | 5.00 | accepted |
+| 3 | S4 Mathematics in the same sheet | 4 | S | low | 1 | 4.00 | accepted |
+| 4 | N1 Three numbers and the hours | 4 | S | low | 1 | 4.00 | accepted |
+| 5 | N3 Weekly report by AI on the computer | 3 | S | low | 1 | 3.00 | later |
+| 6 | S1 Session and answer sheet | 5 | M | low | 2 | 2.50 | accepted |
+| 7 | R1 Review queue of 7, 21 and 60 days | 5 | M | low | 2 | 2.50 | accepted |
+| 8 | S5 Records to the computer through a folder | 4 | S | medium | 2 | 2.00 | accepted |
+| 9 | N4 Reminders in the calendar | 2 | S | low | 1 | 2.00 | later |
+| 10 | N2 Streak that forgives | 3 | S | medium | 2 | 1.50 | accepted |
+| 11 | E1 Mock exam | 4 | M | medium | 3 | 1.33 | accepted |
+| 12 | R2 Map of a source | 4 | M | medium | 3 | 1.33 | later |
+| 13 | D1 draw follows the question | 4 | M | medium | 3 | 1.33 | later |
+| 14 | D2 Times of the strokes | 3 | M | medium | 3 | 1.00 | later |
+| 15 | D3 The working beside the result | 3 | M | medium | 3 | 1.00 | later |
+| 16 | S6 Floating sheet over draw | 2 | M | high | 4 | 0.50 | rejected |
 
 ## Recommended short list
 
@@ -418,7 +461,7 @@ for. R1 comes right after, since without it the tool is only a better answer she
 ## Decisions for the owner
 
 Answered on 2026-12-24: *"as decisões propostas parecem fazer sentido"*. So the three
-recommendations hold. For 3, the new tool gets a repository of its own, beside this one. The verdicts of the ranking still wait for the prototypes.
+recommendations hold. For 3, the new tool gets a repository of its own, beside this one.
 
 1. **Which concepts go to the prototype?** Recommended: C1 and C2 in full, and the first screen of
    C3 as a switch.
@@ -602,6 +645,26 @@ binary, format or dependencies. Only D1 to D3 change draw.
 - **Extends** — [[T243 Whole-page image]].
 - **Dependency** — D1.
 - **Budgets** — Making the picture must not delay the next page; to be measured.
+
+## Tasks
+
+The tasks of the new tool are planned in its own repository, beside this one, as decided. Each
+accepted idea has its own there:
+
+| Idea | Tasks there | Cut |
+|------|-------------|-----|
+| — | E00 sessions with OMR Master, **by the owner, before anything else**; E01 the empty app | first |
+| S5 | E02 the folder and Drive, checked on the tablet | first |
+| S3 | E03 the record | first |
+| S1 | E04 the rules of a session, E05 its screens | first |
+| S4 | E06 mathematics | first |
+| S2 | E07 correction and reasons | first |
+| R1 | E08 review queue | second |
+| N1, N2 | E09 numbers and hours, E10 streak | second |
+| E1 | E11 mock exam | second |
+
+Here, only [[T232 Stroke times and session mode]] concerns it. It was amended for D1, D2 and D3, which
+are for later: it waits until the first two cuts are in use. R2, N3 and N4 have no task yet.
 
 ## Left out
 
