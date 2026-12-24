@@ -420,7 +420,9 @@ fn shape_has_text(shape: &Shape) -> bool {
             label.is_some() || text.is_some()
         }
         Shape::Grid { axes, texts, .. } => *axes || !texts.is_empty(),
-        Shape::Stroke { .. } | Shape::Line { .. } | Shape::Arrow { .. } => false,
+        Shape::Stroke { .. } | Shape::Line { .. } | Shape::Arrow { .. } | Shape::Image { .. } => {
+            false
+        }
     }
 }
 
@@ -547,7 +549,7 @@ fn shape_text_specs(shape: &Shape, zoom: f32) -> Vec<OwnedTextSpec<'_>> {
                 warn: warn_bytes(color),
             });
         }
-        Shape::Stroke { .. } | Shape::Line { .. } | Shape::Arrow { .. } => {}
+        Shape::Stroke { .. } | Shape::Line { .. } | Shape::Arrow { .. } | Shape::Image { .. } => {}
     }
     out
 }

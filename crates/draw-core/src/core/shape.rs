@@ -6,7 +6,11 @@
 //! non-finite input never panics, a non-finite query point never hits and is
 //! never contained.
 
+use std::sync::Arc;
+
+use crate::core::background::PageSource;
 use crate::core::geom::{Aabb, Vec2, distance_to_segment};
+use crate::core::image::{Crop, ImageData};
 use crate::core::palette::ColorId;
 use crate::core::snapshot::MAX_TEXT_SIZE;
 use crate::core::text_layout;
@@ -140,6 +144,24 @@ pub enum Shape {
         /// `color` is the text colour; `width` is unused (0).
         style: Style,
     },
+    /// An image in a box (ADR-T255-1).
+    ///
+    /// An open shape: it has no outline, fill, number or text, and it is hit
+    /// anywhere inside its box.
+    Image {
+        /// Top-left corner of the box.
+        a: Vec2,
+        /// Bottom-right corner of the box.
+        b: Vec2,
+        /// The image, shared by the copies of the shape.
+        data: ImageData,
+        /// The part of the image that fills the box.
+        crop: Crop,
+        /// Whether the image is shown as dark paper.
+        dark: bool,
+        /// The file and page the image was made from, if known.
+        source: Option<Arc<PageSource>>,
+    },
 }
 
 /// The fill of one grid cell; cells are counted from corner `a` toward `b`.
@@ -263,6 +285,10 @@ impl Shape {
                         .sum::<usize>()
             }
             Self::Text { text, .. } => text.capacity(),
+            Self::Image { data, source, .. } => {
+                let name = source.as_ref().map_or(0, |source| source.name.len());
+                data.png_bytes().len() + name
+            }
         }
     }
 
@@ -277,6 +303,11 @@ impl Shape {
             | Self::Ellipse { style, .. }
             | Self::Grid { style, .. }
             | Self::Text { style, .. } => *style,
+            // Nothing is drawn with it.
+            Self::Image { .. } => Style {
+                color: ColorId::INK,
+                width: 0.0,
+            },
         }
     }
 
@@ -289,7 +320,8 @@ impl Shape {
             | Self::Line { .. }
             | Self::Arrow { .. }
             | Self::Grid { .. }
-            | Self::Text { .. } => None,
+            | Self::Text { .. }
+            | Self::Image { .. } => None,
         }
     }
 
@@ -303,7 +335,8 @@ impl Shape {
             | Self::Line { .. }
             | Self::Arrow { .. }
             | Self::Grid { .. }
-            | Self::Text { .. } => None,
+            | Self::Text { .. }
+            | Self::Image { .. } => None,
         }
     }
 
@@ -355,6 +388,7 @@ impl Shape {
             Self::Line { a, b, .. }
             | Self::Rect { a, b, .. }
             | Self::Ellipse { a, b, .. }
+            | Self::Image { a, b, .. }
             | Self::Grid {
                 a, b, axes: false, ..
             } => Aabb::from_corners(*a, *b),
@@ -423,8 +457,8 @@ impl Shape {
                 a, b, cols, rows, ..
             } => grid_lines(*a, *b, *cols, *rows)
                 .any(|[start, end]| distance_to_segment(p, start, end) <= reach),
-            // Already inside the box grown by `tol`: text is solid.
-            Self::Text { .. } => true,
+            // Already inside the box grown by `tol`: text and images are solid.
+            Self::Text { .. } | Self::Image { .. } => true,
         }
     }
 
@@ -450,7 +484,8 @@ impl Shape {
             | Self::Line { .. }
             | Self::Arrow { .. }
             | Self::Grid { .. }
-            | Self::Text { .. } => false,
+            | Self::Text { .. }
+            | Self::Image { .. } => false,
         }
     }
 
@@ -466,7 +501,8 @@ impl Shape {
             | Self::Arrow { a, b, .. }
             | Self::Rect { a, b, .. }
             | Self::Ellipse { a, b, .. }
-            | Self::Grid { a, b, .. } => {
+            | Self::Grid { a, b, .. }
+            | Self::Image { a, b, .. } => {
                 *a += delta;
                 *b += delta;
             }
@@ -487,7 +523,8 @@ impl Shape {
             | Self::Arrow { a, b, .. }
             | Self::Rect { a, b, .. }
             | Self::Ellipse { a, b, .. }
-            | Self::Grid { a, b, .. } => Aabb::from_corners(*a, *b),
+            | Self::Grid { a, b, .. }
+            | Self::Image { a, b, .. } => Aabb::from_corners(*a, *b),
         }
     }
 
@@ -513,12 +550,17 @@ impl Shape {
             Self::Rect { .. } | Self::Ellipse { .. } | Self::Grid { .. } => {
                 Vec2::new(side_floor(w), side_floor(h))
             }
+            // Both sides take the same factor.
+            Self::Image { .. } => {
+                let floor = side_floor(w.min(h));
+                Vec2::new(floor, floor)
+            }
         }
     }
 
     /// A copy scaled about `pivot` by `sx` and `sy`: points and box corners
-    /// follow, and the size of text takes the smaller factor. Stroke widths
-    /// do not change. `None` if a factor is not finite and positive or the
+    /// follow, and the size of text and both sides of an image take the
+    /// smaller factor. Stroke widths do not change. `None` if a factor is not finite and positive or the
     /// result would not be finite (ADR-T91-1).
     #[must_use]
     pub fn scaled_about(&self, pivot: Vec2, sx: f32, sy: f32) -> Option<Self> {
@@ -526,13 +568,19 @@ impl Shape {
         if !usable(sx) || !usable(sy) || !pivot.is_finite() {
             return None;
         }
+        let factor = sx.min(sy);
+        // An image is never stretched.
+        let (sx, sy) = if matches!(self, Self::Image { .. }) {
+            (factor, factor)
+        } else {
+            (sx, sy)
+        };
         let map = |p: Vec2| {
             Vec2::new(
                 pivot.x + (p.x - pivot.x) * sx,
                 pivot.y + (p.y - pivot.y) * sy,
             )
         };
-        let factor = sx.min(sy);
         let mut out = self.clone();
         match &mut out {
             Self::Stroke { points, .. } => {
@@ -540,7 +588,7 @@ impl Shape {
                     *point = map(*point);
                 }
             }
-            Self::Line { a, b, .. } | Self::Arrow { a, b, .. } => {
+            Self::Line { a, b, .. } | Self::Arrow { a, b, .. } | Self::Image { a, b, .. } => {
                 *a = map(*a);
                 *b = map(*b);
             }
@@ -674,7 +722,8 @@ impl Shape {
             | Self::Arrow { .. }
             | Self::Rect { .. }
             | Self::Ellipse { .. }
-            | Self::Text { .. } => &[],
+            | Self::Text { .. }
+            | Self::Image { .. } => &[],
         }
     }
 
@@ -726,9 +775,11 @@ impl Shape {
             Self::Grid { .. } => self
                 .grid_cell_at(p)
                 .map(|(col, row)| TextSlot::Cell { col, row }),
-            Self::Stroke { .. } | Self::Line { .. } | Self::Arrow { .. } | Self::Text { .. } => {
-                None
-            }
+            Self::Stroke { .. }
+            | Self::Line { .. }
+            | Self::Arrow { .. }
+            | Self::Text { .. }
+            | Self::Image { .. } => None,
         }
     }
 
@@ -805,7 +856,8 @@ impl Shape {
             | Self::Arrow { .. }
             | Self::Rect { .. }
             | Self::Ellipse { .. }
-            | Self::Text { .. } => &[],
+            | Self::Text { .. }
+            | Self::Image { .. } => &[],
         }
     }
 
@@ -924,13 +976,15 @@ impl Shape {
             | Self::Rect { .. }
             | Self::Ellipse { .. }
             | Self::Grid { .. }
-            | Self::Text { .. } => Vec::new(),
+            | Self::Text { .. }
+            | Self::Image { .. } => Vec::new(),
         }
     }
 
     /// `true` iff every coordinate and the width are finite, and so are the
     /// sides of a two-corner shape and the bounds of a grid, whose index
-    /// band reaches past its corners (ADR-T199-1).
+    /// band reaches past its corners (ADR-T199-1). The box of an image must
+    /// also have an area, with `a` above and to the left of `b`.
     #[must_use]
     pub fn is_finite(&self) -> bool {
         self.style().width.is_finite()
@@ -955,6 +1009,13 @@ impl Shape {
                         && aabb_is_finite(&self.bounds())
                 }
                 Self::Text { origin, size, .. } => origin.is_finite() && size.is_finite(),
+                Self::Image { a, b, .. } => {
+                    a.is_finite()
+                        && b.is_finite()
+                        && sides_are_finite(*a, *b)
+                        && a.x < b.x
+                        && a.y < b.y
+                }
             }
     }
 }

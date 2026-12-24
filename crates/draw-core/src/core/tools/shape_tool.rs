@@ -429,7 +429,10 @@ mod tests {
             | Shape::Arrow { a, b, .. }
             | Shape::Rect { a, b, .. }
             | Shape::Ellipse { a, b, .. } => (*a, *b),
-            Shape::Stroke { .. } | Shape::Grid { .. } | Shape::Text { .. } => {
+            Shape::Stroke { .. }
+            | Shape::Grid { .. }
+            | Shape::Text { .. }
+            | Shape::Image { .. } => {
                 panic!("expected a two-point shape, got {shape:?}")
             }
         }

@@ -2471,7 +2471,8 @@ fn check_page_step(editor: &mut Editor, step: PageStep) -> Result<(), TestCaseEr
             place_image(editor, n, (40.0, 60.0), 120.0);
             let after = shapes_of(editor);
             prop_assert_eq!(&after[1..], &shapes[..]);
-            prop_assert!(matches!(after[0].1, Shape::Image { .. }));
+            let is_image = matches!(after[0].1, Shape::Image { .. });
+            prop_assert!(is_image, "at the back: {:?}", after[0].0);
             prop_assert!(editor.document().is_locked(after[0].0));
             prop_assert!(editor.background().is_none());
             prop_assert!(editor.can_undo() && editor.apply(Command::Undo));

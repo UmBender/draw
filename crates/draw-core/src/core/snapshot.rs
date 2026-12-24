@@ -1112,6 +1112,7 @@ impl Snap for Shape {
                     .f32(*size)
                     .string(text);
             }
+            Self::Image { .. } => todo!("T255: the image records"),
         }
     }
 

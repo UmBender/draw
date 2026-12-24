@@ -169,6 +169,8 @@ fn draw_schematic<S: MeshSink>(batch: &mut Batch<S>, shape: &Shape, image: &Fit)
             }
             outline(batch, Aabb::from_corners(a, b), color);
         }
+        // Images are drawn from T256 on.
+        Shape::Image { .. } => {}
         Shape::Text { .. } => {
             let bar = palette(shape.style().color).faded(TEXT_BAR_ALPHA);
             batch.rect(bounds, rgba_color(bar));

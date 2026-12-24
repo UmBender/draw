@@ -1,6 +1,158 @@
 //! Images that are shapes of a page: shared data and the crop (T255,
 //! ADR-T255-1).
 
+use std::sync::Arc;
+
+use crate::core::background::{
+    BackgroundError, DecodedImage, ImageKey, dark_pixel, decode_png, is_opaque,
+};
+use crate::core::geom::Vec2;
+
+/// A checked PNG and its size, without its pixels (ADR-T252-1).
+///
+/// The bytes are reference-counted: a clone shares them. Two images are equal
+/// when their bytes are, also when they were loaded apart.
+#[derive(Debug, Clone)]
+pub struct ImageData {
+    /// The PNG as it was given, never changed.
+    png: Arc<[u8]>,
+    /// Width in pixels, at least 1.
+    width: u32,
+    /// Height in pixels, at least 1.
+    height: u32,
+    /// Whether every pixel is opaque.
+    opaque: bool,
+}
+
+impl PartialEq for ImageData {
+    fn eq(&self, other: &Self) -> bool {
+        // The size and the opacity follow from the bytes.
+        self.shares(other) || self.png == other.png
+    }
+}
+
+impl Eq for ImageData {}
+
+impl ImageData {
+    /// Checks `png` and keeps it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if `png` is not a valid supported PNG or
+    /// is over the limits of a background.
+    pub fn from_png(png: Vec<u8>) -> Result<Self, BackgroundError> {
+        let (width, height, rgba) = decode_png(&png)?;
+        Ok(Self {
+            png: Arc::from(png),
+            width,
+            height,
+            opaque: is_opaque(&rgba),
+        })
+    }
+
+    /// Width in pixels.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Height in pixels.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Whether every pixel is opaque.
+    #[must_use]
+    pub const fn is_opaque(&self) -> bool {
+        self.opaque
+    }
+
+    /// The bytes of the PNG.
+    #[must_use]
+    pub fn png_bytes(&self) -> &[u8] {
+        &self.png
+    }
+
+    /// Whether both are the same buffer in memory, not only equal bytes.
+    #[must_use]
+    pub fn shares(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.png, &other.png)
+    }
+
+    /// Which pixels the image has, as dark paper or as it is.
+    #[must_use]
+    pub fn key(&self, dark: bool) -> ImageKey {
+        ImageKey::new(Arc::clone(&self.png), dark)
+    }
+
+    /// The pixels of the image, as dark paper or as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if the PNG cannot be decoded, which
+    /// [`ImageData::from_png`] has checked.
+    pub fn decode(&self, dark: bool) -> Result<DecodedImage, BackgroundError> {
+        let (width, height, mut rgba) = decode_png(&self.png)?;
+        if dark {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
+                *pixel = dark_pixel(*pixel);
+            }
+        }
+        Ok(DecodedImage {
+            key: self.key(dark),
+            width,
+            height,
+            rgba,
+        })
+    }
+}
+
+/// The part of an image that is shown, as fractions of its width and height
+/// from the top-left corner. It always has an area.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Crop {
+    /// Top-left corner, from 0 to 1 on each axis.
+    min: Vec2,
+    /// Bottom-right corner, after `min` on each axis, at most 1.
+    max: Vec2,
+}
+
+impl Default for Crop {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+impl Crop {
+    /// The whole image.
+    pub const FULL: Self = Self {
+        min: Vec2::ZERO,
+        max: Vec2::new(1.0, 1.0),
+    };
+
+    /// The part from `min` to `max`; `None` unless both are within 0 to 1
+    /// and `min` is before `max` on each axis.
+    #[must_use]
+    pub fn new(min: Vec2, max: Vec2) -> Option<Self> {
+        // A comparison with NaN is false.
+        let ordered = |min: f32, max: f32| 0.0 <= min && min < max && max <= 1.0;
+        (ordered(min.x, max.x) && ordered(min.y, max.y)).then_some(Self { min, max })
+    }
+
+    /// Top-left corner of the part.
+    #[must_use]
+    pub const fn min(&self) -> Vec2 {
+        self.min
+    }
+
+    /// Bottom-right corner of the part.
+    #[must_use]
+    pub const fn max(&self) -> Vec2 {
+        self.max
+    }
+}
+
 /// Images for the tests of every module.
 #[cfg(test)]
 pub(crate) mod testkit {

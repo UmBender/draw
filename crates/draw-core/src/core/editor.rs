@@ -1674,6 +1674,13 @@ impl Editor {
         self.doc.background()
     }
 
+    /// Turns the active page's background into a locked image shape at the
+    /// back, with the same box, data, dark flag and source, as one undoable
+    /// edit (ADR-T255-1). Returns `false` on a page without a background.
+    pub fn background_to_image(&mut self) -> bool {
+        todo!("T255: turn the background into an image")
+    }
+
     /// Replaces the active page's background image as an undoable edit and
     /// advances both document revisions (T228, ADR-T228-1). Returns whether
     /// the background changed.

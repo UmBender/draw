@@ -132,7 +132,7 @@ Shape::Image { a: Vec2, b: Vec2, data: ImageData, crop: Crop, dark: bool,
 - [x] spec — `docs(T255): …`
 - [x] tests of `draw-core` — `test(T255): …`
 - [x] tests in `tests/` — `test(T255): …`
-- [ ] models — `feat(T255): …`
+- [x] models — `feat(T255): …`
 - [ ] behaviour — `feat(T255): …`
 - [ ] quality — `chore(T255): …`
 - [ ] docs — `docs(T255): …`
@@ -164,3 +164,10 @@ No tutorial: sharing with `Arc` was already taught with the backgrounds.
   background into an image. In `tests/model.rs` a new action does it and unlocks the
   image. `tests/files.rs` and `tests/snapshots.rs` compile and fail at the first
   `image-data` record; the other two do not compile until the types exist.
+- 2026-12-23 — Models: `ImageData`, `Crop`, `Shape::Image` with its geometry, and an arm
+  in every `match`. Left for the behaviour step: the records in `file.rs` and
+  `snapshot.rs` (a `todo!()` in the shape writer), `Editor::background_to_image`
+  (`todo!()`), the eraser, the resize in proportion of the select tool, and the bytes of
+  a `Replace` in `Transaction::heap_bytes`.
+- 2026-12-23 — One assertion of `tests/fuzz.rs` did not compile (`prop_assert!` reads the
+  braces of `Shape::Image { .. }` as a format). It checks the same through a variable.

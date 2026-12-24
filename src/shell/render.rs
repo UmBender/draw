@@ -1322,7 +1322,11 @@ fn draw_shape_annotations<G: Gpu>(ctx: &mut RenderCtx<G>, shape: &Shape, camera:
             draw_shape_texts(&mut batch, shape, camera, cell_color);
             batch.finish();
         }
-        Shape::Stroke { .. } | Shape::Line { .. } | Shape::Arrow { .. } | Shape::Text { .. } => {}
+        Shape::Stroke { .. }
+        | Shape::Line { .. }
+        | Shape::Arrow { .. }
+        | Shape::Text { .. }
+        | Shape::Image { .. } => {}
     }
 }
 
@@ -1424,6 +1428,8 @@ fn draw_shape<G: Gpu>(batch: &mut CtxBatch<'_, G>, shape: &Shape, camera: &Camer
         Shape::Text {
             origin, text, size, ..
         } => draw_text_block(batch, *origin, text, *size, camera, color),
+        // Images are drawn from T256 on.
+        Shape::Image { .. } => {}
     }
 }
 

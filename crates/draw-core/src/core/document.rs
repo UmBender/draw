@@ -431,7 +431,8 @@ impl Document {
             | Shape::Arrow { .. }
             | Shape::Rect { .. }
             | Shape::Ellipse { .. }
-            | Shape::Grid { .. } => None,
+            | Shape::Grid { .. }
+            | Shape::Image { .. } => None,
         }))
     }
 
