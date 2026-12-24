@@ -41,21 +41,24 @@ needed to integrate.
 
 ### 3. Questions
 
-- They come in PDF and in printed books.
+- They come in PDF, in printed books and on a question site the owner subscribes to.
 - For a printed book, only the reference is kept (book, page, number), with the answer, the
-  time and the result. No photo of the question.
+  time and the result. No photo of the question. *Assumed:* the same for a question site.
 - Books mix two kinds of question: teaching ones, and a larger set to challenge oneself, which
   has only the letter of the answer.
 - Not every question of a topic is done. Which ones, and when, should follow spaced repetition.
 
-*Still to settle:* other sources, such as question sites; where the working is written with a
-printed book.
+*Still to settle:* where the working is written with a printed book.
 
 ### 4. Solving
 
-- Recording a question must be practical.
-
-*Not asked yet:* the rest of the topic (marking an answer, skipping, coming back, help).
+- Recording a question must be practical: for multiple choice, one tap on the letter chosen, and
+  the next question starts. The time and the question number go on by themselves.
+- The subject and the book are chosen once, at the start of a session.
+- An answer can be marked as a **guess**, so that a lucky hit still comes back for review.
+- The reason for an error is asked only at correction, and only for wrong answers.
+- When stuck on multiple choice: try for a while, then skip and come back.
+- When stuck on mathematics: go on up to a time limit, then ask for a hint.
 
 ### 5. Exam
 
@@ -88,16 +91,20 @@ printed book.
 
 ## Must have
 
-- Recording a question is practical. *Case:* keeping records by hand was tiresome.
+- Recording a question is practical: one tap for a multiple-choice answer, with a way to mark a
+  guess. *Case:* keeping records by hand was tiresome.
 - One tool for both kinds of study. *Case:* the owner does both and wants one place instead of
   going back and forth.
 - Time spent on each question, measured without writing it down. *Case:* noting the times by
   hand while solving.
-- Work with printed books, not only PDFs. *Case:* a printed book is in use now.
+- Work with printed books and question sites, not only PDFs. *Case:* a printed book and a
+  question site are in use now.
 - Track what was done and show what to review first, by spaced repetition. *Case:* a book has
   too many questions per topic to do them all.
 - Results, with the time of each question, in a format that AI tools can read. *Case:* the
   owner already analyses the times with a tool of their own, and uses AI to judge the results.
+- A time limit for each mathematics question. *Case:* the owner already plans study sessions with
+  one.
 - Total time really spent studying. *Case:* still to ask.
 
 ## Nice to have
