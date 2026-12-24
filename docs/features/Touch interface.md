@@ -27,15 +27,17 @@ desktop UI unchanged when tablet mode is off.
 | Switch drawing tools | Tap a tool button on the floating dock ; in the wide top dock the five shapes share one button that shows the last one used (tap it to use that shape, tap it again for the **Shapes** popover), and Medium and side docks have a **Shapes** button |
 | Pick colour, width, smoothing, or helpers | Tap a colour dot or open the **Style** popover (`Width -/+`, smoothing cycle, Smart Snap, Grid Snap, Numbering, and Grid `cols`/`rows` steppers when the Grid tool is active) |
 | Undo / redo | Tap **Undo** / **Redo** on the dock (in addition to T230 two/three-finger tap gestures) |
-| Switch pages or inspect the page background | Tap `<` / `>` on the page pill or tap the page pill to open the **Pages** drawer (6 page tiles showing Current/Used/Empty state, background dimensions/lock state, dot-grid toggle, and **Clear** background) |
+| Switch pages or inspect the page background | Tap `<` / `>` on the page pill or tap the page pill to open the **Pages** drawer (6 page tiles showing Current/Used/Empty state, background dimensions/lock state, dot-grid toggle, **Clear** background, and a button that clears the page) |
 | Reset zoom, fit view, or pin the minimap | In the wide top dock, tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`); other docks have no zoom pill, so use **Fit** or **Reset view** in the command list |
 | Export the drawing | Tap **Export** on the dock, choose what (**This page**, **On screen**, **Selection**) and the format (**PNG**, with optional **Transparent background**, **SVG** or **.draw**), then **Save to gallery** (PNG only), **Save to folder…** or **Share…** |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode) |
 | Read what an action did | A message at the bottom reports a failed save, a cleared page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
-| Open the command palette & document menu | Tap `⋯` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
-| Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `⋯` menu |
-| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list or shortcut sheet, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
+| Open the drawing menu | Tap the name of the drawing at the start of the dock (an icon in split screen, on a side dock and where there is no room): **Rename** (the row with the name), **New drawing**, **All drawings**, **Duplicate** (needs a file; the open drawing stays open), **Fit to screen**, **Settings** and **All commands**. Under the name it says *Saved*, or why it is not saved, with **Try again**; there is no Save button |
+| Change the settings | **Settings** in the drawing menu: `Finger draws`, dock edge and handedness |
+| Run any command by touch | **All commands** in the drawing menu: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
+| Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in **Settings** |
+| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
 | Insert TeX symbols while typing | Use the bar above the keyboard: `$`, `$$`, `\`, `{ }`, `^`, `_`, `\frac`, `\sum`, `\int`, `αβ` (more symbols, and the keys that do not fit), `A−` / `A+`, Paste, **Cancel** and **Done** |
 | Find, open or start a drawing (Android) | Press **Back** on the canvas: cards show preview, name, date and pages, newest first, the open one ringed. Tap a card to open it, or **New drawing** for an empty one with the pen; drag to scroll |
@@ -71,14 +73,14 @@ desktop UI unchanged when tablet mode is off.
   `Expanded` (`>= 840 dp`), `Medium` (`600–839 dp`), and `Compact` (`< 600 dp`)
   widths, while `DockEdge::{Top, Left, Right}` and `Handedness` orient and
   mirror controls (with `snap_dock_edge` for grip drags). Mutually exclusive
-  popovers (`Style`, `Shapes`, `Zoom`, `Pages`, `Export`) keep the canvas unobstructed;
+  popovers (`Style`, `Shapes`, `Zoom`, `Pages`, `Export`, `Drawing`) keep the canvas unobstructed;
   `Pages` shows `PageTileState::{Current, Used, Empty}` tiles and
   `BackgroundSummary::from_image(editor.background())` wired to
   [[Background image layer]] (`T228`). `layout_selection_bar` floats above (or
   flips below) the selection bounds when selection is non-empty and no drag,
   text edit, or palette is active.
 - **Touch command palette (`src/shell/command_palette.rs`):** Layers
-  `PaletteCategory`, `QuickAction`, `TouchPaletteState`, `touch_layout`,
+  `PaletteCategory`, `QuickAction`, `PaletteView` (command list or settings), `TouchPaletteState`, `touch_layout`,
   `route_touch_palette`, and `draw_touch` on top of `CommandPalette`. Vertical
   finger drags exceeding `8 dp` scroll clamped to `0.0..=max_scroll` without
   firing a row tap; tapping outside dispatches `Command::Cancel`; all keyboard
@@ -121,6 +123,13 @@ desktop UI unchanged when tablet mode is off.
   stroke, a grip drag or a finger on the interface makes Back do nothing. On the
   canvas the drawing is flushed and the drawings screen opens; Back on that
   screen calls `Platform::leave`, which calls `moveTaskToBack`.
+- **Drawing menu (`src/shell/drawing_menu.rs`, `src/shell/tablet_ui.rs`):** the
+  name button is up to 220 dp wide in landscape and 160 dp in portrait. The width
+  depends on the window and not on the text, so the dock does not move after a
+  rename. Opening the menu writes what still waits, so *Saved* is true when it
+  is shown. Rename opens the field of the drawings screen over the canvas, where
+  it takes every event. When the rows do not fit the height, they go in two
+  columns.
 - **Drawings screen (`src/shell/drawings_screen.rs`, `src/shell/app.rs`):**
   while open it takes every event, so no finger or pen reaches the canvas.
   Input only leaves a `ScreenRequest`, which the loop serves with the
@@ -157,8 +166,8 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   ([[ADR-T240-1 The open drawing is always in a file]]). A pan or zoom alone is
   written only on pause and on exit.
 - The **Drawings** screen has no search or sorting, and the desktop interface
-  has none. With `--tablet-ui` there is no Back key, so nothing opens it until
-  [[T248 Drawing menu on the name]].
+  has none. With `--tablet-ui` there is no Back key; **All drawings** in the
+  drawing menu opens it.
 - Deleted drawings stay in a trash folder for 30 days, but only the **Undo** of
   the message brings one back. A new drawing is called by the UTC day, as in
   `Drawing 22 Dec.draw`. See

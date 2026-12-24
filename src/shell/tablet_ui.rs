@@ -11,6 +11,8 @@ use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
+use crate::shell::drawing_menu::{self, DrawingMenuAction, OpenDrawing, SaveState};
+use crate::shell::drawings_screen;
 use crate::shell::export_menu::{
     ExportControl, ExportDestination, ExportFormat, ExportMenu, ExportRequest, ExportWhat,
     control_label,
@@ -37,6 +39,20 @@ pub const HANDLE_VISUAL_DP: f32 = 18.0;
 /// Maximum per-vertical-edge system gesture exclusion height in dp allowed by
 /// Android (T2).
 pub const MAX_EXCLUSION_HEIGHT_DP: f32 = 200.0;
+
+/// Narrowest dock button that still shows the name of the drawing (T248).
+pub const NAME_MIN_DP: f32 = 96.0;
+
+/// Widest name button in landscape (T248).
+pub const NAME_MAX_LANDSCAPE_DP: f32 = 220.0;
+
+/// Widest name button in portrait (T248).
+pub const NAME_MAX_PORTRAIT_DP: f32 = 160.0;
+
+/// Text size of the name in the dock (T248).
+const NAME_TEXT_PX: u16 = 16;
+/// Room before the icon of a drawing menu row, and after it.
+const MENU_ROW_INSET_DP: f32 = 12.0;
 
 /// Density-scaled touch layout metrics in dp and physical pixels (T1, ADR-T231-1).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -169,6 +185,8 @@ pub enum ActivePopover {
     Pages,
     /// The export panel (T244).
     Export,
+    /// The menu on the name of the drawing (T248).
+    Drawing,
 }
 
 /// Sub-popover attached to the floating contextual selection bar (M2).
@@ -185,6 +203,10 @@ pub enum SelectionSubPopover {
 
 /// Persistent shell UI state for the adaptive tablet touch interface (T231).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of the interface, none of them a state of another"
+)]
 pub struct TabletUiState {
     /// Current dock edge (`Top`, `Left`, or `Right`).
     pub dock_edge: DockEdge,
@@ -206,7 +228,87 @@ pub struct TabletUiState {
     pub export: ExportMenu,
     /// The shape tool used last, shown on the Shapes button (T244).
     pub last_shape: Option<Tool>,
+    /// Whether the open drawing could not be written (T248).
+    pub save_failed: bool,
 }
+
+/// The text drawn in the name button: `None` under [`NAME_MIN_DP`], else the
+/// name cut to the width of the button (T248).
+fn dock_name(name: &str, rect: Aabb) -> Option<String> {
+    // 12 dp of room at each side of the text.
+    (rect.width() >= NAME_MIN_DP)
+        .then(|| drawings_screen::cut(name, NAME_TEXT_PX, rect.width() - 24.0))
+}
+
+/// The width of the name button on the top edge: what the chosen list leaves,
+/// `spare`, up to the cap of the size class (T248).
+fn name_width(size_class: SizeClass, spare: f32) -> f32 {
+    let cap = if size_class == SizeClass::Expanded {
+        NAME_MAX_LANDSCAPE_DP
+    } else {
+        NAME_MAX_PORTRAIT_DP
+    };
+    let wide = (MIN_TARGET_DP + spare).min(cap);
+    if wide < NAME_MIN_DP {
+        MIN_TARGET_DP
+    } else {
+        wide
+    }
+}
+
+/// The controls of a dock that has `avail_span` along its edge, in the order
+/// they are laid out, and the width of the name button.
+fn dock_kinds(
+    size_class: SizeClass,
+    horizontal: bool,
+    avail_span: f32,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> (Vec<DockControlKind>, f32) {
+    let full_kinds = expanded_dock_kinds(shape_button_tool(state, editor));
+    let med_kinds = medium_dock_kinds(editor);
+    let cmp_kinds = compact_dock_kinds();
+
+    let min_span_for = |count: usize| -> f32 {
+        count as f32 * MIN_TARGET_DP + count.saturating_sub(1) as f32 * MIN_GAP_DP
+    };
+
+    let mut kinds = if size_class == SizeClass::Expanded
+        && horizontal
+        && avail_span >= min_span_for(full_kinds.len())
+    {
+        full_kinds
+    } else if size_class != SizeClass::Compact && avail_span >= min_span_for(med_kinds.len()) {
+        med_kinds
+    } else {
+        cmp_kinds
+    };
+
+    // The Compact list, the shortest one, shows only the icon of the name, as
+    // does a side dock.
+    let compact = kinds.len() == compact_dock_kinds().len();
+    let name_width = if compact || !horizontal {
+        MIN_TARGET_DP
+    } else {
+        name_width(size_class, avail_span - min_span_for(kinds.len()))
+    };
+
+    // If the safe area is extremely cramped, trim intermediate controls while
+    // keeping at least the name and ToggleCollapse.
+    while kinds.len() > 1 && (kinds.len() as f32 * MIN_TARGET_DP) > avail_span {
+        let other = kinds.iter().position(|&kind| kind != NAME_KIND);
+        let index = if kinds.len() > 2 { other } else { None };
+        kinds.remove(index.unwrap_or(0));
+    }
+
+    if state.handedness == Handedness::LeftHanded {
+        kinds.reverse();
+    }
+    (kinds, name_width)
+}
+
+/// The name button, which opens the drawing menu.
+const NAME_KIND: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Drawing);
 
 /// The tool on the Shapes button: the one in use when it is a shape, else the
 /// last shape used, else Line (T244).
@@ -273,14 +375,16 @@ pub enum DockControlKind {
     ToggleMinimap,
     /// Clear the active page's background image.
     ClearBackground,
-    /// Open the touch command palette & document menu (`...`).
-    OpenPalette,
     /// Collapse or expand the floating dock (`Command::ToggleToolbar`).
     ToggleCollapse,
     /// The one Shapes button of the landscape dock, with its shape (T244).
     Shape(Tool),
     /// A control of the export panel (T244).
     Export(ExportControl),
+    /// A control of the drawing menu (T248).
+    DrawingMenu(DrawingMenuAction),
+    /// Clear the active page, in the Pages panel (T248).
+    ClearPage,
 }
 
 /// One laid-out control inside the floating dock or a popover.
@@ -308,6 +412,8 @@ pub enum DockGroup {
     Navigation,
     /// Command palette overflow and dock collapse controls.
     Menu,
+    /// The name of the drawing and its menu (T248).
+    Drawing,
 }
 
 /// Visual chrome style for a dock button.
@@ -349,11 +455,14 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
-        | DockControlKind::ClearBackground => DockGroup::Navigation,
-        DockControlKind::OpenPalette
-        | DockControlKind::ToggleCollapse
+        | DockControlKind::ClearBackground
+        | DockControlKind::ClearPage => DockGroup::Navigation,
+        DockControlKind::ToggleCollapse
         | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Export)
         | DockControlKind::Export(_) => DockGroup::Menu,
+        DockControlKind::OpenPopover(ActivePopover::Drawing) | DockControlKind::DrawingMenu(_) => {
+            DockGroup::Drawing
+        }
     }
 }
 
@@ -363,7 +472,9 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
 pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome {
     match kind {
         DockControlKind::ColorDot(_) => ControlChrome::Swatch,
-        DockControlKind::OpenPopover(ActivePopover::Pages | ActivePopover::Zoom) => {
+        DockControlKind::OpenPopover(
+            ActivePopover::Pages | ActivePopover::Zoom | ActivePopover::Drawing,
+        ) => {
             if active {
                 ControlChrome::ActivePill
             } else {
@@ -397,7 +508,8 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
         | DockControlKind::ClearBackground
-        | DockControlKind::OpenPalette
+        | DockControlKind::DrawingMenu(_)
+        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => {
             if active {
                 ControlChrome::ActivePill
@@ -423,7 +535,9 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
         DockControlKind::Redo => Some(Icon::Redo),
         DockControlKind::PagePrev => Some(Icon::ChevronLeft),
         DockControlKind::PageNext => Some(Icon::ChevronRight),
-        DockControlKind::OpenPalette => Some(Icon::Overflow),
+        DockControlKind::OpenPopover(ActivePopover::Drawing) => Some(Icon::Drawing),
+        DockControlKind::DrawingMenu(action) => Some(action.icon()),
+        DockControlKind::ClearPage => Some(Icon::ClearPage),
         DockControlKind::ToggleCollapse => Some(match (edge, collapsed) {
             (DockEdge::Top, false) => Icon::ChevronUp,
             (DockEdge::Top, true) => Icon::ChevronDown,
@@ -658,8 +772,6 @@ pub enum TabletRoute {
     Swallow,
     /// Export as the panel asked (T244).
     Export(ExportRequest),
-    /// Open the touch command palette modal.
-    OpenPalette,
     /// Clear the active page's background image (`Editor::set_background(None)`).
     ClearBackground,
     /// Insert `text` into the open text block, then move the caret `back`
@@ -672,6 +784,8 @@ pub enum TabletRoute {
     },
     /// Insert the platform clipboard's text into the open text block (T236).
     PasteClipboard,
+    /// Do a row of the drawing menu (T248).
+    DrawingMenu(DrawingMenuAction),
 }
 
 /// One key of the TeX accessory bar or its `αβ` popover (T236, ADR-T236-1).
@@ -1482,6 +1596,7 @@ fn expanded_dock_kinds(shape: Tool) -> Vec<DockControlKind> {
     let c3 = ColorId::new(3).unwrap_or(ColorId::INK);
     vec![
         DockControlKind::Grip,
+        NAME_KIND,
         DockControlKind::Tool(Tool::Pen),
         DockControlKind::Tool(Tool::Eraser),
         DockControlKind::Shape(shape),
@@ -1498,7 +1613,6 @@ fn expanded_dock_kinds(shape: Tool) -> Vec<DockControlKind> {
         DockControlKind::PageNext,
         DockControlKind::OpenPopover(ActivePopover::Zoom),
         DockControlKind::OpenPopover(ActivePopover::Export),
-        DockControlKind::OpenPalette,
         DockControlKind::ToggleCollapse,
     ]
 }
@@ -1507,6 +1621,7 @@ fn expanded_dock_kinds(shape: Tool) -> Vec<DockControlKind> {
 fn medium_dock_kinds(editor: &Editor) -> Vec<DockControlKind> {
     vec![
         DockControlKind::Grip,
+        NAME_KIND,
         DockControlKind::Tool(Tool::Pen),
         DockControlKind::Tool(Tool::Eraser),
         DockControlKind::OpenPopover(ActivePopover::Shapes),
@@ -1516,7 +1631,6 @@ fn medium_dock_kinds(editor: &Editor) -> Vec<DockControlKind> {
         DockControlKind::Redo,
         DockControlKind::OpenPopover(ActivePopover::Pages),
         DockControlKind::OpenPopover(ActivePopover::Export),
-        DockControlKind::OpenPalette,
         DockControlKind::ToggleCollapse,
     ]
 }
@@ -1524,12 +1638,12 @@ fn medium_dock_kinds(editor: &Editor) -> Vec<DockControlKind> {
 /// Control sequence for the Compact split-screen bar (7 targets).
 fn compact_dock_kinds() -> Vec<DockControlKind> {
     vec![
+        NAME_KIND,
         DockControlKind::Tool(Tool::Pen),
         DockControlKind::Tool(Tool::Eraser),
         DockControlKind::OpenPopover(ActivePopover::Style),
         DockControlKind::Undo,
         DockControlKind::OpenPopover(ActivePopover::Export),
-        DockControlKind::OpenPalette,
         DockControlKind::ToggleCollapse,
     ]
 }
@@ -1590,49 +1704,31 @@ pub fn layout_dock(
     }
 
     let horizontal = edge == DockEdge::Top;
-    let avail_span = if horizontal {
-        (safe.width() - 2.0 * DOCK_MARGIN_DP - 2.0 * DOCK_PAD_DP).max(0.0)
+    let side = if horizontal {
+        safe.width()
     } else {
-        (safe.height() - 2.0 * DOCK_MARGIN_DP - 2.0 * DOCK_PAD_DP).max(0.0)
+        safe.height()
     };
+    let avail_span = (side - 2.0 * DOCK_MARGIN_DP - 2.0 * DOCK_PAD_DP).max(0.0);
 
-    let full_kinds = expanded_dock_kinds(shape_button_tool(state, editor));
-    let med_kinds = medium_dock_kinds(editor);
-    let cmp_kinds = compact_dock_kinds();
-
-    let min_span_for = |count: usize| -> f32 {
-        count as f32 * MIN_TARGET_DP + count.saturating_sub(1) as f32 * MIN_GAP_DP
-    };
-
-    let mut kinds = if size_class == SizeClass::Expanded
-        && horizontal
-        && avail_span >= min_span_for(full_kinds.len())
-    {
-        full_kinds
-    } else if size_class != SizeClass::Compact && avail_span >= min_span_for(med_kinds.len()) {
-        med_kinds
-    } else {
-        cmp_kinds
-    };
-
-    // If the safe area is extremely cramped, trim intermediate controls while
-    // keeping at least OpenPalette and ToggleCollapse.
-    while kinds.len() > 1 && (kinds.len() as f32 * MIN_TARGET_DP) > avail_span {
-        kinds.remove(0);
-    }
-
-    if state.handedness == Handedness::LeftHanded {
-        kinds.reverse();
-    }
+    let (kinds, name_width) = dock_kinds(size_class, horizontal, avail_span, state, editor);
 
     let count = kinds.len();
+    let extra_width = if kinds.contains(&NAME_KIND) {
+        name_width - MIN_TARGET_DP
+    } else {
+        0.0
+    };
     let gap = if count <= 1 {
         0.0
+    } else if extra_width > 0.0 {
+        MIN_GAP_DP
     } else {
         let extra = (avail_span - count as f32 * MIN_TARGET_DP).max(0.0);
         (extra / (count - 1) as f32).min(MIN_GAP_DP)
     };
-    let inner_span = count as f32 * MIN_TARGET_DP + count.saturating_sub(1) as f32 * gap;
+    let inner_span =
+        count as f32 * MIN_TARGET_DP + count.saturating_sub(1) as f32 * gap + extra_width;
     let frame_size = if horizontal {
         Vec2::new(
             (inner_span + 2.0 * DOCK_PAD_DP).min(safe.width()),
@@ -1663,8 +1759,14 @@ pub fn layout_dock(
     let frame = Aabb::from_corners(origin, origin + frame_size);
 
     let mut controls = Vec::with_capacity(count);
-    for (idx, kind) in kinds.into_iter().enumerate() {
-        let offset = DOCK_PAD_DP + idx as f32 * (MIN_TARGET_DP + gap);
+    let mut offset = DOCK_PAD_DP;
+    for kind in kinds {
+        // Only a dock on the top edge has a name wider than a target.
+        let width = if kind == NAME_KIND {
+            name_width
+        } else {
+            MIN_TARGET_DP
+        };
         let min = if horizontal {
             Vec2::new(frame.min.x + offset, frame.min.y + DOCK_PAD_DP)
         } else {
@@ -1673,11 +1775,12 @@ pub fn layout_dock(
         let rect = Aabb::from_corners(
             min,
             Vec2::new(
-                (min.x + MIN_TARGET_DP).min(safe.max.x),
+                (min.x + width).min(safe.max.x),
                 (min.y + MIN_TARGET_DP).min(safe.max.y),
             ),
         );
         controls.push(DockControl { kind, rect });
+        offset += width + gap;
     }
 
     let dividers = dock_group_dividers(&controls, frame, horizontal, gap);
@@ -2024,6 +2127,11 @@ fn layout_pages_popover(editor: &Editor) -> (Vec2, Vec<DockControl>, PageDrawerL
         bg_controls.push(grid_ctrl);
         controls.push(grid_ctrl);
     }
+    y += btn + gap;
+    controls.push(DockControl {
+        kind: DockControlKind::ClearPage,
+        rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + content_w, y + btn)),
+    });
     y += btn;
 
     let drawer = PageDrawerLayout {
@@ -2049,6 +2157,10 @@ pub fn layout_popover(
     let kind = state.popover;
     let (size, local_controls, local_page_drawer) = match kind {
         ActivePopover::None => return None,
+        ActivePopover::Drawing => {
+            let (size, ctrls) = drawing_menu::layout(dock.safe, state.save_failed);
+            (size, ctrls, None)
+        }
         ActivePopover::Style => {
             let (size, ctrls) = layout_style_popover(editor);
             (size, ctrls, None)
@@ -2339,6 +2451,8 @@ fn route_dock_control(
             }
         }
         DockControlKind::Export(control) => route_export_control(control, state, editor),
+        DockControlKind::DrawingMenu(action) => TabletRoute::DrawingMenu(action),
+        DockControlKind::ClearPage => TabletRoute::Apply(Command::ClearAll),
         DockControlKind::Grip => {
             state.popover = ActivePopover::None;
             state.selection_popover = SelectionSubPopover::None;
@@ -2410,11 +2524,6 @@ fn route_dock_control(
         DockControlKind::ClearBackground => {
             state.popover = ActivePopover::None;
             TabletRoute::ClearBackground
-        }
-        DockControlKind::OpenPalette => {
-            state.popover = ActivePopover::None;
-            state.selection_popover = SelectionSubPopover::None;
-            TabletRoute::OpenPalette
         }
         DockControlKind::ToggleCollapse => {
             state.popover = ActivePopover::None;
@@ -2772,7 +2881,8 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::ClearBackground
-        | DockControlKind::OpenPalette
+        | DockControlKind::DrawingMenu(_)
+        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => false,
     }
 }
@@ -2805,8 +2915,9 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         | DockControlKind::FitView
         | DockControlKind::ToggleMinimap
         | DockControlKind::ClearBackground
-        | DockControlKind::OpenPalette
+        | DockControlKind::DrawingMenu(_)
         | DockControlKind::ToggleCollapse => false,
+        DockControlKind::ClearPage => !editor.page_has_shapes(editor.page()),
     }
 }
 
@@ -2828,7 +2939,8 @@ fn dock_control_label<'a>(
             ActivePopover::None
             | ActivePopover::Style
             | ActivePopover::Shapes
-            | ActivePopover::Export,
+            | ActivePopover::Export
+            | ActivePopover::Drawing,
         )
         | DockControlKind::Undo
         | DockControlKind::Redo
@@ -2836,7 +2948,8 @@ fn dock_control_label<'a>(
         | DockControlKind::PageNext
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
-        | DockControlKind::OpenPalette
+        | DockControlKind::DrawingMenu(_)
+        | DockControlKind::ClearPage
         | DockControlKind::ToggleCollapse => "",
         DockControlKind::OpenPopover(ActivePopover::Zoom) => {
             let pct = (editor.camera().zoom() * 100.0).round() as i32;
@@ -2875,6 +2988,89 @@ fn dock_control_label<'a>(
     }
 }
 
+/// Draws the fill and the ring behind a button.
+fn draw_chrome<G: Gpu>(ctx: &mut RenderCtx<G>, rect: Aabb, chrome: ControlChrome) {
+    match chrome {
+        ControlChrome::Borderless | ControlChrome::Swatch => {}
+        ControlChrome::ActivePill => {
+            let fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
+            ui_shapes::fill(ctx, rect, BUTTON_RADIUS_DP, fill);
+            let accent = hex_color(theme::TOOLBAR_ACTIVE);
+            ui_shapes::ring(ctx, rect, BUTTON_RADIUS_DP, 1.5, accent);
+        }
+        ControlChrome::SubtlePill => {
+            ui_shapes::fill(ctx, rect, BUTTON_RADIUS_DP, hex_color(theme::MENU_KEY_FILL));
+            let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+            ui_shapes::ring(ctx, rect, BUTTON_RADIUS_DP, 1.0, border);
+        }
+    }
+}
+
+/// Draws the name button of the dock with `text`, the cut name (T248).
+fn draw_name_button<G: Gpu>(ctx: &mut RenderCtx<G>, rect: Aabb, text: &str, open: bool) {
+    draw_chrome(ctx, rect, dock_control_chrome(NAME_KIND, open));
+    let color = if open {
+        hex_color(theme::MENU_ACTIVE_BRIGHT)
+    } else {
+        hex_color(theme::TOOLBAR_TEXT)
+    };
+    let size = ui_text::measure(text, NAME_TEXT_PX);
+    ctx.draw_menu_label(
+        text,
+        rect.center().x - size.width * 0.5,
+        rect.center().y + size.offset_y * 0.5,
+        NAME_TEXT_PX,
+        color,
+    );
+}
+
+/// Draws one row of the drawing menu, or its *Try again* button (T248).
+fn draw_menu_row<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    action: DrawingMenuAction,
+    rect: Aabb,
+    drawing: &OpenDrawing,
+) {
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    if action == DrawingMenuAction::TryAgain {
+        draw_chrome(ctx, rect, ControlChrome::SubtlePill);
+        draw_icon_and_label(ctx, action.icon(), action.label(), rect, text);
+        return;
+    }
+    let disabled = action == DrawingMenuAction::Duplicate && drawing.path.is_none();
+    let color = if disabled {
+        hex_color_alpha(theme::TOOLBAR_TEXT, theme::TOOLBAR_DISABLED_ALPHA)
+    } else {
+        text
+    };
+    let icon_left = rect.min.x + MENU_ROW_INSET_DP;
+    let half = POPOVER_ICON_SIZE_DP * 0.5;
+    let icon_box = Aabb::from_corners(
+        Vec2::new(icon_left, rect.center().y - half),
+        Vec2::new(icon_left + POPOVER_ICON_SIZE_DP, rect.center().y + half),
+    );
+    ui_shapes::icon(ctx, action.icon(), icon_box, POPOVER_ICON_STROKE_DP, color);
+
+    let x = icon_box.max.x + MENU_ROW_INSET_DP;
+    let width = rect.max.x - x;
+    let mut line = |label: &str, px: u16, center_y: f32, color: Color| {
+        let label = drawings_screen::cut(label, px, width);
+        let size = ui_text::measure(&label, px);
+        ctx.draw_menu_label(&label, x, center_y + size.offset_y * 0.5, px, color);
+    };
+    if action == DrawingMenuAction::Rename {
+        let state_color = match drawing.save {
+            SaveState::Saved => hex_color(theme::MENU_DIM_TEXT),
+            SaveState::NotSaved(_) => hex_color(theme::RED),
+        };
+        let cy = rect.center().y;
+        line(&drawing.name, NAME_TEXT_PX, cy - 10.0, color);
+        line(&drawing.save.label(), LABEL_TEXT_PX, cy + 12.0, state_color);
+    } else {
+        line(action.label(), LABEL_TEXT_PX, rect.center().y, color);
+    }
+}
+
 /// Draws one dock or popover button.
 fn draw_dock_control<G: Gpu>(
     ctx: &mut RenderCtx<G>,
@@ -2885,13 +3081,10 @@ fn draw_dock_control<G: Gpu>(
     collapsed: bool,
     in_popover: bool,
 ) {
-    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
     let accent = hex_color(theme::TOOLBAR_ACTIVE);
     let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
     let text = hex_color(theme::TOOLBAR_TEXT);
     let muted = hex_color(theme::MENU_DIM_TEXT);
-    let key_fill = hex_color(theme::MENU_KEY_FILL);
-    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
 
     if let DockControlKind::ColorDot(id) = ctrl.kind {
         draw_color_swatch(ctx, ctrl.rect, id, editor.style().color == id);
@@ -2911,17 +3104,7 @@ fn draw_dock_control<G: Gpu>(
         dock_control_chrome(ctrl.kind, is_active)
     };
 
-    match chrome {
-        ControlChrome::Borderless | ControlChrome::Swatch => {}
-        ControlChrome::ActivePill => {
-            ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, active_fill);
-            ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.5, accent);
-        }
-        ControlChrome::SubtlePill => {
-            ui_shapes::fill(ctx, ctrl.rect, BUTTON_RADIUS_DP, key_fill);
-            ui_shapes::ring(ctx, ctrl.rect, BUTTON_RADIUS_DP, 1.0, border);
-        }
-    }
+    draw_chrome(ctx, ctrl.rect, chrome);
 
     let fg = if is_active {
         bright
@@ -3088,14 +3271,15 @@ fn draw_enlarged_handles<G: Gpu>(ctx: &mut RenderCtx<G>, editor: &Editor, metric
     }
 }
 
-/// Draws the active dock popover (`Style`, `Shapes`, `Zoom`, or `Pages`).
+/// Draws the active dock popover (`Style`, `Shapes`, `Zoom`, `Pages` or the
+/// drawing menu).
 fn draw_popover_overlay<G: Gpu>(
     ctx: &mut RenderCtx<G>,
     popover: &PopoverLayout,
     editor: &Editor,
     state: TabletUiState,
-    edge: DockEdge,
-    collapsed: bool,
+    dock: &DockLayout,
+    drawing: &OpenDrawing,
 ) {
     let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
     let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
@@ -3130,7 +3314,11 @@ fn draw_popover_overlay<G: Gpu>(
         }
     }
     for ctrl in &popover.controls {
-        draw_dock_control(ctx, ctrl, editor, state, edge, collapsed, true);
+        if let DockControlKind::DrawingMenu(action) = ctrl.kind {
+            draw_menu_row(ctx, action, ctrl.rect, drawing);
+        } else {
+            draw_dock_control(ctx, ctrl, editor, state, dock.edge, dock.collapsed, true);
+        }
     }
 }
 
@@ -3220,6 +3408,7 @@ pub fn draw<G: Gpu>(
     insets: SafeInsets,
     metrics: TouchMetrics,
     state: &TabletUiState,
+    drawing: &OpenDrawing,
 ) {
     let island_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_ISLAND_ALPHA);
     let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
@@ -3238,11 +3427,19 @@ pub fn draw<G: Gpu>(
         ui_shapes::rect_xywh(ctx, div.min.x, div.min.y, div.width(), div.height(), border);
     }
     for ctrl in &dock.controls {
-        draw_dock_control(ctx, ctrl, editor, *state, dock.edge, dock.collapsed, false);
+        let name = (ctrl.kind == NAME_KIND)
+            .then(|| dock_name(&drawing.name, ctrl.rect))
+            .flatten();
+        if let Some(name) = name {
+            let open = state.popover == ActivePopover::Drawing;
+            draw_name_button(ctx, ctrl.rect, &name, open);
+        } else {
+            draw_dock_control(ctx, ctrl, editor, *state, dock.edge, dock.collapsed, false);
+        }
     }
 
     if let Some(popover) = layout_popover(&dock, state, editor) {
-        draw_popover_overlay(ctx, &popover, editor, *state, dock.edge, dock.collapsed);
+        draw_popover_overlay(ctx, &popover, editor, *state, &dock, drawing);
     }
 
     if let Some(bar) = layout_selection_bar(viewport, insets, &dock, state, editor) {
@@ -3386,11 +3583,13 @@ mod tests {
         use crate::shell::ui_shapes::Icon;
 
         // Arrange: a fresh editor, so the Shapes button shows Line.
+        const NAME: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Drawing);
         const EXPORT: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Export);
         let [red, blue] = [1, 3].map(|id| must(ColorId::new(id), "colour"));
         let ink = Editor::new().style().color;
         let expanded = vec![
             DockControlKind::Grip,
+            NAME,
             DockControlKind::Tool(Tool::Pen),
             DockControlKind::Tool(Tool::Eraser),
             DockControlKind::Shape(Tool::Line),
@@ -3407,11 +3606,11 @@ mod tests {
             DockControlKind::PageNext,
             DockControlKind::OpenPopover(ActivePopover::Zoom),
             EXPORT,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ];
         let medium = vec![
             DockControlKind::Grip,
+            NAME,
             DockControlKind::Tool(Tool::Pen),
             DockControlKind::Tool(Tool::Eraser),
             DockControlKind::OpenPopover(ActivePopover::Shapes),
@@ -3421,16 +3620,15 @@ mod tests {
             DockControlKind::Redo,
             DockControlKind::OpenPopover(ActivePopover::Pages),
             EXPORT,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ];
         let compact = vec![
+            NAME,
             DockControlKind::Tool(Tool::Pen),
             DockControlKind::Tool(Tool::Eraser),
             DockControlKind::OpenPopover(ActivePopover::Style),
             DockControlKind::Undo,
             EXPORT,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ];
 
@@ -4123,10 +4321,11 @@ mod tests {
                 metrics,
                 &mut state,
                 &editor,
-                left_down(find(DockControlKind::OpenPalette))
+                left_down(find(DockControlKind::OpenPopover(ActivePopover::Drawing)))
             ),
-            TabletRoute::OpenPalette
+            TabletRoute::Redraw
         );
+        assert_eq!(state.popover, ActivePopover::Drawing);
         assert_eq!(
             route(
                 viewport,
@@ -4741,6 +4940,141 @@ mod tests {
         );
     }
 
+    /// The rect of the name button, which must be in the dock.
+    fn name_rect(dock: &DockLayout) -> Aabb {
+        let name = DockControlKind::OpenPopover(ActivePopover::Drawing);
+        must(dock.controls.iter().find(|c| c.kind == name), "name").rect
+    }
+
+    #[test]
+    fn dock_shows_the_drawing_name() {
+        let insets = SafeInsets {
+            top: 24.0,
+            ..SafeInsets::default()
+        };
+        for (size, edge, width) in [
+            ((1440.0, 900.0), DockEdge::Top, 220.0),
+            ((1280.0, 800.0), DockEdge::Top, 220.0),
+            ((800.0, 1280.0), DockEdge::Top, 160.0),
+            ((540.0, 900.0), DockEdge::Top, 48.0),
+            ((1440.0, 900.0), DockEdge::Left, 48.0),
+            ((1440.0, 900.0), DockEdge::Right, 48.0),
+        ] {
+            for handedness in [Handedness::RightHanded, Handedness::LeftHanded] {
+                let viewport = Vec2::new(size.0, size.1);
+                let state = TabletUiState {
+                    dock_edge: edge,
+                    handedness,
+                    ..TabletUiState::default()
+                };
+                let editor = editor_with_viewport(viewport);
+                let dock = layout_dock(viewport, insets, &state, &editor);
+                let name = name_rect(&dock);
+                assert!((name.width() - width).abs() < 0.1, "{size:?}: {name:?}");
+                assert!((name.height() - 48.0).abs() < 0.1, "{size:?}: {name:?}");
+                assert_inside(dock.frame, safe_rect(viewport, insets), "dock");
+                for (index, control) in dock.controls.iter().enumerate() {
+                    assert_inside(control.rect, dock.frame, "control");
+                    for other in &dock.controls[index + 1..] {
+                        assert!(rects_disjoint(control.rect, other.rect), "{control:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dock_name_is_cut_to_its_button() {
+        let button = |width| Aabb::from_corners(Vec2::ZERO, Vec2::new(width, 48.0));
+        assert_eq!(dock_name("A", button(160.0)).as_deref(), Some("A"));
+        assert_eq!(dock_name("A", button(48.0)), None);
+        for width in [NAME_MIN_DP, NAME_MAX_PORTRAIT_DP, NAME_MAX_LANDSCAPE_DP] {
+            let text = must(dock_name(&"Graph ".repeat(12), button(width)), "text");
+            assert!(text.starts_with('G') && text.ends_with('…'), "{text}");
+            let drawn = crate::shell::ui_text::measure(&text, NAME_TEXT_PX).width;
+            assert!(drawn <= width, "{text} is {drawn} wide");
+        }
+    }
+
+    #[test]
+    fn a_cramped_dock_keeps_the_drawing_button() {
+        let name = DockControlKind::OpenPopover(ActivePopover::Drawing);
+        for (width, count) in [(300.0, 5), (120.0, 2), (90.0, 1)] {
+            let viewport = Vec2::new(width, 600.0);
+            let editor = editor_with_viewport(viewport);
+            let state = TabletUiState::default();
+            let dock = layout_dock(viewport, SafeInsets::default(), &state, &editor);
+            let kinds: Vec<_> = dock.controls.iter().map(|c| c.kind).collect();
+            assert_eq!(kinds.len(), count, "{width}: {kinds:?}");
+            assert_eq!(kinds.last(), Some(&DockControlKind::ToggleCollapse));
+            assert_eq!(kinds[0] == name, count > 1, "{width}: {kinds:?}");
+        }
+    }
+
+    #[test]
+    fn pages_panel_clears_the_page() {
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets::default();
+        let mut editor = editor_with_viewport(viewport);
+        let pages = TabletUiState {
+            popover: ActivePopover::Pages,
+            ..TabletUiState::default()
+        };
+        assert!(dock_control_is_disabled(
+            DockControlKind::ClearPage,
+            &editor,
+            pages
+        ));
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(320.0, 420.0),
+            Vec2::new(500.0, 560.0),
+        );
+        assert!(!dock_control_is_disabled(
+            DockControlKind::ClearPage,
+            &editor,
+            pages
+        ));
+
+        for background in [false, true] {
+            if background {
+                let png = must_ok(encode_png(64, 32, &[200; 64 * 32 * 4]), "png");
+                let image = BackgroundImage::from_png(png, Vec2::ZERO, 1.0);
+                editor.load_background(must_ok(image, "background"));
+            }
+            let mut state = pages;
+            let dock = layout_dock(viewport, insets, &state, &editor);
+            let panel = must(layout_popover(&dock, &state, &editor), "Pages popover");
+            let clears: Vec<_> = panel
+                .controls
+                .iter()
+                .filter(|c| c.kind == DockControlKind::ClearPage)
+                .collect();
+            assert_eq!(clears.len(), 1, "background: {background}");
+            let clear = clears[0].rect;
+            assert_inside(clear, panel.frame, "ClearPage");
+            assert!(clear.width() >= MIN_TARGET_DP - 1e-3);
+            assert!(clear.height() >= MIN_TARGET_DP - 1e-3);
+            for other in &panel.controls {
+                assert!(
+                    other.kind == DockControlKind::ClearPage || rects_disjoint(clear, other.rect),
+                    "{other:?} is under ClearPage"
+                );
+            }
+            assert_eq!(
+                route(
+                    viewport,
+                    insets,
+                    TouchMetrics::for_dpi(1.0),
+                    &mut state,
+                    &editor,
+                    left_down(clear.center())
+                ),
+                TabletRoute::Apply(Command::ClearAll)
+            );
+        }
+    }
+
     #[test]
     fn page_drawer_wires_background_image_metadata_and_clear_action() {
         // Arrange
@@ -4882,7 +5216,7 @@ mod tests {
         assert!(
             cmp.controls
                 .iter()
-                .any(|c| c.kind == DockControlKind::OpenPalette)
+                .any(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Drawing))
         );
         assert!(
             cmp.controls
@@ -5032,17 +5366,17 @@ mod tests {
             must(
                 d.controls
                     .iter()
-                    .find(|c| c.kind == DockControlKind::OpenPalette),
-                "OpenPalette",
+                    .find(|c| c.kind == DockControlKind::OpenPopover(ActivePopover::Drawing)),
+                "name of the drawing",
             )
             .rect
             .center()
             .x
         };
 
-        // Assert 1: Pen and Palette swap sides
-        assert!(pen_x(&right_dock) < palette_x(&right_dock));
-        assert!(pen_x(&left_dock) > palette_x(&left_dock));
+        // Assert 1: Pen and the name, which comes before it, swap sides
+        assert!(pen_x(&right_dock) > palette_x(&right_dock));
+        assert!(pen_x(&left_dock) < palette_x(&left_dock));
 
         // Act 2: collapsed pill anchor mirrors across safe_rect centre
         editor.apply(Command::ToggleToolbar);
@@ -5283,8 +5617,12 @@ mod tests {
             Some(Icon::ChevronRight)
         );
         assert_eq!(
-            dock_control_icon(DockControlKind::OpenPalette, DockEdge::Top, false),
-            Some(Icon::Overflow)
+            dock_control_icon(
+                DockControlKind::OpenPopover(ActivePopover::Drawing),
+                DockEdge::Top,
+                false
+            ),
+            Some(Icon::Drawing)
         );
 
         assert_collapse_chevrons_and_non_icon_controls(state, &editor);
@@ -5595,8 +5933,8 @@ mod tests {
             DockGroup::Navigation
         );
         assert_eq!(
-            dock_control_group(DockControlKind::OpenPalette),
-            DockGroup::Menu
+            dock_control_group(DockControlKind::OpenPopover(ActivePopover::Drawing)),
+            DockGroup::Drawing
         );
         assert_eq!(
             dock_control_group(DockControlKind::ToggleCollapse),
@@ -5730,7 +6068,6 @@ mod tests {
             DockControlKind::Redo,
             DockControlKind::PagePrev,
             DockControlKind::PageNext,
-            DockControlKind::OpenPalette,
             DockControlKind::ToggleCollapse,
         ] {
             assert_eq!(

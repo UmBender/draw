@@ -8,6 +8,7 @@ pub mod backend;
 pub mod command_palette;
 pub mod crash;
 pub mod diag;
+pub mod drawing_menu;
 pub mod drawing_store;
 pub mod drawings;
 pub mod drawings_screen;

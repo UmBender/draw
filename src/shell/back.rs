@@ -76,6 +76,9 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
         } else {
             BackLayer::Drawings
         }
+    } else if shell.renaming.is_some() {
+        // The field of the canvas takes every event, above the rest.
+        BackLayer::Menu
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
@@ -119,6 +122,7 @@ pub fn back(
                 screen.close_top();
             }
         }
+        BackLayer::Menu if shell.renaming.is_some() => shell.renaming = None,
         BackLayer::Menu if editor.palette().is_some() || editor.sheet().is_some() => {
             step_editor(editor, escape, effects);
         }
@@ -401,6 +405,25 @@ mod tests {
         assert_eq!(rig.back(), BackOutcome::Leave);
         assert_eq!(rig.open(), [false, true, false, true]);
         assert_eq!(rig.shell.drawings, Some(drawings_screen()));
+    }
+
+    #[test]
+    fn back_closes_the_rename_field_on_the_canvas() {
+        // Arrange: the field over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        let selected = rig.open();
+        rig.shell.renaming = Some(RenameField {
+            path: PathBuf::from("A.draw"),
+            text: "A".to_owned(),
+            error: None,
+        });
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+
+        // Act, Assert: only the field closes.
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.renaming, None);
+        assert_eq!(rig.open(), selected);
     }
 
     #[test]
