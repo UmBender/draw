@@ -3512,6 +3512,38 @@ mod tests {
     }
 
     #[test]
+    fn eraser_area_is_known_while_erasing() {
+        // Arrange
+        let mut ed = Editor::new();
+        assert_eq!(ed.eraser_area(), None, "the pen has none");
+
+        // Act: a right drag with the pen, made wide.
+        down(&mut ed, PointerButton::Right, 10.0, 20.0);
+        let grown = ed.set_eraser_radius(30.0);
+        move_to(&mut ed, 40.0, 50.0);
+        let erasing = ed.eraser_area();
+        up(&mut ed, PointerButton::Right, 40.0, 50.0);
+        let after = ed.eraser_area();
+        let set_when_idle = ed.set_eraser_radius(30.0);
+        ed.apply(Command::SetTool(Tool::Eraser));
+        let waiting = ed.eraser_area();
+
+        // Assert
+        let area = |radius, erasing| {
+            Some(EraserArea {
+                center: Vec2::new(40.0, 50.0),
+                radius,
+                erasing,
+            })
+        };
+        assert!(grown);
+        assert_eq!(erasing, area(30.0, true));
+        assert_eq!(after, None);
+        assert!(!set_when_idle);
+        assert_eq!(waiting, area(eraser::ERASER_TOLERANCE_PX, false));
+    }
+
+    #[test]
     fn left_drag_routes_to_active_tool() {
         for tool in Tool::ALL.into_iter().filter(|t| *t != Tool::Hand) {
             let mut ed = Editor::new();

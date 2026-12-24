@@ -12,6 +12,7 @@ pub mod drawing_menu;
 pub mod drawing_store;
 pub mod drawings;
 pub mod drawings_screen;
+pub mod eraser_pace;
 pub mod export;
 pub mod export_menu;
 pub mod file;

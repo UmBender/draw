@@ -254,7 +254,7 @@ mod tests {
     use crate::core::camera::Camera;
     use crate::core::clipboard::testkit::{Fixture, ellipse, filled_rect, line, ptr, rect};
     use crate::core::command::Tool;
-    use crate::core::geom::Vec2;
+    use crate::core::geom::{Vec2, approx_eq};
     use crate::core::palette::ColorId;
     use crate::core::shape::{Shape, ShapeText, Style, TextSlot};
     use crate::core::tools::Phase;
@@ -711,5 +711,157 @@ mod tests {
         // Assert
         assert_eq!(fx.ids(), vec![ids[0]]);
         assert_eq!(fx.shape(ids[0]), before);
+    }
+
+    // ---- T267 area ----------------------------------------------------------
+
+    /// One 60 Hz turn, in seconds.
+    const TURN: f32 = 1.0 / 60.0;
+
+    /// The radius after `turns` turns at `speed` px/s, from `radius`.
+    fn after(radius: f32, speed: f32, turns: usize) -> f32 {
+        (0..turns).fold(radius, |r, _| next_radius(r, speed * TURN, TURN))
+    }
+
+    #[test]
+    fn fast_motion_grows_the_radius() {
+        // A quarter of a second of a fast wipe.
+        let radius = after(ERASER_TOLERANCE_PX, 3000.0, 15);
+
+        assert!(radius > 0.9 * ERASER_MAX_RADIUS_PX, "{radius}");
+    }
+
+    #[test]
+    fn slow_motion_keeps_the_base_radius() {
+        let radius = after(ERASER_TOLERANCE_PX, 100.0, 120);
+
+        assert!(approx_eq(radius, ERASER_TOLERANCE_PX, 1e-4), "{radius}");
+    }
+
+    #[test]
+    fn stillness_shrinks_back_to_the_base() {
+        // Arrange
+        let wide = after(ERASER_TOLERANCE_PX, 3000.0, 30);
+
+        // Act
+        let soon = after(wide, 0.0, 3);
+        let later = after(wide, 0.0, 120);
+
+        // Assert: smoothly, and exactly to the base, so the app can sleep.
+        assert!(soon < wide && soon > 0.5 * wide, "{soon} of {wide}");
+        assert!(later <= ERASER_TOLERANCE_PX, "{later}");
+    }
+
+    #[test]
+    fn faster_motion_gives_a_larger_radius() {
+        let radii = [300.0, 600.0, 900.0, 1200.0].map(|v| after(ERASER_TOLERANCE_PX, v, 60));
+
+        assert!(radii.is_sorted_by(|a, b| a < b), "{radii:?}");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn next_radius_is_always_in_range(
+            radius in proptest::num::f32::ANY,
+            travel in proptest::num::f32::ANY,
+            dt in proptest::num::f32::ANY,
+        ) {
+            let next = next_radius(radius, travel, dt);
+
+            proptest::prop_assert!(
+                (ERASER_TOLERANCE_PX..=ERASER_MAX_RADIUS_PX).contains(&next),
+                "{next}"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_radius_reaches_further() {
+        for zoom in [0.5, 1.0, 2.0] {
+            // Arrange: a line 30 screen pixels below the path.
+            let y = 30.0 / zoom;
+            let (mut fx, ids) = Fixture::new(vec![line(0.0, y, 400.0, y)]);
+            fx.camera = Camera::new(Vec2::ZERO, zoom);
+            let mut state = State::default();
+
+            // Act
+            send(&mut state, &mut fx, Phase::Down, 50.0, 0.0);
+            send(&mut state, &mut fx, Phase::Move, 60.0, 0.0);
+            let narrow = preview(&state, &fx.view(Tool::Eraser)).hidden;
+            state.set_radius(35.0);
+            send(&mut state, &mut fx, Phase::Move, 70.0, 0.0);
+            let wide = preview(&state, &fx.view(Tool::Eraser)).hidden;
+
+            // Assert
+            assert_eq!(narrow, [], "zoom {zoom}");
+            assert_eq!(wide, ids, "zoom {zoom}");
+        }
+    }
+
+    #[test]
+    fn wide_fast_drag_leaves_no_gap() {
+        // Arrange: short lines along the path, near the edge of the circle.
+        let marks = (0..60u8).map(|i| {
+            let x = 100.0 + f32::from(i) * 7.0;
+            line(x, 38.0, x, 60.0)
+        });
+        let (mut fx, ids) = Fixture::new(marks.collect());
+        let mut state = State::default();
+
+        // Act: one jump over all of them.
+        send(&mut state, &mut fx, Phase::Down, 0.0, 0.0);
+        state.set_radius(ERASER_MAX_RADIUS_PX);
+        send(&mut state, &mut fx, Phase::Move, 600.0, 0.0);
+
+        // Assert
+        let hidden = preview(&state, &fx.view(Tool::Eraser)).hidden;
+        assert_eq!(hidden.len(), ids.len());
+    }
+
+    #[test]
+    fn changing_the_radius_marks_nothing() {
+        // Arrange
+        let (mut fx, _) = Fixture::new(vec![line(0.0, 20.0, 100.0, 20.0)]);
+        let mut state = State::default();
+        send(&mut state, &mut fx, Phase::Down, 50.0, 0.0);
+
+        // Act
+        let changed = state.set_radius(ERASER_MAX_RADIUS_PX);
+
+        // Assert
+        assert!(changed);
+        assert_eq!(preview(&state, &fx.view(Tool::Eraser)).hidden, []);
+    }
+
+    #[test]
+    fn press_starts_at_the_base_radius() {
+        // Arrange: a drag that ended wide.
+        let (mut fx, _) = three_lines();
+        let mut state = State::default();
+        send(&mut state, &mut fx, Phase::Down, 10.0, 100.0);
+        state.set_radius(ERASER_MAX_RADIUS_PX);
+        send(&mut state, &mut fx, Phase::Up, 10.0, 100.0);
+
+        // Act: 25 px from the nearest line.
+        send(&mut state, &mut fx, Phase::Down, 10.0, 75.0);
+
+        // Assert
+        assert!(approx_eq(state.radius(), ERASER_TOLERANCE_PX, 1e-6));
+        assert_eq!(preview(&state, &fx.view(Tool::Eraser)).hidden, []);
+    }
+
+    #[test]
+    fn clear_drag_keeps_the_base_radius() {
+        // Arrange
+        let (mut fx, _) = Fixture::new(vec![filled_rect(0.0, 0.0, 100.0, 100.0)]);
+        let mut state = State::default();
+        send(&mut state, &mut fx, Phase::Down, 50.0, 50.0);
+
+        // Act
+        let changed = state.set_radius(ERASER_MAX_RADIUS_PX);
+
+        // Assert
+        assert!(!changed);
+        assert!(approx_eq(state.radius(), ERASER_TOLERANCE_PX, 1e-6));
     }
 }
