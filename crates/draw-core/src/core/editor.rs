@@ -1694,6 +1694,25 @@ impl Editor {
         self.set_background(Some(image))
     }
 
+    /// [`Editor::set_dark_paper`] on every page with an image; the page shown
+    /// stays. Returns whether anything changed.
+    pub fn set_dark_paper_on_all(&mut self, dark: bool) -> bool {
+        todo!()
+    }
+
+    /// Adds a page with a background image at place `at` without showing it
+    /// and without an undo step (ADR-T254-1). `false` at [`PAGE_LIMIT`] or
+    /// for a place past the end.
+    pub fn insert_image_page(&mut self, at: usize, image: BackgroundImage, camera: Camera) -> bool {
+        todo!()
+    }
+
+    /// Gives the blank page `page` a background image without an undo step
+    /// (ADR-T254-1). `false` when there is no such page or it is not blank.
+    pub fn fill_blank_page(&mut self, page: usize, image: BackgroundImage, camera: Camera) -> bool {
+        todo!()
+    }
+
     /// Sets an initial background image on the active page without adding an
     /// undo entry (T228, ADR-T228-1).
     pub fn load_background(&mut self, background: BackgroundImage) {

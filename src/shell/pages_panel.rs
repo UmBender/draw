@@ -128,6 +128,10 @@ pub enum PagesRequest {
     ToggleDots,
     /// Remove the background image of the current page.
     ClearBackground,
+    /// Show the image of the current page as dark paper, or as it is (T254).
+    DarkPaper(bool),
+    /// The same for every page with an image (T254).
+    DarkPaperAll(bool),
     /// Close the panel.
     Close,
 }
@@ -378,6 +382,10 @@ pub struct PanelLayout {
     pub dots: Aabb,
     /// *Remove the background image*, when the current page has one.
     pub clear_background: Option<Aabb>,
+    /// *Dark paper*, when the current page has an image (T254).
+    pub dark_page: Option<Aabb>,
+    /// *On all pages*, when some page has an image (T254).
+    pub dark_all: Option<Aabb>,
 }
 
 /// Where `panel` puts everything.
@@ -431,6 +439,8 @@ pub fn layout(
         menu,
         dots,
         clear_background,
+        dark_page: None,
+        dark_all: None,
     }
 }
 

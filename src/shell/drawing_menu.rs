@@ -67,6 +67,8 @@ pub enum DrawingMenuAction {
     New,
     /// Show the drawings screen.
     AllDrawings,
+    /// Add the pages of a PDF (T254).
+    AddPdf,
     /// Copy the drawing.
     Duplicate,
     /// Fit all content in view.
@@ -81,10 +83,11 @@ pub enum DrawingMenuAction {
 
 impl DrawingMenuAction {
     /// The rows of the menu, in order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Rename,
         Self::New,
         Self::AllDrawings,
+        Self::AddPdf,
         Self::Duplicate,
         Self::FitToScreen,
         Self::Settings,
@@ -99,6 +102,7 @@ impl DrawingMenuAction {
             Self::Rename => "Rename",
             Self::New => "New drawing",
             Self::AllDrawings => "All drawings",
+            Self::AddPdf => "Add PDF pages",
             Self::Duplicate => "Duplicate",
             Self::FitToScreen => "Fit to screen",
             Self::Settings => "Settings",
@@ -114,6 +118,7 @@ impl DrawingMenuAction {
             Self::Rename => Icon::Rename,
             Self::New => Icon::Plus,
             Self::AllDrawings => Icon::Drawings,
+            Self::AddPdf => Icon::Pdf,
             Self::Duplicate => Icon::Duplicate,
             Self::FitToScreen => Icon::FitView,
             Self::Settings => Icon::Settings,
@@ -206,6 +211,7 @@ pub fn choose(
         }
         DrawingMenuAction::New => shell.drawing_asked = Some(ScreenRequest::New),
         DrawingMenuAction::AllDrawings => shell.drawings_asked = true,
+        DrawingMenuAction::AddPdf => todo!(),
         DrawingMenuAction::FitToScreen => {
             apply_and_report(editor, shell, Command::FitView, effects);
         }

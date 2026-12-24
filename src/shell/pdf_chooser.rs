@@ -1,6 +1,309 @@
 //! Solving a list in PDF: its pages are chosen, then they join a drawing one
 //! at a time (ADR-T254-1).
 
+use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
+use std::time::Instant;
+
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+use draw_sys::android::pdf::{PdfId, PdfInfo};
+use draw_sys::platform::Platform;
+
+use crate::core::background::{BackgroundError, BackgroundImage, DecodedImage};
+use crate::core::camera::Camera;
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::shell::app::TabletShell;
+use crate::shell::drawing_store::DrawingStore;
+use crate::shell::pdf_source::PdfSource;
+use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::DockEdge;
+
+/// The width of a PDF page on the canvas, in world units.
+pub const PAGE_WIDTH: f32 = 480.0;
+
+/// Where a PDF was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PdfEntry {
+    /// *Open PDF* on the Drawings screen.
+    Drawings,
+    /// *Add PDF pages* in the drawing menu.
+    Canvas,
+}
+
+/// The drawing that gets the pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PdfTarget {
+    /// A new drawing, named after the file.
+    NewDrawing,
+    /// The open drawing, after the current page.
+    ThisDrawing,
+}
+
+/// What the chooser asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChooserRequest {
+    /// Add the ticked pages.
+    Confirm,
+    /// Close and add nothing.
+    Cancel,
+}
+
+/// A finger that is down on the chooser.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Press {
+    start: Vec2,
+    scroll: f32,
+    moved: bool,
+}
+
+/// The screen where the pages of a PDF are chosen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfChooser {
+    /// The open document.
+    pub doc: PdfId,
+    /// Its name and pages.
+    pub info: PdfInfo,
+    /// Whether each page is chosen.
+    pub ticked: Vec<bool>,
+    /// The drawing that gets the pages.
+    pub target: PdfTarget,
+    /// How far the grid is scrolled.
+    pub scroll: f32,
+    press: Option<Press>,
+}
+
+impl PdfChooser {
+    /// Every page ticked; the target follows `entry`.
+    #[must_use]
+    pub fn new(doc: PdfId, info: PdfInfo, entry: PdfEntry) -> Self {
+        todo!()
+    }
+
+    /// The ticked pages, from 0, in order.
+    #[must_use]
+    pub fn chosen(&self) -> Vec<usize> {
+        todo!()
+    }
+
+    /// Handles an event: whether to draw again, and what is asked for.
+    pub fn handle(
+        &mut self,
+        event: &InputEvent,
+        viewport: Vec2,
+        insets: SafeInsets,
+    ) -> (bool, Option<ChooserRequest>) {
+        todo!()
+    }
+
+    /// Forgets the finger that is down.
+    pub fn cancel_press(&mut self) {
+        self.press = None;
+    }
+}
+
+/// Where everything of the chooser is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChooserLayout {
+    /// The whole chooser.
+    pub frame: Aabb,
+    /// The part where the grid shows.
+    pub clip: Aabb,
+    /// The largest scroll.
+    pub max_scroll: f32,
+    /// The pages that meet `clip`, from 0, and their places.
+    pub cards: Vec<(usize, Aabb)>,
+    /// *All*.
+    pub all: Aabb,
+    /// *None*.
+    pub none: Aabb,
+    /// *New drawing*.
+    pub new_drawing: Aabb,
+    /// *This drawing*.
+    pub this_drawing: Aabb,
+    /// *Cancel*.
+    pub cancel: Aabb,
+    /// The button that adds the pages.
+    pub confirm: Aabb,
+}
+
+/// Where `chooser` puts everything.
+#[must_use]
+pub fn layout(chooser: &PdfChooser, viewport: Vec2, insets: SafeInsets) -> ChooserLayout {
+    todo!()
+}
+
+/// Pages on their way into the drawing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfImport {
+    /// The open document.
+    pub doc: PdfId,
+    /// The name of the file.
+    pub name: String,
+    /// The chosen pages of the PDF, from 0.
+    pub pages: Vec<usize>,
+    /// How many of them are dealt with, failed ones included.
+    pub done: usize,
+    /// The pages of the PDF that failed, from 0.
+    pub failed: Vec<usize>,
+    /// The place of the next page in the drawing.
+    pub next_at: usize,
+}
+
+/// Where the flow of a PDF stands.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum PdfFlow {
+    /// No PDF.
+    #[default]
+    Idle,
+    /// The picker is open.
+    Opening(PdfId, PdfEntry),
+    /// The pages are being chosen.
+    Choosing(PdfChooser),
+    /// The pages are being added.
+    Importing(PdfImport),
+}
+
+impl PdfFlow {
+    /// Goes to [`PdfFlow::Idle`] and returns the document to close.
+    pub fn stop(&mut self) -> Option<PdfId> {
+        todo!()
+    }
+}
+
+/// The pages of `chosen` that fit the target, and the message when some do not.
+#[must_use]
+pub fn pages_that_fit(
+    chosen: &[usize],
+    editor: &Editor,
+    target: PdfTarget,
+) -> (Vec<usize>, Option<String>) {
+    todo!()
+}
+
+/// The camera that shows `page` with room to write beside it.
+#[must_use]
+pub fn pdf_page_view(page: Aabb, viewport: Vec2, insets: SafeInsets, dock: DockEdge) -> Camera {
+    todo!()
+}
+
+/// The background of page `page` (from 0) of the PDF `name`.
+///
+/// # Errors
+///
+/// When `png` is not an image that can be a background.
+pub fn pdf_page_image(
+    png: Vec<u8>,
+    name: &str,
+    page: usize,
+) -> Result<BackgroundImage, BackgroundError> {
+    todo!()
+}
+
+/// Puts the next page of `import` in the drawing; `false` when it does not fit.
+pub fn place(
+    editor: &mut Editor,
+    import: &mut PdfImport,
+    image: BackgroundImage,
+    camera: Camera,
+) -> bool {
+    todo!()
+}
+
+/// What the loop keeps to serve a PDF.
+#[derive(Debug)]
+pub struct PdfDesk {
+    source: PdfSource,
+    /// Decoded previews that wait to be uploaded, by page.
+    pub ready: VecDeque<(usize, DecodedImage)>,
+}
+
+impl PdfDesk {
+    /// A desk over the files of `files_dir`.
+    #[must_use]
+    pub fn new(files_dir: Option<&Path>) -> Self {
+        todo!()
+    }
+
+    /// Does what the shell asks and takes what arrived; `true` to draw again.
+    pub fn step<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        store: Option<&mut DrawingStore>,
+        editor: &mut Editor,
+        files_dir: Option<&Path>,
+        now: Instant,
+    ) -> bool {
+        todo!()
+    }
+
+    /// Whether the loop has to come back.
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        todo!()
+    }
+}
+
+/// The preview textures of one document.
+pub struct PdfPreviews<G: Gpu> {
+    doc: Option<PdfId>,
+    textures: BTreeMap<usize, G::Texture>,
+}
+
+impl<G: Gpu> PdfPreviews<G> {
+    /// No previews.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            doc: None,
+            textures: BTreeMap::new(),
+        }
+    }
+
+    /// How many previews are uploaded.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.textures.len()
+    }
+
+    /// Whether there is none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.textures.is_empty()
+    }
+
+    /// Uploads one of `ready`, dropping all when `doc` changes; `true` when
+    /// one was uploaded.
+    pub fn step(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        doc: PdfId,
+        ready: &mut VecDeque<(usize, DecodedImage)>,
+    ) -> bool {
+        todo!()
+    }
+}
+
+impl<G: Gpu> Default for PdfPreviews<G> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Draws the chooser.
+pub fn draw<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    chooser: &PdfChooser,
+    previews: &PdfPreviews<G>,
+    editor: &Editor,
+    insets: SafeInsets,
+) {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -297,7 +600,9 @@ mod tests {
                 .platform
                 .pdf
                 .deliver_open(doc.get(), PdfOpen::Done(info(pages)));
-            self.until("chooser", |rig| matches!(rig.shell.pdf, PdfFlow::Choosing(_)));
+            self.until("chooser", |rig| {
+                matches!(rig.shell.pdf, PdfFlow::Choosing(_))
+            });
             doc
         }
 
@@ -394,10 +699,7 @@ mod tests {
     fn failed_or_cancelled_opening_goes_back() {
         let mut rig = Rig::new("cancelled");
         let doc = rig.ask(PdfEntry::Canvas);
-        let _ = rig
-            .platform
-            .pdf
-            .deliver_open(doc.get(), PdfOpen::Cancelled);
+        let _ = rig.platform.pdf.deliver_open(doc.get(), PdfOpen::Cancelled);
         rig.step();
         assert_eq!(rig.shell.pdf, PdfFlow::Idle);
         assert!(rig.shell.messages.message().is_none());
@@ -411,7 +713,10 @@ mod tests {
         rig.step();
         assert_eq!(rig.shell.pdf, PdfFlow::Idle);
         let (kind, text) = rig.text();
-        assert!(kind == MessageKind::Failed && text.contains("no room"), "{text}");
+        assert!(
+            kind == MessageKind::Failed && text.contains("no room"),
+            "{text}"
+        );
     }
 
     // ---- AC-2 chooser -------------------------------------------------------
@@ -568,7 +873,12 @@ mod tests {
         editor.apply(Command::GoToPage(0));
         let mut import = import(2, 0);
         for page in [0, 1] {
-            assert!(place(&mut editor, &mut import, image(page), Camera::default()));
+            assert!(place(
+                &mut editor,
+                &mut import,
+                image(page),
+                Camera::default()
+            ));
         }
         assert_eq!(sources(&editor), [1, 2, 0]);
         assert_eq!((import.done, import.next_at), (2, 2));
@@ -631,7 +941,11 @@ mod tests {
             assert!(found.min.y >= safe.min.y && found.min.y < safe.center().y);
         }
         let bad = Vec2::new(f32::NAN, 800.0);
-        for (page, view) in [(page(679.0), Vec2::ZERO), (page(679.0), bad), (page(0.0), VIEW)] {
+        for (page, view) in [
+            (page(679.0), Vec2::ZERO),
+            (page(679.0), bad),
+            (page(0.0), VIEW),
+        ] {
             let camera = pdf_page_view(page, view, SafeInsets::default(), DockEdge::Top);
             assert_eq!(camera, Camera::default());
         }

@@ -75,6 +75,7 @@ use crate::shell::page_images::PageImages;
 use crate::shell::pages_panel::{self, PageMenuAction, PagePreviews, PagesPanel, PagesRequest};
 #[cfg(target_os = "android")]
 use crate::shell::paths::{android_dirs, set_android_dirs};
+use crate::shell::pdf_chooser::{ChooserRequest, PdfEntry, PdfFlow};
 use crate::shell::render::{
     self, Batch, CtxSink, TextStats, hex_color, hex_color_alpha, rgba_color,
 };
@@ -89,6 +90,7 @@ use crate::shell::toolbar::{self, Route};
 use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
+use draw_sys::android::pdf::PdfId;
 use draw_sys::android::storage::{FileOutcome, FileRequest, FileRequestError, FileRequestId};
 
 /// Width of the text caret in pixels.
@@ -2496,6 +2498,14 @@ pub struct TabletShell {
     pub drawings_asked: bool,
     /// What waits has to be written, until the loop does it (T248).
     pub save_asked: bool,
+    /// Where the flow of a PDF stands (T254).
+    pub pdf: PdfFlow,
+    /// A PDF was asked for, until the loop opens the picker (T254).
+    pub pdf_asked: Option<PdfEntry>,
+    /// The document the loop closes next (T254).
+    pub pdf_closing: Option<PdfId>,
+    /// What the chooser asked for, until the loop does it (T254).
+    pub pdf_answer: Option<ChooserRequest>,
 }
 
 /// An export handed to the platform, until its result arrives (T244).
@@ -2639,6 +2649,10 @@ impl TabletShell {
             pages: None,
             drawings_asked: false,
             save_asked: false,
+            pdf: PdfFlow::Idle,
+            pdf_asked: None,
+            pdf_closing: None,
+            pdf_answer: None,
         }
     }
 
@@ -2747,6 +2761,7 @@ fn dispatch_pages(
             shell.pages = Some(panel);
             return true;
         }
+        Some(PagesRequest::DarkPaper(_) | PagesRequest::DarkPaperAll(_)) => todo!(),
         Some(PagesRequest::Menu(action, page)) => (action, page),
     };
     let on_page = |action| Command::Page(action, Some(page));

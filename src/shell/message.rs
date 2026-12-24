@@ -44,6 +44,8 @@ pub enum MessageAction {
     ExportAgain(ExportRequest),
     /// Bring the deleted drawing back (T247).
     RestoreDrawing,
+    /// Stop adding the pages of a PDF (T254).
+    StopPdf,
 }
 
 impl MessageAction {
@@ -56,6 +58,7 @@ impl MessageAction {
             | Self::ExportPngAgain
             | Self::ExportSvgAgain
             | Self::ExportAgain(_) => "Try again",
+            Self::StopPdf => "Stop",
         }
     }
 
@@ -67,7 +70,7 @@ impl MessageAction {
             Self::SaveAgain => Some(Command::SaveFile),
             Self::ExportPngAgain => Some(Command::ExportView),
             Self::ExportSvgAgain => Some(Command::ExportSvg),
-            Self::ExportAgain(_) | Self::RestoreDrawing => None,
+            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf => None,
         }
     }
 }
@@ -168,6 +171,12 @@ impl Message {
     #[must_use]
     pub fn save_failed(reason: &str) -> Self {
         Self::failure("Could not save", reason).with_action(MessageAction::SaveAgain)
+    }
+
+    /// Page `done` of `total` of a PDF is being added; stays, with *Stop*.
+    #[must_use]
+    pub fn pdf_progress(done: usize, total: usize) -> Self {
+        todo!()
     }
 
     /// How the export of a `format` file went; `again` retries it.

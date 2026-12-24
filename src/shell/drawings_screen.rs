@@ -62,6 +62,8 @@ pub enum ScreenRequest {
     Delete(PathBuf),
     /// Bring a deleted drawing back.
     Restore(Trashed),
+    /// Pick a PDF to add its pages (T254).
+    OpenPdf,
 }
 
 /// A row of the menu of a card.
@@ -514,6 +516,8 @@ pub struct RenameLayout {
 pub struct ScreenLayout {
     /// *New drawing*.
     pub new_button: Aabb,
+    /// *Open PDF* (T254).
+    pub pdf_button: Aabb,
     /// The area the grid shows in.
     pub clip: Aabb,
     /// Cards in a row.
@@ -547,6 +551,7 @@ pub fn layout(screen: &DrawingsScreen, viewport: Vec2, insets: SafeInsets) -> Sc
         .map(|index| grid.menu(grid.card(index, screen.scroll, false).more));
     ScreenLayout {
         new_button: grid.new_button,
+        pdf_button: Aabb::from_corners(Vec2::ZERO, Vec2::ZERO),
         clip: grid.clip,
         columns: grid.columns,
         max_scroll: grid.max_scroll,
@@ -601,6 +606,7 @@ pub fn serve(
         ScreenRequest::Open(path) => store.switch(editor, Some(&path)).map(|()| {
             shell.drawings = None;
         }),
+        ScreenRequest::OpenPdf => todo!(),
         ScreenRequest::New => store.switch(editor, None).map(|()| {
             editor.apply(Command::SetTool(Tool::Pen));
             shell.drawings = None;
