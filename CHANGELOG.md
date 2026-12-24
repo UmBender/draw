@@ -8,6 +8,8 @@ All notable changes to draw are listed here. The format follows
 
 ### Added
 
+- With the mouse or a pen tablet, keep still at the end of a stroke to turn
+  it into a line, a rectangle or an ellipse. `Ctrl+Z` gives the stroke back.
 - The diagnostics log sums the session into segments (zoom band, tool,
   page, document size) with frame time percentiles, and `Ctrl+Shift+M`
   drops a numbered mark that starts a new segment.
@@ -134,6 +136,8 @@ All notable changes to draw are listed here. The format follows
 
 ### Fixed
 
+- On Linux, draw now wakes by itself to save after a pause and to hide a
+  message whose time is over.
 - On Android, a drawing of hundreds of PDF pages no longer closes draw when
   the drawings screen opens. It opens, saves and turns pages much faster,
   and a PDF converts several times faster.

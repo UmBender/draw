@@ -1,7 +1,7 @@
 ---
 id: T275
 title: Hold to shape on the desktop
-status: review
+status: done
 wave: 140
 branch: task/T275-hold-to-shape-on-the-desktop
 depends_on: [T230, T268]
