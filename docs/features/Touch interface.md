@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -33,13 +33,16 @@ desktop UI unchanged when tablet mode is off.
 | Reset zoom, fit view, or pin the minimap | In the wide top dock, tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`); other docks have no zoom pill, so use **Fit** or **Reset view** in the command list |
 | Export the drawing | Tap **Export** on the dock, choose what (**This page**, **On screen**, **Selection**) and the format (**PNG**, with optional **Transparent background**, **SVG** or **.draw**), then **Save to gallery** (PNG only), **Save to folder…** or **Share…** |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
-| Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode) |
+| Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode). The opposite corner stays, an image keeps its proportions, and one drag is one undo. A finger takes the corners of a selected image also when `Finger draws` is off |
+| Act on a selected image | With one image selected, the selection bar has `Duplicate`, `Copy`, **Crop**, **Dark paper**, `Lock`, `Delete` and `⋯`. **Dark paper** shows as on while the image is dark |
+| Crop an image | Tap **Crop**: the whole image shows, with what is cut dimmed. Drag the four side handles, then **Done** (`Enter`) applies it as one undo step. **Whole image** brings back everything; **Cancel**, `Escape` or **Back** leave the image as it was. Two fingers still pan and zoom |
+| Unlock an image | With the select tool, tap a locked image and then **Unlock** in the message: it unlocks that image and selects it. Drawing over a locked image just draws |
 | Read what an action did | A message at the bottom reports a failed save, a cleared or deleted page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the drawing menu | Tap the name of the drawing at the start of the dock (an icon in split screen, on a side dock and where there is no room): **Rename** (the row with the name), **New drawing**, **All drawings**, **Duplicate** (needs a file; the open drawing stays open), **Fit to screen**, **Settings** and **All commands**. Under the name it says *Saved*, or why it is not saved, with **Try again**; there is no Save button |
 | Change the settings | **Settings** in the drawing menu: `Finger draws`, dock edge and handedness |
 | Run any command by touch | **All commands** in the drawing menu: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in **Settings** |
-| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
+| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field or crop of an image, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
 | Insert TeX symbols while typing | Use the bar above the keyboard: `$`, `$$`, `\`, `{ }`, `^`, `_`, `\frac`, `\sum`, `\int`, `αβ` (more symbols, and the keys that do not fit), `A−` / `A+`, Paste, **Cancel** and **Done** |
 | Find, open or start a drawing (Android) | Press **Back** on the canvas: cards show preview, name, date and pages, newest first, the open one ringed. Tap a card to open it, or **New drawing** for an empty one with the pen; drag to scroll |
@@ -63,6 +66,13 @@ desktop UI unchanged when tablet mode is off.
   `dispatch_with_shell` snaps a matching `PointerDown` to the handle centre so
   `draw-core` starts corner resizing without inflating desktop's `10 px` hit
   boxes.
+- **Crop and locked images (`src/shell/image_edit.rs`, `src/shell/app.rs`):**
+  the pending crop is a `CropEdit` in `TabletShell`, so the document changes only
+  on **Done**, by `Editor::crop_image`. While it is open it takes every event but
+  resize and scroll, and replaces the dock, the page buttons and the selection
+  bar. `Crop::whole_box` and `Crop::shown_box` keep the scale, and the image data
+  is never cut. A tap on a locked image makes a `Message::image_locked`, whose
+  button calls `Editor::unlock_image`.
 - **Safe insets & Android gesture exclusion (`src/shell/tablet_ui.rs`):**
   `safe_rect` clamps `draw_sys::android::lifecycle::SafeInsets` against the
   viewport (sanitizing negative, non-finite, or overlapping insets), and every
@@ -156,6 +166,10 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 
 ## Limits
 
+- Images are not rotated. A cropped image keeps the cut parts in the file, so
+  cropping does not make it smaller.
+- Only a locked image says that it is locked; other locked shapes stay silent
+  until [[T263 Canvas menu on a long press]].
 - The export panel writes one page at a time: no all-pages or PDF export, no
   preview and no *Copy image*.
 - *On screen* has no transparent background: it is the picture on the screen.

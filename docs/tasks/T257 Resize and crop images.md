@@ -1,7 +1,7 @@
 ---
 id: T257
 title: Resize and crop images
-status: in-progress
+status: review
 wave: 127
 branch: task/T257-resize-and-crop-images
 depends_on: [T256]
@@ -206,7 +206,7 @@ crop is open, right after `renaming`; `back` drops a stale crop first, then clos
 - [x] models — `feat(T257): …`
 - [x] behaviour — `feat(T257): …`
 - [x] quality — `chore(T257): …`
-- [ ] docs — `docs(T257): …`
+- [x] docs — `docs(T257): …`
 
 ## Learning path
 
@@ -243,3 +243,6 @@ No tutorial: modes of the shell and shared images were already taught.
   to `serve_route`. Two clippy lints inside the tests stopped the gate, fixed without
   touching an assertion: a needless `clone` of a `Command` in `image_edit.rs`, and an
   `expect(clippy::too_many_lines)` on the table of the image bar in `tablet_ui.rs`.
+- 2026-12-24 — Docs: [[Touch interface]] updated, status `review`. To check by hand on
+  the tablet: resize and crop an image with pen and finger (also with *Finger draws*
+  off), Back while cropping, the look of the dimmed image, and *Unlock* on a locked one.
