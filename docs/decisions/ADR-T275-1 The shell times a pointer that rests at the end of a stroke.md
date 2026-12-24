@@ -32,8 +32,8 @@ the loop of the desktop sleeps while the pointer rests.
 2. **It does what the router does**: ends the stroke, then
    `Command::RecognizeShape`, then the pulse. So `Ctrl+Z` gives the stroke back.
 3. **A stroke that is no shape goes on.** It is looked at once for each rest.
-4. **The loop is woken once**, with `Platform::wake_within`. Windows has no timed
-   wake, so there the loop runs until the time is over.
+4. **The loop is woken once**, with `Platform::wake_within`, which Windows
+   gets too: its wait already takes a limit.
 
 ## Alternatives considered
 

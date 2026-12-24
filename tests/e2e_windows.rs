@@ -324,6 +324,7 @@ fn step_to_simulated(step: &Step, state: &mut PointerState) -> Vec<WinInput> {
                 horizontal: false,
             }]
         }
+        Step::Wait(ms) => vec![WinInput::Wait(*ms)],
         Step::Output(..) | Step::Checkpoint(_) | Step::EndKeyboard | Step::Clipboard(_) => {
             Vec::new()
         }
@@ -893,7 +894,7 @@ mod windows_runner {
                     .map_err(|e| format!("write clipboard: {e}")),
                 Step::Output(w, h) => self.resize((*w, *h)),
                 Step::EndKeyboard => Err("end-keyboard needs Wayland".to_owned()),
-                Step::Type(_) | Step::Pointer(_) | Step::Wheel(_) => {
+                Step::Type(_) | Step::Pointer(_) | Step::Wheel(_) | Step::Wait(_) => {
                     for event in step_to_simulated(step, &mut self.pointer) {
                         self.send(event)?;
                     }

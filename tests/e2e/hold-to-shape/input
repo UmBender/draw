@@ -1,0 +1,28 @@
+# A line held still becomes a shape; a scribble over it then erases it (T275).
+sections document history
+key d
+move 300 300
+press
+move 330 301
+move 360 303
+move 400 302
+wait 600
+release
+checkpoint held
+move 290 270
+press
+move 299 335
+move 308 270
+move 317 335
+move 326 270
+move 335 335
+move 344 270
+move 353 335
+move 362 270
+move 371 335
+move 380 270
+move 389 335
+move 398 270
+move 407 335
+release
+close
