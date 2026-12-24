@@ -32,7 +32,8 @@ pub fn label_new(shape: Shape, helpers: &Helpers) -> Shape {
         | Shape::Rect { .. }
         | Shape::Ellipse { .. }
         | Shape::Grid { .. }
-        | Shape::Text { .. } => shape,
+        | Shape::Text { .. }
+        | Shape::Image { .. } => shape,
     }
 }
 

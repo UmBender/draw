@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::core::geom::{Aabb, Vec2};
+use crate::core::image::ImageData;
 
 /// Maximum accepted width or height of a background image, in pixels.
 pub const MAX_BACKGROUND_SIDE: u32 = 8192;
@@ -71,6 +72,13 @@ pub struct ImageKey {
     dark: bool,
 }
 
+impl ImageKey {
+    /// The key of the image `png`, as dark paper or as it is.
+    pub(super) const fn new(png: Arc<[u8]>, dark: bool) -> Self {
+        Self { png, dark }
+    }
+}
+
 impl PartialEq for ImageKey {
     fn eq(&self, other: &Self) -> bool {
         self.dark == other.dark && Arc::ptr_eq(&self.png, &other.png)
@@ -131,19 +139,13 @@ pub fn nearby_pages(current: usize, count: usize) -> impl Iterator<Item = usize>
 /// layer which texture is that of the image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackgroundImage {
-    /// Validated PNG bytes, preserved verbatim for canonical `.draw` and SVG
-    /// output.
-    png: Arc<[u8]>,
+    /// Validated PNG, preserved verbatim for canonical `.draw` and SVG
+    /// output, with its size (`1..=MAX_BACKGROUND_SIDE` on each side).
+    data: ImageData,
     /// Whether the image is shown as dark paper.
     dark: bool,
-    /// Whether every pixel is opaque.
-    opaque: bool,
     /// The file and page the image was made from, if known.
     source: Option<PageSource>,
-    /// Image width in pixels (`1..=MAX_BACKGROUND_SIDE`).
-    width: u32,
-    /// Image height in pixels (`1..=MAX_BACKGROUND_SIDE`).
-    height: u32,
     /// World-space top-left corner of the image.
     origin: Vec2,
     /// World units per image pixel (strictly positive and finite).
@@ -179,9 +181,9 @@ impl BackgroundImage {
         if !(origin.is_finite() && scale.is_finite() && scale > 0.0) {
             return Err(BackgroundError::NonFiniteGeometry);
         }
-        let (width, height, rgba) = decode_png(&png)?;
-        let max_x = origin.x + (width as f32) * scale;
-        let max_y = origin.y + (height as f32) * scale;
+        let data = ImageData::from_png(png)?;
+        let max_x = origin.x + (data.width() as f32) * scale;
+        let max_y = origin.y + (data.height() as f32) * scale;
         if !(max_x.is_finite()
             && max_y.is_finite()
             && (max_x - origin.x).is_finite()
@@ -189,30 +191,32 @@ impl BackgroundImage {
         {
             return Err(BackgroundError::NonFiniteGeometry);
         }
-        let opaque = rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
         Ok(Self {
-            png: Arc::from(png),
+            data,
             dark: false,
-            opaque,
             source: None,
-            width,
-            height,
             origin,
             scale,
             locked,
         })
     }
 
+    /// The image itself, which an image shape can share (ADR-T255-1).
+    #[must_use]
+    pub const fn data(&self) -> &ImageData {
+        &self.data
+    }
+
     /// Image width in pixels.
     #[must_use]
     pub const fn width(&self) -> u32 {
-        self.width
+        self.data.width()
     }
 
     /// Image height in pixels.
     #[must_use]
     pub const fn height(&self) -> u32 {
-        self.height
+        self.data.height()
     }
 
     /// World-space top-left corner of the image.
@@ -237,8 +241,8 @@ impl BackgroundImage {
     #[must_use]
     pub fn bounds(&self) -> Aabb {
         let max = Vec2::new(
-            self.origin.x + (self.width as f32) * self.scale,
-            self.origin.y + (self.height as f32) * self.scale,
+            self.origin.x + (self.width() as f32) * self.scale,
+            self.origin.y + (self.height() as f32) * self.scale,
         );
         Aabb::from_corners(self.origin, max)
     }
@@ -260,7 +264,7 @@ impl BackgroundImage {
     /// Validated PNG bytes.
     #[must_use]
     pub fn png_bytes(&self) -> &[u8] {
-        &self.png
+        self.data.png_bytes()
     }
 
     /// The same image shown as dark paper, or as it is.
@@ -294,7 +298,7 @@ impl BackgroundImage {
     pub fn paper(&self) -> Option<[u8; 4]> {
         let white = [255; 4];
         let paper = if self.dark { dark_pixel(white) } else { white };
-        self.opaque.then_some(paper)
+        self.data.is_opaque().then_some(paper)
     }
 
     /// Whether the image has a flag or a source, which only the newer file
@@ -306,10 +310,7 @@ impl BackgroundImage {
     /// Which pixels the image has.
     #[must_use]
     pub fn key(&self) -> ImageKey {
-        ImageKey {
-            png: Arc::clone(&self.png),
-            dark: self.dark,
-        }
+        self.data.key(self.dark)
     }
 
     /// The pixels of the image, with dark paper applied.
@@ -319,25 +320,14 @@ impl BackgroundImage {
     /// Returns [`BackgroundError`] if the PNG cannot be decoded, which
     /// [`BackgroundImage::from_png`] has checked.
     pub fn decode(&self) -> Result<DecodedImage, BackgroundError> {
-        let (width, height, mut rgba) = decode_png(&self.png)?;
-        if self.dark {
-            for pixel in rgba.as_chunks_mut::<4>().0 {
-                *pixel = dark_pixel(*pixel);
-            }
-        }
-        Ok(DecodedImage {
-            key: self.key(),
-            width,
-            height,
-            rgba,
-        })
+        self.data.decode(self.dark)
     }
 
     /// Estimated heap bytes held by the PNG and the name of the source.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
         let name = self.source.as_ref().map_or(0, |source| source.name.len());
-        self.png.len().saturating_add(name)
+        self.data.png_bytes().len().saturating_add(name)
     }
 
     /// Test helper to construct a copy with unchecked (e.g. non-finite)
@@ -353,8 +343,13 @@ impl BackgroundImage {
     }
 }
 
+/// Whether every pixel of `rgba` is opaque.
+pub(super) fn is_opaque(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255)
+}
+
 /// Decodes `png` within the limits: its width, height and RGBA8 pixels.
-fn decode_png(png: &[u8]) -> Result<(u32, u32, Vec<u8>), BackgroundError> {
+pub(super) fn decode_png(png: &[u8]) -> Result<(u32, u32, Vec<u8>), BackgroundError> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.set_limits(png::Limits {
         bytes: 128 * 1024 * 1024,

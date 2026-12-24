@@ -140,7 +140,8 @@ pub fn tessellate_at(shape: &Shape, zoom: f32) -> Mesh {
                 b.solid_rect(Aabb::from_corners(p, q).expand(half), color);
             }
         }
-        Shape::Text { .. } => {}
+        // Images are drawn from T256 on.
+        Shape::Text { .. } | Shape::Image { .. } => {}
     }
     b.mesh
 }

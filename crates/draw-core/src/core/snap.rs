@@ -475,7 +475,7 @@ impl Targets {
                 }
                 Shape::Stroke { .. } => {}
                 // Edges and centre only: a text box is no size to match.
-                Shape::Text { .. } => {
+                Shape::Text { .. } | Shape::Image { .. } => {
                     let bounds = shape.bounds();
                     let (x0, x1, y0, y1) = (bounds.min.x, bounds.max.x, bounds.min.y, bounds.max.y);
                     for x in [x0, x1, midpoint(x0, x1)] {

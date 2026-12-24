@@ -10,6 +10,7 @@ pub mod editor;
 pub mod file;
 pub use draw_types::geom;
 pub mod history;
+pub mod image;
 pub mod input;
 pub mod keymap;
 pub mod laser;

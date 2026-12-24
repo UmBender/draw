@@ -169,6 +169,9 @@ impl Transaction {
             .iter()
             .map(|edit| match edit {
                 Edit::Insert { shape, .. } | Edit::Remove { shape, .. } => shape.heap_bytes(),
+                // The document, or the edit that removed the image, counts
+                // the bytes already (ADR-T255-1).
+                Edit::Replace { before, after, .. } if before.shares_image(after) => 0,
                 Edit::Replace { before, after, .. } => before.heap_bytes() + after.heap_bytes(),
                 Edit::Lock { .. } => 0,
                 Edit::SetBackground { before, after } => before
@@ -431,7 +434,8 @@ impl Document {
             | Shape::Arrow { .. }
             | Shape::Rect { .. }
             | Shape::Ellipse { .. }
-            | Shape::Grid { .. } => None,
+            | Shape::Grid { .. }
+            | Shape::Image { .. } => None,
         }))
     }
 
@@ -1897,6 +1901,59 @@ mod tests {
         // Assert
         assert_eq!(bytes, buffer + shapes);
         assert!(shapes > 0);
+    }
+
+    /// T255 AC-6.
+    #[test]
+    fn moved_image_counts_no_image_bytes() {
+        use crate::core::image::testkit::{data, image_shape};
+
+        // Arrange: what one edit counts above its own size.
+        let counted = |edit: Edit| {
+            let tx = Transaction(vec![edit]);
+            tx.heap_bytes() - tx.0.capacity() * std::mem::size_of::<Edit>()
+        };
+        let id = ShapeId(1);
+        let (one, other) = (data(4, 2, 100), data(9, 9, 7));
+        let (len, other_len) = (one.png_bytes().len(), other.png_bytes().len());
+        let shape = image_shape(0.0, 0.0, 40.0, 20.0, &one);
+        let mut moved = shape.clone();
+        moved.translate(Vec2::new(5.0, 5.0));
+
+        // Act / Assert
+        assert_eq!(shape.heap_bytes(), len);
+        assert_eq!(
+            counted(Edit::Insert {
+                index: 0,
+                id,
+                shape: shape.clone(),
+            }),
+            len
+        );
+        assert_eq!(
+            counted(Edit::Remove {
+                index: 0,
+                id,
+                shape: shape.clone(),
+            }),
+            len
+        );
+        assert_eq!(
+            counted(Edit::Replace {
+                id,
+                before: shape.clone(),
+                after: moved,
+            }),
+            0
+        );
+        assert_eq!(
+            counted(Edit::Replace {
+                id,
+                before: shape,
+                after: image_shape(0.0, 0.0, 40.0, 20.0, &other),
+            }),
+            len + other_len
+        );
     }
 
     // ---- T107 locks ----------------------------------------------------------

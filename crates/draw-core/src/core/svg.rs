@@ -461,6 +461,8 @@ impl<'o, O: Outlines> Writer<'o, O> {
             Shape::Text {
                 origin, text, size, ..
             } => self.text_block(*origin, text, *size, color),
+            // Images are exported from T256 on.
+            Shape::Image { .. } => {}
         }
     }
 

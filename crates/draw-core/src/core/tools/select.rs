@@ -374,12 +374,21 @@ fn translated(shapes: &[(ShapeId, &Shape)], delta: Vec2) -> Vec<Shape> {
 pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) -> bool {
     match pointer.phase {
         Phase::Down => press(state, ctx, pointer),
-        Phase::Move => drag_to(state, pointer.pos, pointer.mods.shift),
+        Phase::Move => drag_to(state, pointer.pos, keeps_proportions(ctx, pointer)),
         Phase::Up => {
-            drag_to(state, pointer.pos, pointer.mods.shift);
+            drag_to(state, pointer.pos, keeps_proportions(ctx, pointer));
             release(state, ctx)
         }
     }
+}
+
+/// Whether a resize keeps the proportions now: with `Shift`, or always when
+/// an image is selected, as one is never stretched (ADR-T255-1).
+fn keeps_proportions(ctx: &ToolCtx<'_>, pointer: Pointer) -> bool {
+    pointer.mods.shift
+        || (ctx.selection.iter())
+            .filter_map(|id| ctx.doc.get(*id))
+            .any(Shape::is_image)
 }
 
 /// Starts a gesture: takes a handle, or picks, toggles or clears and arms a
@@ -397,7 +406,7 @@ fn press(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) -> bool {
         state.gesture = Select::Resize {
             start: pos,
             current: pos,
-            proportional: pointer.mods.shift,
+            proportional: keeps_proportions(ctx, pointer),
             ids: ctx.selection.clone(),
             frame,
         };
@@ -1547,6 +1556,58 @@ mod tests {
 
         // Assert
         assert_box(&fx.shape(ids[0]), (0.0, 0.0), (200.0, 100.0));
+    }
+
+    /// T255 AC-3.
+    #[test]
+    fn image_handle_drag_keeps_proportions() {
+        use crate::core::image::testkit::{data, image_shape};
+
+        // Arrange: an image alone, then one with a rectangle beside it.
+        let image = image_shape(0.0, 0.0, 100.0, 50.0, &data(4, 2, 100));
+        let alone = vec![image.clone()];
+        let both = vec![image, rect(150.0, 0.0, 50.0, 50.0)];
+        let dragged = |shapes: &[Shape], index: usize, by: (f32, f32), mods: Modifiers| {
+            let (mut fx, ids) = Fixture::new(shapes.to_vec());
+            fx.selection.clone_from(&ids);
+            let mut state = State::default();
+            assert!(drag_handle(&mut state, &mut fx, index, by, mods));
+            assert_eq!(fx.history.undo_len(), 1);
+            ids.iter().map(|&id| fx.shape(id)).collect::<Vec<_>>()
+        };
+
+        for shapes in [&alone, &both] {
+            for (index, by) in [
+                (BOTTOM_RIGHT, (100.0, 10.0)),
+                (BOTTOM_RIGHT, (-20.0, 40.0)),
+                (TOP_LEFT, (-60.0, 5.0)),
+            ] {
+                // Act
+                let free = dragged(shapes, index, by, NONE);
+                let kept = dragged(shapes, index, by, SHIFT);
+
+                // Assert: as with `Shift`, and still twice as wide as high.
+                assert_eq!(free, kept, "{by:?}");
+                let bounds = free[0].bounds();
+                assert!(
+                    approx_eq(bounds.width(), bounds.height() * 2.0, 1e-2),
+                    "{bounds:?}"
+                );
+            }
+        }
+
+        // The opposite corner stays.
+        let grown = dragged(&alone, BOTTOM_RIGHT, (100.0, 10.0), NONE)[0].bounds();
+        assert!(grown.min.approx_eq(Vec2::ZERO, 1e-3), "{grown:?}");
+        assert!(
+            grown.max.approx_eq(Vec2::new(200.0, 100.0), 1e-3),
+            "{grown:?}"
+        );
+        let grown = dragged(&alone, TOP_LEFT, (-100.0, 0.0), NONE)[0].bounds();
+        assert!(
+            grown.max.approx_eq(Vec2::new(100.0, 50.0), 1e-3),
+            "{grown:?}"
+        );
     }
 
     #[test]

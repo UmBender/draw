@@ -14,7 +14,9 @@ use common::scenes;
 use common::snapshots::{assert_snapshot_with, load_fixture};
 use draw::core::command::Command;
 use draw::core::editor::Editor;
+use draw::core::file::DocFile;
 use draw::core::history::HISTORY_LIMIT;
+use draw::core::snapshot::Snapshot;
 
 #[test]
 fn fixture_empty() {
@@ -91,6 +93,36 @@ fn large_fixtures_load() {
     assert_eq!(strokes.document().len(), scenes::LARGE_STROKES);
     assert!(text.text_edit().is_some());
     assert!(text.document().len() >= scenes::TEXT_BLOCKS / 2);
+}
+
+/// T255 AC-6: images on two pages, in the history and in the clipboard.
+#[test]
+fn image_snapshot_round_trips() {
+    // Arrange: page 1 with its three unlocked shapes copied and deleted.
+    let file = DocFile::parse(include_str!("files/v2-images.draw"));
+    let mut ed = Editor::new();
+    ed.apply_file(file.unwrap_or_else(|err| panic!("{err}")));
+    ed.apply(Command::SelectAll);
+    assert_eq!(ed.selection().len(), 3);
+    ed.apply(Command::Copy);
+    assert!(ed.apply(Command::DeleteSelection));
+    assert_eq!(ed.document().len(), 1);
+
+    // Act
+    let text = ed.snapshot().to_text();
+    let snapshot = Snapshot::parse(&text).unwrap_or_else(|err| panic!("{err}\n{text}"));
+    let mut loaded = Editor::from_snapshot(snapshot);
+
+    // Assert: each image once, and both editors go on alike.
+    assert_eq!(text.matches("image-data").count(), 2, "{text}");
+    assert_eq!(loaded.snapshot().to_text(), text);
+    for command in [Command::Undo, Command::GoToPage(1), Command::Paste] {
+        ed.apply(command);
+        loaded.apply(command);
+        assert_eq!(loaded.document(), ed.document(), "{command:?}");
+    }
+    assert_eq!(loaded.document().len(), 4);
+    assert_eq!(loaded.file().to_text(), ed.file().to_text());
 }
 
 // AC-5: the helper itself.

@@ -9,7 +9,8 @@
 
 use std::collections::HashSet;
 
-use draw_core::core::command::Tool;
+use draw_core::core::background::{BackgroundImage, decode_base64};
+use draw_core::core::command::{Command, Tool};
 use draw_core::core::geom::Vec2;
 use draw_core::core::input::{Key, Modifiers, PointerButton};
 use draw_core::machine::{Input, Interaction, Machine, step};
@@ -52,6 +53,9 @@ enum Action {
     MarqueeAll,
     /// Select tool, marquee over empty space (T153).
     MarqueeEmpty,
+    /// A background, unless the page has one, turned into an image that is
+    /// then unlocked (T255). Not an input: the shell calls the editor.
+    PlaceImage,
 }
 
 /// Spots a text block can be written at; far from the rectangles.
@@ -151,6 +155,7 @@ fn inputs(action: Action) -> Vec<Input> {
         }
         Action::MarqueeAll => marquee(5.0, 5.0, 3000.0, 3000.0),
         Action::MarqueeEmpty => marquee(2500.0, 2500.0, 2600.0, 2600.0),
+        Action::PlaceImage => Vec::new(),
     }
 }
 
@@ -196,7 +201,29 @@ fn marquee(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Input> {
     ]
 }
 
+/// [`Action::PlaceImage`], away from the rectangles, the text spots and the
+/// ends of the marquees.
+fn place_image(machine: Machine) -> Machine {
+    let mut editor = machine.into_editor();
+    if editor.background().is_none() {
+        let png = include_str!("files/v2-images.draw")
+            .lines()
+            .find_map(|line| line.strip_prefix("image-data "))
+            .and_then(|record| decode_base64(record).ok())
+            .unwrap_or_default();
+        let image = BackgroundImage::from_png(png, Vec2::new(60.0, 500.0), 40.0)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert!(editor.set_background(Some(image)));
+    }
+    assert!(editor.background_to_image());
+    assert!(editor.apply(Command::UnlockAll));
+    Machine::from_editor(editor)
+}
+
 fn run(machine: Machine, action: Action) -> Machine {
+    if action == Action::PlaceImage {
+        return place_image(machine);
+    }
     inputs(action)
         .into_iter()
         .fold(machine, |machine, input| step(machine, input).0)
@@ -221,15 +248,22 @@ fn observe(machine: &Machine) -> Observed {
     }
 }
 
+/// The unlocked shapes, the locked ones and the paper of a page (T255).
+type PageState = (Vec<u32>, Vec<u32>, bool);
+
 /// The reference model: a few dozen lines, no editor inside.
 #[derive(Debug, Clone)]
 struct Model {
     tool: Tool,
     page: usize,
-    /// Shape ids on each page.
+    /// Unlocked shape ids on each page.
     shapes: [Vec<u32>; PAGES],
-    /// Shape lists before each undoable change, per page.
-    history: [Vec<Vec<u32>>; PAGES],
+    /// Locked shape ids on each page (T255).
+    locked: [Vec<u32>; PAGES],
+    /// Whether each page has a background (T255).
+    paper: [bool; PAGES],
+    /// `shapes`, `locked` and `paper` before each undoable change, per page.
+    history: [Vec<PageState>; PAGES],
     /// Selected shape ids per page.
     selection: [Vec<u32>; PAGES],
     /// Text blocks per page: spot and shape id.
@@ -244,6 +278,8 @@ impl Model {
             tool: Tool::Pen,
             page: 0,
             shapes: Default::default(),
+            locked: Default::default(),
+            paper: Default::default(),
             history: Default::default(),
             selection: Default::default(),
             texts: Default::default(),
@@ -258,21 +294,23 @@ impl Model {
             Action::GoToPage(page) => self.page = page % PAGES,
             Action::DrawRect(_) => {
                 self.tool = Tool::Rect;
-                self.history[p].push(self.shapes[p].clone());
+                self.remember();
                 self.shapes[p].push(self.next);
                 self.next += 1;
             }
             Action::SelectAll => self.selection[p].clone_from(&self.shapes[p]),
             Action::Delete => {
                 if !self.selection[p].is_empty() {
-                    self.history[p].push(self.shapes[p].clone());
+                    self.remember();
                     let gone = std::mem::take(&mut self.selection[p]);
                     self.shapes[p].retain(|id| !gone.contains(id));
                 }
             }
             Action::Undo => {
-                if let Some(before) = self.history[p].pop() {
-                    self.shapes[p] = before;
+                if let Some((shapes, locked, paper)) = self.history[p].pop() {
+                    self.shapes[p] = shapes;
+                    self.locked[p] = locked;
+                    self.paper[p] = paper;
                     // The selection keeps only the shapes that still exist.
                     let alive = &self.shapes[p];
                     self.selection[p].retain(|id| alive.contains(id));
@@ -282,7 +320,7 @@ impl Model {
             Action::WriteText(spot) => {
                 let spot = spot % TEXT_SPOTS;
                 self.tool = Tool::Text;
-                self.history[p].push(self.shapes[p].clone());
+                self.remember();
                 let alive = &self.shapes[p];
                 let there = self.texts[p]
                     .iter()
@@ -301,7 +339,31 @@ impl Model {
                 self.tool = Tool::Select;
                 self.selection[p].clear();
             }
+            Action::PlaceImage => {
+                if !self.paper[p] {
+                    self.remember();
+                    self.paper[p] = true;
+                }
+                self.remember();
+                self.paper[p] = false;
+                self.locked[p].push(self.next);
+                self.next += 1;
+                self.remember();
+                let unlocked = std::mem::take(&mut self.locked[p]);
+                self.shapes[p].extend(unlocked);
+            }
         }
+    }
+
+    /// One undo step of the current page, before its change.
+    fn remember(&mut self) {
+        let p = self.page;
+        let before = (
+            self.shapes[p].clone(),
+            self.locked[p].clone(),
+            self.paper[p],
+        );
+        self.history[p].push(before);
     }
 
     fn observed(&self) -> Observed {
@@ -326,6 +388,7 @@ fn arb_action() -> impl Strategy<Value = Action> {
         3 => (0..TEXT_SPOTS).prop_map(Action::WriteText),
         1 => Just(Action::MarqueeAll),
         1 => Just(Action::MarqueeEmpty),
+        2 => Just(Action::PlaceImage),
     ]
 }
 
