@@ -12249,7 +12249,11 @@ mod tests {
 
         // The second crop starts from the first one.
         for (crop, min, max) in [
-            (crop_of((0.25, 0.5), (0.75, 1.0)), (30.0, 30.0), (50.0, 40.0)),
+            (
+                crop_of((0.25, 0.5), (0.75, 1.0)),
+                (30.0, 30.0),
+                (50.0, 40.0),
+            ),
             (crop_of((0.5, 0.0), (1.0, 0.5)), (40.0, 20.0), (60.0, 30.0)),
         ] {
             let before = contents(&ed);
@@ -12263,7 +12267,10 @@ mod tests {
             assert!(bounds.min.approx_eq(Vec2::new(min.0, min.1), 1e-3));
             assert!(bounds.max.approx_eq(Vec2::new(max.0, max.1), 1e-3));
             let mut expected = before.clone();
-            if let Shape::Image { a, b, crop: old, .. } = &mut expected.0[0].1 {
+            if let Shape::Image {
+                a, b, crop: old, ..
+            } = &mut expected.0[0].1
+            {
                 (*a, *b, *old) = (bounds.min, bounds.max, crop);
             }
             assert_eq!(after, expected);

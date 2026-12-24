@@ -759,6 +759,67 @@ mod tests {
         assert_eq!(platform.leaves, 1);
     }
 
+    // ---- T257 crop ----------------------------------------------------------
+
+    #[test]
+    fn back_cancels_the_crop() {
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        use crate::shell::app::dispatch_with_shell;
+        use crate::shell::image_edit::{self, CropEdit, testkit::editor_with_image};
+
+        // Arrange: the left side of the crop is held and moved.
+        let mut rig = Rig::new();
+        let (editor, id) = editor_with_image();
+        rig.editor = editor;
+        rig.shell.crop = CropEdit::open(&rig.editor);
+        let revision = rig.editor.document_revision();
+        let layout = rig.shell.crop.as_ref().and_then(|edit| {
+            let viewport = rig.editor.viewport();
+            image_edit::layout(edit, &rig.editor, viewport, SafeInsets::default())
+        });
+        let from = layout.unwrap_or_else(|| panic!("no layout")).handles[0];
+        let to = from + Vec2::new(100.0, 0.0);
+        let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+        for event in [
+            InputEvent::PointerDown {
+                pos: from,
+                button,
+                mods,
+            },
+            InputEvent::PointerMove { pos: to, mods },
+        ] {
+            dispatch_with_shell(&mut rig.editor, &mut rig.shell, event, &mut rig.effects);
+        }
+
+        // Act, Assert: Back is ignored during the drag.
+        let held = rig.shell.crop.clone();
+        assert!(held.as_ref().is_some_and(CropEdit::is_dragging));
+        assert_eq!(rig.topmost(), BackLayer::Gesture);
+        assert_eq!(rig.back(), BackOutcome::Ignored);
+        assert_eq!(rig.shell.crop, held);
+
+        // Act, Assert: then it closes only the crop.
+        let lift = InputEvent::PointerUp {
+            pos: to,
+            button,
+            mods,
+        };
+        dispatch_with_shell(&mut rig.editor, &mut rig.shell, lift, &mut rig.effects);
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.crop, None);
+        assert_eq!(rig.editor.document_revision(), revision);
+        assert_eq!(rig.editor.selection(), [id]);
+        assert_eq!(rig.topmost(), BackLayer::Selection);
+
+        // Act, Assert: a crop without its image is no layer.
+        rig.shell.crop = CropEdit::open(&rig.editor);
+        assert!(rig.editor.apply(Command::DeleteSelection));
+        assert_eq!(rig.back(), BackOutcome::OpenDrawings);
+        assert_eq!(rig.shell.crop, None);
+    }
+
     // ---- AC-5 gesture -------------------------------------------------------
 
     #[test]

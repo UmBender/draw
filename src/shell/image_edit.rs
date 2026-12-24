@@ -14,8 +14,8 @@ pub(crate) mod testkit {
     /// Puts an unlocked image of 400 × 200 with its corner at `origin` below
     /// everything. Unlocks the rest, selects nothing, takes the Select tool.
     pub(crate) fn add_image(editor: &mut Editor, origin: Vec2) -> ShapeId {
-        let png = encode_png(4, 2, &[200, 200, 200, 255].repeat(8))
-            .unwrap_or_else(|err| panic!("{err}"));
+        let png =
+            encode_png(4, 2, &[200, 200, 200, 255].repeat(8)).unwrap_or_else(|err| panic!("{err}"));
         let image =
             BackgroundImage::from_png(png, origin, 100.0).unwrap_or_else(|err| panic!("{err}"));
         assert!(editor.set_background(Some(image)));
@@ -137,8 +137,14 @@ mod tests {
         #[track_caller]
         fn assert_crop(&self, min: (f32, f32), max: (f32, f32)) {
             let crop = self.edit().crop();
-            assert!(crop.min().approx_eq(Vec2::new(min.0, min.1), 1e-3), "{crop:?}");
-            assert!(crop.max().approx_eq(Vec2::new(max.0, max.1), 1e-3), "{crop:?}");
+            assert!(
+                crop.min().approx_eq(Vec2::new(min.0, min.1), 1e-3),
+                "{crop:?}"
+            );
+            assert!(
+                crop.max().approx_eq(Vec2::new(max.0, max.1), 1e-3),
+                "{crop:?}"
+            );
         }
     }
 
@@ -393,7 +399,6 @@ mod tests {
         let scroll = InputEvent::Scroll {
             pos: Vec2::new(640.0, 400.0),
             delta: 1.0,
-            mods: NONE,
         };
         dispatch_with_shell(&mut editor, &mut shell, scroll, &mut Vec::new());
         assert_ne!(*editor.camera(), camera);

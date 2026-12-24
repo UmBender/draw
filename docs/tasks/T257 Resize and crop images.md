@@ -202,7 +202,7 @@ crop is open, right after `renaming`; `back` drops a stale crop first, then clos
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T257): …`
-- [ ] tests — `test(T257): …`
+- [x] tests — `test(T257): …`
 - [ ] models — `feat(T257): …`
 - [ ] behaviour — `feat(T257): …`
 - [ ] quality — `chore(T257): …`
@@ -231,3 +231,5 @@ No tutorial: modes of the shell and shared images were already taught.
   `image_edit.rs`, whose `testkit` makes images for the other modules. They were never
   compiled. What is left of the step: the tests of `back.rs`, `tablet_ui.rs` and `app.rs`
   named in the spec, and a check that all of them compile but for the missing types.
+- 2026-12-24 — Tests, part 2: `back.rs`, `tablet_ui.rs` and `app.rs`. The compiler
+  reports only the missing names of the spec; the borrow checker has not run on them.

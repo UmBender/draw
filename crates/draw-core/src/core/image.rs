@@ -256,7 +256,12 @@ mod tests {
         for (min, max, shown_min, shown_max) in [
             (v(0.0, 0.0), v(1.0, 1.0), whole.min, whole.max),
             (v(0.25, 0.5), v(0.75, 1.0), v(0.0, 150.0), v(200.0, 250.0)),
-            (v(0.0, 0.0), v(0.125, 0.25), v(-100.0, 50.0), v(-50.0, 100.0)),
+            (
+                v(0.0, 0.0),
+                v(0.125, 0.25),
+                v(-100.0, 50.0),
+                v(-50.0, 100.0),
+            ),
         ] {
             let crop = Crop::new(min, max).unwrap_or_else(|| panic!("{min:?} {max:?}"));
 

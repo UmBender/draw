@@ -4973,6 +4973,143 @@ mod tests {
         );
     }
 
+    /// T257 AC-4.
+    #[test]
+    fn image_selection_bar_has_its_own_actions() {
+        use crate::shell::image_edit::testkit::{add_image, editor_with_image};
+
+        // Arrange
+        let viewport = Vec2::new(1280.0, 800.0);
+        let insets = SafeInsets::default();
+        let controls = |editor: &Editor, state: &TabletUiState| {
+            let dock = layout_dock(viewport, insets, state, editor);
+            let bar = layout_selection_bar(viewport, insets, &dock, state, editor);
+            must(bar, "selection bar").controls
+        };
+        let kinds = |editor: &Editor| -> Vec<SelectionControlKind> {
+            let controls = controls(editor, &TabletUiState::default());
+            controls.iter().map(|control| control.kind).collect()
+        };
+        let (mut editor, id) = editor_with_image();
+
+        // Assert: the bar of one image.
+        assert_eq!(
+            kinds(&editor),
+            [
+                SelectionControlKind::Duplicate,
+                SelectionControlKind::Copy,
+                SelectionControlKind::Crop,
+                SelectionControlKind::DarkPaper,
+                SelectionControlKind::Lock,
+                SelectionControlKind::Delete,
+                SelectionControlKind::ToggleOverflow,
+            ]
+        );
+        for kind in kinds(&editor) {
+            assert!(selection_control_icon(kind).is_some(), "{kind:?}");
+        }
+        for (kind, icon) in [
+            (SelectionControlKind::Crop, Icon::Crop),
+            (SelectionControlKind::DarkPaper, Icon::DarkPaper),
+        ] {
+            assert_eq!(selection_control_icon(kind), Some(icon));
+        }
+
+        // Act, Assert: what each button does, with the overflow open.
+        for (kind, expected) in [
+            (
+                SelectionControlKind::Duplicate,
+                TabletRoute::Apply(Command::Duplicate),
+            ),
+            (
+                SelectionControlKind::Copy,
+                TabletRoute::Apply(Command::Copy),
+            ),
+            (SelectionControlKind::Crop, TabletRoute::CropImage),
+            (
+                SelectionControlKind::DarkPaper,
+                TabletRoute::ToggleDarkPaper,
+            ),
+            (
+                SelectionControlKind::Lock,
+                TabletRoute::Apply(Command::LockSelection),
+            ),
+            (
+                SelectionControlKind::Delete,
+                TabletRoute::Apply(Command::DeleteSelection),
+            ),
+            (SelectionControlKind::ToggleOverflow, TabletRoute::Redraw),
+        ] {
+            let mut state = TabletUiState {
+                selection_popover: SelectionSubPopover::Overflow,
+                ..TabletUiState::default()
+            };
+            let controls = controls(&editor, &state);
+            let control = must(controls.iter().find(|c| c.kind == kind), "button");
+            let press = left_down(control.rect.center());
+            let metrics = TouchMetrics::for_dpi(1.0);
+            let found = route(viewport, insets, metrics, &mut state, &editor, press);
+            assert_eq!(found, expected, "{kind:?}");
+            assert_eq!(
+                state.selection_popover,
+                SelectionSubPopover::None,
+                "{kind:?}"
+            );
+        }
+
+        // Assert: which buttons are drawn as on.
+        for (popover, kind) in [
+            (
+                SelectionSubPopover::Overflow,
+                SelectionControlKind::ToggleOverflow,
+            ),
+            (
+                SelectionSubPopover::Color,
+                SelectionControlKind::ToggleColor,
+            ),
+        ] {
+            let mut state = TabletUiState::default();
+            assert!(!selection_control_is_active(kind, &state, &editor));
+            state.selection_popover = popover;
+            assert!(selection_control_is_active(kind, &state, &editor));
+        }
+        let state = TabletUiState::default();
+        for dark in [true, false] {
+            assert!(editor.set_image_dark(id, dark));
+            for (kind, on) in [
+                (SelectionControlKind::DarkPaper, dark),
+                (SelectionControlKind::Crop, false),
+            ] {
+                assert_eq!(selection_control_is_active(kind, &state, &editor), on);
+            }
+        }
+
+        // Assert: the ordinary bar for anything else.
+        let rect = (Vec2::new(900.0, 560.0), Vec2::new(1000.0, 640.0));
+        let mut only_rect = editor_with_viewport(viewport);
+        draw_selected_rect(&mut only_rect, rect.0, rect.1);
+        let (mut two_images, _) = editor_with_image();
+        add_image(&mut two_images, Vec2::new(440.0, 540.0));
+        two_images.apply(Command::SelectAll);
+        let (mut mixed, _) = editor_with_image();
+        draw_selected_rect(&mut mixed, rect.0, rect.1);
+        for (editor, selected) in [(only_rect, 1), (two_images, 2), (mixed, 2)] {
+            assert_eq!(editor.selection().len(), selected);
+            assert_eq!(
+                kinds(&editor),
+                [
+                    SelectionControlKind::Duplicate,
+                    SelectionControlKind::Copy,
+                    SelectionControlKind::Cut,
+                    SelectionControlKind::ToggleColor,
+                    SelectionControlKind::Lock,
+                    SelectionControlKind::Delete,
+                    SelectionControlKind::ToggleOverflow,
+                ]
+            );
+        }
+    }
+
     #[test]
     fn selection_bar_hidden_when_selection_empty_or_drag_active() {
         // Arrange
