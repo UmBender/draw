@@ -8,32 +8,54 @@ tags: [proposal, study]
 
 # Study and exam brief
 
-What the feature for doing questions and simulating exams must have, taken from the owner in
-an interview. It describes needs, not solutions; those come in [[T271 Study and exam proposal]].
+What a new study tool, and its integration with draw, must have, taken from the owner in an
+interview. It describes needs, not solutions; those come in [[T271 Study and exam proposal]].
+
+This repository is public. The brief leaves out the owner's personal goals, dates and notes.
 
 A topic marked *not asked yet* is where the interview goes on.
 
 ## What the feature is
 
-*Not asked yet:* does "fazer questões" mean solving questions, writing them, or both?
+A tool to support study: solving questions, not writing them. The questions come ready-made,
+in PDF or in a printed book. draw stays the place to write by hand, and gives the minimum
+needed to integrate.
 
 ## Answers by topic
 
 ### 1. Who and what for
 
-*Not asked yet.*
+- One tool for two kinds of study: mathematics with written solutions, solved without exam
+  pressure, and exams of multiple-choice questions.
+- *Assumed, to confirm at the end:* used by the owner alone, no accounts, no sharing;
+  simulating an exam serves the multiple-choice exams, not the written mathematics.
 
 ### 2. Today
 
-*Not asked yet.*
+- Questions were solved on paper and in a handwriting app. What hurts is going back and forth,
+  mostly for organisation and time. The owner wants everything in one place.
+- Time per question was written down by hand, which was tiresome.
+- A time is read against a target: the time of the exam divided by the number of questions,
+  with weights when the difficulty varies a lot.
+- Notes are kept in Obsidian, for its links between notes. It stays the place for notes.
 
 ### 3. Questions
 
-*Not asked yet.*
+- They come in PDF and in printed books.
+- For a printed book, only the reference is kept (book, page, number), with the answer, the
+  time and the result. No photo of the question.
+- Books mix two kinds of question: teaching ones, and a larger set to challenge oneself, which
+  has only the letter of the answer.
+- Not every question of a topic is done. Which ones, and when, should follow spaced repetition.
+
+*Still to settle:* other sources, such as question sites; where the working is written with a
+printed book.
 
 ### 4. Solving
 
-*Not asked yet.*
+- Recording a question must be practical.
+
+*Not asked yet:* the rest of the topic (marking an answer, skipping, coming back, help).
 
 ### 5. Exam
 
@@ -45,7 +67,12 @@ A topic marked *not asked yet* is where the interview goes on.
 
 ### 7. After
 
-*Not asked yet.*
+- The results must be in a format that AI tools can read easily, to judge performance as a
+  whole, with the time of each question.
+- The owner wants to see how long was really spent studying.
+- Spaced repetition: the tool keeps track of what was done and shows what to review first.
+
+*Not asked yet:* the rest of the topic (study plan, history).
 
 ### 8. Devices
 
@@ -61,7 +88,17 @@ A topic marked *not asked yet* is where the interview goes on.
 
 ## Must have
 
-*To fill.*
+- Recording a question is practical. *Case:* keeping records by hand was tiresome.
+- One tool for both kinds of study. *Case:* the owner does both and wants one place instead of
+  going back and forth.
+- Time spent on each question, measured without writing it down. *Case:* noting the times by
+  hand while solving.
+- Work with printed books, not only PDFs. *Case:* a printed book is in use now.
+- Track what was done and show what to review first, by spaced repetition. *Case:* a book has
+  too many questions per topic to do them all.
+- Results, with the time of each question, in a format that AI tools can read. *Case:* the
+  owner already analyses the times with a tool of their own, and uses AI to judge the results.
+- Total time really spent studying. *Case:* still to ask.
 
 ## Nice to have
 
@@ -69,7 +106,8 @@ A topic marked *not asked yet* is where the interview goes on.
 
 ## Not wanted
 
-*To fill.*
+- Writing questions in the tool.
+- Replacing Obsidian for notes.
 
 ## Stories
 
@@ -81,4 +119,8 @@ A topic marked *not asked yet* is where the interview goes on.
 
 ## Open questions
 
-*To fill.*
+- **A separate application or a part of draw?** The owner leans to a separate application, run
+  together with draw, with draw giving only the minimum needed to integrate
+  ([[T232 Stroke times and session mode]] is close to this). To weigh against the wish for one
+  place: two applications can bring the back and forth again. For
+  [[T271 Study and exam proposal]] to compare.
