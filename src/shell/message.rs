@@ -555,6 +555,20 @@ mod tests {
         }
     }
 
+    /// T259 AC-2.
+    #[test]
+    fn move_it_is_dropped_on_another_page() {
+        let id = crate::core::document::ShapeId(4);
+        let action = MessageAction::MoveImage { id, page: 1 };
+        assert_eq!((action.label(), action.command()), ("Move it", None));
+        for (page, stays) in [(1, true), (0, false), (2, false)] {
+            let mut board = MessageBoard::default();
+            board.show(Message::done("Done").with_action(action), Instant::now());
+            board.drop_stale(7, page);
+            assert_eq!(board.message().is_some(), stays, "{page}");
+        }
+    }
+
     // ---- AC-5 what is said --------------------------------------------------
 
     #[test]

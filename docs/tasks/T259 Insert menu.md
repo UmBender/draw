@@ -44,6 +44,7 @@ The spec step may rename or add tests; it may not drop a criterion.
   selected and the tool is the pen. The message offers *Move it* (decision 8), which unlocks and selects it.
   *Tests:* `shell::insert_menu::tests::image_on_an_empty_page_is_locked`,
   `shell::insert_menu::tests::move_it_unlocks_the_image`,
+  `shell::message::tests::move_it_is_dropped_on_another_page`,
   `shell::insert_menu::tests::image_box_fills_or_takes_a_third`
 - **AC-3** — **Page in use.** The image arrives on top, centred in the free view, a third of its width at any
   zoom; a tall image that would not fit takes the height of the free view instead. The tool is Select and only
@@ -160,7 +161,7 @@ works; the route calls `insert_menu::choose`.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T259): …`
-- [ ] tests — `test(T259): …`
+- [x] tests — `test(T259): …`
 - [ ] models — `feat(T259): …`
 - [ ] behaviour — `feat(T259): …`
 - [ ] quality — `chore(T259): …`
@@ -174,7 +175,7 @@ No tutorial: the menu and the desk repeat the patterns of T248 and T254.
 
 - 2026-12-24 — Spec written. Files owned widened, as in T254: `editor.rs`, because no public method adds an
   image shape in one undo step or tells whether something was copied, and `message.rs`, for *Move it*.
-- 2026-12-24 — UNATTENDED CHOICE: in a window under about 412 dp the `+` is the first button to go, so the
+- 2026-12-24 — UNATTENDED CHOICE: in a window under 404 dp the `+` is the first button to go, so the
   pen and the eraser stay. *Add PDF pages* is still in the drawing menu there; the images are not.
 - 2026-12-24 — UNATTENDED CHOICE: a page whose only content is a background is in use, so an image inserted
   there is not locked.
@@ -184,5 +185,6 @@ No tutorial: the menu and the desk repeat the patterns of T248 and T254.
   heading, so it fits a window 400 dp high.
 - 2026-12-24 — UNATTENDED CHOICE: the PNG is read on the main thread. It happens once, on the way back from
   another app, and T258 limits it to 2560 px a side. Not measured on the tablet.
-- 2026-12-24 — Next step: tests. Look first for tests that list every `Icon`, `ActivePopover` or
-  `MessageAction`, or count the dock, and extend them in the same commit.
+- 2026-12-24 — Tests written; they fail because the items of the contract do not exist yet. Added to the
+  spec: `shell::message::tests::move_it_is_dropped_on_another_page` (AC-2), so `drop_stale` treats
+  `MoveImage` as `Unlock`. The Compact dock may have 8 controls now.

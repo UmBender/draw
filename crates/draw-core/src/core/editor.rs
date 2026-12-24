@@ -12448,6 +12448,83 @@ mod tests {
         assert_eq!(contents(&ed), before);
     }
 
+    /// T259 AC-5.
+    #[test]
+    fn insert_image_is_one_undo() {
+        use crate::core::geom::Aabb;
+
+        let image = background_image(4, 2, Vec2::ZERO, 1.0, [100; 4]).with_dark(true);
+        let (a, b) = (Vec2::new(20.0, 30.0), Vec2::new(60.0, 50.0));
+        for locked in [false, true] {
+            // Arrange: a selected rectangle, then another one half drawn.
+            let shapes = vec![rect(300.0, 100.0, 50.0, 50.0)];
+            let mut ed = shape_text_editor(shapes, Tool::Rect);
+            down(&mut ed, PointerButton::Left, 400.0, 300.0);
+            move_to(&mut ed, 500.0, 400.0);
+            assert!(ed.active_gesture().is_some());
+            ed.view.selection = ids(&ed);
+            let (before, undos) = (contents(&ed), ed.history.undo_len());
+
+            // Act / Assert: a box with no area or no end changes nothing.
+            let far = Vec2::new(f32::INFINITY, 50.0);
+            for max in [a, Vec2::new(60.0, 30.0), Vec2::new(f32::NAN, 50.0), far] {
+                let bounds = Aabb { min: a, max };
+                assert_eq!(ed.insert_image(&image, bounds, locked), None, "{max:?}");
+            }
+            assert_eq!((contents(&ed), ed.tool()), (before.clone(), Tool::Rect));
+            assert_eq!(ed.history.undo_len(), undos);
+            assert!(ed.active_gesture().is_some());
+
+            // Act
+            let bounds = Aabb::from_corners(a, b);
+            let Some(id) = ed.insert_image(&image, bounds, locked) else {
+                panic!("not inserted, locked {locked}");
+            };
+
+            // Assert: on top, and the half drawn rectangle is gone.
+            let shape = Shape::Image {
+                a,
+                b,
+                data: image.data().clone(),
+                crop: crate::core::image::Crop::FULL,
+                dark: true,
+                source: None,
+            };
+            let mut after = before.clone();
+            after.0.push((id, shape));
+            after.1.extend(locked.then_some(id));
+            assert_eq!(contents(&ed), after);
+            assert_eq!(ed.active_gesture(), None);
+            let (tool, selected) = if locked {
+                (Tool::Rect, vec![])
+            } else {
+                (Tool::Select, vec![id])
+            };
+            assert_eq!((ed.tool(), ed.selection()), (tool, &selected[..]));
+
+            // Act / Assert: one step back and forth.
+            assert_eq!(ed.history.undo_len(), undos + 1);
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(contents(&ed), before);
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(contents(&ed), after);
+        }
+    }
+
+    /// T259 AC-1.
+    #[test]
+    fn has_copied_follows_the_clipboard() {
+        let mut ed = shape_text_editor(vec![rect(300.0, 100.0, 50.0, 50.0)], Tool::Select);
+        assert!(!ed.has_copied());
+        ed.apply(Command::Copy);
+        assert!(!ed.has_copied(), "nothing was selected");
+        ed.apply(Command::SelectAll);
+        ed.apply(Command::Copy);
+        assert!(ed.has_copied());
+        ed.apply(Command::DeleteSelection);
+        assert!(ed.has_copied(), "the copy outlives the shape");
+    }
+
     #[test]
     fn page_without_background_makes_no_image() {
         let mut ed = Editor::new();

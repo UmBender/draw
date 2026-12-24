@@ -3829,11 +3829,13 @@ mod tests {
 
     #[test]
     fn dock_has_export_and_one_shapes_button() {
+        use crate::shell::insert_menu::InsertItem;
         use crate::shell::ui_shapes::Icon;
 
         // Arrange: a fresh editor, so the Shapes button shows Line.
         const NAME: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Drawing);
         const EXPORT: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Export);
+        const INSERT: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Insert);
         let [red, blue] = [1, 3].map(|id| must(ColorId::new(id), "colour"));
         let ink = Editor::new().style().color;
         let expanded = vec![
@@ -3851,6 +3853,7 @@ mod tests {
             DockControlKind::Undo,
             DockControlKind::Redo,
             DockControlKind::OpenPopover(ActivePopover::Zoom),
+            INSERT,
             EXPORT,
             DockControlKind::ToggleCollapse,
         ];
@@ -3864,6 +3867,7 @@ mod tests {
             DockControlKind::OpenPopover(ActivePopover::Style),
             DockControlKind::Undo,
             DockControlKind::Redo,
+            INSERT,
             EXPORT,
             DockControlKind::ToggleCollapse,
         ];
@@ -3873,6 +3877,7 @@ mod tests {
             DockControlKind::Tool(Tool::Eraser),
             DockControlKind::OpenPopover(ActivePopover::Style),
             DockControlKind::Undo,
+            INSERT,
             EXPORT,
             DockControlKind::ToggleCollapse,
         ];
@@ -3914,9 +3919,16 @@ mod tests {
             icon(DockControlKind::Export(ExportControl::Transparent)),
             None
         );
+        assert_eq!(icon(INSERT), Some(Icon::Plus));
         assert_eq!(dock_control_group(EXPORT), DockGroup::Menu);
+        assert_eq!(dock_control_group(INSERT), DockGroup::Menu);
         assert_eq!(dock_control_group(shape), DockGroup::Tools);
-        for kind in [EXPORT, shape] {
+        for item in InsertItem::ALL {
+            let row = DockControlKind::Insert(item);
+            assert_eq!(icon(row), Some(item.icon()));
+            assert_eq!(dock_control_group(row), DockGroup::Menu);
+        }
+        for kind in [EXPORT, INSERT, shape] {
             assert_eq!(dock_control_chrome(kind, false), ControlChrome::Borderless);
             assert_eq!(dock_control_chrome(kind, true), ControlChrome::ActivePill);
         }
@@ -4147,6 +4159,149 @@ mod tests {
                     assert_eq!(other.controls, panel.controls, "{label}");
                 }
             }
+        }
+    }
+
+    /// The insets and docks of the tests of the insert menu (T259).
+    fn insert_cases() -> impl Iterator<Item = (SafeInsets, DockEdge)> {
+        let some = SafeInsets {
+            top: 24.0,
+            bottom: 16.0,
+            left: 8.0,
+            right: 8.0,
+        };
+        [SafeInsets::default(), some]
+            .into_iter()
+            .flat_map(|insets| {
+                [DockEdge::Top, DockEdge::Left, DockEdge::Right].map(|edge| (insets, edge))
+            })
+    }
+
+    #[track_caller]
+    fn assert_targets_fit(controls: &[DockControl], frame: Aabb, label: &str) {
+        for (index, control) in controls.iter().enumerate() {
+            assert_inside(control.rect, frame, label);
+            let (width, height) = (control.rect.width(), control.rect.height());
+            assert!(
+                width >= MIN_TARGET_DP - 1e-3 && height >= MIN_TARGET_DP - 1e-3,
+                "{label}: {control:?}"
+            );
+            for other in &controls[index + 1..] {
+                assert!(rects_disjoint(control.rect, other.rect), "{label}");
+            }
+        }
+    }
+
+    /// T259 AC-6.
+    #[test]
+    fn dock_with_insert_fits_every_window() {
+        const INSERT: DockControlKind = DockControlKind::OpenPopover(ActivePopover::Insert);
+        for (width, height) in [
+            (1440.0, 900.0),
+            (1280.0, 800.0),
+            (800.0, 1280.0),
+            (640.0, 800.0),
+            (540.0, 900.0),
+        ] {
+            for (insets, dock_edge) in insert_cases() {
+                for handedness in [Handedness::RightHanded, Handedness::LeftHanded] {
+                    let label = format!("{width}x{height} {dock_edge:?} {insets:?}");
+                    let viewport = Vec2::new(width, height);
+                    let editor = editor_with_viewport(viewport);
+                    let state = TabletUiState {
+                        dock_edge,
+                        handedness,
+                        ..TabletUiState::default()
+                    };
+                    let dock = layout_dock(viewport, insets, &state, &editor);
+                    assert_inside(dock.frame, safe_rect(viewport, insets), &label);
+                    assert_targets_fit(&dock.controls, dock.frame, &label);
+                    let count = dock.controls.iter().filter(|c| c.kind == INSERT).count();
+                    assert_eq!(count, 1, "{label}");
+                }
+            }
+        }
+
+        // Too narrow for eight buttons: only the `+` goes, then the tools.
+        for (width, expected) in [(404.0, 8), (403.0, 7), (400.0, 7), (356.0, 7), (355.0, 6)] {
+            let viewport = Vec2::new(width, 800.0);
+            let editor = editor_with_viewport(viewport);
+            let state = TabletUiState::default();
+            let dock = layout_dock(viewport, SafeInsets::default(), &state, &editor);
+            let kinds: Vec<_> = dock.controls.iter().map(|c| c.kind).collect();
+            assert_eq!(kinds.len(), expected, "{width}: {kinds:?}");
+            assert_eq!(kinds.contains(&INSERT), expected == 8, "{width}: {kinds:?}");
+            let pen = DockControlKind::Tool(Tool::Pen);
+            assert_eq!(kinds.contains(&pen), expected >= 7, "{width}: {kinds:?}");
+        }
+    }
+
+    /// T259 AC-6.
+    #[test]
+    fn insert_menu_fits_every_window() {
+        use crate::shell::insert_menu::InsertItem;
+
+        for (width, height) in [
+            (1440.0, 900.0),
+            (1280.0, 800.0),
+            (800.0, 1280.0),
+            (540.0, 900.0),
+            (420.0, 800.0),
+            (320.0, 800.0),
+            (1280.0, 400.0),
+        ] {
+            for (insets, dock_edge) in insert_cases() {
+                // Arrange
+                let label = format!("{width}x{height} {dock_edge:?} {insets:?}");
+                let viewport = Vec2::new(width, height);
+                let editor = editor_with_viewport(viewport);
+                let state = TabletUiState {
+                    dock_edge,
+                    popover: ActivePopover::Insert,
+                    ..TabletUiState::default()
+                };
+
+                // Act
+                let dock = layout_dock(viewport, insets, &state, &editor);
+                let menu = must(layout_popover(&dock, &state, &editor), &label);
+
+                // Assert
+                let safe = safe_rect(viewport, insets);
+                assert_inside(menu.frame, safe, &label);
+                let expected = safe.width().min(350.0);
+                assert!(approx_eq(menu.frame.width(), expected, 1e-2), "{label}");
+                let kinds: Vec<_> = menu.controls.iter().map(|c| c.kind).collect();
+                assert_eq!(kinds, InsertItem::ALL.map(DockControlKind::Insert));
+                assert_targets_fit(&menu.controls, menu.frame, &label);
+            }
+        }
+
+        // A tap on a row closes the menu, but for *Paste* with nothing copied.
+        let viewport = Vec2::new(1280.0, 800.0);
+        let editor = editor_with_viewport(viewport);
+        for item in InsertItem::ALL {
+            let mut state = TabletUiState {
+                popover: ActivePopover::Insert,
+                ..TabletUiState::default()
+            };
+            let dock = layout_dock(viewport, SafeInsets::default(), &state, &editor);
+            let menu = must(layout_popover(&dock, &state, &editor), "menu");
+            let row = DockControlKind::Insert(item);
+            let row = must(menu.controls.iter().find(|c| c.kind == row), "row").rect;
+            let found = route(
+                viewport,
+                SafeInsets::default(),
+                TouchMetrics::for_dpi(1.0),
+                &mut state,
+                &editor,
+                left_down(row.center()),
+            );
+            let (expected, popover) = if item == InsertItem::Paste {
+                (TabletRoute::Swallow, ActivePopover::Insert)
+            } else {
+                (TabletRoute::Insert(item), ActivePopover::None)
+            };
+            assert_eq!((found, state.popover), (expected, popover), "{item:?}");
         }
     }
 
@@ -5347,9 +5502,9 @@ mod tests {
             .filter(|c| matches!(c.kind, DockControlKind::ColorDot(_)))
             .count();
         assert!(med_colors <= 3);
-        // Compact keeps a minimal floating bar (6 primary targets + collapse pill).
+        // Compact keeps a minimal floating bar (7 primary targets + collapse pill).
         assert!(
-            cmp.controls.len() <= 7,
+            cmp.controls.len() <= 8,
             "compact controls: {:?}",
             cmp.controls
         );

@@ -21,6 +21,7 @@ pub mod gpu_native;
 pub mod image_edit;
 pub mod image_source;
 pub mod input_map;
+pub mod insert_menu;
 pub mod message;
 pub mod minimap;
 pub mod options;
