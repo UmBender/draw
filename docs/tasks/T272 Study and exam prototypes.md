@@ -1,7 +1,7 @@
 ---
 id: T272
 title: Study and exam prototypes
-status: todo
+status: ready
 wave: 142
 branch: task/T272-study-and-exam-prototypes
 depends_on: [T271]

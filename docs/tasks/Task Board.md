@@ -866,6 +866,6 @@ flowchart TD
 | [[T268 Scribble to erase]] | done | T117, T267 | `task/T268-scribble-to-erase` |
 | [[T269 Study and exam interview]] | done | T254 | `task/T269-study-and-exam-interview` |
 | [[T270 Proposal pipeline]] | done | T269 | `task/T270-proposal-pipeline` |
-| [[T271 Study and exam proposal]] | ready | T269, T270 | `task/T271-study-and-exam-proposal` |
-| [[T272 Study and exam prototypes]] | todo | T271 | `task/T272-study-and-exam-prototypes` |
+| [[T271 Study and exam proposal]] | done | T269, T270 | `task/T271-study-and-exam-proposal` |
+| [[T272 Study and exam prototypes]] | ready | T271 | `task/T272-study-and-exam-prototypes` |
 | [[T273 Study and exam feedback and plan]] | todo | T272 | `task/T273-study-and-exam-feedback-and-plan` |

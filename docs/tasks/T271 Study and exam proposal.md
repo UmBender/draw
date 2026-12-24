@@ -1,7 +1,7 @@
 ---
 id: T271
 title: Study and exam proposal
-status: review
+status: done
 wave: 141
 branch: task/T271-study-and-exam-proposal
 depends_on: [T269, T270]
