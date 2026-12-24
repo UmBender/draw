@@ -1,7 +1,7 @@
 ---
 id: T270
 title: Proposal pipeline
-status: in-progress
+status: review
 wave: 140
 branch: task/T270-proposal-pipeline
 depends_on: [T269]
@@ -67,8 +67,9 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T270): specify the pipeline acceptance criteria`
-- [ ] pipeline — `docs(T270): describe the proposal pipeline`
-- [ ] templates — `docs(T270): add the brief, concept and feedback templates`
+- [x] pipeline — `docs(T270): describe the proposal pipeline`
+- [x] templates — `docs(T270): add the brief, concept and feedback templates`
+- [x] docs — `docs(T270): close the pipeline task note`
 
 ## Learning path
 
@@ -78,3 +79,9 @@ None: process only.
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
 - 2026-12-24 — Started. Each criterion got a check, by script or by reading.
+- 2026-12-24 — The pipeline has 962 words. A concept and a feedback round are sections inside the
+  proposal, not files of their own, because T271 and T273 own only the proposal.
+- 2026-12-24 — One stop was added that the tasks did not have: after the proposal, the owner says
+  which concepts to prototype. T271 has to end with that question.
+- 2026-12-24 — AC-1, AC-3 and AC-6 checked by script, AC-2, AC-4 and AC-5 by reading;
+  `scripts/check.sh` is green. Tests, models, behaviour and quality steps skipped: no Rust code.
