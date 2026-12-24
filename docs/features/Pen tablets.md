@@ -27,6 +27,9 @@ instead of dragging the shape, and makes no tiny shape with Rect. A line
 drawn in one movement stays **one stroke** even when the tip bounces off
 the tablet for a split second (T42).
 
+On Android the pen draws on the screen itself and does not slip, so there the
+tap radius is 4 dp ([[ADR-T276-1 A pen on the screen gets a small tap slop]]).
+
 ## How to use
 
 | Action | How |

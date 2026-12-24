@@ -1,7 +1,7 @@
 ---
 id: T276
 title: Small pen dots
-status: in-progress
+status: review
 wave: 141
 branch: fix/T276-small-pen-dots
 depends_on: [T34, T35, T230]
@@ -31,10 +31,11 @@ A light tap of the pen dots an "i", and small marks are drawn as they are.
 
 - [x] spec
 - [x] tests
-- [ ] behaviour
-- [ ] quality
-- [ ] docs
+- [x] behaviour
+- [x] quality (no commit of its own: nothing left to change)
+- [x] docs
 
 ## Log
 
 - 2026-12-24 — Reported by the owner. No snapshot: the state before the tap is an empty editor.
+- 2026-12-24 — All gates pass. Not yet tried by hand on the tablet.
