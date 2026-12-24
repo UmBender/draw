@@ -40,10 +40,10 @@ date in the store.
 
 | App | Does for our stories | Stops at |
 |-----|----------------------|----------|
-| [OMR Master](https://play.google.com/store/apps/details?id=in.rankguard.mcqmarker) (Android, updated 2026-11-25) | The closest. An answer sheet for any book: a range of question numbers, one question at a time with its time, the key typed or read by the camera, marked by itself, slowest questions, countdown, sections, history by subject and topic, doing only the wrong ones again. Offline. Has a floating sheet over a PDF app | No dates for review, no reason for an error, no *guess* (only a bookmark). The exam can be paused, up to 5 times. Results leave as PDF. Nothing for written mathematics. No source code or open licence was found, so it can be tried but not extended |
+| [OMR Master](https://play.google.com/store/apps/details?id=in.rankguard.mcqmarker) (Android, updated 2026-11-25) | The closest. An answer sheet for any book: a range of question numbers, one question at a time with its time, the key typed or read by the camera, marked by itself, slowest questions, countdown, sections, history by subject and topic, doing only the wrong ones again. Offline. Has a floating sheet over a PDF app | No dates for review, no reason for an error, no *guess* (only a bookmark). The exam can be paused, up to 5 times. Results leave as PDF. Nothing for written mathematics. Free, with ads and paid extras (0.49 to 4.99 US dollars). No source code or open licence was found, so it can be tried but not extended |
 | [MarkSheet](https://enoiu.com/en/app/marksheet/) (Android, iOS, web; page updated 2026-04-29) | Answer sheets of any size and first number, time per question in a graph, partial marks, **written questions**, sheets kept as templates | No review by date, no topics or errors over time in its description. JSON is offered for sharing sheets |
 | [QuizyPi](https://play.google.com/store/apps/details?id=com.reakabc.omr) (Android, updated 2026-11-05) | Answer sheets, key typed before or after, results by subject | Review by date and reasons are not mentioned. Results leave as PDF or text |
-| [OMR for U](https://github.com/mdebabrata2004/OMR-for-U) (web, installable, offline) | Answer sheet, countdown that closes by itself, average time and slowest questions | The owner marks each answer right or wrong, with no key to type. Nothing after the test |
+| [OMR for U](https://github.com/mdebabrata2004/OMR-for-U) (web, installable, offline) | Answer sheet, countdown that closes by itself, average time and slowest questions | The owner marks each answer right or wrong, with no key to type. Nothing after the test. Its code can be read, but all rights are reserved, so it is no base for ours |
 | [Exam Timer](https://play.google.com/store/apps/details?id=com.create.aozora.examtimer) (Android, updated 2026-12-18) | Time per question against a target, records, rate of right answers | No letters and no key in its description |
 
 Question sites and question banks do all of this for **their own** questions. They do not take in a
@@ -127,6 +127,22 @@ Three facts of Android matter to every concept:
 [this one](https://community.cryptomator.org/t/cryptomator-not-usable-without-webdav-or-not-listed-cloud-storages/11933/16), say that the Google Drive app does
 not offer its folders to other apps. If that is still true, a synchronising app keeps a local
 folder in step with Drive, or each session is sent with *Share*.
+
+## Prototype
+
+[study-and-exam-prototype.html](study-and-exam-prototype.html) ([[T272 Study and exam prototypes]]):
+C1 and C2 in one file, with a switch that keeps the place, thirteen flows and the open decisions as
+switches. The interface is in Portuguese. Open it in a browser; on the tablet, use *Tela cheia*.
+Data, the PDF, the answer of AI and the side of draw are samples or stand-ins.
+
+Building it settled some details, to be judged with the rest:
+
+- **A key typed one row out of step** can be noticed: when shifting it by one row would give three or
+  more right answers extra, the tool says so, and offers to insert or remove a letter.
+- **Correction needs a way for annulled questions**: they leave the numbers and the review.
+- **In C2 with a PDF, the question remembers the page where it was last worked on.** Three questions
+  share a page, so the picture at the correction shows the page and not the question.
+- **A page never turns while the pen is down**; it waits for the end of the stroke.
 
 ## Concepts
 
@@ -402,8 +418,7 @@ for. R1 comes right after, since without it the tool is only a better answer she
 ## Decisions for the owner
 
 Answered on 2026-12-24: *"as decisões propostas parecem fazer sentido"*. So the three
-recommendations hold. For 3, the owner pointed to the place of their private repositories, where
-the new tool gets one of its own. The verdicts of the ranking still wait for the prototypes.
+recommendations hold. For 3, the new tool gets a repository of its own, beside this one. The verdicts of the ranking still wait for the prototypes.
 
 1. **Which concepts go to the prototype?** Recommended: C1 and C2 in full, and the first screen of
    C3 as a switch.
@@ -415,7 +430,8 @@ the new tool gets one of its own. The verdicts of the ranking still wait for the
 
 ## Questions for the prototypes
 
-From the open questions of the brief and from the concepts:
+From the open questions of the brief and from the concepts. In the prototype: 1 is the switch of
+concept; 2, 3, 6, 7, 9, 10 and 11 are switches; 4 is flow F3, 5 is F8 and 8 is F1.
 
 1. Do two apps side by side feel like one? Compare C1 with C2.
 2. Which split: a third or half of the screen for the tool? And in portrait?
