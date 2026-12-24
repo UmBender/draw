@@ -15,7 +15,7 @@ use draw_gfx::gpu::{
 use draw_gfx::tessellate::Mesh;
 use draw_sys::platform::WindowMetrics;
 
-use crate::core::background::BackgroundImage;
+use crate::core::background::{BackgroundImage, DecodedImage, ImageKey};
 use crate::core::camera::Camera;
 use crate::core::geom::Aabb;
 use crate::shell::glyphs::{GlyphAtlas, GlyphTextures};
@@ -28,8 +28,10 @@ pub struct RenderCtx<G: Gpu> {
     pub(crate) gpu: G,
     /// The glyph atlas pages of the canvas text on `gpu`.
     textures: GlyphTextures<G>,
-    /// The cached texture for the active page's background image (T228).
+    /// The textures of the background images of the pages nearby (T228, T252).
     background: BackgroundLayer<G>,
+    /// Whether the images are decoded ahead, off the frame (ADR-T252-1).
+    decode_ahead: bool,
     /// The alpha-blend pipeline, made on first use.
     pipeline: Option<G::Pipeline>,
     /// The feathered pipeline of the retained path, made on first use.
@@ -77,6 +79,7 @@ impl<G: Gpu> RenderCtx<G> {
             gpu,
             textures: GlyphTextures::default(),
             background: BackgroundLayer::new(),
+            decode_ahead: false,
             pipeline: None,
             feathered: None,
             scope: None,
@@ -338,50 +341,121 @@ impl<G: Gpu> RenderCtx<G> {
         self.draw_inline(&vertices, &indices, Some(texture.clone()));
     }
 
-    /// Draws `background` in screen space through `camera` into the current
-    /// pass (or the window), uploading its texture on first use (T228).
-    pub fn draw_background(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
-        let texture = match self.background.sync(&mut self.gpu, background) {
-            Ok(Some(tex)) => tex.clone(),
-            Ok(None) => return,
+    /// Makes the background images come from
+    /// [`crate::shell::page_images::PageImages`]: one that is not ready is
+    /// drawn as its paper. Otherwise the image is decoded when it is drawn.
+    pub fn set_decode_ahead(&mut self, ahead: bool) {
+        self.decode_ahead = ahead;
+    }
+
+    /// Whether drawing `background` shows its image, not its paper.
+    #[must_use]
+    pub fn background_ready(&self, background: Option<&BackgroundImage>) -> bool {
+        !self.decode_ahead || background.is_none_or(|bg| self.background.get(&bg.key()).is_some())
+    }
+
+    /// Uploads `image` and keeps its texture; whether it is there now.
+    pub fn put_background(&mut self, image: &DecodedImage) -> bool {
+        match self.background.put(&mut self.gpu, image) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("background texture: {err}");
+                false
+            }
+        }
+    }
+
+    /// Drops the textures of the images that are not among `keys`.
+    pub fn retain_backgrounds(&mut self, keys: &[ImageKey]) {
+        self.background.retain(keys);
+    }
+
+    /// How many textures of background images are kept.
+    #[must_use]
+    pub fn background_count(&self) -> usize {
+        self.background.len()
+    }
+
+    /// Like [`RenderCtx::draw_background`], but always with the image: one
+    /// that is not ready is decoded here, and its texture is not kept.
+    pub fn draw_background_now(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
+        let Some(bg) = background else {
+            return;
+        };
+        let mut once = BackgroundLayer::new();
+        let texture = match self.background.get(&bg.key()) {
+            Some(texture) => Ok(Some(texture)),
+            None => once.sync(&mut self.gpu, background),
+        };
+        let texture = match texture {
+            Ok(texture) => texture.cloned(),
             Err(err) => {
                 eprintln!("background texture: {err}");
                 return;
             }
         };
+        if let Some((vertices, indices)) = draw_gfx::background::screen_quad(bg, camera) {
+            self.draw_inline(&vertices, &indices, texture);
+        }
+    }
+
+    /// The texture of `bg` and its tint: no texture and the paper colour
+    /// when it is not ready, `None` when there is nothing to draw.
+    fn background_look(&mut self, bg: &BackgroundImage) -> Option<(Option<G::Texture>, [u8; 4])> {
+        if !self.background_ready(Some(bg)) {
+            return bg.paper().map(|paper| (None, paper));
+        }
+        if self.decode_ahead {
+            let texture = self.background.get(&bg.key()).cloned();
+            return Some((texture, [255; 4]));
+        }
+        match self.background.sync(&mut self.gpu, Some(bg)) {
+            Ok(texture) => texture.cloned().map(|texture| (Some(texture), [255; 4])),
+            Err(err) => {
+                eprintln!("background texture: {err}");
+                None
+            }
+        }
+    }
+
+    /// Draws `background` in screen space through `camera` into the current
+    /// pass (or the window), with its image or its paper (T228, T252).
+    pub fn draw_background(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
         let Some(bg) = background else {
+            if !self.decode_ahead {
+                self.background.clear();
+            }
             return;
         };
-        let Some((vertices, indices)) = draw_gfx::background::screen_quad(bg, camera) else {
+        let Some((texture, color)) = self.background_look(bg) else {
             return;
         };
-        let pipeline = self.alpha_pipeline();
-        let draw = draw_gfx::background::draw_command::<G>(pipeline, texture, vertices, indices);
-        if let Some(open) = self.scope.as_mut() {
-            open.push(draw);
-        } else {
-            let list = wrap_pass::<G>(None, self.window, None, vec![draw]);
-            self.submit(&list);
+        if let Some((mut vertices, indices)) = draw_gfx::background::screen_quad(bg, camera) {
+            for vertex in &mut vertices {
+                vertex.color = color;
+            }
+            self.draw_inline(&vertices, &indices, texture);
         }
     }
 
     /// Draws `background` in world space through `camera` into the current
-    /// pass (or the window), uploading its texture on first use (T228).
+    /// pass (or the window), with its image or its paper (T228, T252).
     pub fn draw_background_world(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
-        let texture = match self.background.sync(&mut self.gpu, background) {
-            Ok(Some(tex)) => tex.clone(),
-            Ok(None) => return,
-            Err(err) => {
-                eprintln!("background texture: {err}");
-                return;
-            }
-        };
         let Some(bg) = background else {
+            if !self.decode_ahead {
+                self.background.clear();
+            }
             return;
         };
-        let Some((vertices, indices)) = draw_gfx::background::world_quad(bg) else {
+        let Some((texture, color)) = self.background_look(bg) else {
             return;
         };
+        let Some((mut vertices, indices)) = draw_gfx::background::world_quad(bg) else {
+            return;
+        };
+        for vertex in &mut vertices {
+            vertex.color = color;
+        }
         let pipeline = self.alpha_pipeline();
         let gfx = GfxCamera {
             origin: [camera.offset().x, camera.offset().y],

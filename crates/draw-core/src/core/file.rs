@@ -115,6 +115,7 @@ pub(crate) fn read_pages_head(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::background::{BackgroundImage, PageSource};
     use crate::core::command::Command;
     use crate::core::editor::PAGE_LIMIT;
     use crate::core::geom::Vec2;
@@ -263,6 +264,119 @@ mod tests {
             let text = listed(version, head, indexes);
             let refused = DocFile::parse(&text).err().map(|err| err.line);
             assert_eq!(refused, Some(line), "{text}");
+        }
+    }
+
+    // ---- T252 dark paper and source -----------------------------------------
+
+    /// A white 1 × 1 image.
+    fn white_page() -> BackgroundImage {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&[255; 3]))
+            .unwrap_or_else(|err| panic!("{err}"));
+        BackgroundImage::from_png(png, Vec2::ZERO, 1.0).unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn page_source(name: &str, page: u32) -> PageSource {
+        PageSource {
+            name: name.to_owned(),
+            page,
+        }
+    }
+
+    #[test]
+    fn background_flag_and_origin_round_trip() {
+        let plain = white_page();
+        let odd = "Lista 3 — funções \"extra\" \\ fim.pdf";
+        for (image, version) in [
+            (plain.clone(), 1),
+            (plain.clone().with_dark(true), 2),
+            (plain.clone().with_source(Some(page_source("a.pdf", 1))), 2),
+            (plain.clone().with_source(Some(page_source("", 7))), 2),
+            (
+                plain
+                    .clone()
+                    .with_dark(true)
+                    .with_source(Some(page_source(odd, u32::MAX))),
+                2,
+            ),
+        ] {
+            // Act
+            let mut ed = Editor::new();
+            assert!(ed.set_background(Some(image.clone())));
+            let text = ed.file().to_text();
+            let file = DocFile::parse(&text).unwrap_or_else(|err| panic!("{err}\n{text}"));
+            let mut loaded = Editor::new();
+            loaded.apply_file(file);
+
+            // Assert
+            assert_eq!(ed.file_version(), version, "{text}");
+            assert_eq!(text.contains("\nbackground-dark\n"), image.is_dark());
+            assert_eq!(
+                text.contains("\nbackground-source "),
+                image.source().is_some()
+            );
+            let back = loaded.background().unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(back.is_dark(), image.is_dark(), "{text}");
+            assert_eq!(back.source(), image.source(), "{text}");
+            assert_eq!(back.png_bytes(), image.png_bytes());
+            assert_eq!(loaded.file().to_text(), text);
+        }
+
+        // An image on a page that is not the current one counts too.
+        let mut ed = Editor::new();
+        assert!(ed.set_background(Some(plain.with_dark(true))));
+        ed.apply(Command::GoToPage(1));
+        assert_eq!(ed.file_version(), 2);
+        assert_eq!(DocFile::parse(&ed.file().to_text()).err(), None);
+    }
+
+    #[test]
+    fn bad_background_extras_are_refused() {
+        let image = crate::core::background::encode_base64(white_page().png_bytes());
+        let with = |version: u32, records: &str| {
+            let total = if version >= 2 { "total 1\n" } else { "" };
+            format!(
+                "draw-file {version}\n[pages]\ncurrent 0\n{total}count 1\n[page]\nindex 0\n\
+                 camera 0.0 0.0 1.0\nnumber 1\n[document]\nnext-id 0\n{records}"
+            )
+        };
+        let page = format!("background 0.0 0.0 1.0 1 {image}\n");
+        let dark = "background-dark\n";
+        let source = "background-source 2 \"a.pdf\"\n";
+        for records in [
+            page.clone(),
+            format!("{page}{dark}"),
+            format!("{page}{source}"),
+            format!("{page}{dark}{source}"),
+        ] {
+            assert_eq!(DocFile::parse(&with(2, &records)).err(), None, "{records}");
+        }
+
+        for (version, records) in [
+            // Version 1 does not have them.
+            (1, format!("{page}{dark}")),
+            (1, format!("{page}{source}")),
+            // No image.
+            (2, dark.to_owned()),
+            (2, source.to_owned()),
+            // Twice, or more than there is to say.
+            (2, format!("{page}{dark}{dark}")),
+            (2, format!("{page}{source}{source}")),
+            (2, format!("{page}background-dark 1\n")),
+            (2, format!("{page}background-source 2 \"a.pdf\" 3\n")),
+            // A bad source.
+            (2, format!("{page}background-source 0 \"a.pdf\"\n")),
+            (2, format!("{page}background-source -1 \"a.pdf\"\n")),
+            (2, format!("{page}background-source 2\n")),
+        ] {
+            let text = with(version, &records);
+            assert!(DocFile::parse(&text).is_err(), "{text}");
         }
     }
 

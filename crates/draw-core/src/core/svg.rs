@@ -41,6 +41,17 @@ pub trait Outlines {
     fn outline(&self, face: Face, ch: char) -> Option<Outline>;
 }
 
+/// Dark paper: the two steps of [`crate::core::background::dark_pixel`].
+const DARK_PAPER: &str = "<filter id=\"dark-paper\" x=\"0\" y=\"0\" width=\"1\" height=\"1\" \
+     color-interpolation-filters=\"sRGB\"><feComponentTransfer>\
+     <feFuncR type=\"table\" tableValues=\"0.9 0.1\"/>\
+     <feFuncG type=\"table\" tableValues=\"0.9 0.1\"/>\
+     <feFuncB type=\"table\" tableValues=\"0.9 0.1\"/></feComponentTransfer>\
+     <feColorMatrix type=\"hueRotate\" values=\"180\"/></filter>";
+
+/// The attribute of an image with [`DARK_PAPER`].
+const DARK_PAPER_USE: &str = " filter=\"url(#dark-paper)\"";
+
 /// `shapes`, bottom to top, as an SVG document on a `background` canvas.
 /// Non-finite shapes are skipped, so every number in it is finite.
 #[must_use]
@@ -85,6 +96,10 @@ pub fn to_svg_with_background<'a>(
         x = number(x),
         y = number(y),
     ));
+    let dark = image.is_some_and(BackgroundImage::is_dark);
+    if dark {
+        writer.defs.push(DARK_PAPER.to_owned());
+    }
     if !writer.defs.is_empty() {
         out.push_str("<defs>\n");
         for def in &writer.defs {
@@ -106,12 +121,13 @@ pub fn to_svg_with_background<'a>(
         let encoded = crate::core::background::encode_base64(img.png_bytes());
         let _ = out.write_fmt(format_args!(
             "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" \
-             href=\"data:image/png;base64,{}\" preserveAspectRatio=\"none\"/>\n",
+             href=\"data:image/png;base64,{}\" preserveAspectRatio=\"none\"{}/>\n",
             number(img_bounds.min.x),
             number(img_bounds.min.y),
             number(img_bounds.width()),
             number(img_bounds.height()),
             encoded,
+            if dark { DARK_PAPER_USE } else { "" },
         ));
     }
     out.push_str(&writer.body);
@@ -1204,6 +1220,46 @@ mod tests {
         let image_pos = svg.find("<image");
         let line_pos = svg.find("<line");
         assert!(rect_pos < image_pos && image_pos < line_pos, "{svg}");
+    }
+
+    /// T252 AC-5.
+    #[test]
+    fn dark_paper_is_a_filter_in_svg() {
+        // Arrange
+        let light = sample_background();
+        let canvas = Rgba::from_hex(theme::CANVAS);
+        let uri = format!(
+            "data:image/png;base64,{}",
+            crate::core::background::encode_base64(light.png_bytes())
+        );
+
+        // Act
+        let before = to_svg_with_background(&[], canvas, Some(&light), &Squares);
+        let dark = to_svg_with_background(&[], canvas, Some(&light.with_dark(true)), &Squares);
+
+        // Assert: the same PNG, one filter, used by the image alone.
+        assert!(is_well_formed(&dark), "{dark}");
+        assert_eq!(dark.matches(&uri).count(), 1, "{dark}");
+        assert_eq!(dark.matches("<filter ").count(), 1, "{dark}");
+        assert_eq!(dark.matches("filter=\"url(#").count(), 1, "{dark}");
+        let image = dark
+            .split_once("<image ")
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .map(|(image, _)| image);
+        assert!(
+            image.is_some_and(|image| image.contains("filter=\"url(#")),
+            "{dark}"
+        );
+        assert!(dark.contains("hueRotate"), "{dark}");
+        // The two steps are of the sRGB values, as in the decoded pixels.
+        assert!(
+            dark.contains("color-interpolation-filters=\"sRGB\""),
+            "{dark}"
+        );
+
+        // Assert: without the flag there is no filter.
+        assert!(!before.contains("filter"), "{before}");
+        assert_eq!(before.matches(&uri).count(), 1, "{before}");
     }
 
     #[test]

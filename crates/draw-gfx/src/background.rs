@@ -1,30 +1,28 @@
 //! GPU texture cache and textured quad helpers for the per-page background
-//! image layer (T228, ADR-T228-1).
+//! image layer (T228, ADR-T228-1, ADR-T252-1).
 
-use std::sync::Arc;
-
-use draw_core::core::background::BackgroundImage;
+use draw_core::core::background::{BackgroundImage, DecodedImage, ImageKey};
 use draw_core::core::camera::Camera;
 use draw_core::core::geom::Aabb;
 
 use crate::gpu::{Command, CommandOf, Filter, Geometry, Gpu, GpuError, TextureDesc, Vertex};
 
-/// One uploaded background texture and the RGBA buffer pointer that keyed it.
+/// One uploaded background texture and the key of its image.
 struct CachedBackground<G: Gpu> {
-    /// Keyed by [`Arc::ptr_eq`] so clones of the same background never
+    /// Clones of the same background have the same key, so they never
     /// re-upload.
-    rgba: Arc<[u8]>,
+    key: ImageKey,
     /// GPU texture uploaded with [`crate::gpu::Filter::Linear`].
     texture: G::Texture,
 }
 
-/// GPU texture cache for the active page's locked background image (T228,
-/// ADR-T228-1).
+/// GPU texture cache for the background images of the active page and of the
+/// pages nearby (T228, ADR-T228-1, ADR-T252-1).
 ///
-/// Steady-state pan, zoom, stroke and overlay frames perform zero GPU uploads;
-/// replacing or clearing the background drops the previous texture.
+/// Steady-state pan, zoom, stroke and overlay frames perform zero GPU uploads.
+/// The pixels are not kept: only the textures are.
 pub struct BackgroundLayer<G: Gpu> {
-    cached: Option<CachedBackground<G>>,
+    cached: Vec<CachedBackground<G>>,
     uploads: usize,
 }
 
@@ -39,48 +37,90 @@ impl<G: Gpu> BackgroundLayer<G> {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            cached: None,
+            cached: Vec::new(),
             uploads: 0,
         }
     }
 
-    /// Ensures `background` is uploaded to `gpu`, reusing the cached texture
-    /// when its RGBA buffer matches by [`Arc::ptr_eq`], and drops the previous
-    /// texture when replaced or cleared.
+    /// Ensures `background` is uploaded to `gpu`, decoding it when its key has
+    /// no texture yet, and drops every other texture.
     ///
     /// # Errors
     ///
-    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`].
+    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`], and
+    /// answers [`GpuError::Backend`] when the image cannot be decoded.
     pub fn sync(
         &mut self,
         gpu: &mut G,
         background: Option<&BackgroundImage>,
     ) -> Result<Option<&G::Texture>, GpuError> {
         let Some(bg) = background else {
-            self.cached = None;
+            self.clear();
             return Ok(None);
         };
-        let rgba = bg.rgba_arc();
-        let reuse = self
-            .cached
-            .as_ref()
-            .is_some_and(|entry| Arc::ptr_eq(&entry.rgba, &rgba));
-        if !reuse {
-            let desc = TextureDesc {
-                width: bg.width(),
-                height: bg.height(),
-                filter: Filter::Linear,
-            };
-            let texture = gpu.create_texture(desc, bg.rgba())?;
-            self.uploads += 1;
-            self.cached = Some(CachedBackground { rgba, texture });
+        let key = bg.key();
+        if self.get(&key).is_none() {
+            let image = bg
+                .decode()
+                .map_err(|err| GpuError::Backend(err.to_string()))?;
+            self.put(gpu, &image)?;
         }
-        Ok(self.cached.as_ref().map(|entry| &entry.texture))
+        self.cached.retain(|entry| entry.key == key);
+        Ok(self.get(&key))
     }
 
-    /// Drops the cached GPU texture, if any.
+    /// The texture of the image with `key`, if it is there.
+    #[must_use]
+    pub fn get(&self, key: &ImageKey) -> Option<&G::Texture> {
+        self.cached
+            .iter()
+            .find(|entry| entry.key == *key)
+            .map(|entry| &entry.texture)
+    }
+
+    /// Uploads `image` and keeps its texture; nothing when it is there.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`].
+    pub fn put(&mut self, gpu: &mut G, image: &DecodedImage) -> Result<(), GpuError> {
+        if self.get(&image.key).is_some() {
+            return Ok(());
+        }
+        let desc = TextureDesc {
+            width: image.width,
+            height: image.height,
+            filter: Filter::Linear,
+        };
+        let texture = gpu.create_texture(desc, &image.rgba)?;
+        self.uploads += 1;
+        self.cached.push(CachedBackground {
+            key: image.key.clone(),
+            texture,
+        });
+        Ok(())
+    }
+
+    /// Drops the textures of the images that are not among `keys`.
+    pub fn retain(&mut self, keys: &[ImageKey]) {
+        self.cached.retain(|entry| keys.contains(&entry.key));
+    }
+
+    /// Drops every texture.
     pub fn clear(&mut self) {
-        self.cached = None;
+        self.cached.clear();
+    }
+
+    /// How many textures are kept.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.cached.len()
+    }
+
+    /// Whether no texture is kept.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.cached.is_empty()
     }
 
     /// Number of textures uploaded since this cache was created.
@@ -141,18 +181,18 @@ pub fn world_quad(bg: &BackgroundImage) -> Option<([Vertex; 4], [u32; 6])> {
     quad(bg.bounds())
 }
 
-/// Builds a single inline textured [`crate::gpu::Command::Draw`] command for a
-/// background quad.
+/// Builds a single inline [`crate::gpu::Command::Draw`] command for a
+/// background quad; without a texture it has the colour of its vertices.
 #[must_use]
 pub fn draw_command<G: Gpu>(
     pipeline: G::Pipeline,
-    texture: G::Texture,
+    texture: Option<G::Texture>,
     vertices: [Vertex; 4],
     indices: [u32; 6],
 ) -> CommandOf<G> {
     Command::Draw {
         pipeline,
-        texture: Some(texture),
+        texture,
         geometry: Geometry::Inline {
             vertices: vertices.to_vec(),
             indices: indices.to_vec(),
@@ -528,7 +568,7 @@ mod tests {
         let Some((verts, indices)) = world_quad(&bg2) else {
             panic!("world_quad");
         };
-        let cmd = draw_command::<CountingGpu>(7, tex2, verts, indices);
+        let cmd = draw_command::<CountingGpu>(7, Some(tex2), verts, indices);
         assert!(matches!(
             cmd,
             Command::Draw {
@@ -559,6 +599,65 @@ mod tests {
         assert_eq!(layer.uploads(), 3);
         assert_eq!(gpu.live_textures(), 1);
         layer.clear();
+        assert_eq!(gpu.live_textures(), 0);
+    }
+
+    // ---- T252 textures of the pages nearby -----------------------------------
+
+    #[test]
+    fn retain_drops_the_other_textures() {
+        // Arrange: four images put in, two of them twice.
+        let mut gpu = CountingGpu::new();
+        let mut layer = BackgroundLayer::<CountingGpu>::new();
+        assert!(layer.is_empty());
+        let images: Vec<BackgroundImage> = (0u8..4)
+            .map(|i| sample_bg(2, 2, Vec2::ZERO, 1.0, [i, 0, 0, 255]))
+            .collect();
+        for image in images.iter().chain(&images[..2]) {
+            let decoded = image.decode().unwrap_or_else(|err| panic!("{err}"));
+            layer
+                .put(&mut gpu, &decoded)
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        assert_eq!((layer.len(), gpu.live_textures()), (4, 4));
+        let kept = layer.get(&images[2].key()).map(MockTex::id);
+        assert!(kept.is_some());
+
+        // Act: keep the third and one that is not there.
+        let other = sample_bg(2, 2, Vec2::ZERO, 1.0, [9, 0, 0, 255]);
+        layer.retain(&[images[2].key(), other.key()]);
+
+        // Assert
+        assert_eq!((layer.len(), gpu.live_textures()), (1, 1));
+        assert_eq!(layer.get(&images[2].key()).map(MockTex::id), kept);
+        assert!(layer.get(&images[0].key()).is_none());
+        assert!(layer.get(&other.key()).is_none());
+
+        // The flag of dark paper makes another texture.
+        assert!(
+            layer
+                .get(&images[2].clone().with_dark(true).key())
+                .is_none()
+        );
+
+        // `sync` takes a texture that was put, and keeps only its own.
+        let uploads = layer.uploads();
+        layer
+            .put(
+                &mut gpu,
+                &images[0].decode().unwrap_or_else(|err| panic!("{err}")),
+            )
+            .unwrap_or_else(|err| panic!("{err}"));
+        let id = layer
+            .sync(&mut gpu, Some(&images[2]))
+            .unwrap_or_else(|err| panic!("{err}"))
+            .map(MockTex::id);
+        assert_eq!(id, kept);
+        assert_eq!(layer.uploads(), uploads + 1);
+        assert_eq!((layer.len(), gpu.live_textures()), (1, 1));
+
+        layer.retain(&[]);
+        assert!(layer.is_empty());
         assert_eq!(gpu.live_textures(), 0);
     }
 }

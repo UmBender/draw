@@ -30,6 +30,7 @@
 use std::fmt::{self, Write as _};
 use std::str::FromStr;
 
+use crate::core::background::{BackgroundImage, PageSource};
 use crate::core::command::Tool;
 use crate::core::document::{Document, Edit, IdSet, ShapeId, Transaction};
 use crate::core::editor::{Editor, FIXED_PAGES, PAGE_LIMIT};
@@ -357,6 +358,8 @@ pub struct Reader<'a> {
     next: usize,
     /// Text in shapes is allowed (the `shape-text` switch is on).
     shape_text: bool,
+    /// The flag and the source of a background are allowed (ADR-T252-1).
+    background_extras: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -376,7 +379,14 @@ impl<'a> Reader<'a> {
             lines,
             next: 0,
             shape_text: false,
+            background_extras: false,
         }
+    }
+
+    /// Allows or forbids the flag and the source of the backgrounds read
+    /// from now on.
+    pub fn set_background_extras(&mut self, on: bool) {
+        self.background_extras = on;
     }
 
     /// Allows or forbids text in the shapes read from now on.
@@ -1228,7 +1238,7 @@ fn read_grid(tokens: &mut Tokens<'_>, style: Style) -> Result<Shape, SnapshotErr
     })
 }
 
-impl Snap for crate::core::background::BackgroundImage {
+impl Snap for BackgroundImage {
     fn write(&self, line: &mut Line<'_>) {
         line.put(&self.origin())
             .f32(self.scale())
@@ -1248,8 +1258,54 @@ impl Snap for crate::core::background::BackgroundImage {
     }
 }
 
-/// Writes `edit` as an `insert`, `remove`, `replace`, `lock`, `unlock` or
-/// `set-background` record.
+impl Snap for PageSource {
+    fn write(&self, line: &mut Line<'_>) {
+        line.word(self.page).string(&self.name);
+    }
+
+    fn read(t: &mut Tokens<'_>) -> Result<Self, SnapshotError> {
+        let page = t.number("source page")?;
+        if page == 0 {
+            return Err(t.error("source page 0 (expected at least 1)"));
+        }
+        let name = t.string("source name")?;
+        Ok(Self { name, page })
+    }
+}
+
+/// Writes an image or none, with its flag and source.
+fn write_full_background(line: &mut Line<'_>, image: Option<&BackgroundImage>) {
+    line.opt(image);
+    if let Some(image) = image {
+        line.bool(image.is_dark()).opt(image.source());
+    }
+}
+
+/// Reads what [`write_full_background`] writes.
+fn read_full_background(t: &mut Tokens<'_>) -> Result<Option<BackgroundImage>, SnapshotError> {
+    let Some(image) = t.opt::<BackgroundImage>()? else {
+        return Ok(None);
+    };
+    let dark = t.bool("dark paper")?;
+    let source = t.opt()?;
+    Ok(Some(image.with_dark(dark).with_source(source)))
+}
+
+/// Whether `edit` has an image with a flag or a source.
+pub(crate) fn has_background_extras(edit: &Edit) -> bool {
+    match edit {
+        Edit::SetBackground { before, after } => [before, after]
+            .into_iter()
+            .flatten()
+            .any(BackgroundImage::has_extras),
+        Edit::Insert { .. } | Edit::Remove { .. } | Edit::Replace { .. } | Edit::Lock { .. } => {
+            false
+        }
+    }
+}
+
+/// Writes `edit` as an `insert`, `remove`, `replace`, `lock`, `unlock`,
+/// `set-background` or `set-background-with` record.
 fn write_edit(w: &mut Writer, edit: &Edit) {
     match edit {
         Edit::Insert { index, id, shape } => w.record("insert", |l| {
@@ -1264,6 +1320,12 @@ fn write_edit(w: &mut Writer, edit: &Edit) {
         Edit::Lock { id, locked } => w.record(if *locked { "lock" } else { "unlock" }, |l| {
             l.put(id);
         }),
+        Edit::SetBackground { before, after } if has_background_extras(edit) => {
+            w.record("set-background-with", |l| {
+                write_full_background(l, before.as_ref());
+                write_full_background(l, after.as_ref());
+            });
+        }
         Edit::SetBackground { before, after } => w.record("set-background", |l| {
             l.opt(before.as_ref()).opt(after.as_ref());
         }),
@@ -1296,6 +1358,10 @@ fn read_edit(r: &mut Reader<'_>) -> Result<Edit, SnapshotError> {
         "set-background" => Edit::SetBackground {
             before: t.opt()?,
             after: t.opt()?,
+        },
+        "set-background-with" if r.background_extras => Edit::SetBackground {
+            before: read_full_background(&mut t)?,
+            after: read_full_background(&mut t)?,
         },
         other => return Err(t.error(format!("unknown key `{other}` (expected an edit)"))),
     };
@@ -1366,6 +1432,15 @@ pub(crate) fn write_document(w: &mut Writer, doc: &Document) {
         w.record("background", |l| {
             l.put(bg);
         });
+        // Only when there is something to say (ADR-T252-1).
+        if bg.is_dark() {
+            w.record("background-dark", |_| {});
+        }
+        if let Some(source) = bg.source() {
+            w.record("background-source", |l| {
+                l.put(source);
+            });
+        }
     }
 }
 
@@ -1409,8 +1484,18 @@ pub(crate) fn read_document(r: &mut Reader<'_>) -> Result<Document, SnapshotErro
     }
     let background = if r.peek_key() == Some("background") {
         let mut t = r.record("background")?;
-        let bg: crate::core::background::BackgroundImage = t.get()?;
+        let mut bg: BackgroundImage = t.get()?;
         t.end()?;
+        if r.background_extras && r.peek_key() == Some("background-dark") {
+            r.record("background-dark")?.end()?;
+            bg = bg.with_dark(true);
+        }
+        if r.background_extras && r.peek_key() == Some("background-source") {
+            let mut t = r.record("background-source")?;
+            let source: PageSource = t.get()?;
+            t.end()?;
+            bg = bg.with_source(Some(source));
+        }
         Some(bg)
     } else {
         None
@@ -2427,6 +2512,68 @@ mod tests {
             assert_eq!((ed.page_count(), loaded.page_count()), (pages, pages));
             assert_eq!(loaded, ed);
         }
+    }
+
+    /// T252 AC-6.
+    #[test]
+    fn background_extras_round_trip_in_the_history() {
+        // Arrange: a white 1 × 1 image.
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&[255; 3]))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let image = crate::core::background::BackgroundImage::from_png(png, Vec2::ZERO, 1.0)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let source = crate::core::background::PageSource {
+            name: "lista \"ção\".pdf".to_owned(),
+            page: 4,
+        };
+        let check = |ed: &Editor, version: u32, what: &str| {
+            let text = ed.snapshot().to_text();
+            assert_eq!(ed.snapshot_version(), version, "{what}");
+            assert!(text.starts_with(&format!("{HEADER} {version}\n")), "{what}");
+            assert_eq!(round_trip(ed).snapshot().to_text(), text, "{what}");
+            assert_eq!(round_trip(ed), *ed, "{what}");
+        };
+
+        // Act / Assert
+        let mut ed = Editor::new();
+        assert!(ed.set_background(Some(image.clone())));
+        check(&ed, 3, "a plain image");
+        assert!(ed.set_dark_paper(true));
+        check(&ed, 4, "dark now");
+        assert!(ed.set_dark_paper(false));
+        check(&ed, 4, "dark in an undo entry");
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.background().is_some_and(|image| !image.is_dark()));
+        check(&ed, 4, "dark in a redo entry");
+
+        let mut loaded = round_trip(&ed);
+        assert!(loaded.apply(Command::Redo));
+        assert!(
+            loaded
+                .background()
+                .is_some_and(crate::core::background::BackgroundImage::is_dark)
+        );
+
+        let mut ed = Editor::new();
+        assert!(ed.set_background(Some(image.with_source(Some(source.clone())))));
+        check(&ed, 4, "a source");
+        assert!(ed.set_background(None));
+        check(&ed, 4, "a source in an undo entry");
+        let mut loaded = round_trip(&ed);
+        assert!(loaded.apply(Command::Undo));
+        let found = loaded.background().and_then(|image| image.source());
+        assert_eq!(found, Some(&source));
+
+        // The other page counts too.
+        ed.apply(Command::GoToPage(1));
+        check(&ed, 4, "on another page");
     }
 
     /// T249 AC-5.

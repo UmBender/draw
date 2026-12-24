@@ -71,6 +71,7 @@ use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap, Sa
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
 use crate::shell::page_image::{self, Backdrop, Content};
+use crate::shell::page_images::PageImages;
 use crate::shell::pages_panel::{self, PageMenuAction, PagePreviews, PagesPanel, PagesRequest};
 #[cfg(target_os = "android")]
 use crate::shell::paths::{android_dirs, set_android_dirs};
@@ -1080,6 +1081,7 @@ pub async fn run<P: Platform, G: Gpu>(
         open_drawing(&mut editor, inputs, tablet_ui, state_dir.as_deref());
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
     let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
+    decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = input_state(&e2e_files, tablet_ui);
     let mut export_pending = ViewWanted::default();
@@ -1115,7 +1117,8 @@ pub async fn run<P: Platform, G: Gpu>(
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
         gathered.dirty |= serve_drawings(&mut input.tablet_shell, &mut store, &mut editor);
-        gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input);
+        let image_wake = turn_page_images(&platform, &mut ctx, &mut frame, &input, &editor);
+        gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input, image_wake);
         if gathered.leave {
             back::leave(&mut platform, &mut store, &editor);
         }
@@ -1361,13 +1364,55 @@ fn step_page_previews<G: Gpu>(
     editor: &Editor,
     samples: i32,
 ) -> bool {
+    let pages = panel_pages(shell, editor);
+    !pages.is_empty() && previews.step(ctx, editor, &pages, u8::try_from(samples).unwrap_or(1))
+}
+
+/// The pages in view in the pages panel; none while it is closed.
+fn panel_pages(shell: &TabletShell, editor: &Editor) -> Vec<usize> {
     let Some(panel) = &shell.pages else {
-        return false;
+        return Vec::new();
     };
     let hand = shell.ui.handedness;
     let found = pages_panel::layout(panel, editor, editor.viewport(), shell.insets, hand);
-    let pages: Vec<_> = found.cards.iter().map(|card| card.page).collect();
-    previews.step(ctx, editor, &pages, u8::try_from(samples).unwrap_or(1))
+    found.cards.iter().map(|card| card.page).collect()
+}
+
+/// Turns on or off the decoding of page images on a worker thread
+/// (ADR-T252-1).
+fn decode_ahead<G: Gpu>(ctx: &mut RenderCtx<G>, frame: &mut CachedFrame<G>, on: bool) {
+    ctx.set_decode_ahead(on);
+    frame.images = on.then(PageImages::new);
+}
+
+/// [`step_page_images`], but not while the window is paused.
+fn turn_page_images<P: Platform, G: Gpu>(
+    platform: &P,
+    ctx: &mut RenderCtx<G>,
+    frame: &mut CachedFrame<G>,
+    input: &InputState,
+    editor: &Editor,
+) -> Option<Duration> {
+    if platform.paused() {
+        return None;
+    }
+    step_page_images(ctx, frame, &input.tablet_shell, editor)
+}
+
+/// One turn of the page images, before the previews and the frame that use
+/// them. Returns when the loop must wake for the next one.
+fn step_page_images<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    frame: &mut CachedFrame<G>,
+    shell: &TabletShell,
+    editor: &Editor,
+) -> Option<Duration> {
+    let images = frame.images.as_mut()?;
+    let pages = panel_pages(shell, editor);
+    let extra = frame.page_previews.wants_image(ctx, editor, &pages);
+    let turn = images.step(ctx, editor, extra);
+    frame.rerender |= turn.changed;
+    turn.wake
 }
 
 fn init_cached_frame<G: Gpu>(
@@ -1508,19 +1553,20 @@ fn open_drawing(
 
 /// One turn of the drawing store and of the result message: starts a due
 /// save, says how saving went, hides a message whose time is over and says
-/// when the loop must wake for the next of both. Returns whether what is
-/// shown changed.
+/// when the loop must wake for the next of both, or for the page images
+/// (`image_wake`). Returns whether what is shown changed.
 fn tick_store<P: Platform>(
     platform: &mut P,
     store: &mut Option<DrawingStore>,
     editor: &Editor,
     input: &mut InputState,
+    image_wake: Option<Duration>,
 ) -> bool {
     let now = Instant::now();
     let shell = &mut input.tablet_shell;
-    let mut wake = None;
+    let mut wake = image_wake;
     if let Some(store) = store {
-        wake = store.tick(editor, now);
+        wake = earliest_wake(wake, store.tick(editor, now));
         let news = input
             .save_watch
             .turn(store.failed_writes(), store.failure());
@@ -1608,6 +1654,8 @@ fn rebuild_after_device_loss<G: Gpu>(
     if frame.retained.is_some() {
         fresh.retained = Some(RetainedScene::new());
     }
+    // A new worker, as an upload that failed is not tried again.
+    decode_ahead(&mut ctx, &mut fresh, frame.images.is_some());
     fresh.rerender = true;
     *frame = fresh;
     ctx
@@ -3187,6 +3235,9 @@ struct CachedFrame<G: Gpu> {
     /// with the frame (T247).
     previews: Previews<G>,
     page_previews: PagePreviews<G>,
+    /// The worker that decodes page images, with the tablet interface only
+    /// (ADR-T252-1).
+    images: Option<PageImages>,
 }
 
 impl<G: Gpu> CachedFrame<G> {
@@ -3214,6 +3265,7 @@ impl<G: Gpu> CachedFrame<G> {
             badge: MarkBadge::default(),
             touch_overlay: TouchOverlay::default(),
             page_previews: PagePreviews::new(),
+            images: None,
             previews: Previews::new(
                 crate::shell::paths::state_dir().map(|dir| dir.join(drawings_screen::PREVIEWS_DIR)),
             ),
@@ -5846,6 +5898,49 @@ mod tests {
             line,
             "draw: full re-render 12.345 ms (text 3.210 ms, 45 rasterized), 5120 shapes"
         );
+    }
+
+    #[test]
+    fn page_images_are_decoded_ahead_with_the_tablet_interface_only() {
+        use crate::shell::recording::RecordingGpu;
+
+        // Arrange: a page with an image.
+        let png = crate::shell::export::encode_png(2, 2, &[200; 16])
+            .unwrap_or_else(|err| panic!("{err}"));
+        let image = crate::core::background::BackgroundImage::from_png(png, Vec2::ZERO, 1.0)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let mut editor = Editor::new();
+        assert!(editor.set_background(Some(image)));
+        let mut ctx = RenderCtx::new(RecordingGpu::new());
+        let mut frame = CachedFrame::new(1, false);
+        let shell = TabletShell::new(true);
+
+        // Act, Assert: the desktop has no worker and is always ready.
+        decode_ahead(&mut ctx, &mut frame, false);
+        assert_eq!(
+            step_page_images(&mut ctx, &mut frame, &shell, &editor),
+            None
+        );
+        assert!(ctx.background_ready(editor.background()));
+        assert!(!frame.rerender);
+
+        // The tablet waits for the worker, then draws the page again; a
+        // lost device starts it over.
+        decode_ahead(&mut ctx, &mut frame, true);
+        for _ in 0..2 {
+            assert!(!ctx.background_ready(editor.background()));
+            frame.rerender = false;
+            for _ in 0..1000 {
+                if step_page_images(&mut ctx, &mut frame, &shell, &editor).is_none() {
+                    break;
+                }
+                assert!(!frame.rerender);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(ctx.background_ready(editor.background()));
+            assert!(frame.rerender);
+            ctx = rebuild_after_device_loss(ctx, &mut frame);
+        }
     }
 
     #[test]

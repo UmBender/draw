@@ -359,11 +359,28 @@ impl Editor {
     /// (ADR-T249-1).
     pub(crate) fn snapshot_version(&self) -> u32 {
         let last_stored = matches!(self.pages.slots.last(), Some(Some(_)));
-        if self.fits_without_total(last_stored) {
+        if self.fits_without_total(last_stored) && !self.has_background_extras(true) {
             3
         } else {
             snapshot::VERSION
         }
+    }
+
+    /// Whether an image of a page, or with `edits` one in the undo and redo
+    /// entries, has a flag or a source (ADR-T252-1).
+    fn has_background_extras(&self, edits: bool) -> bool {
+        let in_edits = |history: &History| {
+            let (undo, redo, ..) = history.parts();
+            undo.iter()
+                .chain(redo)
+                .any(|tx| tx.edits().iter().any(snapshot::has_background_extras))
+        };
+        let used = |doc: &Document, history: &History| {
+            doc.background().is_some_and(BackgroundImage::has_extras)
+                || (edits && in_edits(history))
+        };
+        used(&self.doc, &self.history)
+            || (self.pages.slots.iter().flatten()).any(|page| used(&page.doc, &page.history))
     }
 
     /// Whether a format that does not say how many pages there are holds
@@ -465,6 +482,7 @@ impl Editor {
     /// invariants (ADR-T74-1).
     #[allow(clippy::too_many_lines)]
     pub(crate) fn read_snapshot(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
+        r.set_background_extras(version >= 4);
         r.section("editor")?;
         let mut t = r.record("tool")?;
         let tool = t.get()?;
@@ -681,7 +699,7 @@ impl Editor {
             .last()
             .and_then(Option::as_ref)
             .is_some_and(|page| !page.is_blank());
-        if self.fits_without_total(last_written) {
+        if self.fits_without_total(last_written) && !self.has_background_extras(false) {
             1
         } else {
             file::VERSION
@@ -746,6 +764,7 @@ impl Editor {
     /// last one written or current (ADR-T249-1).
     pub(crate) fn read_file(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
         r.set_shape_text(true);
+        r.set_background_extras(version >= 2);
         let head = file::read_pages_head(r, version)?;
         let current = head.current;
         let limit = head.total.unwrap_or(FIXED_PAGES);
@@ -1663,6 +1682,16 @@ impl Editor {
             let tx = crate::core::document::tx_set_background(&ed.doc, background);
             !tx.is_empty() && ed.history.commit(&mut ed.doc, tx).is_ok()
         })
+    }
+
+    /// Shows the active page's background image as dark paper, or as it is,
+    /// as an undoable edit (ADR-T252-1). Returns whether that changed.
+    pub fn set_dark_paper(&mut self, dark: bool) -> bool {
+        let Some(image) = self.background().filter(|image| image.is_dark() != dark) else {
+            return false;
+        };
+        let image = image.clone().with_dark(dark);
+        self.set_background(Some(image))
     }
 
     /// Sets an initial background image on the active page without adding an
@@ -11709,6 +11738,38 @@ mod tests {
         assert!(!fresh.can_undo());
         assert!(fresh.document_revision() > fresh_rev);
         assert_eq!(fresh.document_base_revision(), fresh.document_revision());
+    }
+
+    /// T252 AC-5.
+    #[test]
+    fn dark_paper_can_be_undone() {
+        // Arrange
+        let mut ed = Editor::new();
+        assert!(!ed.set_dark_paper(true), "no image");
+        assert!(!ed.can_undo());
+        let light = background_image(4, 4, Vec2::ZERO, 1.0, [255; 4]);
+        ed.load_background(light.clone());
+        assert!(!ed.set_dark_paper(false), "no change");
+        assert!(!ed.can_undo());
+        let stamp = ed.page_stamp(0);
+
+        // Act
+        assert!(ed.set_dark_paper(true));
+
+        // Assert: one undo entry, and the page looks different.
+        assert_eq!(ed.background(), Some(&light.clone().with_dark(true)));
+        assert_ne!(ed.page_stamp(0), stamp);
+        assert!(!ed.set_dark_paper(true), "no change");
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed.background(), Some(&light));
+        assert!(!ed.can_undo());
+        assert!(ed.apply(Command::Redo));
+        assert!(
+            ed.background()
+                .is_some_and(crate::core::background::BackgroundImage::is_dark)
+        );
+        assert!(ed.set_dark_paper(false));
+        assert_eq!(ed.background(), Some(&light));
     }
 
     #[test]
