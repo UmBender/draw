@@ -716,6 +716,45 @@ mod tests {
     }
 
     #[test]
+    fn regression_t276_light_dot_has_the_chosen_width() {
+        // Arrange: the tip lands with almost no pressure, then trembles.
+        for (dx, dy) in [(0.0, 0.0), (0.5, 0.0), (1.0, 1.0)] {
+            let mut f = Fixture::new();
+            f.pressure = Some(0.02);
+
+            // Act
+            f.send(Phase::Down, 5.0, 7.0);
+            f.send(Phase::Up, 5.0 + dx, 7.0 + dy);
+
+            // Assert
+            let Some(widths) = stroke_widths(f.only_shape()) else {
+                panic!("expected widths");
+            };
+            assert!(
+                widths.iter().all(|w| approx_eq(*w, 1.0, 1e-5)),
+                "slip ({dx}, {dy}): {widths:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn light_stroke_longer_than_a_dot_stays_thin() {
+        let mut f = Fixture::new();
+        f.pressure = Some(0.02);
+
+        f.send(Phase::Down, 0.0, 0.0);
+        f.send(Phase::Up, 30.0, 0.0);
+
+        let Some(widths) = stroke_widths(f.only_shape()) else {
+            panic!("expected widths");
+        };
+        assert!(
+            widths.iter().all(|w| approx_eq(*w, MIN_WIDTH_FACTOR, 1e-5)),
+            "{widths:?}"
+        );
+    }
+
+    #[test]
     fn pen_points_without_pressure_keep_the_last_factor() {
         // Arrange
         let mut f = Fixture::new();

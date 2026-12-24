@@ -276,6 +276,57 @@ B: MSC=10
         assert!(!off.pen && off.notice.is_none());
     }
 
+    /// A ring 6 dp in radius, drawn on the screen of a tablet, is ink: it was
+    /// held back as a tap (T276).
+    #[test]
+    fn regression_t276_small_ring_on_the_screen_is_drawn() {
+        use crate::core::command::{Command, Tool};
+        use crate::core::editor::Editor;
+        use crate::core::geom::Vec2;
+        use crate::core::input::{InputEvent, Modifiers, PointerButton};
+        use crate::core::shape::Shape;
+
+        // Arrange
+        let mut editor = Editor::new().with_tap_slop(on_screen().tap_slop_px());
+        editor.apply(Command::SetTool(Tool::Pen));
+        let at = |i: u8| {
+            let (sin, cos) = (f32::from(i) * std::f32::consts::TAU / 12.0).sin_cos();
+            Vec2::new(200.0 + 6.0 * cos, 200.0 + 6.0 * sin)
+        };
+        let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+
+        // Act
+        editor.handle(InputEvent::PointerDown {
+            pos: at(0),
+            button,
+            mods,
+        });
+        for i in 1..12 {
+            editor.handle(InputEvent::PointerMove { pos: at(i), mods });
+        }
+        editor.handle(InputEvent::PointerUp {
+            pos: at(12),
+            button,
+            mods,
+        });
+
+        // Assert
+        let shapes: Vec<_> = editor.document().shapes().map(|(_, s)| s).collect();
+        let [Shape::Stroke { points, .. }] = shapes.as_slice() else {
+            panic!("expected one stroke, got {shapes:?}");
+        };
+        assert!(points.len() > 4, "{points:?}");
+    }
+
+    #[test]
+    fn on_screen_pen_still_holds_a_tap() {
+        let choice = on_screen();
+
+        assert!(choice.pen);
+        assert!((choice.tap_slop_px() - SCREEN_TAP_SLOP_PX).abs() < 1e-6);
+        assert!(SCREEN_TAP_SLOP_PX > 0.0 && SCREEN_TAP_SLOP_PX < PEN_TAP_SLOP_PX);
+    }
+
     #[test]
     fn choose_on_gives_the_pen_tap_slop() {
         assert!((choose(TabletMode::On, None).tap_slop_px() - PEN_TAP_SLOP_PX).abs() < 1e-6);
