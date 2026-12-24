@@ -236,6 +236,7 @@ pub struct JavaActivity {
     open_pdf: *mut c_void,
     render_pdf_page: *mut c_void,
     close_pdf: *mut c_void,
+    pick_image: *mut c_void,
 }
 
 impl JavaActivity {
@@ -273,6 +274,7 @@ impl JavaActivity {
             open_pdf: null_mut(),
             render_pdf_page: null_mut(),
             close_pdf: null_mut(),
+            pick_image: null_mut(),
         };
         java.set_ime_visible = java.method(c"setImeVisible", c"(Z)V")?;
         java.restart_ime = java.method(c"restartIme", c"()V")?;
@@ -284,6 +286,7 @@ impl JavaActivity {
         java.open_pdf = java.method(c"openPdf", c"(JLjava/lang/String;)V")?;
         java.render_pdf_page = java.method(c"renderPdfPage", c"(JIIILjava/lang/String;)V")?;
         java.close_pdf = java.method(c"closePdf", c"(J)V")?;
+        java.pick_image = java.method(c"pickImage", c"(JILjava/lang/String;)V")?;
         Some(java)
     }
 
@@ -408,6 +411,17 @@ impl JavaActivity {
     pub fn open_pdf(&self, doc: u64, folder: &str) -> bool {
         i64::try_from(doc)
             .is_ok_and(|doc| self.call_with_path(self.open_pdf, vec![JValue { long: doc }], folder))
+    }
+
+    /// Asks the activity for an image of the source `source`, to be written in
+    /// `folder`. Returns whether it accepted; the result comes later through
+    /// `nativeImageResult`.
+    #[must_use]
+    pub fn pick_image(&self, id: u64, source: i32, folder: &str) -> bool {
+        i64::try_from(id).is_ok_and(|id| {
+            let args = vec![JValue { long: id }, JValue { int: source }];
+            self.call_with_path(self.pick_image, args, folder)
+        })
     }
 
     /// Asks the activity to draw one page of an open PDF to the PNG file

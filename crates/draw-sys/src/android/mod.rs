@@ -13,6 +13,7 @@ use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 pub mod egl;
 #[cfg(target_os = "android")]
 pub mod ffi;
+pub mod images;
 pub mod ime;
 pub mod input;
 #[cfg(target_os = "android")]
@@ -23,6 +24,9 @@ pub mod pdf;
 pub mod storage;
 
 use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
+use self::images::{
+    ImageOutcome, ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
+};
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
@@ -94,6 +98,7 @@ pub struct AndroidPlatform {
     saf_queue: SafQueue,
     file_requests: FileRequests,
     pdf_requests: PdfRequests,
+    image_requests: ImageRequests,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -344,6 +349,76 @@ impl AndroidPlatform {
             self.send_pdf_page();
             self.schedule_update();
         }
+    }
+
+    /// Takes a result of `ImageBridge.java`: it ends the running image request
+    /// `id` and wakes the shell. Another id only has its folder removed, unless
+    /// it is the newest request, whose PNG may still be read (ADR-T258-1).
+    pub fn deliver_image_result(&mut self, id: u64, code: i32, text: &str) {
+        if self.image_requests.pending().map(ImageRequestId::get) != Some(id) {
+            if self.image_requests.newest().map(ImageRequestId::get) != Some(id) {
+                self.remove_image_folder(id);
+            }
+            return;
+        }
+        // No request starts without the paths.
+        let Some(folder) = self.image_folder(id) else {
+            return;
+        };
+        let outcome = ImageOutcome::from_code(code, text, folder.join("image.png"));
+        if matches!(outcome, ImageOutcome::Done(_)) {
+            // A file that stays behind goes with the next request.
+            let _ = fs::remove_file(folder.join("original"));
+        } else {
+            self.remove_image_folder(id);
+        }
+        if self.image_requests.deliver(id, outcome) {
+            self.schedule_update();
+        }
+    }
+
+    /// The folder of the image request `id`; `None` with no storage paths.
+    fn image_folder(&self, id: u64) -> Option<PathBuf> {
+        self.paths
+            .as_ref()
+            .map(|paths| paths.images_dir().join(id.to_string()))
+    }
+
+    fn remove_image_folder(&self, id: u64) {
+        if let Some(folder) = self.image_folder(id) {
+            // A folder that stays behind goes with the next request.
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+
+    /// Makes the folder of the request `id`, the only one in the folder of the
+    /// images, and on Android hands it to `DrawActivity`.
+    fn start_image_request(
+        &self,
+        id: ImageRequestId,
+        source: ImageSource,
+    ) -> Result<(), ImageRequestError> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Err(ImageRequestError::Write("no storage folder".to_owned()));
+        };
+        let images_dir = paths.images_dir();
+        let folder = images_dir.join(id.get().to_string());
+        // Usually there is nothing to remove; a real problem shows up below.
+        let _ = fs::remove_dir_all(&images_dir);
+        fs::create_dir_all(&folder).map_err(|err| ImageRequestError::Write(err.to_string()))?;
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            let sent = java
+                .zip(folder.to_str())
+                .is_some_and(|(java, folder)| java.pick_image(id.get(), source.code(), folder));
+            if !sent {
+                return Err(ImageRequestError::Launch);
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = source;
+        Ok(())
     }
 
     /// Makes the folder of `doc`, the only one in the folder of the PDF files,
@@ -625,6 +700,20 @@ impl Platform for AndroidPlatform {
         // A page still being drawn has its folder removed when it arrives.
         self.remove_pdf_folder(doc.get());
     }
+
+    fn request_image(&mut self, source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
+        let id = self.image_requests.begin(source)?;
+        if let Err(err) = self.start_image_request(id, source) {
+            self.image_requests.abort(id);
+            self.remove_image_folder(id.get());
+            return Err(err);
+        }
+        Ok(id)
+    }
+
+    fn poll_image(&mut self) -> Option<ImageResult> {
+        self.image_requests.poll()
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -643,6 +732,7 @@ mod native_entry {
         AAssetManager, AInputQueue, ALooper, ANativeActivity, ANativeWindow, ARect, AndroidLib,
         JNIEnv, JavaVM,
     };
+    use super::images::{pack_size, target_size};
     use super::ime::ImeEvent;
     use super::jni::{self, JObject, JavaActivity, NativeMethod};
     use super::lifecycle::{AppCmd, ContentRect};
@@ -752,6 +842,31 @@ mod native_entry {
     }
 
     // TEST: failures_have_a_reason
+    unsafe extern "C" fn image_result(
+        env: *mut JNIEnv,
+        _class: JObject,
+        id: i64,
+        code: i32,
+        text: JObject,
+    ) {
+        // TEST: failures_have_a_reason
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let text = unsafe { jni::read_string(env, text) };
+        push_to_current(NativeCmd::ImageResult {
+            // No request has the id 0.
+            id: u64::try_from(id).unwrap_or(0),
+            code,
+            text,
+        });
+    }
+
+    /// Runs on the worker thread of `ImageBridge.java`, so it touches no state.
+    // TEST: target_size_is_limited
+    extern "C" fn image_target(_env: *mut JNIEnv, _class: JObject, width: i32, height: i32) -> i64 {
+        pack_size(target_size(width, height))
+    }
+
+    // TEST: failures_have_a_reason
     unsafe extern "C" fn pdf_result(
         env: *mut JNIEnv,
         _class: JObject,
@@ -850,6 +965,16 @@ mod native_entry {
                 c"(JILjava/lang/String;)V",
                 pdf_result as *const c_void,
             ),
+            row(
+                c"nativeImageResult",
+                c"(JILjava/lang/String;)V",
+                image_result as *const c_void,
+            ),
+            row(
+                c"nativeImageTarget",
+                c"(II)J",
+                image_target as *const c_void,
+            ),
         ];
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
         // SAFETY: caller guarantees `activity`, whose `env` is this thread's;
@@ -868,6 +993,12 @@ mod native_entry {
         FileResult {
             id: u64,
             outcome: FileOutcome,
+        },
+        /// How an image request ended (ADR-T258-1).
+        ImageResult {
+            id: u64,
+            code: i32,
+            text: String,
         },
         /// How the opening or a page of a PDF ended (ADR-T253-1).
         PdfResult {
@@ -1150,6 +1281,9 @@ mod native_entry {
                     }
                     NativeCmd::FileResult { id, outcome } => {
                         self.deliver_file_result(id, outcome);
+                    }
+                    NativeCmd::ImageResult { id, code, text } => {
+                        self.deliver_image_result(id, code, &text);
                     }
                     NativeCmd::PdfResult { doc, code, text } => {
                         self.deliver_pdf_result(doc, code, &text);
@@ -1648,6 +1782,10 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use super::images::{
+        ImageFailure, ImageOutcome, ImageRequestError, ImageRequestId, ImageResult, ImageSource,
+        PickedImage,
+    };
     use super::lifecycle::{AppCmd, ContentRect, SafeInsets, SurfaceAction};
     use super::pdf::{PdfError, PdfEvent, PdfFailure, PdfId, PdfPageRequest, PdfScale};
     use super::storage::{
@@ -2240,6 +2378,159 @@ mod tests {
             };
             assert!(ended, "code {code}: {event:?}");
         }
+    }
+
+    fn request_image(platform: &mut AndroidPlatform, source: ImageSource) -> ImageRequestId {
+        platform
+            .request_image(source)
+            .unwrap_or_else(|err| panic!("{source:?} was refused: {err}"))
+    }
+
+    /// T258 AC-2: Rust makes the folder of a request; the original goes when
+    /// the PNG is ready, and the PNG stays until the next request.
+    #[test]
+    fn image_files_live_in_the_folder_of_the_request() {
+        // Arrange: an image left there by an earlier run.
+        let root = TempRoot::new("images");
+        let images_dir = root.0.join("cache").join("images");
+        assert_eq!(TempRoot::paths(&root.0).images_dir(), images_dir);
+        let leftover = images_dir.join("leftover");
+        fs::create_dir_all(&leftover).unwrap_or_else(|err| panic!("{}: {err}", leftover.display()));
+        write_file(&leftover.join("image.png"));
+        let mut platform = platform_in(&root.0);
+
+        // Act
+        let id = request_image(&mut platform, ImageSource::Photos);
+
+        // Assert: only the new request is there, and a second one is refused
+        // and touches no file.
+        assert_eq!(names_in(&images_dir), [id.get().to_string()]);
+        let folder = images_dir.join(id.get().to_string());
+        write_file(&folder.join("original"));
+        assert_eq!(
+            platform.request_image(ImageSource::File),
+            Err(ImageRequestError::Busy)
+        );
+        assert_eq!(names_in(&folder), ["original"]);
+        assert_eq!(platform.poll_image(), None);
+
+        // Act: the PNG is ready.
+        let path = folder.join("image.png");
+        write_file(&path);
+        platform.update_scheduled = false;
+        platform.deliver_image_result(id.get(), 0, "IMG_1.jpg");
+
+        // Assert: it wakes the shell, and the result is read once.
+        assert!(platform.update_scheduled);
+        assert_eq!(names_in(&folder), ["image.png"]);
+        assert_eq!(
+            platform.poll_image(),
+            Some(ImageResult {
+                id,
+                source: ImageSource::Photos,
+                outcome: ImageOutcome::Done(PickedImage {
+                    name: "IMG_1.jpg".to_owned(),
+                    path: path.clone(),
+                }),
+            })
+        );
+        assert_eq!(platform.poll_image(), None);
+
+        // A second result of the newest request leaves its PNG alone.
+        platform.update_scheduled = false;
+        platform.deliver_image_result(id.get(), 2, "late");
+        assert!(!platform.update_scheduled);
+        assert_eq!(platform.poll_image(), None);
+        assert!(path.exists());
+
+        // The next request takes its place.
+        let newer = request_image(&mut platform, ImageSource::File);
+        assert_ne!(newer, id);
+        assert_eq!(names_in(&images_dir), [newer.get().to_string()]);
+
+        // A late result of the old one removes only its own folder.
+        let newer_folder = images_dir.join(newer.get().to_string());
+        write_file(&newer_folder.join("original"));
+        fs::create_dir_all(&folder).unwrap_or_else(|err| panic!("{}: {err}", folder.display()));
+        write_file(&path);
+        platform.update_scheduled = false;
+        platform.deliver_image_result(id.get(), 0, "IMG_1.jpg");
+        assert!(!folder.exists());
+        assert!(!platform.update_scheduled);
+        assert_eq!(platform.poll_image(), None);
+        assert_eq!(names_in(&newer_folder), ["original"]);
+        assert_eq!(
+            platform.request_image(ImageSource::Photos),
+            Err(ImageRequestError::Busy)
+        );
+    }
+
+    /// T258 AC-5: nothing stays of a photo that was cancelled or that failed.
+    #[test]
+    fn cancelled_capture_leaves_no_file() {
+        // Arrange
+        let root = TempRoot::new("images-cancelled");
+        let images_dir = root.0.join("cache").join("images");
+        let mut platform = platform_in(&root.0);
+
+        for (code, outcome) in [
+            (1, ImageOutcome::Cancelled),
+            (
+                2,
+                ImageOutcome::Failed(ImageFailure::Other("why".to_owned())),
+            ),
+            (3, ImageOutcome::Failed(ImageFailure::NoCamera)),
+            (4, ImageOutcome::Failed(ImageFailure::Damaged)),
+            (5, ImageOutcome::Failed(ImageFailure::NoSpace)),
+        ] {
+            let id = request_image(&mut platform, ImageSource::Camera);
+            let folder = images_dir.join(id.get().to_string());
+            write_file(&folder.join("original"));
+            write_file(&folder.join("image.png"));
+            platform.update_scheduled = false;
+
+            // Act
+            platform.deliver_image_result(id.get(), code, "why");
+
+            // Assert
+            assert!(names_in(&images_dir).is_empty(), "code {code}");
+            assert!(platform.update_scheduled, "code {code}");
+            assert_eq!(
+                platform.poll_image(),
+                Some(ImageResult {
+                    id,
+                    source: ImageSource::Camera,
+                    outcome,
+                })
+            );
+        }
+    }
+
+    /// T258 AC-6: a request with nowhere to write says so, and the next one
+    /// is free to start.
+    #[test]
+    fn image_request_that_cannot_start_is_refused() {
+        // Arrange
+        let root = TempRoot::new("images-refused");
+        let blocked = root.0.join("not-a-folder");
+        write_file(&blocked);
+        let mut platform = AndroidPlatform::new();
+
+        // Act
+        let without_paths = platform.request_image(ImageSource::Camera);
+        platform.set_paths(TempRoot::paths(&blocked));
+        let without_folder = platform.request_image(ImageSource::Camera);
+
+        // Assert
+        for refused in [without_paths, without_folder] {
+            assert!(
+                matches!(refused, Err(ImageRequestError::Write(_))),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(platform.poll_image(), None);
+        platform.set_paths(TempRoot::paths(&root.0));
+        request_image(&mut platform, ImageSource::Camera);
     }
 
     #[test]

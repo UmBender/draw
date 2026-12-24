@@ -124,7 +124,7 @@ impl PdfSource {
 }
 
 /// The PNG files of `folder` in order of name, or why there are none.
-fn png_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn png_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = fs::read_dir(folder).map_err(|err| format!("{}: {err}", folder.display()))?;
     let mut files: Vec<PathBuf> = entries
         .flatten()
@@ -152,7 +152,7 @@ fn page_size(path: &Path) -> PdfPageSize {
 }
 
 /// Width and height from the header of a PNG file, without decoding it.
-fn png_pixels(path: &Path) -> Option<[u32; 2]> {
+pub(super) fn png_pixels(path: &Path) -> Option<[u32; 2]> {
     let mut header = [0; 24];
     File::open(path).ok()?.read_exact(&mut header).ok()?;
     let sides = header.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")?;

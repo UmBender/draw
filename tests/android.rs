@@ -1024,6 +1024,19 @@ fn android_activity_creates_documents_off_the_main_thread() {
     );
 }
 
+/// The attributes of the one `<provider>` of the manifest with this class.
+fn manifest_provider<'a>(manifest: &'a str, class: &str) -> &'a str {
+    let name = format!("android:name=\".{class}\"");
+    let found: Vec<&str> = manifest
+        .split("<provider")
+        .skip(1)
+        .map(|rest| rest.split('>').next().unwrap_or(rest))
+        .filter(|attributes| attributes.contains(&name))
+        .collect();
+    assert_eq!(found.len(), 1, "expected one {class}:\n{manifest}");
+    found[0]
+}
+
 /// T242 AC-4: other apps read a shared file only through a private provider
 /// that serves one folder, read-only, one granted address at a time.
 #[test]
@@ -1033,22 +1046,15 @@ fn android_share_provider_is_private_and_scoped() {
     let manifest = read(path);
 
     // Act
-    let providers: Vec<&str> = manifest
-        .split("<provider")
-        .skip(1)
-        .map(|rest| rest.split('>').next().unwrap_or(rest))
-        .collect();
     let provider = java_code("ShareProvider");
     let bridge = java_code("FileBridge");
 
     // Assert: the manifest.
     assert_well_formed_xml(path, &manifest);
-    assert_eq!(providers.len(), 1, "{path}: expected one provider");
     assert_contains_all(
         path,
-        providers[0],
+        manifest_provider(&manifest, "ShareProvider"),
         &[
-            "android:name=\".ShareProvider\"",
             "android:authorities=\"${applicationId}.share\"",
             "android:exported=\"false\"",
             "android:grantUriPermissions=\"true\"",
@@ -1293,6 +1299,317 @@ fn android_pdf_reports_failures_by_kind() {
         "jni.rs",
         &jni,
         &["c\"openPdf\"", "c\"renderPdfPage\"", "c\"closePdf\""],
+    );
+}
+
+/// Checks that `text` has every needle, each after the one before it.
+fn assert_in_order(what: &str, text: &str, needles: &[&str]) {
+    let mut from = 0;
+    for needle in needles {
+        let at = text[from..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("{what}: no `{needle}` in its place:\n{text}"));
+        from += at + needle.len();
+    }
+}
+
+/// T258 AC-1: the photo picker, the file picker and the camera app, with no
+/// permission.
+#[test]
+fn android_images_ask_android_for_each_source() {
+    // Act
+    let bridge = java_code("ImageBridge");
+    let activity = java_code("DrawActivity");
+    let jni = read("crates/draw-sys/src/android/jni.rs");
+
+    // Assert
+    assert_contains_all(
+        "ImageBridge.java",
+        &bridge,
+        &[
+            "PHOTOS = 0",
+            "FILE = 1",
+            "CAMERA = 2",
+            "PICK_IMAGE = 3",
+            "Build.VERSION_CODES.TIRAMISU",
+            "ACTION_PICK_IMAGES",
+            "ACTION_OPEN_DOCUMENT",
+            "CATEGORY_OPENABLE",
+            "\"image/*\"",
+            "ACTION_IMAGE_CAPTURE",
+            "EXTRA_OUTPUT",
+            "ClipData",
+            "FLAG_GRANT_WRITE_URI_PERMISSION",
+            "startActivityForResult(",
+        ],
+    );
+    assert_contains_all(
+        "ImageBridge.pick",
+        java_method(&bridge, "void pick"),
+        &["runOnUiThread("],
+    );
+    assert_contains_none(
+        "ImageBridge.java",
+        &bridge,
+        &[
+            "requestPermissions",
+            "Manifest.permission",
+            "resolveActivity",
+        ],
+    );
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &[
+            "ImageBridge images = new ImageBridge(this)",
+            "void pickImage(long",
+        ],
+    );
+    assert_contains_all(
+        "DrawActivity.onActivityResult",
+        java_method(&activity, "onActivityResult"),
+        &[
+            "files.onActivityResult(",
+            "pdf.onActivityResult(",
+            "images.onActivityResult(",
+        ],
+    );
+    assert_contains_all(
+        "jni.rs",
+        &jni,
+        &["c\"pickImage\"", "c\"(JILjava/lang/String;)V\""],
+    );
+}
+
+/// T258 AC-2: the copy and the PNG are made on the worker thread, which ends
+/// with the activity.
+#[test]
+fn android_images_convert_on_a_worker() {
+    // Act
+    let bridge = java_code("ImageBridge");
+    let activity = java_code("DrawActivity");
+
+    // Assert
+    assert_contains_all(
+        "ImageBridge.java",
+        &bridge,
+        &[
+            "newSingleThreadExecutor(",
+            "\"original\"",
+            "\"image.png\"",
+            "ARGB_8888",
+            "inPreferredColorSpace",
+            "ColorSpace.Named.SRGB",
+            "recycle()",
+        ],
+    );
+    let result = java_method(&bridge, "onActivityResult");
+    assert_contains_all(
+        "ImageBridge.onActivityResult",
+        result,
+        &["worker.execute(", "convert(", "CANCELLED"],
+    );
+    assert_contains_none(
+        "ImageBridge.onActivityResult",
+        result,
+        &["BitmapFactory", "openInputStream("],
+    );
+    assert_contains_all(
+        "ImageBridge.convert",
+        java_method(&bridge, "void convert"),
+        &["CompressFormat.PNG"],
+    );
+    assert_contains_all(
+        "ImageBridge.close",
+        java_method(&bridge, "void close"),
+        &["worker.shutdown()"],
+    );
+    assert_contains_all(
+        "DrawActivity.onDestroy",
+        java_method(&activity, "onDestroy"),
+        &["files.close()", "pdf.close()", "images.close()"],
+    );
+}
+
+/// T258 AC-3: the size is read, and Rust gives the target, before a pixel is
+/// decoded.
+#[test]
+fn android_images_read_the_size_before_the_pixels() {
+    // Act
+    let bridge = java_code("ImageBridge");
+    let activity = java_code("DrawActivity");
+    let module = read("crates/draw-sys/src/android/mod.rs");
+
+    // Assert
+    assert_contains_all(
+        "ImageBridge.readBounds",
+        java_method(&bridge, "BitmapFactory.Options readBounds"),
+        &["inJustDecodeBounds = true"],
+    );
+    assert_in_order(
+        "ImageBridge.convert",
+        java_method(&bridge, "void convert"),
+        &[
+            "readBounds(",
+            "nativeImageTarget(",
+            "inSampleSize",
+            "BitmapFactory.decode",
+            "Bitmap.createBitmap(",
+            ".compress(",
+        ],
+    );
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &["native long nativeImageTarget(int"],
+    );
+    assert_contains_all(
+        "mod.rs",
+        &module,
+        &["c\"nativeImageTarget\"", "c\"(II)J\"", "pack_size("],
+    );
+}
+
+/// T258 AC-4: each orientation has its turn, applied once and after the scale.
+#[test]
+fn android_images_apply_the_photo_rotation() {
+    // Act
+    let bridge = java_code("ImageBridge");
+    let orient = java_method(&bridge, "Matrix orient");
+    let convert = java_method(&bridge, "void convert");
+
+    // Assert: a turn and then a mirror, as the EXIF values are defined.
+    assert_contains_all("ImageBridge.orient", orient, &["TAG_ORIENTATION"]);
+    for (orientation, turn) in [
+        ("ORIENTATION_FLIP_HORIZONTAL", &["postScale(-1, 1)"][..]),
+        ("ORIENTATION_ROTATE_180", &["postRotate(180)"]),
+        ("ORIENTATION_FLIP_VERTICAL", &["postScale(1, -1)"]),
+        (
+            "ORIENTATION_TRANSPOSE",
+            &["postRotate(90)", "postScale(-1, 1)"],
+        ),
+        ("ORIENTATION_ROTATE_90", &["postRotate(90)"]),
+        (
+            "ORIENTATION_TRANSVERSE",
+            &["postRotate(270)", "postScale(-1, 1)"],
+        ),
+        ("ORIENTATION_ROTATE_270", &["postRotate(270)"]),
+    ] {
+        let case = orient
+            .split("case ")
+            .skip(1)
+            .find(|case| case.contains(orientation))
+            .unwrap_or_else(|| panic!("no `case` for {orientation}:\n{orient}"));
+        assert_in_order(orientation, case, turn);
+        assert_eq!(
+            case.matches(".post").count(),
+            turn.len(),
+            "{orientation}:\n{case}"
+        );
+    }
+    assert_eq!(convert.matches("orient(").count(), 1, "{convert}");
+    assert_contains_all("ImageBridge.convert", convert, &["preScale("]);
+    assert_contains_none("ImageBridge.java", &bridge, &["ImageDecoder"]);
+}
+
+/// T258 AC-5: the camera app writes only the file of its request, through a
+/// private provider.
+#[test]
+fn android_camera_provider_is_private_and_scoped() {
+    // Arrange
+    let path = "packaging/android/app/src/main/AndroidManifest.xml";
+    let manifest = read(path);
+
+    // Act
+    let provider = java_code("CameraProvider");
+
+    // Assert
+    assert_well_formed_xml(path, &manifest);
+    assert_contains_all(
+        path,
+        manifest_provider(&manifest, "CameraProvider"),
+        &[
+            "android:authorities=\"${applicationId}.camera\"",
+            "android:exported=\"false\"",
+            "android:grantUriPermissions=\"true\"",
+        ],
+    );
+    assert_contains_all(
+        "CameraProvider.java",
+        &provider,
+        &[
+            "extends ContentProvider",
+            "\".camera\"",
+            // The two roots of `AndroidPaths`.
+            "getExternalFilesDir(null)",
+            "getFilesDir()",
+            "\"cache/images\"",
+            "\"original\"",
+            "\"[0-9]+\"",
+            "isDirectory()",
+            "parseMode(",
+            "OpenableColumns",
+            "\"image/jpeg\"",
+            "UnsupportedOperationException",
+        ],
+    );
+    assert_contains_none(
+        "CameraProvider.java",
+        &provider,
+        &["getCacheDir()", "mkdir"],
+    );
+}
+
+/// T258 AC-6: no camera app, a damaged image and a full disk have codes of
+/// their own, those of `ImageFailure::from_code`.
+#[test]
+fn android_images_report_failures_by_kind() {
+    // Act
+    let bridge = java_code("ImageBridge");
+    let activity = java_code("DrawActivity");
+    let module = read("crates/draw-sys/src/android/mod.rs");
+
+    // Assert
+    assert_contains_all(
+        "ImageBridge.java",
+        &bridge,
+        &[
+            "DONE = 0",
+            "CANCELLED = 1",
+            "FAILED = 2",
+            "NO_CAMERA = 3",
+            "DAMAGED = 4",
+            "NO_SPACE = 5",
+            "ErrnoException",
+            "OsConstants.ENOSPC",
+            "nativeImageResult(",
+        ],
+    );
+    assert_contains_all(
+        "ImageBridge.java, no camera app",
+        java_catch(&bridge, "ActivityNotFoundException "),
+        &["NO_CAMERA"],
+    );
+    assert_contains_all(
+        "ImageBridge.convert",
+        java_method(&bridge, "void convert"),
+        &[
+            "DAMAGED",
+            "NO_SPACE",
+            "catch (Exception | OutOfMemoryError ",
+        ],
+    );
+
+    // Assert: both sides of the bridge have the same names.
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &["native void nativeImageResult(long"],
+    );
+    assert_contains_all(
+        "mod.rs",
+        &module,
+        &["c\"nativeImageResult\"", "c\"(JILjava/lang/String;)V\""],
     );
 }
 

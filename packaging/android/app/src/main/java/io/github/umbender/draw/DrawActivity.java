@@ -31,6 +31,9 @@ public final class DrawActivity extends NativeActivity {
     /** Made before Rust starts, as {@link #files}. */
     private final PdfBridge pdf = new PdfBridge(this);
 
+    /** Made before Rust starts, as {@link #files}. */
+    private final ImageBridge images = new ImageBridge(this);
+
     private ImeView imeView;
     private boolean imeWanted;
     private int imeBottomPx;
@@ -52,6 +55,12 @@ public final class DrawActivity extends NativeActivity {
 
     /** How the opening or a page of the PDF {@code doc} ended; from any thread. */
     static native void nativePdfResult(long doc, int outcome, String text);
+
+    /** How the image request {@code id} ended; from any thread. */
+    static native void nativeImageResult(long id, int outcome, String text);
+
+    /** The size to bring an image to, {@code width << 32 | height}; 0 for none. */
+    static native long nativeImageTarget(int width, int height);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -119,17 +128,24 @@ public final class DrawActivity extends NativeActivity {
         pdf.closePdf(doc);
     }
 
+    /** Called from Rust on the app thread; ends in nativeImageResult (ADR-T258-1). */
+    void pickImage(long id, int source, String folder) {
+        images.pick(id, source, folder);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         files.onActivityResult(requestCode, resultCode, data);
         pdf.onActivityResult(requestCode, resultCode, data);
+        images.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override
     protected void onDestroy() {
         files.close();
         pdf.close();
+        images.close();
         super.onDestroy();
     }
 

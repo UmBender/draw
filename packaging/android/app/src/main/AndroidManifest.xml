@@ -35,6 +35,13 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <!-- Written by the camera app, the one granted address of a request. -->
+        <provider
+            android:name=".CameraProvider"
+            android:authorities="${applicationId}.camera"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
     </application>
 
 </manifest>

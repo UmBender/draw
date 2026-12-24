@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use crate::android::images::{ImageRequestError, ImageRequestId, ImageResult, ImageSource};
 use crate::android::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest};
 use crate::android::storage::{FileRequest, FileRequestError, FileRequestId, FileResult};
 
@@ -484,6 +485,22 @@ pub trait Platform {
     /// Closes a PDF, open or opening: drops the pages that wait and removes
     /// its files. Does nothing for another document and on desktop platforms.
     fn close_pdf(&mut self, _doc: PdfId) {}
+
+    /// Asks for one image from `source`. Its result comes from
+    /// [`Platform::poll_image`].
+    ///
+    /// # Errors
+    /// The reason the request did not start; always
+    /// [`ImageRequestError::Unsupported`] on desktop platforms.
+    fn request_image(&mut self, _source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
+        Err(ImageRequestError::Unsupported)
+    }
+
+    /// Pops the oldest result of an image request; defaults to `None` on
+    /// desktop platforms.
+    fn poll_image(&mut self) -> Option<ImageResult> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -665,6 +682,21 @@ mod tests {
         assert_eq!(open, Err(PdfError::Unsupported));
         assert_eq!(page, Err(PdfError::Unsupported));
         assert_eq!(platform.poll_pdf(), None);
+    }
+
+    /// T258 AC-1: a desktop platform refuses image requests and has no results.
+    #[test]
+    fn platform_image_defaults_are_no_ops() {
+        use crate::android::images::{ImageRequestError, ImageSource};
+
+        let mut platform = Bare;
+        for source in [ImageSource::Photos, ImageSource::File, ImageSource::Camera] {
+            assert_eq!(
+                platform.request_image(source),
+                Err(ImageRequestError::Unsupported)
+            );
+            assert_eq!(platform.poll_image(), None);
+        }
     }
 
     #[test]
