@@ -31,6 +31,7 @@ desktop UI unchanged when tablet mode is off.
 | Reset zoom, fit view, or pin the minimap | Tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`) |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode) |
+| Read what an action did | A message at the bottom reports a failed save, a cleared page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again** |
 | Open the command palette & document menu | Tap `⋯` on the dock: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows, or tap quick actions (`Save .draw`, `Export PNG`, `Export SVG`, `Clear page`, `Unlock all`, `Finger draws`, dock edge, handedness); tap outside to dismiss |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in the `⋯` menu |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
@@ -89,6 +90,12 @@ desktop UI unchanged when tablet mode is off.
 - **Rotation (`crates/draw-sys/src/android/egl.rs`):** `SurfaceResizeState`
   reconciles the window and EGL surface sizes, and each frame clears the whole
   window before drawing the cached document.
+- **Result messages (`src/shell/message.rs`, `src/shell/tablet_ui.rs`):** one
+  `MessageBoard` holds at most one message, and a new one replaces it.
+  `layout_message` keeps it above the bottom inset, the keyboard and the TeX
+  bar, and beside or above the dock. It goes away after 4 s, or 8 s when it has
+  a button; a failure stays until it is tapped or replaced. The loop wakes once
+  to hide it, with no animation. `SaveWatch` reports each failed write once.
 - **Soft keyboard and TeX bar (`DrawActivity.java`,
   `crates/draw-sys/src/android/ime.rs`, `src/shell/tablet_ui.rs`):** a thin
   Java activity forwards keyboard text to `ImeState`, which turns it into
@@ -116,8 +123,10 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   change and when the app is paused, and it opens again at the next start
   ([[ADR-T240-1 The open drawing is always in a file]]). A pan or zoom alone is
   written only on pause and on exit.
-- A failed save is logged and tried again, but the interface does not show it
-  until [[T241 Result messages]].
+- A message does not offer **Share** yet, and clipboard copies show none
+  ([[T241 Result messages]]).
+- On Windows with `--tablet-ui` there is no timed wake, so a message goes away
+  at the next event.
 - With `--tablet-ui` on Windows the save waits for the first input after the
   2 s, or for exit.
 - Saving when Android pauses the app can only be verified on the tablet.

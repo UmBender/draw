@@ -11,6 +11,7 @@ use crate::core::editor::{Editor, PAGE_COUNT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
+use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::ui_shapes::Icon;
@@ -687,6 +688,180 @@ pub struct TexBarLayout {
     pub popover: Option<(Aabb, Vec<TexControl>)>,
 }
 
+/// Laid-out result message at the bottom of the screen (T241).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageLayout {
+    /// Outer rectangle in logical dp.
+    pub frame: Aabb,
+    /// Where the lines go: inside `frame`, left of the button.
+    pub text: Aabb,
+    /// The lines of the text, drawn top to bottom in `text`.
+    pub lines: Vec<String>,
+    /// The button; `Some` exactly when the message has an action.
+    pub button: Option<Aabb>,
+}
+
+/// Places `message` above the bottom inset, the keyboard and the TeX bar,
+/// clear of the dock.
+#[must_use]
+pub fn layout_message(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+    message: &Message,
+) -> MessageLayout {
+    let safe = safe_rect(viewport, insets);
+    let mut limit = safe
+        .max
+        .y
+        .min(sanitize_non_neg(viewport.y) - f32::from(state.ime_bottom_dp));
+    if let Some(bar) = layout_tex_bar(viewport, insets, state, editor) {
+        limit = limit.min(bar.frame.min.y);
+    }
+    let bottom = limit - FLOAT_GAP_DP;
+    let left = safe.min.x + FLOAT_GAP_DP;
+    let right = safe.max.x - FLOAT_GAP_DP;
+
+    let centred = place_message(message, (left, right), safe.center().x, bottom, safe);
+    let dock = layout_dock(viewport, insets, state, editor).frame;
+    let gap = Vec2::new(FLOAT_GAP_DP, FLOAT_GAP_DP);
+    let kept_clear = Aabb::from_corners(dock.min - gap, dock.max + gap);
+    if disjoint(centred.frame, kept_clear) {
+        return centred;
+    }
+    let before = (left, kept_clear.min.x);
+    let after = (kept_clear.max.x, right);
+    let side = if before.1 - before.0 >= after.1 - after.0 {
+        before
+    } else {
+        after
+    };
+    if side.1 - side.0 >= MESSAGE_SIDE_MIN_DP {
+        let middle = f32::midpoint(side.0, side.1);
+        place_message(message, side, middle, bottom, safe)
+    } else {
+        let above = bottom.min(kept_clear.min.y);
+        place_message(message, (left, right), safe.center().x, above, safe)
+    }
+}
+
+/// Lays `message` out at most as wide as `span`, centred on `middle`, with
+/// its lower edge at `bottom`.
+fn place_message(
+    message: &Message,
+    span: (f32, f32),
+    middle: f32,
+    bottom: f32,
+    safe: Aabb,
+) -> MessageLayout {
+    let width = (span.1 - span.0).clamp(0.0, MESSAGE_MAX_WIDTH_DP);
+    let button_width = message.action.map(|action| {
+        let label = ui_text::measure(action.label(), LABEL_TEXT_PX).width;
+        (label + 2.0 * MESSAGE_PAD_DP).max(MIN_TARGET_DP)
+    });
+    // What the frame holds besides the text.
+    let around = MESSAGE_PAD_DP
+        + button_width.map_or(MESSAGE_PAD_DP, |button| FLOAT_GAP_DP + button + DOCK_PAD_DP);
+    let lines = wrap_message(&message.text, width - around);
+    let text_width = lines
+        .iter()
+        .map(|line| ui_text::measure(line, LABEL_TEXT_PX).width)
+        .fold(0.0, f32::max);
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a message has a handful of lines"
+    )]
+    let text_height = lines.len() as f32 * MESSAGE_LINE_DP;
+    let size = Vec2::new(
+        text_width + around,
+        (text_height + 2.0 * MESSAGE_PAD_Y_DP).max(MESSAGE_MIN_HEIGHT_DP),
+    );
+    let origin = clamp_origin_in_safe(
+        Vec2::new(middle - size.x * 0.5, bottom - size.y),
+        size,
+        safe,
+    );
+    let frame = Aabb::from_corners(origin, origin + size);
+    let text_min = Vec2::new(
+        frame.min.x + MESSAGE_PAD_DP,
+        frame.center().y - text_height * 0.5,
+    );
+    let text = Aabb::from_corners(text_min, text_min + Vec2::new(text_width, text_height));
+    let button = button_width.map(|button| {
+        let min = Vec2::new(
+            frame.max.x - DOCK_PAD_DP - button,
+            frame.center().y - MIN_TARGET_DP * 0.5,
+        );
+        Aabb::from_corners(min, min + Vec2::new(button, MIN_TARGET_DP))
+    });
+    MessageLayout {
+        frame,
+        text,
+        lines,
+        button,
+    }
+}
+
+/// Breaks `text` on spaces into lines at most `width` wide; a word longer
+/// than a line is broken where it fills one.
+fn wrap_message(text: &str, width: f32) -> Vec<String> {
+    let fits = |line: &str| ui_text::measure(line, LABEL_TEXT_PX).width <= width;
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            let joined = format!("{line} {word}");
+            if fits(&joined) {
+                line = joined;
+                continue;
+            }
+            lines.push(std::mem::take(&mut line));
+        }
+        for ch in word.chars() {
+            line.push(ch);
+            // A line holds one character at least.
+            if !fits(&line) && line.chars().count() > 1 {
+                line.pop();
+                lines.push(std::mem::replace(&mut line, ch.to_string()));
+            }
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// What a tap at `pos` hits; `None` outside the message.
+#[must_use]
+pub fn message_tap(layout: &MessageLayout, pos: Vec2) -> Option<MessageTap> {
+    if layout.button.is_some_and(|button| button.contains(pos)) {
+        Some(MessageTap::Action)
+    } else {
+        layout.frame.contains(pos).then_some(MessageTap::Body)
+    }
+}
+
+/// Draws the message.
+pub fn draw_message<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &MessageLayout, message: &Message) {
+    let (background, text, button) = match message.kind {
+        MessageKind::Done => (theme::INK, MESSAGE_TEXT, MESSAGE_BUTTON_TEXT),
+        MessageKind::Failed => (MESSAGE_FAILED_BG, MESSAGE_TEXT, MESSAGE_TEXT),
+    };
+    ui_shapes::fill(ctx, layout.frame, CARD_RADIUS_DP, hex_color(background));
+    let offset = ui_text::measure("A", LABEL_TEXT_PX).offset_y;
+    let mut middle = layout.text.min.y + MESSAGE_LINE_DP * 0.5;
+    for line in &layout.lines {
+        let y = middle + offset * 0.5;
+        ctx.draw_menu_label(line, layout.text.min.x, y, LABEL_TEXT_PX, hex_color(text));
+        middle += MESSAGE_LINE_DP;
+    }
+    if let Some((rect, action)) = layout.button.zip(message.action) {
+        draw_centered_text(ctx, action.label(), rect, hex_color(button));
+    }
+}
+
 /// Text `key` inserts and how many characters the caret then steps back;
 /// `None` for keys that insert nothing and for unknown symbols.
 #[must_use]
@@ -1022,6 +1197,24 @@ const FLOAT_GAP_DP: f32 = 8.0;
 const SELECTION_CLEARANCE_DP: f32 = 16.0;
 /// Text size for dock and popover labels in logical pixels.
 const LABEL_TEXT_PX: u16 = 13;
+/// Widest a result message gets in dp (T241).
+const MESSAGE_MAX_WIDTH_DP: f32 = 480.0;
+/// Lowest a result message gets in dp.
+const MESSAGE_MIN_HEIGHT_DP: f32 = 56.0;
+/// A free side of the dock narrower than this takes no message.
+const MESSAGE_SIDE_MIN_DP: f32 = 240.0;
+/// Horizontal padding of a message in dp.
+const MESSAGE_PAD_DP: f32 = 16.0;
+/// Vertical padding of a message in dp.
+const MESSAGE_PAD_Y_DP: f32 = 8.0;
+/// Height of one line of a message in dp.
+const MESSAGE_LINE_DP: f32 = 18.0;
+/// Text of a done message.
+const MESSAGE_TEXT: u32 = 0x0018_1616;
+/// Button text of a done message.
+const MESSAGE_BUTTON_TEXT: u32 = 0x001c_4a63;
+/// Background of a failed message.
+const MESSAGE_FAILED_BG: u32 = 0x00f0_b9b3;
 
 /// Sanitizes a non-negative dimension or inset value; non-finite or negative
 /// values become `0.0`.
@@ -2918,6 +3111,7 @@ mod tests {
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::core::palette::{ColorId, PALETTE_LEN};
     use crate::shell::export::encode_png;
+    use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap};
 
     fn assert_inside(inner: Aabb, outer: Aabb, label: &str) {
         assert!(
@@ -5328,6 +5522,197 @@ mod tests {
             &editor,
             viewport * 0.5
         ));
+    }
+
+    // ---- result messages (T241) ---------------------------------------------
+
+    /// Checks what holds for every message layout, wherever it lands.
+    fn assert_message_fits(layout: &MessageLayout, message: &Message, safe: Aabb, label: &str) {
+        assert_inside(layout.frame, safe, label);
+        assert_inside(layout.text, layout.frame, label);
+        assert!(layout.frame.height() >= 56.0 - 1e-3, "{label}: too low");
+        assert!(!layout.lines.is_empty(), "{label}: no text");
+        for line in &layout.lines {
+            let width = ui_text::measure(line, LABEL_TEXT_PX).width;
+            assert!(
+                width <= layout.text.width() + 1e-2,
+                "{label}: {line:?} is {width} wide in {:?}",
+                layout.text
+            );
+        }
+        let lines_height = layout.lines.len() as f32 * f32::from(LABEL_TEXT_PX);
+        assert!(
+            layout.text.height() >= lines_height - 1e-2,
+            "{label}: {} lines in {:?}",
+            layout.lines.len(),
+            layout.text
+        );
+        assert_eq!(layout.button.is_some(), message.action.is_some(), "{label}");
+        if let Some(button) = layout.button {
+            assert!(
+                button.width() >= MIN_TARGET_DP - 1e-3 && button.height() >= MIN_TARGET_DP - 1e-3,
+                "{label}: button {button:?}"
+            );
+            assert_inside(button, layout.frame, label);
+            assert!(rects_disjoint(button, layout.text), "{label}: button");
+            assert!(button.min.x >= layout.text.max.x - 1e-3, "{label}: order");
+        }
+    }
+
+    #[test]
+    fn message_layout_clears_the_dock_and_insets() {
+        let messages = [
+            Message::done("Saved"),
+            Message::page_cleared(1, true, 7),
+            Message::save_failed("(os error 28)"),
+        ];
+        let insets = SafeInsets {
+            top: 24.0,
+            bottom: 16.0,
+            left: 0.0,
+            right: 48.0,
+        };
+        // Landscape, portrait and two split screens.
+        for (w, h) in [
+            (1280.0, 800.0),
+            (800.0, 1280.0),
+            (640.0, 800.0),
+            (540.0, 900.0),
+        ] {
+            let viewport = Vec2::new(w, h);
+            let safe = safe_rect(viewport, insets);
+            for edge in [DockEdge::Top, DockEdge::Left, DockEdge::Right] {
+                for (ime, text_open) in [(0, false), (0, true), (300, true), (300, false)] {
+                    for collapsed in [false, true] {
+                        // Arrange
+                        let mut editor = if text_open {
+                            editor_with_open_text(viewport)
+                        } else {
+                            editor_with_viewport(viewport)
+                        };
+                        if collapsed && !text_open {
+                            editor.apply(Command::ToggleToolbar);
+                        }
+                        let state = TabletUiState {
+                            dock_edge: edge,
+                            ..tex_state(ime, false)
+                        };
+                        let dock = layout_dock(viewport, insets, &state, &editor);
+                        let bar = layout_tex_bar(viewport, insets, &state, &editor);
+                        assert_eq!(bar.is_some(), text_open);
+                        let mut limit = safe.max.y.min(h - f32::from(ime));
+                        if let Some(bar) = &bar {
+                            limit = limit.min(bar.frame.min.y);
+                        }
+                        for message in &messages {
+                            let label = format!("{w}x{h} {edge:?} {ime} {text_open} {message:?}");
+
+                            // Act
+                            let layout = layout_message(viewport, insets, &state, &editor, message);
+
+                            // Assert
+                            assert_message_fits(&layout, message, safe, &label);
+                            assert!(rects_disjoint(layout.frame, dock.frame), "{label}: dock");
+                            let gap = limit - layout.frame.max.y;
+                            assert!((gap - FLOAT_GAP_DP).abs() < 1e-2, "{label}: gap {gap}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn message_is_centred_or_beside_or_above_the_dock() {
+        let message = Message::page_cleared(1, true, 7);
+        let place = |viewport: Vec2, edge, ime| {
+            let editor = editor_with_viewport(viewport);
+            let state = TabletUiState {
+                dock_edge: edge,
+                ..tex_state(ime, false)
+            };
+            let dock = layout_dock(viewport, NO_INSETS, &state, &editor);
+            let layout = layout_message(viewport, NO_INSETS, &state, &editor, &message);
+            assert_message_fits(&layout, &message, safe_rect(viewport, NO_INSETS), "place");
+            assert!(rects_disjoint(layout.frame, dock.frame));
+            (layout.frame, dock.frame)
+        };
+
+        // Nothing in the way: the middle of the screen.
+        let (frame, _) = place(Vec2::new(1280.0, 800.0), DockEdge::Top, 0);
+        assert!((frame.center().x - 640.0).abs() < 1.0, "{frame:?}");
+
+        // A side with less than 240 dp: above the dock.
+        let (frame, dock) = place(Vec2::new(300.0, 800.0), DockEdge::Left, 300);
+        let gap = dock.min.y - frame.max.y;
+        assert!((gap - FLOAT_GAP_DP).abs() < 1e-2, "{frame:?} {dock:?}");
+    }
+
+    #[test]
+    fn message_text_wraps_without_losing_words() {
+        let viewport = Vec2::new(540.0, 900.0);
+        let editor = editor_with_viewport(viewport);
+        let state = TabletUiState::default();
+        let safe = safe_rect(viewport, NO_INSETS);
+        let long_word = "x".repeat(200);
+        let sentence = "Saved to a folder with a rather long name ".repeat(4);
+        let mixed = format!("Saved to {long_word}: a.png");
+        for (text, wraps) in [
+            ("Saved", false),
+            (sentence.trim(), true),
+            (long_word.as_str(), true),
+            (mixed.as_str(), true),
+        ] {
+            for message in [
+                Message::done(text),
+                Message::failed(text).with_action(MessageAction::SaveAgain),
+            ] {
+                // Act
+                let layout = layout_message(viewport, NO_INSETS, &state, &editor, &message);
+
+                // Assert
+                assert_message_fits(&layout, &message, safe, text);
+                assert_eq!(layout.lines.len() > 1, wraps, "{:?}", layout.lines);
+                let letters = |text: &str| text.split_whitespace().collect::<String>();
+                assert_eq!(letters(&layout.lines.concat()), letters(text));
+            }
+        }
+
+        // Words that fit in a line are never broken.
+        let message = Message::done(sentence.trim());
+        let layout = layout_message(viewport, NO_INSETS, &state, &editor, &message);
+        assert_eq!(layout.lines.join(" "), sentence.trim());
+    }
+
+    #[test]
+    fn message_action_routes_once() {
+        // Arrange
+        let viewport = Vec2::new(1280.0, 800.0);
+        let editor = editor_with_viewport(viewport);
+        let state = TabletUiState::default();
+        let message = Message::page_cleared(0, false, 7);
+        let layout = layout_message(viewport, NO_INSETS, &state, &editor, &message);
+        let button = must(layout.button, "Undo button").center();
+        let mut board = MessageBoard::default();
+        board.show(message, Instant::now());
+
+        // Act, Assert: the button, the rest of the message, the canvas.
+        assert_eq!(message_tap(&layout, button), Some(MessageTap::Action));
+        assert_eq!(
+            message_tap(&layout, layout.text.center()),
+            Some(MessageTap::Body)
+        );
+        let above = Vec2::new(button.x, layout.frame.min.y - 2.0);
+        assert_eq!(message_tap(&layout, above), None);
+        assert_eq!(message_tap(&layout, Vec2::ZERO), None);
+
+        // Act, Assert: a double tap runs the action once.
+        let undo = MessageAction::Undo {
+            revision: 7,
+            page: 0,
+        };
+        assert_eq!(board.tap(MessageTap::Action), Some(undo));
+        assert_eq!(board.tap(MessageTap::Action), None);
     }
 
     #[test]

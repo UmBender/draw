@@ -60,6 +60,7 @@ use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
 };
+use crate::shell::message::{Message, MessageBoard, MessageTap, SaveWatch};
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
 #[cfg(target_os = "android")]
@@ -651,8 +652,8 @@ struct InputState {
     touch_router: TouchRouter,
     /// Finger pointer id currently captured by the tablet touch UI.
     ui_finger_id: Option<i32>,
-    /// Pending transient gesture notices to mirror into `TouchOverlay`.
-    pending_notices: Vec<GestureNotice>,
+    /// Whether the last gesture command changed the drawing (T241).
+    command_changed: bool,
     /// Pending hold-at-end shape recognition pulse positions.
     pending_pulses: Vec<Vec2>,
     /// Effects accumulated while stepping the automaton during `gather_input`.
@@ -662,6 +663,8 @@ struct InputState {
     hooks: Option<e2e::Hooks>,
     /// Adaptive tablet touch UI state (`--tablet-ui` or Android, T231).
     tablet_shell: TabletShell,
+    /// What the store said so far, so each failed save speaks once (T241).
+    save_watch: SaveWatch,
     /// Whether the soft keyboard follows an open text block (T236).
     ime_sync: ImeSync,
     /// World caret and bar top of the last view lift (T236).
@@ -677,15 +680,21 @@ impl Default for InputState {
             touch_actions: Vec::new(),
             touch_router: TouchRouter::new(TouchConfig::default()),
             ui_finger_id: None,
-            pending_notices: Vec::new(),
+            command_changed: false,
             pending_pulses: Vec::new(),
             effects: Vec::new(),
             hooks: None,
             tablet_shell: TabletShell::default(),
+            save_watch: SaveWatch::default(),
             ime_sync: ImeSync::default(),
             lift_key: None,
         }
     }
+}
+
+/// The sooner of two waits for the sleeping loop, or the one there is.
+fn earliest_wake(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
+    a.into_iter().chain(b).min()
 }
 
 /// Routes a single-finger [`TouchSample`] directly to the adaptive tablet UI
@@ -710,7 +719,8 @@ fn try_route_finger_to_tablet_ui(
                     &state.tablet_shell.ui,
                     editor,
                     pos,
-                );
+                )
+                || state.tablet_shell.message_at(editor, pos).is_some();
             if on_ui && state.ui_finger_id.is_none() {
                 state.ui_finger_id = Some(sample.pointer_id);
                 true
@@ -833,9 +843,21 @@ fn apply_touch_action(editor: &mut Editor, state: &mut InputState, action: Touch
         TouchAction::Input(ev) => {
             dispatch_with_shell(editor, &mut state.tablet_shell, ev, &mut state.effects)
         }
-        TouchAction::Command(cmd) => apply_editor(editor, cmd, &mut state.effects),
+        TouchAction::Command(cmd) => {
+            let before = editor.document_revision();
+            let dirty = apply_editor(editor, cmd, &mut state.effects);
+            state.command_changed = editor.document_revision() != before;
+            dirty
+        }
         TouchAction::Notice(notice) => {
-            state.pending_notices.push(notice);
+            if !state.command_changed {
+                return false;
+            }
+            let text = match notice {
+                GestureNotice::Undo => "Undone",
+                GestureNotice::Redo => "Redone",
+            };
+            state.tablet_shell.say(Message::done(text), Instant::now());
             true
         }
         TouchAction::ShapeRecognizedFeedback { pos } => {
@@ -1028,8 +1050,9 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut svg_writes,
             &mut save_path,
             &mut store,
+            &mut input.tablet_shell,
         );
-        tick_store(&mut platform, &mut store, &editor);
+        gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input);
         let _ = present_turn(
             &mut platform,
             &mut ctx,
@@ -1048,7 +1071,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut autosaver,
             gathered.dump_asked,
             input.hooks.as_mut(),
-            &input.tablet_shell,
+            &mut input.tablet_shell,
         )
         .await;
         if should_exit(platform.close_state(), &mut autosaver, &mut store, &editor) {
@@ -1058,7 +1081,7 @@ pub async fn run<P: Platform, G: Gpu>(
     }
 }
 
-/// Mirrors touch/pen hover cursor, gesture notices, and hold-at-end pulses
+/// Mirrors touch/pen hover cursor and hold-at-end pulses
 /// into `frame.touch_overlay`, and flushes autosave if the platform paused.
 fn sync_touch_overlay<P: Platform, G: Gpu>(
     platform: &mut P,
@@ -1079,10 +1102,6 @@ fn sync_touch_overlay<P: Platform, G: Gpu>(
     let next_hover = input.touch_router.hover_cursor();
     if frame.touch_overlay.hover() != next_hover {
         frame.touch_overlay.set_hover(next_hover);
-        dirty = true;
-    }
-    for notice in input.pending_notices.drain(..) {
-        frame.touch_overlay.set_notice(notice, now);
         dirty = true;
     }
     for pos in input.pending_pulses.drain(..) {
@@ -1237,13 +1256,34 @@ fn open_drawing(
     (save_path, store)
 }
 
-/// One turn of the drawing store: starts a due save and says when the loop
-/// must wake for the next one.
-fn tick_store<P: Platform>(platform: &mut P, store: &mut Option<DrawingStore>, editor: &Editor) {
-    let wake = store
-        .as_mut()
-        .and_then(|store| store.tick(editor, Instant::now()));
-    platform.wake_within(wake);
+/// One turn of the drawing store and of the result message: starts a due
+/// save, says how saving went, hides a message whose time is over and says
+/// when the loop must wake for the next of both. Returns whether what is
+/// shown changed.
+fn tick_store<P: Platform>(
+    platform: &mut P,
+    store: &mut Option<DrawingStore>,
+    editor: &Editor,
+    input: &mut InputState,
+) -> bool {
+    let now = Instant::now();
+    let shell = &mut input.tablet_shell;
+    let mut wake = None;
+    if let Some(store) = store {
+        wake = store.tick(editor, now);
+        let news = input
+            .save_watch
+            .turn(store.failed_writes(), store.failure());
+        if let Some(message) = news {
+            shell.say(message, now);
+        }
+    }
+    shell
+        .messages
+        .drop_stale(editor.document_revision(), editor.page());
+    let changed = shell.messages.tick(now);
+    platform.wake_within(earliest_wake(wake, shell.messages.wake_in(now)));
+    changed
 }
 
 /// Opens the startup file and optional `--background` PNG arguments, returning
@@ -1446,7 +1486,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
     autosaver: &mut Autosaver,
     dump_asked: bool,
     hooks: Option<&mut e2e::Hooks>,
-    tablet_shell: &TabletShell,
+    tablet_shell: &mut TabletShell,
 ) -> Option<(Redraw, Duration)> {
     let skip_idle = platform.skips_idle_swap()
         && !export_pending.any()
@@ -1477,7 +1517,7 @@ async fn present_turn<P: Platform, G: Gpu, T>(
         // A layer that lost glyphs is drawn again first (ADR-T92-2).
         if export_pending.any() && !frame.rerender {
             let wanted = std::mem::take(export_pending);
-            serve_view(platform, ctx, frame, wanted);
+            serve_view(platform, ctx, frame, wanted, tablet_shell);
         }
         presented
     };
@@ -1581,12 +1621,13 @@ fn serve_effects<P: Platform, G: Gpu>(
     svg_writes: &mut Vec<mpsc::Receiver<Result<PathBuf, ExportError>>>,
     save_path: &mut Option<PathBuf>,
     store: &mut Option<DrawingStore>,
+    shell: &mut TabletShell,
 ) {
     // Fixed order, as before: SVG, copy, save.
     if effects.contains(&Effect::ExportSvg) {
         svg_writes.push(export_svg(editor));
     }
-    log_finished_svg_writes(platform, svg_writes);
+    log_finished_svg_writes(platform, svg_writes, shell);
     for effect in effects {
         if let Effect::CopyImage(bounds) = effect {
             copy_selection_image(platform, ctx, editor, frame, *bounds);
@@ -1737,6 +1778,7 @@ fn serve_view<P: Platform, G: Gpu>(
     ctx: &mut RenderCtx<G>,
     frame: &CachedFrame<G>,
     wanted: ViewWanted,
+    shell: &mut TabletShell,
 ) {
     let view = frame.read_view(ctx);
     if wanted.file {
@@ -1753,6 +1795,9 @@ fn serve_view<P: Platform, G: Gpu>(
         let (level, line) = export::log_line(&result);
         eprintln!("draw: {line}");
         diag::log(level, &line);
+        // The frame is drawn already: the next turn shows the message.
+        shell.say(Message::png_exported(&result), Instant::now());
+        platform.schedule_update();
     }
     if wanted.clipboard {
         let result = match &view {
@@ -1807,12 +1852,14 @@ fn export_svg(editor: &Editor) -> mpsc::Receiver<Result<PathBuf, ExportError>> {
 fn log_finished_svg_writes<P: Platform>(
     platform: &mut P,
     writes: &mut Vec<mpsc::Receiver<Result<PathBuf, ExportError>>>,
+    shell: &mut TabletShell,
 ) {
     writes.retain(|receiver| match receiver.try_recv() {
         Ok(result) => {
             let (level, line) = export::svg_log_line(&result);
             eprintln!("draw: {line}");
             diag::log(level, &line);
+            shell.say(Message::svg_exported(&result), Instant::now());
             false
         }
         Err(mpsc::TryRecvError::Empty) => true,
@@ -2086,6 +2133,8 @@ pub struct TabletShell {
     pub palette: TouchPaletteState,
     /// Whether finger touches draw strokes instead of panning (`P2` / `M3`).
     pub finger_draws: bool,
+    /// The result message on the screen (T241).
+    pub messages: MessageBoard,
     /// A left press reached the canvas in this frame (T236).
     canvas_pressed: bool,
     /// The TeX bar's Paste was pressed in this frame (T236).
@@ -2111,10 +2160,26 @@ impl TabletShell {
             ui: TabletUiState::default(),
             palette: TouchPaletteState::default(),
             finger_draws: false,
+            messages: MessageBoard::default(),
             canvas_pressed: false,
             paste_asked: false,
             ime_restart: false,
         }
+    }
+
+    /// Shows a result message; nothing when the tablet interface is off.
+    pub fn say(&mut self, message: Message, now: Instant) {
+        if self.enabled {
+            self.messages.show(message, now);
+        }
+    }
+
+    /// Where `pos` lands on the message on the screen, if it does.
+    fn message_at(&self, editor: &Editor, pos: Vec2) -> Option<MessageTap> {
+        let message = self.messages.message()?;
+        let layout =
+            tablet_ui::layout_message(editor.viewport(), self.insets, &self.ui, editor, message);
+        tablet_ui::message_tap(&layout, pos)
     }
 }
 
@@ -2141,19 +2206,66 @@ fn dispatch_touch_palette(
         mods: Modifiers::NONE,
     };
     match route {
-        TouchPaletteRoute::Ignored => step_editor(editor, event, effects),
+        TouchPaletteRoute::Ignored => {
+            // Enter runs the highlighted row inside the editor.
+            let clears = matches!(
+                event,
+                InputEvent::KeyDown {
+                    key: Key::Enter,
+                    ..
+                }
+            ) && palette
+                .rows()
+                .nth(palette.selected())
+                .is_some_and(|(_, command, _)| command == crate::core::command::Command::ClearAll);
+            let before = editor.document_revision();
+            let dirty = step_editor(editor, event, effects);
+            if clears {
+                say_if_cleared(editor, shell, before);
+            }
+            dirty
+        }
         TouchPaletteRoute::Swallow => false,
         TouchPaletteRoute::Redraw => true,
         TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
         TouchPaletteRoute::Apply(cmd) => {
             let mut dirty = step_editor(editor, dismiss_palette, effects);
-            dirty |= apply_editor(editor, cmd, effects);
+            dirty |= apply_and_report(editor, shell, cmd, effects);
             dirty
         }
         TouchPaletteRoute::QuickAction(action) => {
             dispatch_touch_quick_action(editor, shell, action, dismiss_palette, effects)
         }
     }
+}
+
+/// Says that the page was cleared, if the revision `before` is gone.
+fn say_if_cleared(editor: &Editor, shell: &mut TabletShell, before: u64) {
+    let revision = editor.document_revision();
+    if revision == before {
+        return;
+    }
+    let page = editor.page();
+    let locked_left = editor.page_has_shapes(page);
+    shell.say(
+        Message::page_cleared(page, locked_left, revision),
+        Instant::now(),
+    );
+}
+
+/// Applies `command` from the tablet interface; a clear says what it did.
+fn apply_and_report(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    command: crate::core::command::Command,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let before = editor.document_revision();
+    let dirty = apply_editor(editor, command, effects);
+    if command == crate::core::command::Command::ClearAll {
+        say_if_cleared(editor, shell, before);
+    }
+    dirty
 }
 
 /// Executes one touch palette [`QuickAction`].
@@ -2188,7 +2300,7 @@ fn dispatch_touch_quick_action(
     };
     if let Some(cmd) = cmd {
         let mut dirty = step_editor(editor, dismiss_palette, effects);
-        dirty |= apply_editor(editor, cmd, effects);
+        dirty |= apply_and_report(editor, shell, cmd, effects);
         dirty
     } else {
         true
@@ -2212,6 +2324,22 @@ pub fn dispatch_with_shell(
         return dispatch_touch_palette(editor, shell, event, effects);
     }
 
+    shell
+        .messages
+        .drop_stale(editor.document_revision(), editor.page());
+    if let InputEvent::PointerDown {
+        pos,
+        button: PointerButton::Left,
+        ..
+    } = event
+        && let Some(tap) = shell.message_at(editor, pos)
+    {
+        if let Some(action) = shell.messages.tap(tap) {
+            apply_editor(editor, action.command(), effects);
+        }
+        return true;
+    }
+
     let metrics = TouchMetrics::for_dpi(shell.dpi);
     match tablet_ui::route(
         editor.viewport(),
@@ -2229,9 +2357,21 @@ pub fn dispatch_with_shell(
                     ..
                 }
             );
-            step_editor(editor, ev, effects)
+            let clears = editor.text_edit().is_none()
+                && matches!(
+                    ev,
+                    InputEvent::KeyDown { key, mods }
+                        if crate::core::keymap::resolve(key, mods)
+                            == Some(crate::core::command::Command::ClearAll)
+                );
+            let before = editor.document_revision();
+            let dirty = step_editor(editor, ev, effects);
+            if clears {
+                say_if_cleared(editor, shell, before);
+            }
+            dirty
         }
-        TabletRoute::Apply(cmd) => apply_editor(editor, cmd, effects),
+        TabletRoute::Apply(cmd) => apply_and_report(editor, shell, cmd, effects),
         TabletRoute::Redraw => true,
         TabletRoute::Swallow => false,
         TabletRoute::OpenPalette => {
@@ -3069,6 +3209,16 @@ fn draw_overlay<G: Gpu>(
             TouchMetrics::for_dpi(tablet_shell.dpi),
             &tablet_shell.ui,
         );
+        if let Some(message) = tablet_shell.messages.message() {
+            let layout = tablet_ui::layout_message(
+                viewport,
+                tablet_shell.insets,
+                &tablet_shell.ui,
+                editor,
+                message,
+            );
+            tablet_ui::draw_message(ctx, &layout, message);
+        }
         if let Some(palette) = editor.palette() {
             command_palette::draw_touch(
                 ctx,
@@ -3128,7 +3278,6 @@ struct ShapeRecognizedPulse {
 pub struct TouchOverlay {
     hover: Option<HoverCursor>,
     pulse: Option<ShapeRecognizedPulse>,
-    notice: Option<(GestureNotice, Instant)>,
 }
 
 impl TouchOverlay {
@@ -3170,17 +3319,6 @@ impl TouchOverlay {
     #[must_use]
     pub fn pulse_pos(&self) -> Option<Vec2> {
         self.pulse.map(|p| p.pos)
-    }
-
-    /// Records a transient multi-finger gesture notice (G2).
-    pub fn set_notice(&mut self, notice: GestureNotice, now: Instant) {
-        self.notice = Some((notice, now));
-    }
-
-    /// Returns the most recently recorded multi-finger gesture notice, if any (G2).
-    #[must_use]
-    pub fn notice(&self) -> Option<(GestureNotice, Instant)> {
-        self.notice
     }
 
     /// Returns whether the touch overlay has an active animation requiring redraw.
@@ -3286,9 +3424,8 @@ pub fn dispatch_touch_actions(
             TouchAction::Command(cmd) => {
                 editor.apply(*cmd);
             }
-            TouchAction::Notice(notice) => {
-                overlay.set_notice(*notice, now);
-            }
+            // Notices are result messages, said by the app (T241).
+            TouchAction::Notice(_) => {}
             TouchAction::ShapeRecognizedFeedback { pos } => {
                 overlay.trigger_pulse(*pos, now);
             }
@@ -6719,6 +6856,276 @@ mod tests {
         rig.platform.clipboard = Some("\\sqrt{2}".to_owned());
         rig.tap(ToolType::Finger, paste, 3_000);
         assert_eq!(rig.text(), "\\sqrt{2}");
+    }
+
+    // ---- result messages (T241) ---------------------------------------------
+
+    use crate::core::command::Command;
+    use crate::shell::message::{Message, MessageAction};
+
+    const CTRL_BACKSPACE: InputEvent = InputEvent::KeyDown {
+        key: Key::Backspace,
+        mods: Modifiers {
+            shift: false,
+            ctrl: true,
+            alt: false,
+        },
+    };
+
+    fn press_at(pos: Vec2) -> InputEvent {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        }
+    }
+
+    /// Draws one rectangle on the current page and goes back to the Text tool.
+    fn draw_rect(editor: &mut Editor) {
+        let len = editor.document().len();
+        editor.apply(Command::SetTool(Tool::Rect));
+        editor.handle(press_at(Vec2::new(320.0, 320.0)));
+        let pos = Vec2::new(500.0, 460.0);
+        editor.handle(InputEvent::PointerMove {
+            pos,
+            mods: Modifiers::NONE,
+        });
+        editor.handle(InputEvent::PointerUp {
+            pos,
+            button: PointerButton::Left,
+            mods: Modifiers::NONE,
+        });
+        editor.apply(Command::SetTool(Tool::Text));
+        assert_eq!(editor.document().len(), len + 1);
+    }
+
+    fn said(rig: &ImeRig) -> Option<&str> {
+        let message = rig.state.tablet_shell.messages.message();
+        message.map(|message| message.text.as_str())
+    }
+
+    /// Sends one event the way the input phase does.
+    fn send(rig: &mut ImeRig, event: InputEvent) -> bool {
+        let state = &mut rig.state;
+        dispatch_with_shell(
+            &mut rig.editor,
+            &mut state.tablet_shell,
+            event,
+            &mut state.effects,
+        )
+    }
+
+    /// Clears the page with the quick action of the open touch palette.
+    fn clear_from_palette(rig: &mut ImeRig) {
+        rig.editor.handle(InputEvent::KeyDown {
+            key: Key::P,
+            mods: Modifiers {
+                shift: true,
+                ctrl: true,
+                alt: false,
+            },
+        });
+        assert!(rig.editor.palette().is_some());
+        let dismiss = InputEvent::KeyDown {
+            key: Key::Escape,
+            mods: Modifiers::NONE,
+        };
+        let state = &mut rig.state;
+        dispatch_touch_quick_action(
+            &mut rig.editor,
+            &mut state.tablet_shell,
+            QuickAction::ClearPage,
+            dismiss,
+            &mut state.effects,
+        );
+        assert!(rig.editor.palette().is_none());
+    }
+
+    /// Centres of the button and of the text of the message on the screen.
+    fn message_spots(rig: &ImeRig) -> (Vec2, Vec2) {
+        let shell = &rig.state.tablet_shell;
+        let message = must(shell.messages.message(), "message");
+        let viewport = rig.editor.viewport();
+        let layout =
+            tablet_ui::layout_message(viewport, shell.insets, &shell.ui, &rig.editor, message);
+        let button = must(layout.button, "message button");
+        (button.center(), layout.text.center())
+    }
+
+    #[test]
+    fn clear_page_offers_undo() {
+        // Arrange: a shape on page 2.
+        let mut rig = ImeRig::new(true);
+        rig.editor.apply(Command::GoToPage(1));
+        draw_rect(&mut rig.editor);
+
+        // Act
+        clear_from_palette(&mut rig);
+
+        // Assert
+        assert_eq!(rig.editor.document().len(), 0);
+        let revision = rig.editor.document_revision();
+        assert_eq!(
+            rig.state.tablet_shell.messages.message(),
+            Some(&Message::page_cleared(1, false, revision))
+        );
+
+        // Act: the button.
+        let (button, _) = message_spots(&rig);
+        assert!(send(&mut rig, press_at(button)));
+
+        // Assert: the shape is back and the message is gone.
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(said(&rig), None);
+
+        // Act, Assert: what is locked stays, and the message says so.
+        rig.editor.apply(Command::SelectAll);
+        rig.editor.apply(Command::LockSelection);
+        draw_rect(&mut rig.editor);
+        clear_from_palette(&mut rig);
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(said(&rig), Some("Page 2 cleared. What is locked stayed"));
+
+        // Act, Assert: a clear that removes nothing says nothing.
+        let mut rig = ImeRig::new(true);
+        clear_from_palette(&mut rig);
+        assert_eq!(said(&rig), None);
+    }
+
+    #[test]
+    fn clear_by_keyboard_offers_undo() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+
+        // Act
+        send(&mut rig, CTRL_BACKSPACE);
+
+        // Assert
+        let undo = MessageAction::Undo {
+            revision: rig.editor.document_revision(),
+            page: 0,
+        };
+        assert_eq!(rig.editor.document().len(), 0);
+        assert_eq!(said(&rig), Some("Page 1 cleared"));
+        let message = must(rig.state.tablet_shell.messages.message(), "message");
+        assert_eq!(message.action, Some(undo));
+    }
+
+    #[test]
+    fn message_taps_never_reach_the_canvas() {
+        let tap = |rig: &mut ImeRig, tool: Option<ToolType>, pos| match tool {
+            Some(tool) => rig.tap(tool, pos, 1_000),
+            None => rig.click(pos),
+        };
+        for tool in [None, Some(ToolType::Finger), Some(ToolType::Stylus)] {
+            for on_button in [true, false] {
+                // Arrange: a cleared page, and the Text tool, which opens a
+                // text block wherever the canvas is tapped.
+                let mut rig = ImeRig::new(true);
+                draw_rect(&mut rig.editor);
+                send(&mut rig, CTRL_BACKSPACE);
+                let (button, body) = message_spots(&rig);
+                let pos = if on_button { button } else { body };
+
+                // Act
+                tap(&mut rig, tool, pos);
+
+                // Assert: Undo ran exactly once, or nothing happened.
+                let label = format!("{tool:?} button {on_button}");
+                assert!(rig.editor.text_edit().is_none(), "{label}");
+                assert_eq!(
+                    rig.editor.document().len(),
+                    usize::from(on_button),
+                    "{label}"
+                );
+                assert_eq!(said(&rig).is_none(), on_button, "{label}");
+
+                // The same tap with no message is one on the canvas.
+                let mut bare = ImeRig::new(true);
+                tap(&mut bare, tool, pos);
+                assert!(bare.editor.text_edit().is_some(), "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn gesture_undo_speaks_only_when_it_changed_something() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        let gesture = |rig: &mut ImeRig, command, notice| {
+            for action in [TouchAction::Command(command), TouchAction::Notice(notice)] {
+                apply_touch_action(&mut rig.editor, &mut rig.state, action);
+            }
+        };
+
+        // Act, Assert: nothing to undo or redo.
+        gesture(&mut rig, Command::Undo, GestureNotice::Undo);
+        assert_eq!(said(&rig), None);
+        gesture(&mut rig, Command::Redo, GestureNotice::Redo);
+        assert_eq!(said(&rig), None);
+
+        // Act, Assert: a shape goes and comes back.
+        draw_rect(&mut rig.editor);
+        gesture(&mut rig, Command::Undo, GestureNotice::Undo);
+        assert_eq!(rig.editor.document().len(), 0);
+        assert_eq!(said(&rig), Some("Undone"));
+        gesture(&mut rig, Command::Redo, GestureNotice::Redo);
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(said(&rig), Some("Redone"));
+    }
+
+    #[test]
+    fn desktop_shows_no_message() {
+        // Arrange
+        let mut rig = ImeRig::new(false);
+        draw_rect(&mut rig.editor);
+
+        // Act
+        let now = Instant::now();
+        rig.state.tablet_shell.say(Message::done("Saved"), now);
+        send(&mut rig, CTRL_BACKSPACE);
+
+        // Assert
+        assert_eq!(rig.editor.document().len(), 0);
+        assert_eq!(said(&rig), None);
+        assert_eq!(rig.state.tablet_shell.messages.wake_in(now), None);
+        assert!(!rig.state.tablet_shell.messages.tick(now));
+    }
+
+    #[test]
+    fn loop_wakes_for_the_earlier_of_save_and_message() {
+        let (one, two) = (Duration::from_secs(1), Duration::from_secs(2));
+        assert_eq!(earliest_wake(None, None), None);
+        assert_eq!(earliest_wake(Some(one), None), Some(one));
+        assert_eq!(earliest_wake(None, Some(two)), Some(two));
+        assert_eq!(earliest_wake(Some(one), Some(two)), Some(one));
+        assert_eq!(earliest_wake(Some(two), Some(one)), Some(one));
+    }
+
+    #[test]
+    fn exports_and_saves_say_how_they_went() {
+        // Arrange: the source above the tests.
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+
+        // Act, Assert
+        for call in [
+            "Message::png_exported",
+            "Message::svg_exported",
+            ".failed_writes()",
+            "save_watch",
+            ".drop_stale(",
+            ".wake_in(",
+            "earliest_wake(",
+            "draw_message(",
+        ] {
+            assert!(code.contains(call), "app.rs does not use {call}");
+        }
+        assert_eq!(code.matches(".wake_within(").count(), 1);
+        for gone in ["pending_notices", "set_notice"] {
+            assert!(!code.contains(gone), "app.rs still has {gone}");
+        }
     }
 
     #[test]

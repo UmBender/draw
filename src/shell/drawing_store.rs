@@ -36,6 +36,8 @@ pub struct DrawingStore {
     /// The running write; it answers the path it wrote.
     writer: Option<JoinHandle<Result<PathBuf, String>>>,
     failure: Option<String>,
+    /// How many writes failed since the start.
+    failed_writes: u32,
 }
 
 impl DrawingStore {
@@ -57,6 +59,7 @@ impl DrawingStore {
             on_disk: Some(editor.file().to_text()),
             writer: None,
             failure: None,
+            failed_writes: 0,
         }
     }
 
@@ -148,6 +151,12 @@ impl DrawingStore {
         self.failure.as_deref()
     }
 
+    /// How many writes failed since the start.
+    #[must_use]
+    pub fn failed_writes(&self) -> u32 {
+        self.failed_writes
+    }
+
     /// The thread of the running write, if any.
     #[must_use]
     pub fn writer_thread(&self) -> Option<ThreadId> {
@@ -196,6 +205,7 @@ impl DrawingStore {
                 diag::log(level, &line);
                 self.on_disk = None;
                 self.failure = Some(failure);
+                self.failed_writes = self.failed_writes.saturating_add(1);
             }
         }
     }
@@ -962,6 +972,32 @@ mod tests {
         // Assert
         assert_eq!(store.failure(), None);
         assert_eq!(only_file(&dirs)?.1, text(&ed));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_writes_are_counted() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("failed-count")?;
+        dirs.block_files()?;
+        let mut ed = Editor::new();
+        let mut store = dirs.store(&ed);
+        assert_eq!(store.failed_writes(), 0);
+        draw_line(&mut ed);
+
+        // Act, Assert: two failures with the same reason are two.
+        store.flush(&ed);
+        assert_eq!(store.failed_writes(), 1);
+        store.flush(&ed);
+        assert_eq!(store.failed_writes(), 2);
+
+        // Act: a write that works does not count, nor take any back.
+        dirs.unblock_files()?;
+        store.flush(&ed);
+
+        // Assert
+        assert_eq!(store.failure(), None);
+        assert_eq!(store.failed_writes(), 2);
         Ok(())
     }
 
