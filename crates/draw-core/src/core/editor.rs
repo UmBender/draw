@@ -1694,6 +1694,82 @@ impl Editor {
         self.set_background(Some(image))
     }
 
+    /// [`Editor::set_dark_paper`] on every page with an image; the page shown
+    /// stays. Returns whether anything changed.
+    pub fn set_dark_paper_on_all(&mut self, dark: bool) -> bool {
+        let mut stored_changed = false;
+        // The current page has no slot, so it is not in the loop.
+        for stored in self.pages.slots.iter_mut().flatten() {
+            let Some(image) = stored
+                .doc
+                .background()
+                .filter(|image| image.is_dark() != dark)
+            else {
+                continue;
+            };
+            let image = image.clone().with_dark(dark);
+            let tx = crate::core::document::tx_set_background(&stored.doc, Some(image));
+            if stored.history.commit(&mut stored.doc, tx).is_ok() {
+                stored.stamp = PageStamp::next();
+                stored_changed = true;
+            }
+        }
+        if stored_changed {
+            self.page_log.clear();
+            self.redraw_document();
+        }
+        let shown_changed = self.set_dark_paper(dark);
+        stored_changed || shown_changed
+    }
+
+    /// Adds a page with a background image at place `at` without showing it
+    /// and without an undo step (ADR-T254-1). `false` at [`PAGE_LIMIT`] or
+    /// for a place past the end.
+    pub fn insert_image_page(&mut self, at: usize, image: BackgroundImage, camera: Camera) -> bool {
+        let count = self.pages.count();
+        if at > count || count >= PAGE_LIMIT || !image.is_finite() {
+            return false;
+        }
+        let mut page = Page::fresh(self.style.helpers.first_number());
+        page.doc.set_background_direct(Some(image));
+        page.camera = camera;
+        self.pages.slots.insert(at, Some(Box::new(page)));
+        if at <= self.pages.current {
+            self.pages.current += 1;
+        }
+        self.page_log.clear();
+        self.redraw_document();
+        true
+    }
+
+    /// Gives the blank page `page` a background image without an undo step
+    /// (ADR-T254-1). `false` when there is no such page or it is not blank.
+    pub fn fill_blank_page(&mut self, page: usize, image: BackgroundImage, camera: Camera) -> bool {
+        if page >= self.pages.count() || !image.is_finite() {
+            return false;
+        }
+        if page == self.pages.current {
+            if self.doc != Document::new() {
+                return false;
+            }
+            self.doc.set_background_direct(Some(image));
+            self.view.camera = camera;
+            self.stamp = PageStamp::next();
+        } else {
+            let first = self.style.helpers.first_number();
+            let stored = self.pages.slots[page].get_or_insert_with(|| Box::new(Page::fresh(first)));
+            if stored.doc != Document::new() {
+                return false;
+            }
+            stored.doc.set_background_direct(Some(image));
+            stored.camera = camera;
+            stored.stamp = PageStamp::next();
+        }
+        self.page_log.clear();
+        self.redraw_document();
+        true
+    }
+
     /// Sets an initial background image on the active page without adding an
     /// undo entry (T228, ADR-T228-1).
     pub fn load_background(&mut self, background: BackgroundImage) {
@@ -11701,6 +11777,93 @@ mod tests {
         }
         crate::core::background::BackgroundImage::from_png(png, origin, scale)
             .unwrap_or_else(|err| panic!("background: {err}"))
+    }
+
+    /// T254 AC-5.
+    #[test]
+    fn image_pages_join_without_moving_the_user() {
+        let image = || background_image(4, 4, Vec2::ZERO, 1.0, [200; 4]);
+        let camera = Camera::new(Vec2::new(7.0, 8.0), 1.5);
+        // Two pages with shapes, the second shown: before, at and after it.
+        for (at, shown) in [(0, 2), (1, 2), (2, 1)] {
+            let mut ed = paged_editor(&[1, 2], 1);
+            ed.apply(Command::SetTool(Tool::Rect));
+            down(&mut ed, PointerButton::Left, 300.0, 300.0);
+            move_to(&mut ed, 400.0, 380.0);
+            let before = (*ed.camera(), ed.selection().to_vec(), ed.active_gesture());
+            assert!(before.2.is_some());
+            let revision = ed.document_revision();
+
+            assert!(ed.insert_image_page(at, image(), camera));
+
+            let after = (*ed.camera(), ed.selection().to_vec(), ed.active_gesture());
+            assert_eq!(after, before);
+            assert_eq!((ed.page(), ed.page_count()), (shown, 3));
+            assert!(ed.document_revision() > revision);
+            let added = ed.page_document(at).and_then(Document::background);
+            assert_eq!(added, Some(&image()));
+
+            // The history is the one of the shapes, and the page has its view.
+            up(&mut ed, PointerButton::Left, 400.0, 380.0);
+            assert_eq!(ed.document().len(), 3);
+            assert!(ed.apply(Command::Undo) && ed.apply(Command::Undo));
+            assert_eq!((ed.document().len(), ed.page_count()), (1, 3));
+            go(&mut ed, at);
+            assert_eq!(*ed.camera(), camera);
+            assert!(!ed.can_undo());
+        }
+
+        // A blank page, shown or not, takes the image; one with something not.
+        for current in [0, 1] {
+            let mut ed = paged_editor(&[1, 0], current);
+            assert!(!ed.fill_blank_page(0, image(), camera), "it has a shape");
+            assert!(!ed.fill_blank_page(2, image(), camera), "no such page");
+            let revision = ed.document_revision();
+            assert!(ed.fill_blank_page(1, image(), camera));
+            assert!(ed.document_revision() > revision);
+            assert!(!ed.fill_blank_page(1, image(), camera), "it has an image");
+            assert_eq!((ed.page(), ed.page_count()), (current, 2));
+            go(&mut ed, 1);
+            assert_eq!(ed.background(), Some(&image()));
+            // The user has not moved: the blank page shown takes the view too.
+            assert_eq!(*ed.camera(), camera);
+            assert!(!ed.can_undo());
+        }
+
+        // Refused: past the end, and at the limit.
+        let mut ed = paged_editor(&[1], 0);
+        assert!(!ed.insert_image_page(2, image(), camera));
+        go(&mut ed, PAGE_LIMIT - 1);
+        assert!(!ed.insert_image_page(0, image(), camera));
+        assert_eq!(ed.page_count(), PAGE_LIMIT);
+    }
+
+    /// T254 AC-6.
+    #[test]
+    fn dark_paper_on_all_pages() {
+        let image = background_image(4, 4, Vec2::ZERO, 1.0, [200; 4]);
+        let mut ed = paged_editor(&[0, 1, 0], 1);
+        for page in [0, 2] {
+            assert!(ed.fill_blank_page(page, image.clone(), Camera::default()));
+        }
+        let dark = |ed: &Editor| {
+            let is_dark = |page| {
+                let image = ed.page_document(page).and_then(Document::background);
+                image.map(crate::core::background::BackgroundImage::is_dark)
+            };
+            [0, 1, 2].map(is_dark)
+        };
+        assert!(!ed.set_dark_paper_on_all(false), "no change");
+        assert!(ed.set_dark_paper_on_all(true));
+        assert_eq!(dark(&ed), [Some(true), None, Some(true)]);
+        assert_eq!(ed.page(), 1);
+        assert!(!ed.set_dark_paper_on_all(true), "no change");
+
+        // A step in the history of its own page.
+        go(&mut ed, 2);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(dark(&ed), [Some(true), None, Some(false)]);
+        assert!(!paged_editor(&[1, 0], 0).set_dark_paper_on_all(true));
     }
 
     #[test]

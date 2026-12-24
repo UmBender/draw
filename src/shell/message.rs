@@ -44,6 +44,8 @@ pub enum MessageAction {
     ExportAgain(ExportRequest),
     /// Bring the deleted drawing back (T247).
     RestoreDrawing,
+    /// Stop adding the pages of a PDF (T254).
+    StopPdf,
 }
 
 impl MessageAction {
@@ -56,6 +58,7 @@ impl MessageAction {
             | Self::ExportPngAgain
             | Self::ExportSvgAgain
             | Self::ExportAgain(_) => "Try again",
+            Self::StopPdf => "Stop",
         }
     }
 
@@ -67,7 +70,7 @@ impl MessageAction {
             Self::SaveAgain => Some(Command::SaveFile),
             Self::ExportPngAgain => Some(Command::ExportView),
             Self::ExportSvgAgain => Some(Command::ExportSvg),
-            Self::ExportAgain(_) | Self::RestoreDrawing => None,
+            Self::ExportAgain(_) | Self::RestoreDrawing | Self::StopPdf => None,
         }
     }
 }
@@ -117,7 +120,7 @@ impl Message {
     #[must_use]
     pub fn lifetime(&self) -> Option<Duration> {
         match (self.kind, self.action) {
-            (MessageKind::Failed, _) => None,
+            (MessageKind::Failed, _) | (_, Some(MessageAction::StopPdf)) => None,
             (MessageKind::Done, Some(_)) => Some(SHOWN_WITH_ACTION),
             (MessageKind::Done, None) => Some(SHOWN),
         }
@@ -168,6 +171,12 @@ impl Message {
     #[must_use]
     pub fn save_failed(reason: &str) -> Self {
         Self::failure("Could not save", reason).with_action(MessageAction::SaveAgain)
+    }
+
+    /// Page `done` of `total` of a PDF is being added; stays, with *Stop*.
+    #[must_use]
+    pub fn pdf_progress(done: usize, total: usize) -> Self {
+        Self::done(format!("Page {done} of {total}")).with_action(MessageAction::StopPdf)
     }
 
     /// How the export of a `format` file went; `again` retries it.
@@ -596,6 +605,22 @@ mod tests {
             Message::save_failed("/files/a.draw: Permission denied (os error 13)"),
             save("Could not save")
         );
+    }
+
+    /// T254 AC-5.
+    #[test]
+    fn pdf_progress_stays_and_stops() {
+        let message = Message::pdf_progress(2, 12);
+        assert_eq!(message.text, "Page 2 of 12");
+        assert_eq!(message.action, Some(MessageAction::StopPdf));
+        assert_eq!(MessageAction::StopPdf.label(), "Stop");
+        assert_eq!(MessageAction::StopPdf.command(), None);
+
+        let now = Instant::now();
+        let mut board = MessageBoard::default();
+        board.show(message, now);
+        board.tick(now + HOUR);
+        assert_eq!(shown(&board), Some("Page 2 of 12"));
     }
 
     #[test]

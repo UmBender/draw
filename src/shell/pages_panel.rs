@@ -33,6 +33,8 @@ const MAX_WIDTH_DP: f32 = 760.0;
 const MENU_DP: f32 = 220.0;
 const DOTS_DP: f32 = 200.0;
 const CLEAR_DP: f32 = 250.0;
+/// Width of the dark paper switches.
+const DARK_DP: f32 = 180.0;
 const WHEEL_DP: f32 = 60.0;
 const RADIUS: f32 = 14.0;
 const ICON_DP: f32 = 20.0;
@@ -128,6 +130,10 @@ pub enum PagesRequest {
     ToggleDots,
     /// Remove the background image of the current page.
     ClearBackground,
+    /// Show the image of the current page as dark paper, or as it is (T254).
+    DarkPaper(bool),
+    /// The same for every page with an image (T254).
+    DarkPaperAll(bool),
     /// Close the panel.
     Close,
 }
@@ -278,6 +284,16 @@ impl PagesPanel {
         if found.clear_background.is_some_and(|r| r.contains(pos)) {
             return Target::Ask(PagesRequest::ClearBackground);
         }
+        if let Some(image) = editor.background()
+            && found.dark_page.is_some_and(|r| r.contains(pos))
+        {
+            return Target::Ask(PagesRequest::DarkPaper(!image.is_dark()));
+        }
+        if found.dark_all.is_some_and(|r| r.contains(pos)) {
+            // On while some image is not dark.
+            let on = papers(editor).any(|dark| !dark);
+            return Target::Ask(PagesRequest::DarkPaperAll(on));
+        }
         if !found.frame.contains(pos) {
             return Target::Ask(PagesRequest::Close);
         }
@@ -378,6 +394,10 @@ pub struct PanelLayout {
     pub dots: Aabb,
     /// *Remove the background image*, when the current page has one.
     pub clear_background: Option<Aabb>,
+    /// *Dark paper*, when the current page has an image (T254).
+    pub dark_page: Option<Aabb>,
+    /// *On all pages*, when some page has an image (T254).
+    pub dark_all: Option<Aabb>,
 }
 
 /// Where `panel` puts everything.
@@ -431,6 +451,30 @@ pub fn layout(
         menu,
         dots,
         clear_background,
+        dark_page: editor
+            .background()
+            .map(|_| area(left, low - TARGET_DP - GAP_DP, DARK_DP, TARGET_DP)),
+        dark_all: papers(editor).next().map(|_| {
+            let x = left + DARK_DP + GAP_DP;
+            area(x, low - TARGET_DP - GAP_DP, DARK_DP, TARGET_DP)
+        }),
+    }
+}
+
+/// Whether each image of the drawing is dark paper, by page with an image.
+fn papers(editor: &Editor) -> impl Iterator<Item = bool> {
+    (0..editor.page_count()).filter_map(|page| {
+        let image = editor.page_document(page)?.background()?;
+        Some(image.is_dark())
+    })
+}
+
+/// The footer has a second row, for dark paper, when some page has an image.
+fn footer_height(editor: &Editor) -> f32 {
+    if papers(editor).next().is_some() {
+        FOOTER_DP + TARGET_DP + GAP_DP
+    } else {
+        FOOTER_DP
     }
 }
 
@@ -465,6 +509,7 @@ fn area(x: f32, y: f32, width: f32, height: f32) -> Aabb {
 
 /// The measures of the grid: it does not depend on the scroll.
 struct Grid {
+    // The footer is taller with the dark paper row (T254).
     frame: Aabb,
     clip: Aabb,
     columns: usize,
@@ -487,7 +532,7 @@ impl Grid {
             frame.min.x + PAD_DP,
             frame.min.y + HEADER_DP,
             width - PAD_DP * 2.0,
-            (height - HEADER_DP - FOOTER_DP).max(0.0),
+            (height - HEADER_DP - footer_height(editor)).max(0.0),
         );
         let columns: usize = if viewport.x <= NARROW_DP { 2 } else { 3 };
         let wide = (clip.width() - GAP_DP * (columns - 1) as f32) / columns as f32;
@@ -645,6 +690,25 @@ impl<G: Gpu> Default for PagePreviews<G> {
     }
 }
 
+/// Draws the dark paper switches, ringed when on.
+fn draw_paper_switch<G: Gpu>(ctx: &mut RenderCtx<G>, found: &PanelLayout, editor: &Editor) {
+    let dark = editor
+        .background()
+        .is_some_and(crate::core::background::BackgroundImage::is_dark);
+    let all_dark = papers(editor).all(|dark| dark);
+    for (rect, name, on) in [
+        (found.dark_page, "Dark paper", dark),
+        (found.dark_all, "On all pages", all_dark),
+    ] {
+        let Some(rect) = rect else { continue };
+        boxed(ctx, rect);
+        if on {
+            ui_shapes::ring(ctx, rect, RADIUS, 2.0, hex_color(theme::TOOLBAR_ACTIVE));
+        }
+        centred(ctx, name, rect, hex_color(theme::TOOLBAR_TEXT));
+    }
+}
+
 /// Draws the panel.
 pub fn draw<G: Gpu>(
     ctx: &mut RenderCtx<G>,
@@ -719,6 +783,7 @@ pub fn draw<G: Gpu>(
         boxed(ctx, clear);
         centred(ctx, "Remove the background image", clear, text);
     }
+    draw_paper_switch(ctx, &found, editor);
 
     if let Some((rows, page)) = found.menu.zip(panel.menu) {
         let whole = Aabb {
@@ -1136,6 +1201,62 @@ mod tests {
         editor.apply(Command::GoToPage(1));
         assert_eq!(laid(&panel, &editor).clear_background, None);
         Ok(())
+    }
+
+    /// T254 AC-6.
+    #[test]
+    fn dark_paper_switch_can_apply_to_all() {
+        // Assert: no image, no switch.
+        let mut editor = paged(2, 0, false);
+        let found = laid(&opened(&editor), &editor);
+        assert_eq!((found.dark_page, found.dark_all), (None, None));
+
+        let png = must(encode_png(2, 2, &[200; 16]).ok(), "PNG");
+        let image = must(
+            BackgroundImage::from_png(png, Vec2::ZERO, 1.0).ok(),
+            "image",
+        );
+        editor.load_background(image);
+        for dark in [false, true] {
+            editor.set_dark_paper(dark);
+            for view in [VIEW, Vec2::new(540.0, 900.0)] {
+                let insets = SafeInsets::default();
+                let panel = PagesPanel::open(&editor, view, insets, HAND);
+                let found = layout(&panel, &editor, view, insets, HAND);
+                let page = must(found.dark_page, "dark paper");
+                let all = must(found.dark_all, "on all pages");
+                let clear = must(found.clear_background, "remove the background");
+                let targets = [page, all, clear, found.dots];
+                for (index, &target) in targets.iter().enumerate() {
+                    assert!(is_target(target) && inside(found.frame, target));
+                    assert!(apart(target, found.clip));
+                    for &other in &targets[index + 1..] {
+                        assert!(apart(target, other), "{view:?}");
+                    }
+                }
+            }
+
+            // Act, Assert: the opposite of what the page has.
+            let mut panel = opened(&editor);
+            let found = laid(&panel, &editor);
+            for (target, request) in [
+                (found.dark_page, PagesRequest::DarkPaper(!dark)),
+                (found.dark_all, PagesRequest::DarkPaperAll(!dark)),
+            ] {
+                let pos = must(target, "switch").center();
+                assert_eq!(tap(&mut panel, &editor, pos), Some(request));
+            }
+        }
+
+        // Assert: from a page with no image, only the one for all pages, which
+        // turns the dark paper off when every image has it.
+        editor.apply(Command::GoToPage(1));
+        let mut panel = opened(&editor);
+        let found = laid(&panel, &editor);
+        assert_eq!(found.dark_page, None);
+        let all = must(found.dark_all, "on all pages").center();
+        let request = PagesRequest::DarkPaperAll(false);
+        assert_eq!(tap(&mut panel, &editor, all), Some(request));
     }
 
     // ---- AC-4 page menu -----------------------------------------------------

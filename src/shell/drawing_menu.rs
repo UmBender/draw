@@ -67,6 +67,8 @@ pub enum DrawingMenuAction {
     New,
     /// Show the drawings screen.
     AllDrawings,
+    /// Add the pages of a PDF (T254).
+    AddPdf,
     /// Copy the drawing.
     Duplicate,
     /// Fit all content in view.
@@ -81,10 +83,11 @@ pub enum DrawingMenuAction {
 
 impl DrawingMenuAction {
     /// The rows of the menu, in order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Rename,
         Self::New,
         Self::AllDrawings,
+        Self::AddPdf,
         Self::Duplicate,
         Self::FitToScreen,
         Self::Settings,
@@ -99,6 +102,7 @@ impl DrawingMenuAction {
             Self::Rename => "Rename",
             Self::New => "New drawing",
             Self::AllDrawings => "All drawings",
+            Self::AddPdf => "Add PDF pages",
             Self::Duplicate => "Duplicate",
             Self::FitToScreen => "Fit to screen",
             Self::Settings => "Settings",
@@ -114,6 +118,7 @@ impl DrawingMenuAction {
             Self::Rename => Icon::Rename,
             Self::New => Icon::Plus,
             Self::AllDrawings => Icon::Drawings,
+            Self::AddPdf => Icon::Pdf,
             Self::Duplicate => Icon::Duplicate,
             Self::FitToScreen => Icon::FitView,
             Self::Settings => Icon::Settings,
@@ -206,6 +211,9 @@ pub fn choose(
         }
         DrawingMenuAction::New => shell.drawing_asked = Some(ScreenRequest::New),
         DrawingMenuAction::AllDrawings => shell.drawings_asked = true,
+        DrawingMenuAction::AddPdf => {
+            shell.pdf_asked = Some(crate::shell::pdf_chooser::PdfEntry::Canvas);
+        }
         DrawingMenuAction::FitToScreen => {
             apply_and_report(editor, shell, Command::FitView, effects);
         }
@@ -519,6 +527,7 @@ mod tests {
             (Action::Rename, "Rename", Icon::Rename),
             (Action::New, "New drawing", Icon::Plus),
             (Action::AllDrawings, "All drawings", Icon::Drawings),
+            (Action::AddPdf, "Add PDF pages", Icon::Pdf),
             (Action::Duplicate, "Duplicate", Icon::Duplicate),
             (Action::FitToScreen, "Fit to screen", Icon::FitView),
             (Action::Settings, "Settings", Icon::Settings),
@@ -533,10 +542,10 @@ mod tests {
 
         // Act, Assert: one column, or two when the window is too low.
         for (width, height, menu) in [
-            (1440.0, 868.0, (330.0, 368.0)),
-            (540.0, 876.0, (330.0, 368.0)),
-            (300.0, 876.0, (300.0, 368.0)),
-            (900.0, 360.0, (330.0, 224.0)),
+            (1440.0, 868.0, (330.0, 416.0)),
+            (540.0, 876.0, (330.0, 416.0)),
+            (300.0, 876.0, (300.0, 416.0)),
+            (900.0, 360.0, (330.0, 272.0)),
         ] {
             for save_failed in [false, true] {
                 let corner = Vec2::new(10.0, 24.0);
@@ -577,7 +586,7 @@ mod tests {
             };
             let dock = layout_dock(viewport, insets, &ui, &editor);
             let menu = must(layout_popover(&dock, &ui, &editor), "menu");
-            assert_eq!(menu.controls.len(), 7);
+            assert_eq!(menu.controls.len(), 8);
             assert!(inside(safe_rect(viewport, insets), menu.frame));
             for control in &menu.controls {
                 assert!(inside(menu.frame, control.rect), "{control:?}");
@@ -609,6 +618,12 @@ mod tests {
         rig.choose(DrawingMenuAction::AllDrawings);
         assert_eq!(rig.shell.ui.popover, ActivePopover::None);
         assert!(std::mem::take(&mut rig.shell.drawings_asked));
+
+        // Act, Assert: the pages of a PDF (T254 AC-1).
+        rig.choose(DrawingMenuAction::AddPdf);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+        let asked = rig.shell.pdf_asked.take();
+        assert_eq!(asked, Some(crate::shell::pdf_chooser::PdfEntry::Canvas));
 
         // Act, Assert: a duplicate, and `A` stays open.
         rig.choose(DrawingMenuAction::Duplicate);
@@ -829,9 +844,9 @@ mod tests {
         let safe = Aabb::from_corners(Vec2::ZERO, VIEW);
         let again = DockControlKind::DrawingMenu(DrawingMenuAction::TryAgain);
 
-        // Assert: saved, there are only the seven rows.
+        // Assert: saved, there are only the eight rows.
         let (_, saved) = layout(safe, false);
-        assert_eq!(saved.len(), 7);
+        assert_eq!(saved.len(), 8);
         assert!(saved.iter().all(|control| control.kind != again));
         for action in DrawingMenuAction::ALL {
             assert!(!action.label().contains("Save"), "{action:?}");
@@ -839,7 +854,7 @@ mod tests {
 
         // Assert: not saved, *Try again* is at the end of the first row.
         let (size, failed) = layout(safe, true);
-        assert_eq!(failed.len(), 8);
+        assert_eq!(failed.len(), 9);
         let button = must(failed.iter().find(|c| c.kind == again), "Try again").rect;
         let row = failed[0].rect;
         assert!(near(button.width(), 96.0) && near(button.height(), 48.0));
