@@ -380,6 +380,47 @@ is from 2026-12-19, before PDFs, pages without limit and drawings on disk. To be
 
 The command-line flags for the desktop stay: they are how the link is tested without a tablet.
 
+## Feedback
+
+### Round 1 — 2026-12-24
+
+- **Status** — settled (the owner tried the prototype and said that it makes sense, 2026-12-24).
+- **Tried** — `study-and-exam-prototype.html` at `30d6743`. Device and window sizes were not said.
+
+#### Flows
+
+The owner judged the whole at once, *"parece fazer sentido a proposta"*, and confirmed having tried
+it. No flow was marked by itself, and there are no notes.
+
+| Flow | Concept | Verdict | Note |
+|------|---------|---------|------|
+| F1 to F13 | C1 and C2 | makes sense, as a whole | none |
+
+#### Decisions tried as switches
+
+The owner chose no option by name. What the prototype shows first is **taken as the starting point,
+not as an answer**, and may change with use.
+
+| Decision | Options | Starting point |
+|----------|---------|----------------|
+| Part of the screen for the tool | a third, half | a third |
+| Marking a guess | before the letter, after, holding | before the letter |
+| C2: draw turns the page | by itself, asks | open: decided with C2 |
+| C2: paper | a page per question, one long page | open: decided with C2 |
+| Exam: marking | numbers and letters, all the rows | numbers and letters |
+| Mathematics: end of the limit | changes colour, warns on screen | changes colour |
+| Streak | days with rest days, weeks | days with rest days |
+| First screen | the owner chooses, prepared block | the owner chooses |
+| Reminder of a review | none, calendar, notification | none |
+
+#### What changes
+
+Nothing. No flow was refused.
+
+#### Next
+
+Settled: no other round.
+
 ## How the ideas are scored
 
 - **Value** 1–5 for the person using the feature.

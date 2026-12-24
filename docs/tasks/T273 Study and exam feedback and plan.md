@@ -1,7 +1,7 @@
 ---
 id: T273
 title: Study and exam feedback and plan
-status: ready
+status: in-progress
 wave: 143
 branch: task/T273-study-and-exam-feedback-and-plan
 depends_on: [T272]
@@ -46,7 +46,7 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 
 ## Subtasks (one commit each)
 
-- [ ] feedback — `docs(T273): record the study and exam feedback`
+- [x] feedback — `docs(T273): record the study and exam feedback`
 - [ ] verdicts — `docs(T273): record the study and exam verdicts`
 - [ ] tasks — `docs(T273): plan the study and exam tasks`
 
@@ -57,3 +57,5 @@ None: planning only.
 ## Log
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
+- 2026-12-24 — One round. The owner tried the prototype and said that it makes sense, as a whole and
+  without notes per flow. The options shown first are the starting point where nothing was chosen.
