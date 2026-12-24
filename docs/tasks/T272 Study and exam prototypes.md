@@ -1,7 +1,7 @@
 ---
 id: T272
 title: Study and exam prototypes
-status: ready
+status: in-progress
 wave: 142
 branch: task/T272-study-and-exam-prototypes
 depends_on: [T271]
@@ -66,3 +66,6 @@ None: a proposal, no user-facing code.
 ## Log
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
+- 2026-12-24 — Started. The owner chose C1 *Answer sheet* and C2 *Session that drives draw*; the first
+  screen of C3 is a switch. One file with a switch of concept (AC-2). The interface is in Portuguese,
+  the language of the owner, who asked for it; the vault stays in English.
