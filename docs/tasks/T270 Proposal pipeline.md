@@ -1,7 +1,7 @@
 ---
 id: T270
 title: Proposal pipeline
-status: todo
+status: ready
 wave: 140
 branch: task/T270-proposal-pipeline
 depends_on: [T269]

@@ -1,7 +1,7 @@
 ---
 id: T269
 title: Study and exam interview
-status: review
+status: done
 wave: 139
 branch: task/T269-study-and-exam-interview
 depends_on: [T254]
