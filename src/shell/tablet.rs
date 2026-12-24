@@ -16,16 +16,36 @@ pub const DEVICES_PATH: &str = "/proc/bus/input/devices";
 pub struct Choice {
     /// Pen taps are held still.
     pub pen: bool,
+    /// The pen draws on the screen itself, one to one.
+    pub on_screen: bool,
     /// One stderr line when pen mode is on.
     pub notice: Option<String>,
 }
 
 impl Choice {
     /// The editor's tap slop for this choice: [`PEN_TAP_SLOP_PX`] in pen
-    /// mode, `0` otherwise.
+    /// mode, [`SCREEN_TAP_SLOP_PX`] for a pen on the screen, `0` otherwise.
     #[must_use]
     pub fn tap_slop_px(&self) -> f32 {
-        if self.pen { PEN_TAP_SLOP_PX } else { 0.0 }
+        match (self.pen, self.on_screen) {
+            (true, true) => SCREEN_TAP_SLOP_PX,
+            (true, false) => PEN_TAP_SLOP_PX,
+            (false, _) => 0.0,
+        }
+    }
+}
+
+/// Slop in logical pixels of a pen on the screen, which does not slip like
+/// the pen of a tablet mapped to a monitor (ADR-T276-1).
+pub const SCREEN_TAP_SLOP_PX: f32 = 4.0;
+
+/// Pen mode for a device whose pen draws on its screen (Android).
+#[must_use]
+pub fn on_screen() -> Choice {
+    Choice {
+        pen: true,
+        on_screen: true,
+        notice: None,
     }
 }
 
@@ -81,6 +101,7 @@ pub fn choose(mode: TabletMode, devices: Option<&str>) -> Choice {
     match mode {
         TabletMode::On => Choice {
             pen: true,
+            on_screen: false,
             notice: Some(format!(
                 "draw: --tablet on: pen taps within {PEN_TAP_SLOP_PX} px are clicks"
             )),
@@ -98,6 +119,7 @@ pub fn choose_named(mode: TabletMode, pen: Option<&str>) -> Choice {
         TabletMode::On | TabletMode::Off => choose(mode, None),
         TabletMode::Auto => Choice {
             pen: pen.is_some(),
+            on_screen: false,
             notice: pen.map(|name| {
                 format!(
                     "draw: pen tablet {name:?} found: taps within {PEN_TAP_SLOP_PX} px \
@@ -274,6 +296,57 @@ B: MSC=10
                 .is_some_and(|n| n.contains("--tablet on"))
         );
         assert!(!off.pen && off.notice.is_none());
+    }
+
+    /// A ring 6 dp in radius, drawn on the screen of a tablet, is ink: it was
+    /// held back as a tap (T276).
+    #[test]
+    fn regression_t276_small_ring_on_the_screen_is_drawn() {
+        use crate::core::command::{Command, Tool};
+        use crate::core::editor::Editor;
+        use crate::core::geom::Vec2;
+        use crate::core::input::{InputEvent, Modifiers, PointerButton};
+        use crate::core::shape::Shape;
+
+        // Arrange
+        let mut editor = Editor::new().with_tap_slop(on_screen().tap_slop_px());
+        editor.apply(Command::SetTool(Tool::Pen));
+        let at = |i: u8| {
+            let (sin, cos) = (f32::from(i) * std::f32::consts::TAU / 12.0).sin_cos();
+            Vec2::new(200.0 + 6.0 * cos, 200.0 + 6.0 * sin)
+        };
+        let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+
+        // Act
+        editor.handle(InputEvent::PointerDown {
+            pos: at(0),
+            button,
+            mods,
+        });
+        for i in 1..12 {
+            editor.handle(InputEvent::PointerMove { pos: at(i), mods });
+        }
+        editor.handle(InputEvent::PointerUp {
+            pos: at(12),
+            button,
+            mods,
+        });
+
+        // Assert
+        let shapes: Vec<_> = editor.document().shapes().map(|(_, s)| s).collect();
+        let [Shape::Stroke { points, .. }] = shapes.as_slice() else {
+            panic!("expected one stroke, got {shapes:?}");
+        };
+        assert!(points.len() > 4, "{points:?}");
+    }
+
+    #[test]
+    fn on_screen_pen_still_holds_a_tap() {
+        let choice = on_screen();
+
+        assert!(choice.pen);
+        assert!((choice.tap_slop_px() - SCREEN_TAP_SLOP_PX).abs() < 1e-6);
+        const { assert!(SCREEN_TAP_SLOP_PX > 0.0 && SCREEN_TAP_SLOP_PX < PEN_TAP_SLOP_PX) };
     }
 
     #[test]

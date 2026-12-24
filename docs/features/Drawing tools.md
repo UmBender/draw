@@ -21,7 +21,7 @@ see the shape being drawn; releasing commits it as a single undo step.
 
 | Action | Shortcut / gesture |
 |--------|--------------------|
-| Pen (freehand, smoothed) | `D`, then left drag; a click makes a dot |
+| Pen (freehand, smoothed) | `D`, then left drag; a click makes a dot, never thinner than the chosen width (T276) |
 | Line / Arrow | `W` / `A`, then drag from start to end (arrow head at the release point) |
 | Rectangle / Ellipse | `R` / `C`, then drag corner to corner |
 | Square, circle, 45° line or arrow | hold `Shift` while dragging (checked on every move) |

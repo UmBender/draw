@@ -131,8 +131,17 @@ fn begin(ctx: &ToolCtx<'_>) -> LiveStroke {
     }
 }
 
-/// The stroke as a shape with the given points.
-fn to_shape(points: Vec<Vec2>, widths: Option<Vec<f32>>, style: Style) -> Shape {
+/// The stroke as a shape with the given points. A dot, all within one width of
+/// its first point, is at least as wide as `style`: the tip lands with almost
+/// no pressure (ADR-T276-1).
+fn to_shape(points: Vec<Vec2>, mut widths: Option<Vec<f32>>, style: Style) -> Shape {
+    let is_dot = (points.first())
+        .is_some_and(|&first| points.iter().all(|p| p.distance(first) <= style.width));
+    if is_dot {
+        for width in widths.iter_mut().flatten() {
+            *width = width.max(1.0);
+        }
+    }
     Shape::Stroke {
         points,
         widths,
@@ -713,6 +722,45 @@ mod tests {
         };
         assert_eq!(widths.len(), 1);
         assert!(approx_eq(widths[0], 1.5, 1e-5), "{widths:?}");
+    }
+
+    #[test]
+    fn regression_t276_light_dot_has_the_chosen_width() {
+        // Arrange: the tip lands with almost no pressure, then trembles.
+        for (dx, dy) in [(0.0, 0.0), (0.5, 0.0), (1.0, 1.0)] {
+            let mut f = Fixture::new();
+            f.pressure = Some(0.02);
+
+            // Act
+            f.send(Phase::Down, 5.0, 7.0);
+            f.send(Phase::Up, 5.0 + dx, 7.0 + dy);
+
+            // Assert
+            let Some(widths) = stroke_widths(f.only_shape()) else {
+                panic!("expected widths");
+            };
+            assert!(
+                widths.iter().all(|w| approx_eq(*w, 1.0, 1e-5)),
+                "slip ({dx}, {dy}): {widths:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn light_stroke_longer_than_a_dot_stays_thin() {
+        let mut f = Fixture::new();
+        f.pressure = Some(0.02);
+
+        f.send(Phase::Down, 0.0, 0.0);
+        f.send(Phase::Up, 30.0, 0.0);
+
+        let Some(widths) = stroke_widths(f.only_shape()) else {
+            panic!("expected widths");
+        };
+        assert!(
+            widths.iter().all(|w| approx_eq(*w, MIN_WIDTH_FACTOR, 1e-5)),
+            "{widths:?}"
+        );
     }
 
     #[test]

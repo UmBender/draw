@@ -1330,7 +1330,7 @@ pub fn run_android(platform: draw_sys::android::AndroidPlatform) {
 
     let mut options = Options::default();
     options.tablet_ui = true;
-    let choice = tablet::choose(crate::shell::options::TabletMode::On, None);
+    let choice = tablet::on_screen();
 
     let mut future = std::pin::pin!(run(platform, gpu, options, Backend::Android, choice));
     let mut cx = Context::from_waker(Waker::noop());
