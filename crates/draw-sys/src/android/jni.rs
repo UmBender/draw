@@ -231,6 +231,7 @@ pub struct JavaActivity {
     set_ime_visible: *mut c_void,
     restart_ime: *mut c_void,
     send_file: *mut c_void,
+    leave: *mut c_void,
 }
 
 impl JavaActivity {
@@ -264,6 +265,7 @@ impl JavaActivity {
             set_ime_visible: null_mut(),
             restart_ime: null_mut(),
             send_file: null_mut(),
+            leave: null_mut(),
         };
         java.set_ime_visible = java.method(c"setImeVisible", c"(Z)V")?;
         java.restart_ime = java.method(c"restartIme", c"()V")?;
@@ -271,6 +273,7 @@ impl JavaActivity {
             c"sendFile",
             c"(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
         )?;
+        java.leave = java.method(c"leave", c"()V")?;
         Some(java)
     }
 
@@ -324,6 +327,11 @@ impl JavaActivity {
     /// Asks the activity to restart the keyboard's input connection.
     pub fn restart_ime(&self) {
         self.call(self.restart_ime, &[]);
+    }
+
+    /// Asks the activity to move its task to the background.
+    pub fn leave(&self) {
+        self.call(self.leave, &[]);
     }
 
     /// Asks the activity to take the file at `path` to `target`. Returns

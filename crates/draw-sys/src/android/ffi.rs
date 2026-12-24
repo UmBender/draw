@@ -14,7 +14,7 @@ use crate::android::input::{
     AMOTION_EVENT_AXIS_TOUCH_MAJOR, AMOTION_EVENT_AXIS_TOUCH_MINOR, HistoricalFrame, MotionAction,
     MotionBatch, MotionDisposition, MotionSample, PointerSample, ToolType, decode_motion_sample,
 };
-use crate::android::keymap::decode_key_event;
+use crate::android::keymap::{BackKey, decode_key_event};
 use crate::loader::{Library, LoadError};
 
 /// `ALOOPER_PREPARE_ALLOW_NON_CALLBACKS` (`<android/looper.h>`).
@@ -201,6 +201,7 @@ pub struct AndroidLib {
     key_event_get_key_code: unsafe extern "C" fn(*const AInputEvent) -> i32,
     key_event_get_meta_state: unsafe extern "C" fn(*const AInputEvent) -> i32,
     key_event_get_repeat_count: unsafe extern "C" fn(*const AInputEvent) -> i32,
+    key_event_get_flags: unsafe extern "C" fn(*const AInputEvent) -> i32,
     // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
     motion_event_get_action: unsafe extern "C" fn(*const AInputEvent) -> i32,
     motion_event_get_flags: unsafe extern "C" fn(*const AInputEvent) -> i32,
@@ -267,6 +268,7 @@ impl AndroidLib {
                 key_event_get_key_code: *lib.symbol("AKeyEvent_getKeyCode")?,
                 key_event_get_meta_state: *lib.symbol("AKeyEvent_getMetaState")?,
                 key_event_get_repeat_count: *lib.symbol("AKeyEvent_getRepeatCount")?,
+                key_event_get_flags: *lib.symbol("AKeyEvent_getFlags")?,
                 motion_event_get_action: *lib.symbol("AMotionEvent_getAction")?,
                 motion_event_get_flags: *lib.symbol("AMotionEvent_getFlags")?,
                 motion_event_get_event_time: *lib.symbol("AMotionEvent_getEventTime")?,
@@ -560,6 +562,7 @@ impl AndroidLib {
         queue: *mut AInputQueue,
         out: &mut Vec<crate::platform::RawEvent>,
         batches: &mut Vec<MotionBatch>,
+        back: &mut BackKey,
     ) {
         let mut event: *mut AInputEvent = null_mut();
         // TEST: input_mouse_move_and_buttons_map_to_raw_pointer_and_button_events
@@ -581,15 +584,19 @@ impl AndroidLib {
                 AINPUT_EVENT_TYPE_KEY => {
                     // TEST: keymap_letters_digits_and_editing_keys_map_to_raw_keys
                     // SAFETY: `event_type == AINPUT_EVENT_TYPE_KEY`, so `AKeyEvent_*` accessors are valid.
-                    let (action, keycode, meta_state, repeat_count) = unsafe {
+                    let (action, keycode, meta_state, repeat_count, flags) = unsafe {
                         (
                             (self.key_event_get_action)(event),
                             (self.key_event_get_key_code)(event),
                             (self.key_event_get_meta_state)(event),
                             (self.key_event_get_repeat_count)(event),
+                            (self.key_event_get_flags)(event),
                         )
                     };
-                    decode_key_event(action, keycode, meta_state, repeat_count, out);
+                    if !back.apply(action, keycode, flags) {
+                        decode_key_event(action, keycode, meta_state, repeat_count, out);
+                    }
+                    // Handled, or the system would close the activity on Back.
                     1
                 }
                 AINPUT_EVENT_TYPE_MOTION => {

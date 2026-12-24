@@ -421,6 +421,15 @@ pub trait Platform {
     /// changed by other means; does nothing on desktop platforms.
     fn restart_ime(&mut self) {}
 
+    /// True once for each Back the user pressed; false on desktop platforms.
+    fn take_back(&mut self) -> bool {
+        false
+    }
+
+    /// Sends the app to the background, still running; does nothing on
+    /// desktop platforms.
+    fn leave(&mut self) {}
+
     /// Height in logical dp the soft keyboard covers at the bottom of the
     /// window; zero while it is closed and on desktop platforms.
     fn ime_inset_bottom_dp(&self) -> f32 {
@@ -561,6 +570,20 @@ mod tests {
         assert!(platform.ime_inset_bottom_dp().abs() < f32::EPSILON);
         assert_eq!(events, []);
         platform.set_ime_visible(false);
+    }
+
+    /// T245 AC-1: a desktop platform has no Back and does not leave.
+    #[test]
+    fn platform_back_defaults_are_no_ops() {
+        // Arrange
+        let mut platform = Bare;
+
+        // Act
+        platform.leave();
+
+        // Assert
+        assert!(!platform.take_back());
+        assert_eq!(platform.close_state(), CloseState::Open);
     }
 
     /// T242 AC-1: a desktop platform refuses file requests and has no results.

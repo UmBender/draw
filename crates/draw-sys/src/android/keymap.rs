@@ -95,6 +95,46 @@ pub const AKEYCODE_MOVE_HOME: i32 = 122;
 pub const AKEYCODE_MOVE_END: i32 = 123;
 /// Numpad Enter (`AKEYCODE_NUMPAD_ENTER`).
 pub const AKEYCODE_NUMPAD_ENTER: i32 = 160;
+/// Back key and gesture (`AKEYCODE_BACK`).
+pub const AKEYCODE_BACK: i32 = 4;
+/// Flag of a key event that must not be acted on (`AKEY_EVENT_FLAG_CANCELED`).
+pub const AKEY_EVENT_FLAG_CANCELED: i32 = 0x20;
+
+/// Turns the Back key into requests (T245).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BackKey {
+    held: bool,
+    requests: u32,
+}
+
+impl BackKey {
+    /// Takes a key event. True when it is Back, which must not be decoded.
+    pub fn apply(&mut self, action: i32, keycode: i32, flags: i32) -> bool {
+        if keycode != AKEYCODE_BACK {
+            return false;
+        }
+        match action {
+            AKEY_EVENT_ACTION_DOWN => self.held = true,
+            AKEY_EVENT_ACTION_UP => {
+                if self.held && flags & AKEY_EVENT_FLAG_CANCELED == 0 {
+                    self.requests = self.requests.saturating_add(1);
+                }
+                self.held = false;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// True once for each request, oldest first.
+    pub fn take(&mut self) -> bool {
+        let Some(left) = self.requests.checked_sub(1) else {
+            return false;
+        };
+        self.requests = left;
+        true
+    }
+}
 
 /// Maps an Android `AKEYCODE_*` value to a [`RawKey`].
 #[must_use]
@@ -184,6 +224,10 @@ pub fn decode_key_event(
     repeat_count: i32,
     out: &mut Vec<RawEvent>,
 ) {
+    // Back is a request to the app (`BackKey`), from any source.
+    if keycode == AKEYCODE_BACK {
+        return;
+    }
     let down = match action {
         AKEY_EVENT_ACTION_DOWN => true,
         AKEY_EVENT_ACTION_UP => false,
@@ -361,6 +405,61 @@ mod tests {
                 repeat: false,
             }]
         );
+    }
+
+    /// T245 AC-1: one press of Back is one request and never a key.
+    #[test]
+    fn back_is_a_request_not_a_key() {
+        /// The action and the flags of one key event.
+        type Event = (i32, i32);
+        /// A name, the events and the requests they make.
+        type Case = (&'static str, &'static [Event], u32);
+
+        const DOWN: Event = (AKEY_EVENT_ACTION_DOWN, 0);
+        const UP: Event = (AKEY_EVENT_ACTION_UP, 0);
+        const CANCELED_UP: Event = (AKEY_EVENT_ACTION_UP, AKEY_EVENT_FLAG_CANCELED);
+        // Android sets other flags too, such as FROM_SYSTEM (0x8).
+        const SYSTEM_UP: Event = (AKEY_EVENT_ACTION_UP, 0x8);
+
+        let cases: [Case; 8] = [
+            ("press", &[DOWN, UP], 1),
+            ("press with other flags", &[DOWN, SYSTEM_UP], 1),
+            ("two presses", &[DOWN, UP, DOWN, UP], 2),
+            ("down alone", &[DOWN], 0),
+            ("repeats", &[DOWN, DOWN, DOWN], 0),
+            ("held, then released", &[DOWN, DOWN, DOWN, UP], 1),
+            ("up without its down", &[UP], 0),
+            ("cancelled, then a late up", &[DOWN, CANCELED_UP, UP], 0),
+        ];
+        for (name, events, expected) in cases {
+            // Arrange
+            let mut back = BackKey::default();
+
+            // Act
+            for &(action, flags) in events {
+                assert!(back.apply(action, AKEYCODE_BACK, flags), "{name}");
+            }
+
+            // Assert
+            for _ in 0..expected {
+                assert!(back.take(), "{name}");
+            }
+            assert!(!back.take(), "{name}");
+        }
+
+        // Act, Assert: Back is not decoded, not even from a soft keyboard.
+        let mut events = Vec::new();
+        for action in [AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP] {
+            decode_key_event(action, AKEYCODE_BACK, 0, 0, &mut events);
+        }
+        assert_eq!(events, []);
+
+        // Act, Assert: another key is left alone.
+        let mut back = BackKey::default();
+        for action in [AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP] {
+            assert!(!back.apply(action, AKEYCODE_ESCAPE, 0));
+        }
+        assert!(!back.take());
     }
 
     #[test]

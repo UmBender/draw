@@ -88,6 +88,11 @@ public final class DrawActivity extends NativeActivity {
         runOnUiThread(() -> inputMethodManager().restartInput(imeView));
     }
 
+    /** Called from Rust on the app thread for Back on the bare canvas. */
+    void leave() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
     /** Called from Rust on the app thread; ends in nativeFileResult (ADR-T242-1). */
     void sendFile(long id, int target, String path, String name, String mime) {
         files.send(id, target, path, name, mime);
