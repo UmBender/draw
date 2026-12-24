@@ -1,7 +1,7 @@
 ---
 id: T256
 title: Draw and export images
-status: in-progress
+status: review
 wave: 126
 branch: task/T256-draw-and-export-images
 depends_on: [T255]
@@ -154,7 +154,7 @@ Image { picture: &'a Picture, vertices: &'a [Vertex], indices: &'a [u32] }
 - [x] models — `feat(T256): …`
 - [x] behaviour — `feat(T256): …`
 - [x] quality — `chore(T256): …`
-- [ ] docs — `docs(T256): …`
+- [x] docs — `docs(T256): …`
 
 ## Learning path
 
@@ -185,3 +185,6 @@ No tutorial: the texture cache and the chunks were already taught.
   value or case changed.
 - 2026-12-24 — Quality done: `scripts/check.sh` and `scripts/android.sh check` are green.
   Left: the docs step.
+- 2026-12-24 — Docs done, moved to review. To check by hand: a `.draw` file with images
+  on a tablet (dark paper, page turns, return from the background). The Direct3D 11
+  renderer is not run here.

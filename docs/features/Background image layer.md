@@ -1,7 +1,7 @@
 ---
 title: Background image layer
 task: "[[T228 Background image layer]]"
-adrs: ["[[ADR-T228-1 Background image layer and draw file format]]", "[[ADR-T252-1 Page images are decoded near the current page]]", "[[ADR-T255-1 Images are shapes that share their data]]"]
+adrs: ["[[ADR-T228-1 Background image layer and draw file format]]", "[[ADR-T252-1 Page images are decoded near the current page]]", "[[ADR-T255-1 Images are shapes that share their data]]", "[[ADR-T256-1 Images are drawn between the chunks]]"]
 tutorial: "[[Background image layer]]"
 shortcuts: []
 tags: [feature]
@@ -30,10 +30,10 @@ switch ([[PDF lists]]).
 An image can also be an **ordinary shape**, several per page: it is selected,
 moved, aligned, ordered, duplicated, locked, deleted and undone like any other.
 It is never stretched: a resize always keeps its proportions. Colour, width and
-fill do not change it, and the eraser passes over it. So far this is only in the
-model and in the file: such an image is not drawn or exported yet
-([[T256 Draw and export images]]), and nothing in the interface adds one
-([[T259 Insert menu]]).
+fill do not change it, and the eraser passes over it. It is drawn in its place in
+the order of the shapes, so ink can lie over a photo and a photo can hide ink,
+and PNG and SVG exports show it with its crop and dark paper. The minimap shows
+it as a faint box. Nothing in the interface adds one yet ([[T259 Insert menu]]).
 
 ## How to use
 
@@ -123,15 +123,24 @@ a positional `.png` and `--background` is refused.
   loss drops `RenderCtx`, and the textures are made again
   ([[ADR-T189-2 Device loss in the Gpu trait]]). Both `Layers` and `Retained`
   renderers draw the background before the underlay and shapes.
-- **Desktop:** the image is decoded on the calling thread when its page is
-  first drawn, and only that texture is kept, so no frame lacks its image.
+- **Drawing images as shapes (`crates/draw-gfx/src/background.rs`, `chunks.rs`,
+  `src/shell/render_ctx.rs`, `retained.rs`):** backgrounds and images are both a
+  `Picture`, the PNG and the dark paper flag, in the one cache of
+  `BackgroundLayer`. An image is one textured rectangle whose uv is the crop.
+  `chunks::groups` puts each image alone in a chunk, so the retained renderer
+  draws it between the meshes of the others and keeps no texture in the scene
+  ([[ADR-T256-1 Images are drawn between the chunks]]).
+- **Desktop:** an image is decoded on the calling thread when it is first drawn,
+  so no frame lacks it. `RenderCtx::keep_images` names those of the page shown,
+  which drawing the background then does not drop.
 - **Tablet interface (`src/shell/page_images.rs`):** `PageImages` owns one
   worker thread that decodes one image at a time: the current page, the next,
-  the previous, and then a page whose preview the Pages panel wants. Each loop
+  the previous, and then a page whose preview the Pages panel wants; of each
+  page the background first, then the images from the bottom. Each loop
   turn, `step` uploads what the worker finished, drops the textures of other
   pages and starts the next decode; it never waits. Until its image is there, a
   page is drawn as its paper: white, or dark for dark paper, and nothing when
-  the image has transparent pixels. The preview of a page waits for its image.
+  the image has transparent pixels. The preview of a page waits for all its images.
 - **Saving (`src/shell/drawing_store.rs`):** the save thread builds the text of
   the file from a cheap copy of the drawing, because the base64 of 40 images is
   too slow for a frame. The store remembers the length and hash of the text on
@@ -143,9 +152,11 @@ a positional `.png` and `--background` is refused.
   document layer (already containing the background); `Ctrl+Shift+E` calls
   `to_svg_with_background`, expanding the `viewBox` and embedding an
   `<image href="data:image/png;base64,…"/>` element immediately after the
-  canvas `<rect>` and before all shapes. An image of a whole page
-  (`src/shell/page_image.rs`) decodes the background when it is not ready, so
-  an export never shows bare paper.
+  canvas `<rect>` and before all shapes. Images as shapes keep their place among
+  the shapes: each different one is stored once in `<defs>` and shown with
+  `<use>` inside an `<svg>` whose `viewBox` is the crop. An image of a whole page
+  (`src/shell/page_image.rs`) or of the selection decodes what is not ready
+  (`draw_shapes_now`), so an export never shows bare paper.
 
 See [[ADR-T228-1 Background image layer and draw file format]], and
 [[ADR-T252-1 Page images are decoded near the current page]] and
@@ -169,6 +180,8 @@ memory.
 - Images as shapes have the same limits of size as backgrounds. Two copies
   loaded apart use two buffers until the drawing is saved and opened again, and
   a background equal to an image is stored apart from it.
+- The images of one page have no limit of texture memory of their own, and each
+  is a draw call. Images cannot be rotated.
 - Embedding the PNG as base64 in `.draw` files increases file size by roughly
   4/3 of the PNG byte size.
 - Direct3D 11 compilation and runtime rendering follow the existing `Gpu`
