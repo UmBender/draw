@@ -42,6 +42,7 @@ use crate::core::sheet::Sheet;
 use crate::core::smoothing::SmoothingLevel;
 use crate::core::snapshot::{self, Reader, Snapshot, SnapshotError, Writer};
 use crate::core::tap::TapFilter;
+use crate::core::tools::eraser::{self, EraserArea};
 use crate::core::tools::grid::{TableError, TextTable};
 use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointList};
 use crate::core::tools::navigate::{self, Pan};
@@ -2077,6 +2078,28 @@ impl Editor {
         overlay
     }
 
+    /// The circle of the eraser at the pointer: while erasing, with any tool,
+    /// and while the eraser tool waits for a press (ADR-T267-1).
+    #[must_use]
+    pub fn eraser_area(&self) -> Option<EraserArea> {
+        let erasing = self.active_gesture() == Some(ActiveGesture::Tool(Tool::Eraser));
+        (erasing || self.tool == Tool::Eraser).then(|| EraserArea {
+            center: self.cursor,
+            radius: if erasing {
+                self.tools.eraser.radius()
+            } else {
+                eraser::ERASER_TOLERANCE_PX
+            },
+            erasing,
+        })
+    }
+
+    /// Makes the erase drag in progress reach `radius` screen pixels from its
+    /// next event on. Returns whether that changed (ADR-T267-1).
+    pub fn set_eraser_radius(&mut self, radius: f32) -> bool {
+        self.tools.eraser.set_radius(radius)
+    }
+
     /// The gesture in progress, if any.
     #[must_use]
     pub fn active_gesture(&self) -> Option<ActiveGesture> {
@@ -3509,6 +3532,38 @@ mod tests {
             up(&mut ed, PointerButton::Right, 0.0, 0.0);
             assert_eq!(ed.active_gesture(), None);
         }
+    }
+
+    #[test]
+    fn eraser_area_is_known_while_erasing() {
+        // Arrange
+        let mut ed = Editor::new();
+        assert_eq!(ed.eraser_area(), None, "the pen has none");
+
+        // Act: a right drag with the pen, made wide.
+        down(&mut ed, PointerButton::Right, 10.0, 20.0);
+        let grown = ed.set_eraser_radius(30.0);
+        move_to(&mut ed, 40.0, 50.0);
+        let erasing = ed.eraser_area();
+        up(&mut ed, PointerButton::Right, 40.0, 50.0);
+        let after = ed.eraser_area();
+        let set_when_idle = ed.set_eraser_radius(30.0);
+        ed.apply(Command::SetTool(Tool::Eraser));
+        let waiting = ed.eraser_area();
+
+        // Assert
+        let area = |radius, erasing| {
+            Some(EraserArea {
+                center: Vec2::new(40.0, 50.0),
+                radius,
+                erasing,
+            })
+        };
+        assert!(grown);
+        assert_eq!(erasing, area(30.0, true));
+        assert_eq!(after, None);
+        assert!(!set_when_idle);
+        assert_eq!(waiting, area(eraser::ERASER_TOLERANCE_PX, false));
     }
 
     #[test]

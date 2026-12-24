@@ -5,11 +5,12 @@
 //! text — a filled rectangle or ellipse, or a filled grid cell, or one with
 //! text (ADR-T31-1) — away from every outline starts a *clear* drag: every
 //! fill and text the path passes over is cleared and nothing is removed. Any other press starts a *remove* drag:
-//! every shape within [`ERASER_TOLERANCE_PX`] of the path is marked. The
+//! every shape within [`State::radius`] of the path is marked. The
 //! preview hides the affected shapes (showing cleared ones without their
 //! fills) and the release applies everything as one undo step. Between two
-//! pointer events the path is sampled at most one tolerance apart, so fast
-//! drags do not skip thin shapes. Locked shapes are left alone in both
+//! pointer events the path is sampled closely, so fast drags do not skip thin
+//! shapes. The radius starts at [`ERASER_TOLERANCE_PX`]; the shell makes it
+//! follow the speed of the hand with [`next_radius`] (ADR-T267-1). Locked shapes are left alone in both
 //! modes and do not decide the mode (ADR-T107-1).
 
 use std::collections::{HashMap, HashSet};
@@ -20,8 +21,71 @@ use crate::core::geom::Vec2;
 use crate::core::shape::{Shape, TextSlot};
 use crate::core::snapshot::{Reader, SnapshotError, Writer, check_unlocked_ids};
 
-/// Hit tolerance of the eraser in screen pixels.
+/// Radius of the eraser at rest, at each press and while clearing fills, in
+/// screen pixels.
 pub const ERASER_TOLERANCE_PX: f32 = 6.0;
+
+/// Radius of the eraser in a fast wipe, in screen pixels (ADR-T267-1).
+pub const ERASER_MAX_RADIUS_PX: f32 = 40.0;
+
+/// Up to this speed the eraser keeps its smallest radius, in px/s.
+const SLOW_PX_S: f32 = 200.0;
+
+/// From this speed on the eraser aims at its largest radius, in px/s.
+const FAST_PX_S: f32 = 1500.0;
+
+/// Time constant of the growth, in seconds.
+const GROW_S: f32 = 0.06;
+
+/// Time constant of the shrinking, in seconds: slower, so that the circle does
+/// not flicker.
+const SHRINK_S: f32 = 0.25;
+
+/// The longest time one step counts, in seconds: the app sleeps while the
+/// pointer rests.
+const MAX_STEP_S: f32 = 0.05;
+
+/// Closer than this to the smallest radius, the eraser takes it, so that the
+/// shrinking ends.
+const SETTLE_PX: f32 = 0.25;
+
+/// The eraser as a circle on the screen (ADR-T267-1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EraserArea {
+    /// The tip of the pointer, in screen pixels.
+    pub center: Vec2,
+    /// How far it reaches, in screen pixels.
+    pub radius: f32,
+    /// Whether it is erasing now, not waiting for a press.
+    pub erasing: bool,
+}
+
+/// The radius that follows `radius` after the pointer went `travel_px` in
+/// `dt_s` seconds. Always from [`ERASER_TOLERANCE_PX`] to
+/// [`ERASER_MAX_RADIUS_PX`]; a time or a way that is not usable changes
+/// nothing.
+#[must_use]
+pub fn next_radius(radius: f32, travel_px: f32, dt_s: f32) -> f32 {
+    let radius = if radius.is_finite() {
+        radius.clamp(ERASER_TOLERANCE_PX, ERASER_MAX_RADIUS_PX)
+    } else {
+        ERASER_TOLERANCE_PX
+    };
+    if !travel_px.is_finite() || !dt_s.is_finite() || dt_s <= 0.0 {
+        return radius;
+    }
+    let dt = dt_s.min(MAX_STEP_S);
+    // May be infinite; the clamp makes it the fastest.
+    let speed = travel_px.abs() / dt;
+    let share = ((speed - SLOW_PX_S) / (FAST_PX_S - SLOW_PX_S)).clamp(0.0, 1.0);
+    let target = ERASER_TOLERANCE_PX + share * (ERASER_MAX_RADIUS_PX - ERASER_TOLERANCE_PX);
+    let time = if target > radius { GROW_S } else { SHRINK_S };
+    let next = radius + (target - radius) * (1.0 - (-dt / time).exp());
+    if target <= radius && next - ERASER_TOLERANCE_PX < SETTLE_PX {
+        return ERASER_TOLERANCE_PX;
+    }
+    next.clamp(ERASER_TOLERANCE_PX, ERASER_MAX_RADIUS_PX)
+}
 
 /// Most samples taken between two pointer events (bounds the work of a huge
 /// jump; at 6 px spacing this covers over 6000 px).
@@ -44,6 +108,9 @@ pub struct State {
     last: Option<Vec2>,
     /// What this drag does.
     mode: Mode,
+    /// How much the radius is over [`ERASER_TOLERANCE_PX`]. Not in snapshots
+    /// (ADR-T267-1).
+    extra_radius: f32,
     /// Shapes marked for removal, in the order they were touched.
     marked: Vec<ShapeId>,
     /// The ids in `marked`, for O(1) membership checks (ADR-T25-1).
@@ -97,9 +164,12 @@ fn mode_at(ctx: &ToolCtx<'_>, p: Vec2, tol: f32) -> Mode {
 /// Applies the drag's mode to every shape touched by the segment
 /// `from → to` (screen). Returns whether anything new was marked or cleared.
 fn mark_along(state: &mut State, ctx: &ToolCtx<'_>, from: Vec2, to: Vec2) -> bool {
-    let tol = ctx.camera.world_len(ERASER_TOLERANCE_PX);
+    let radius = state.radius();
+    let tol = ctx.camera.world_len(radius);
+    // Half a radius apart, the union of the circles is as good as the band.
+    let spacing = (radius * 0.5).max(ERASER_TOLERANCE_PX);
     // `as` saturates (NaN becomes 0), and the clamp keeps at least one step.
-    let steps = ((from.distance(to) / ERASER_TOLERANCE_PX).ceil() as usize).clamp(1, MAX_SAMPLES);
+    let steps = ((from.distance(to) / spacing).ceil() as usize).clamp(1, MAX_SAMPLES);
     let mut changed = false;
     for step in 0..=steps {
         let world = ctx
@@ -194,6 +264,25 @@ pub fn cancel(state: &mut State) -> bool {
 }
 
 impl State {
+    /// How far the eraser reaches, in screen pixels.
+    #[must_use]
+    pub fn radius(&self) -> f32 {
+        ERASER_TOLERANCE_PX + self.extra_radius
+    }
+
+    /// Makes the drag in progress reach `radius` screen pixels from its next
+    /// event on. Returns whether that changed; it never does between drags
+    /// or while clearing fills, which act on the point under the tip.
+    pub fn set_radius(&mut self, radius: f32) -> bool {
+        if self.last.is_none() || self.mode == Mode::Clear || !radius.is_finite() {
+            return false;
+        }
+        let extra = radius.clamp(ERASER_TOLERANCE_PX, ERASER_MAX_RADIUS_PX) - ERASER_TOLERANCE_PX;
+        let changed = extra.to_bits() != self.extra_radius.to_bits();
+        self.extra_radius = extra;
+        changed
+    }
+
     /// `eraser <last> remove|clear <marked ids>`, then one `eraser-cleared
     /// <id> <shape>` per cleared shape (snapshots, ADR-T74-1).
     pub(crate) fn write_snapshot(&self, w: &mut Writer) {
@@ -240,6 +329,7 @@ impl State {
         Ok(Self {
             last,
             mode,
+            extra_radius: 0.0,
             marked_ids: marked.iter().copied().collect(),
             marked,
             cleared,
@@ -254,7 +344,7 @@ mod tests {
     use crate::core::camera::Camera;
     use crate::core::clipboard::testkit::{Fixture, ellipse, filled_rect, line, ptr, rect};
     use crate::core::command::Tool;
-    use crate::core::geom::Vec2;
+    use crate::core::geom::{Vec2, approx_eq};
     use crate::core::palette::ColorId;
     use crate::core::shape::{Shape, ShapeText, Style, TextSlot};
     use crate::core::tools::Phase;
@@ -711,5 +801,157 @@ mod tests {
         // Assert
         assert_eq!(fx.ids(), vec![ids[0]]);
         assert_eq!(fx.shape(ids[0]), before);
+    }
+
+    // ---- T267 area ----------------------------------------------------------
+
+    /// One 60 Hz turn, in seconds.
+    const TURN: f32 = 1.0 / 60.0;
+
+    /// The radius after `turns` turns at `speed` px/s, from `radius`.
+    fn after(radius: f32, speed: f32, turns: usize) -> f32 {
+        (0..turns).fold(radius, |r, _| next_radius(r, speed * TURN, TURN))
+    }
+
+    #[test]
+    fn fast_motion_grows_the_radius() {
+        // A quarter of a second of a fast wipe.
+        let radius = after(ERASER_TOLERANCE_PX, 3000.0, 15);
+
+        assert!(radius > 0.9 * ERASER_MAX_RADIUS_PX, "{radius}");
+    }
+
+    #[test]
+    fn slow_motion_keeps_the_base_radius() {
+        let radius = after(ERASER_TOLERANCE_PX, 100.0, 120);
+
+        assert!(approx_eq(radius, ERASER_TOLERANCE_PX, 1e-4), "{radius}");
+    }
+
+    #[test]
+    fn stillness_shrinks_back_to_the_base() {
+        // Arrange
+        let wide = after(ERASER_TOLERANCE_PX, 3000.0, 30);
+
+        // Act
+        let soon = after(wide, 0.0, 3);
+        let later = after(wide, 0.0, 120);
+
+        // Assert: smoothly, and exactly to the base, so the app can sleep.
+        assert!(soon < wide && soon > 0.5 * wide, "{soon} of {wide}");
+        assert!(later <= ERASER_TOLERANCE_PX, "{later}");
+    }
+
+    #[test]
+    fn faster_motion_gives_a_larger_radius() {
+        let radii = [300.0, 600.0, 900.0, 1200.0].map(|v| after(ERASER_TOLERANCE_PX, v, 60));
+
+        assert!(radii.is_sorted_by(|a, b| a < b), "{radii:?}");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn next_radius_is_always_in_range(
+            radius in proptest::num::f32::ANY,
+            travel in proptest::num::f32::ANY,
+            dt in proptest::num::f32::ANY,
+        ) {
+            let next = next_radius(radius, travel, dt);
+
+            proptest::prop_assert!(
+                (ERASER_TOLERANCE_PX..=ERASER_MAX_RADIUS_PX).contains(&next),
+                "{next}"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_radius_reaches_further() {
+        for zoom in [0.5, 1.0, 2.0] {
+            // Arrange: a line 30 screen pixels below the path.
+            let y = 30.0 / zoom;
+            let (mut fx, ids) = Fixture::new(vec![line(0.0, y, 400.0, y)]);
+            fx.camera = Camera::new(Vec2::ZERO, zoom);
+            let mut state = State::default();
+
+            // Act
+            send(&mut state, &mut fx, Phase::Down, 50.0, 0.0);
+            send(&mut state, &mut fx, Phase::Move, 60.0, 0.0);
+            let narrow = preview(&state, &fx.view(Tool::Eraser)).hidden;
+            state.set_radius(35.0);
+            send(&mut state, &mut fx, Phase::Move, 70.0, 0.0);
+            let wide = preview(&state, &fx.view(Tool::Eraser)).hidden;
+
+            // Assert
+            assert_eq!(narrow, [], "zoom {zoom}");
+            assert_eq!(wide, ids, "zoom {zoom}");
+        }
+    }
+
+    #[test]
+    fn wide_fast_drag_leaves_no_gap() {
+        // Arrange: short lines along the path, near the edge of the circle.
+        let marks = (0..60u8).map(|i| {
+            let x = 100.0 + f32::from(i) * 7.0;
+            line(x, 38.0, x, 60.0)
+        });
+        let (mut fx, ids) = Fixture::new(marks.collect());
+        let mut state = State::default();
+
+        // Act: one jump over all of them.
+        send(&mut state, &mut fx, Phase::Down, 0.0, 0.0);
+        state.set_radius(ERASER_MAX_RADIUS_PX);
+        send(&mut state, &mut fx, Phase::Move, 600.0, 0.0);
+
+        // Assert
+        let hidden = preview(&state, &fx.view(Tool::Eraser)).hidden;
+        assert_eq!(hidden.len(), ids.len());
+    }
+
+    #[test]
+    fn changing_the_radius_marks_nothing() {
+        // Arrange
+        let (mut fx, _) = Fixture::new(vec![line(0.0, 20.0, 100.0, 20.0)]);
+        let mut state = State::default();
+        send(&mut state, &mut fx, Phase::Down, 50.0, 0.0);
+
+        // Act
+        let changed = state.set_radius(ERASER_MAX_RADIUS_PX);
+
+        // Assert
+        assert!(changed);
+        assert_eq!(preview(&state, &fx.view(Tool::Eraser)).hidden, []);
+    }
+
+    #[test]
+    fn press_starts_at_the_base_radius() {
+        // Arrange: a drag that ended wide.
+        let (mut fx, _) = three_lines();
+        let mut state = State::default();
+        send(&mut state, &mut fx, Phase::Down, 10.0, 100.0);
+        state.set_radius(ERASER_MAX_RADIUS_PX);
+        send(&mut state, &mut fx, Phase::Up, 10.0, 100.0);
+
+        // Act: 25 px from the nearest line.
+        send(&mut state, &mut fx, Phase::Down, 10.0, 75.0);
+
+        // Assert
+        assert!(approx_eq(state.radius(), ERASER_TOLERANCE_PX, 1e-6));
+        assert_eq!(preview(&state, &fx.view(Tool::Eraser)).hidden, []);
+    }
+
+    #[test]
+    fn clear_drag_keeps_the_base_radius() {
+        // Arrange
+        let (mut fx, _) = Fixture::new(vec![filled_rect(0.0, 0.0, 100.0, 100.0)]);
+        let mut state = State::default();
+        send(&mut state, &mut fx, Phase::Down, 50.0, 50.0);
+
+        // Act
+        let changed = state.set_radius(ERASER_MAX_RADIUS_PX);
+
+        // Assert
+        assert!(!changed);
+        assert!(approx_eq(state.radius(), ERASER_TOLERANCE_PX, 1e-6));
     }
 }
