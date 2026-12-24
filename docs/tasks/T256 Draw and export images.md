@@ -152,7 +152,7 @@ Image { picture: &'a Picture, vertices: &'a [Vertex], indices: &'a [u32] }
 - [x] spec — `docs(T256): …`
 - [x] tests — `test(T256): …`
 - [x] models — `feat(T256): …`
-- [ ] behaviour — `feat(T256): …`
+- [x] behaviour — `feat(T256): …`
 - [ ] quality — `chore(T256): …`
 - [ ] docs — `docs(T256): …`
 
@@ -177,3 +177,4 @@ No tutorial: the texture cache and the chunks were already taught.
 - 2026-12-23 — Models done, `cargo build` passes. Left for behaviour: every `todo!()`;
   `PageImages::step` still wants only the backgrounds (switch `near`, `extra` and
   `changed` to `page_pictures`); `IMAGE_FILL_ALPHA` and the wiring of the spec.
+- 2026-12-24 — Behaviour done, `cargo test --workspace` green. Left: quality and docs.

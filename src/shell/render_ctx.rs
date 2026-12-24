@@ -7,7 +7,7 @@
 //! `app::run` owns one `RenderCtx<G>` and passes it down (T166, T167), after
 //! [`RenderCtx::sync_window`] with the platform's metrics.
 
-use draw_gfx::background::{BackgroundLayer, Picture};
+use draw_gfx::background::{BackgroundLayer, Picture, image_quad, page_pictures};
 use draw_gfx::gpu::{
     Blend, Camera as GfxCamera, Color as GfxColor, Command, CommandList, CommandOf, Geometry, Gpu,
     PipelineDesc, Vertex, View,
@@ -32,6 +32,10 @@ pub struct RenderCtx<G: Gpu> {
     textures: GlyphTextures<G>,
     /// The textures of the background images of the pages nearby (T228, T252).
     background: BackgroundLayer<G>,
+    /// The textures of one [`RenderCtx::draw_shapes_now`] call.
+    once: Option<BackgroundLayer<G>>,
+    /// Desktop: the images that drawing the background does not drop.
+    kept: Vec<ImageKey>,
     /// Whether the images are decoded ahead, off the frame (ADR-T252-1).
     decode_ahead: bool,
     /// The alpha-blend pipeline, made on first use.
@@ -90,6 +94,8 @@ impl<G: Gpu> RenderCtx<G> {
             gpu,
             textures: GlyphTextures::default(),
             background: BackgroundLayer::new(),
+            once: None,
+            kept: Vec::new(),
             decode_ahead: false,
             pipeline: None,
             feathered: None,
@@ -200,9 +206,12 @@ impl<G: Gpu> RenderCtx<G> {
                 WorldDraw::FeatheredBuffer { .. } | WorldDraw::Feathered(_)
             )
         });
-        let need_alpha = items
-            .iter()
-            .any(|item| matches!(item, WorldDraw::Alpha(_) | WorldDraw::Glyphs { .. }));
+        let need_alpha = items.iter().any(|item| {
+            matches!(
+                item,
+                WorldDraw::Alpha(_) | WorldDraw::Glyphs { .. } | WorldDraw::Image { .. }
+            )
+        });
         let feathered = need_feathered.then(|| self.feathered_pipeline());
         let alpha = need_alpha.then(|| self.alpha_pipeline());
         let mut draws: Vec<CommandOf<G>> = Vec::with_capacity(items.len() + 2);
@@ -240,7 +249,25 @@ impl<G: Gpu> RenderCtx<G> {
                         });
                     }
                 }
-                WorldDraw::Image { .. } => todo!(),
+                WorldDraw::Image {
+                    picture,
+                    vertices,
+                    indices,
+                } => {
+                    if let Some(pipeline) = alpha
+                        && let Some((texture, color)) = self.picture_look(picture)
+                    {
+                        let vertices = vertices.iter().map(|v| Vertex { color, ..*v }).collect();
+                        draws.push(Command::Draw {
+                            pipeline,
+                            texture,
+                            geometry: Geometry::Inline {
+                                vertices,
+                                indices: indices.to_vec(),
+                            },
+                        });
+                    }
+                }
                 WorldDraw::Glyphs {
                     page,
                     vertices,
@@ -369,7 +396,9 @@ impl<G: Gpu> RenderCtx<G> {
     /// Desktop: the pictures that drawing the background does not drop.
     /// Nothing with decode ahead.
     pub fn keep_images(&mut self, document: &Document) {
-        todo!()
+        if !self.decode_ahead {
+            self.kept = page_pictures(document).iter().map(Picture::key).collect();
+        }
     }
 
     /// Whether drawing `picture` shows its image, not its paper.
@@ -381,13 +410,48 @@ impl<G: Gpu> RenderCtx<G> {
     /// Whether all the pictures of `document` are ready.
     #[must_use]
     pub fn page_ready(&self, document: Option<&Document>) -> bool {
-        todo!()
+        document.is_none_or(|document| {
+            let pictures = page_pictures(document);
+            pictures.iter().all(|picture| self.picture_ready(picture))
+        })
     }
 
     /// Draws one image in screen space through `camera`; nothing for another
     /// shape.
     pub fn draw_image(&mut self, shape: &Shape, camera: &Camera) {
-        todo!()
+        let (Some(picture), Some((mut vertices, indices))) =
+            (Picture::of_shape(shape), image_quad(shape))
+        else {
+            return;
+        };
+        let Some((texture, color)) = self.picture_look(&picture) else {
+            return;
+        };
+        for vertex in &mut vertices {
+            let at = camera.world_to_screen(Vec2::new(vertex.pos[0], vertex.pos[1]));
+            vertex.pos = [at.x, at.y];
+            vertex.color = color;
+        }
+        self.draw_inline(&vertices, &indices, texture);
+    }
+
+    /// The texture and vertex colour `picture` is drawn with; `None` when
+    /// nothing is drawn.
+    fn picture_look(&mut self, picture: &Picture) -> Option<(Option<G::Texture>, [u8; 4])> {
+        let ready = self.picture_ready(picture);
+        let layer = match self.once.as_mut() {
+            // A texture that is there already is used first.
+            Some(once) if self.background.get(&picture.key()).is_none() => once,
+            None if !ready => return picture.paper().map(|paper| (None, paper)),
+            _ => &mut self.background,
+        };
+        match layer.load(&mut self.gpu, picture) {
+            Ok(texture) => Some((Some(texture.clone()), [255; 4])),
+            Err(err) => {
+                eprintln!("image texture: {err}");
+                None
+            }
+        }
     }
 
     /// Draws `shapes` with every image decoded; new textures are not kept.
@@ -397,7 +461,9 @@ impl<G: Gpu> RenderCtx<G> {
         camera: &Camera,
         viewport: Vec2,
     ) {
-        todo!()
+        self.once = Some(BackgroundLayer::new());
+        self.draw_shapes(shapes, camera, viewport);
+        self.once = None;
     }
 
     /// Uploads `image` and keeps its texture; whether it is there now.
@@ -455,12 +521,24 @@ impl<G: Gpu> RenderCtx<G> {
             let texture = self.background.get(&bg.key()).cloned();
             return Some((texture, [255; 4]));
         }
-        match self.background.sync(&mut self.gpu, Some(bg)) {
-            Ok(texture) => texture.cloned().map(|texture| (Some(texture), [255; 4])),
+        let picture = Picture::of_background(bg);
+        let texture = match self.background.load(&mut self.gpu, &picture) {
+            Ok(texture) => texture.clone(),
             Err(err) => {
                 eprintln!("background texture: {err}");
-                None
+                return None;
             }
+        };
+        self.drop_unkept(Some(picture.key()));
+        Some((Some(texture), [255; 4]))
+    }
+
+    /// Desktop: drops the textures that are neither `drawn` nor kept.
+    fn drop_unkept(&mut self, drawn: Option<ImageKey>) {
+        if !self.decode_ahead {
+            let mut keep = self.kept.clone();
+            keep.extend(drawn);
+            self.background.retain(&keep);
         }
     }
 
@@ -468,9 +546,7 @@ impl<G: Gpu> RenderCtx<G> {
     /// pass (or the window), with its image or its paper (T228, T252).
     pub fn draw_background(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
         let Some(bg) = background else {
-            if !self.decode_ahead {
-                self.background.clear();
-            }
+            self.drop_unkept(None);
             return;
         };
         let Some((texture, color)) = self.background_look(bg) else {
@@ -488,9 +564,7 @@ impl<G: Gpu> RenderCtx<G> {
     /// pass (or the window), with its image or its paper (T228, T252).
     pub fn draw_background_world(&mut self, background: Option<&BackgroundImage>, camera: &Camera) {
         let Some(bg) = background else {
-            if !self.decode_ahead {
-                self.background.clear();
-            }
+            self.drop_unkept(None);
             return;
         };
         let Some((texture, color)) = self.background_look(bg) else {

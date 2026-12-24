@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use crate::core::background::BackgroundImage;
 use crate::core::document::Document;
 use crate::core::geom::{Aabb, Vec2};
+use crate::core::image::{Crop, ImageData};
 use crate::core::palette::{ColorId, Rgba, palette};
 use crate::core::shape::{
     GRID_MAX_CELLS, Shape, TextSlot, arrow_head, grid_axis_labels, grid_cell_rect, grid_lines,
@@ -97,8 +98,17 @@ pub fn to_svg_with_background<'a>(
         y = number(y),
     ));
     let dark = image.is_some_and(BackgroundImage::is_dark);
-    if dark {
+    if dark || writer.dark_images {
         writer.defs.push(DARK_PAPER.to_owned());
+    }
+    for (id, data) in writer.images.iter().enumerate() {
+        writer.defs.push(format!(
+            "<image id=\"image{id}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" \
+             href=\"data:image/png;base64,{}\"/>",
+            data.width(),
+            data.height(),
+            crate::core::background::encode_base64(data.png_bytes()),
+        ));
     }
     if !writer.defs.is_empty() {
         out.push_str("<defs>\n");
@@ -206,6 +216,10 @@ struct Writer<'o, O: Outlines> {
     glyphs: HashMap<(Face, char), Option<(usize, Outline)>>,
     /// The shapes written so far.
     body: String,
+    /// The image of each `image<n>` definition, stored once.
+    images: Vec<ImageData>,
+    /// Whether an image shape is shown as dark paper.
+    dark_images: bool,
 }
 
 impl<'o, O: Outlines> Writer<'o, O> {
@@ -221,6 +235,8 @@ impl<'o, O: Outlines> Writer<'o, O> {
             defs: Vec::new(),
             glyphs: HashMap::new(),
             body: String::new(),
+            images: Vec::new(),
+            dark_images: false,
         }
     }
 
@@ -461,9 +477,44 @@ impl<'o, O: Outlines> Writer<'o, O> {
             Shape::Text {
                 origin, text, size, ..
             } => self.text_block(*origin, text, *size, color),
-            // Images are exported from T256 on.
-            Shape::Image { .. } => {}
+            Shape::Image {
+                a,
+                b,
+                data,
+                crop,
+                dark,
+                ..
+            } => self.image(Aabb::from_corners(*a, *b), data, *crop, *dark),
         }
+    }
+
+    /// The `crop` of the image `data` stretched over `rect`.
+    fn image(&mut self, rect: Aabb, data: &ImageData, crop: Crop, dark: bool) {
+        let stored = self
+            .images
+            .iter()
+            .position(|other| other.png_bytes() == data.png_bytes());
+        let id = stored.unwrap_or_else(|| {
+            self.images.push(data.clone());
+            self.images.len() - 1
+        });
+        self.dark_images |= dark;
+        // The view box is the crop in pixels of the image.
+        let size = Vec2::new(data.width() as f32, data.height() as f32);
+        let (min, max) = (crop.min(), crop.max());
+        self.emit(format_args!(
+            "<svg x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\" \
+             preserveAspectRatio=\"none\"><use xlink:href=\"#image{id}\"{}/></svg>\n",
+            number(rect.min.x),
+            number(rect.min.y),
+            number(rect.width()),
+            number(rect.height()),
+            fixed(min.x * size.x, 4),
+            fixed(min.y * size.y, 4),
+            fixed((max.x - min.x) * size.x, 4),
+            fixed((max.y - min.y) * size.y, 4),
+            if dark { DARK_PAPER_USE } else { "" },
+        ));
     }
 
     /// A stroke: a round polyline, or one segment per pair of points when

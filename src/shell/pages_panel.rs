@@ -576,8 +576,7 @@ struct Kept<G: Gpu> {
 
 /// Whether `page` can be drawn with its image.
 fn image_ready<G: Gpu>(ctx: &RenderCtx<G>, editor: &Editor, page: usize) -> bool {
-    let document = editor.page_document(page);
-    ctx.background_ready(document.and_then(|document| document.background()))
+    ctx.page_ready(editor.page_document(page))
 }
 
 /// The previews of the pages, by the stamp of their content.

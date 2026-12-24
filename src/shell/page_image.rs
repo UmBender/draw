@@ -165,7 +165,7 @@ fn paint<G: Gpu>(
         Content::Page(page) => {
             if let Some(doc) = editor.page_document(page) {
                 ctx.draw_background_now(doc.background(), &camera);
-                ctx.draw_shapes(doc.shapes().map(|(_, shape)| shape), &camera, viewport);
+                ctx.draw_shapes_now(doc.shapes().map(|(_, shape)| shape), &camera, viewport);
             }
         }
         Content::Selection => {
@@ -175,7 +175,7 @@ fn paint<G: Gpu>(
                 .shapes()
                 .filter(|(id, _)| selected.contains(id))
                 .map(|(_, shape)| shape);
-            ctx.draw_shapes(shapes, &camera, viewport);
+            ctx.draw_shapes_now(shapes, &camera, viewport);
         }
     });
     if render::text_overflowed() {

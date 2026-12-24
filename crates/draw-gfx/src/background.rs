@@ -71,14 +71,42 @@ impl Picture {
 /// each key once.
 #[must_use]
 pub fn page_pictures(document: &Document) -> Vec<Picture> {
-    todo!()
+    let background = document.background().map(Picture::of_background);
+    let images = document
+        .shapes()
+        .filter_map(|(_, shape)| Picture::of_shape(shape));
+    let mut found: Vec<Picture> = Vec::new();
+    for picture in background.into_iter().chain(images) {
+        let key = picture.key();
+        if !found.iter().any(|other| other.key() == key) {
+            found.push(picture);
+        }
+    }
+    found
 }
 
 /// The world-space quad of a finite image shape, with its crop as uv and
 /// white vertices; `None` for any other shape.
 #[must_use]
 pub fn image_quad(shape: &Shape) -> Option<([Vertex; 4], [u32; 6])> {
-    todo!()
+    let Shape::Image { a, b, crop, .. } = shape else {
+        return None;
+    };
+    if !shape.is_finite() {
+        return None;
+    }
+    let (mut vertices, indices) = quad(Aabb::from_corners(*a, *b))?;
+    let (min, max) = (crop.min(), crop.max());
+    let corners = [
+        [min.x, min.y],
+        [max.x, min.y],
+        [max.x, max.y],
+        [min.x, max.y],
+    ];
+    for (vertex, uv) in vertices.iter_mut().zip(corners) {
+        vertex.uv = uv;
+    }
+    Some((vertices, indices))
 }
 
 /// One uploaded background texture and the key of its image.
@@ -151,7 +179,15 @@ impl<G: Gpu> BackgroundLayer<G> {
     /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`], and
     /// answers [`GpuError::Backend`] when the image cannot be decoded.
     pub fn load(&mut self, gpu: &mut G, picture: &Picture) -> Result<&G::Texture, GpuError> {
-        todo!()
+        let key = picture.key();
+        if self.get(&key).is_none() {
+            let image = picture
+                .decode()
+                .map_err(|err| GpuError::Backend(err.to_string()))?;
+            self.put(gpu, &image)?;
+        }
+        self.get(&key)
+            .ok_or_else(|| GpuError::Backend("the image has no texture".to_owned()))
     }
 
     /// The texture of the image with `key`, if it is there.

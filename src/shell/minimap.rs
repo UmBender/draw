@@ -11,7 +11,7 @@
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::minimap::{Fit, Minimap};
-use crate::core::palette::palette;
+use crate::core::palette::{ColorId, palette};
 use crate::core::shape::{Shape, grid_cell_rect};
 use crate::shell::render::{Batch, CtxSink, MeshSink, hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
@@ -121,6 +121,9 @@ const ELLIPSE_SEGMENTS: u16 = 24;
 /// Opacity of the bar a text block is drawn as, of 255.
 const TEXT_BAR_ALPHA: u8 = 140;
 
+/// Alpha of the box that stands for an image.
+const IMAGE_FILL_ALPHA: u8 = 60;
+
 /// Adds the schematic of one finite `shape` to `batch`, through `image`.
 fn draw_schematic<S: MeshSink>(batch: &mut Batch<S>, shape: &Shape, image: &Fit) {
     let color = rgba_color(palette(shape.style().color));
@@ -169,8 +172,13 @@ fn draw_schematic<S: MeshSink>(batch: &mut Batch<S>, shape: &Shape, image: &Fit)
             }
             outline(batch, Aabb::from_corners(a, b), color);
         }
-        // Images are drawn from T256 on.
-        Shape::Image { .. } => {}
+        // No pixels in the overview: a faint box.
+        Shape::Image { a, b, .. } => {
+            let rect = Aabb::from_corners(image.point(*a), image.point(*b));
+            let fill = palette(ColorId::INK).faded(IMAGE_FILL_ALPHA);
+            batch.rect(rect, rgba_color(fill));
+            outline(batch, rect, color);
+        }
         Shape::Text { .. } => {
             let bar = palette(shape.style().color).faded(TEXT_BAR_ALPHA);
             batch.rect(bounds, rgba_color(bar));

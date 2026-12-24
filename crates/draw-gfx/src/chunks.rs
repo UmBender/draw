@@ -38,7 +38,11 @@ pub struct Chunk {
 /// its chunk (ADR-T256-1).
 #[must_use]
 pub fn groups<'i, 'a>(items: &'i [Item<'a>]) -> Vec<&'i [Item<'a>]> {
-    todo!()
+    let plain = |item: &Item<'_>| !matches!(item.shape, Shape::Image { .. });
+    items
+        .chunk_by(|a, b| plain(a) && plain(b))
+        .flat_map(|run| run.chunks(CHUNK_LEN))
+        .collect()
 }
 
 impl Chunk {
@@ -99,7 +103,7 @@ impl ChunkCache {
     /// Brings the cache in line with `items` (bottom to top), tessellating
     /// only the chunks whose key changed.
     pub fn update(&mut self, items: &[Item<'_>]) -> UpdateStats {
-        let groups: Vec<&[Item<'_>]> = items.chunks(CHUNK_LEN).collect();
+        let groups = groups(items);
         self.chunks.truncate(groups.len());
         let mut dirty_slots = Vec::new();
         let mut dirty_shapes = Vec::new();
@@ -159,8 +163,8 @@ impl ChunkCache {
         let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         let meshes = tessellate_many_at(&shapes, bucket, threads);
         let mut offset = 0;
-        items
-            .chunks(CHUNK_LEN)
+        groups(items)
+            .into_iter()
             .map(|g| {
                 let end = offset + g.len();
                 let chunk = assemble(g, &meshes[offset..end], 0);

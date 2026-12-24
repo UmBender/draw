@@ -4,7 +4,7 @@
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
 
-use draw_gfx::background::Picture;
+use draw_gfx::background::{Picture, page_pictures};
 use draw_gfx::gpu::Gpu;
 
 use crate::core::background::{DecodedImage, ImageKey, nearby_pages};
@@ -83,38 +83,38 @@ impl PageImages {
         editor: &Editor,
         extra: Option<usize>,
     ) -> ImagesTurn {
-        let image_of = |page| {
-            let document = editor.page_document(page);
-            document
-                .and_then(|document| document.background())
-                .map(Picture::of_background)
-        };
-        let near: Vec<Picture> = nearby_pages(editor.page(), editor.page_count())
-            .filter_map(image_of)
-            .collect();
-        let mut keep: Vec<ImageKey> = near.iter().map(Picture::key).collect();
-        let extra = extra
-            .and_then(image_of)
-            .filter(|image| !keep.contains(&image.key()));
+        let pictures_of =
+            |page| -> Vec<Picture> { editor.page_document(page).map_or_else(Vec::new, page_pictures) };
+        let mut near: Vec<Picture> = Vec::new();
+        let mut keep: Vec<ImageKey> = Vec::new();
+        for image in nearby_pages(editor.page(), editor.page_count()).flat_map(pictures_of) {
+            if !keep.contains(&image.key()) {
+                keep.push(image.key());
+                near.push(image);
+            }
+        }
+        let extra: Vec<Picture> = extra.map_or_else(Vec::new, pictures_of);
 
         // An extra texture of an earlier turn goes before the pages nearby
         // are decoded.
         let arrived = self.take_done();
         if self.first_missing(ctx, &near).is_none() {
-            keep.extend(extra.as_ref().map(Picture::key));
+            keep.extend(extra.iter().map(Picture::key));
         }
         ctx.retain_backgrounds(&keep);
 
         let mut turn = ImagesTurn::default();
         let mut extra_arrived = false;
         if let Some(image) = arrived {
-            let is_extra = extra.as_ref().is_some_and(|extra| extra.key() == image.key);
+            // A picture of a page nearby is not an extra one.
+            let is_extra = extra.iter().any(|extra| extra.key() == image.key)
+                && !near.iter().any(|near| near.key() == image.key);
             if is_extra || keep.contains(&image.key) {
                 if ctx.put_background(&image) {
                     extra_arrived = is_extra;
-                    turn.changed = editor
-                        .background()
-                        .is_some_and(|shown| shown.key() == image.key);
+                    turn.changed = page_pictures(editor.document())
+                        .iter()
+                        .any(|shown| shown.key() == image.key);
                 } else {
                     self.failed.push(image.key);
                 }
@@ -123,7 +123,7 @@ impl PageImages {
 
         let next = self
             .first_missing(ctx, &near)
-            .or_else(|| self.first_missing(ctx, extra.as_slice()));
+            .or_else(|| self.first_missing(ctx, &extra));
         if let Some(image) = next
             && self.running.is_none()
             && !extra_arrived
