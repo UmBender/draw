@@ -1,7 +1,7 @@
 ---
 title: Background image layer
 task: "[[T228 Background image layer]]"
-adrs: ["[[ADR-T228-1 Background image layer and draw file format]]", "[[ADR-T252-1 Page images are decoded near the current page]]", "[[ADR-T255-1 Images are shapes that share their data]]", "[[ADR-T256-1 Images are drawn between the chunks]]"]
+adrs: ["[[ADR-T228-1 Background image layer and draw file format]]", "[[ADR-T252-1 Page images are decoded near the current page]]", "[[ADR-T255-1 Images are shapes that share their data]]", "[[ADR-T256-1 Images are drawn between the chunks]]", "[[ADR-T258-1 Photos arrive as one PNG file at a time]]"]
 tutorial: "[[Background image layer]]"
 shortcuts: []
 tags: [feature]
@@ -145,6 +145,21 @@ a positional `.png` and `--background` is refused.
   the file from a cheap copy of the drawing, because the base64 of 40 images is
   too slow for a frame. The store remembers the length and hash of the text on
   disk to know whether something changed.
+- **Photos from Android (`crates/draw-sys/src/android/images.rs`,
+  `ImageBridge.java`, `CameraProvider.java`):** `Platform::request_image` asks
+  for a photo of the gallery (the photo picker from Android 13, the file picker
+  before), an image file or a shot of the camera app, and `poll_image` gives the
+  result once. No permission is asked. One request runs at a time. A worker
+  turns what Android decodes (JPEG, WebP, HEIF, PNG) into `image.png` in
+  `cache/images/<id>`: at most 2560 px a side, sized and sampled before the
+  pixels are decoded, and turned by the rotation noted in the photo. The PNG
+  stays until the next request. The camera writes through a provider of its
+  own; cancelling leaves no file. No camera app, a damaged file and no space
+  are reported with a reason
+  ([[ADR-T258-1 Photos arrive as one PNG file at a time]]).
+- **Desktop stand-in (`src/shell/image_source.rs`):** `ImagePicker` serves the
+  PNG files of the folder `image-files`, one for each request, in order of name,
+  as they are. Nothing in the interface calls it yet ([[T259 Insert menu]]).
 - **CLI & export (`src/shell/options.rs`, `src/shell/file.rs`,
   `crates/draw-core/src/core/svg.rs`):** `options::parse` validates
   `--background` and positional paths; `file::open_background` reads and
@@ -182,6 +197,8 @@ memory.
   a background equal to an image is stored apart from it.
 - The images of one page have no limit of texture memory of their own, and each
   is a draw call. Images cannot be rotated.
+- A photo is lost if Android ends `draw` while the camera is open, and a file
+  cut short may arrive with a grey part instead of failing.
 - Embedding the PNG as base64 in `.draw` files increases file size by roughly
   4/3 of the PNG byte size.
 - Direct3D 11 compilation and runtime rendering follow the existing `Gpu`

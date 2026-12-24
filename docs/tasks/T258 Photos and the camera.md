@@ -1,12 +1,12 @@
 ---
 id: T258
 title: Photos and the camera
-status: in-progress
+status: review
 wave: 128
 branch: task/T258-photos-and-the-camera
 depends_on: [T257]
 adrs: [ADR-T258-1]
-feature: ""
+feature: "[[Background image layer]]"
 tutorial: ""
 tags: [task, android, ui]
 ---
@@ -186,7 +186,7 @@ itself, not scaled. A failed file counts as taken. It reuses `png_files` and `pn
 - [x] models — `feat(T258): …`
 - [x] behaviour — `feat(T258): …`
 - [x] quality — `chore(T258): …`
-- [ ] docs — `docs(T258): …`
+- [x] docs — `docs(T258): …`
 
 ## Learning path
 
@@ -226,3 +226,6 @@ No tutorial: the bridge repeats the pattern of T242 and T253.
 - 2026-12-24 — Quality: `scripts/check.sh` is green and `scripts/android.sh check` gives no
   warning; no code changed. Clippy run for Android, outside the gates, reports only errors in code
   older than this task (`ffi.rs`, `close_pdf`, the length of `pump_native`). Next step: docs.
+- 2026-12-24 — Docs: the feature note is [[Background image layer]]; no tutorial. Status `review`.
+  To check by hand on the tablet: the three sources, the rotation of a camera photo and
+  cancelling the camera.
