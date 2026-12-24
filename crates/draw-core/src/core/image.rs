@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::core::background::{
-    BackgroundError, DecodedImage, ImageKey, dark_pixel, decode_png, is_opaque,
+    BackgroundError, DecodedImage, ImageKey, check_png, dark_pixel, decode_png, is_opaque,
 };
 use crate::core::geom::{Aabb, Vec2};
 
@@ -48,6 +48,32 @@ impl ImageData {
             height,
             opaque: is_opaque(&rgba),
         })
+    }
+
+    /// Keeps `png`, which a file holds, without decoding it: its header and
+    /// the sum of every chunk are checked (ADR-T274-1). An image with an
+    /// alpha channel does not count as opaque.
+    ///
+    /// # Errors
+    ///
+    /// As [`ImageData::from_png`], except that image data with valid sums
+    /// that do not decode are only found by [`ImageData::decode`].
+    pub fn from_stored(png: Vec<u8>) -> Result<Self, BackgroundError> {
+        let (width, height, opaque) = check_png(&png)?;
+        Ok(Self {
+            png: Arc::from(png),
+            width,
+            height,
+            opaque,
+        })
+    }
+
+    /// The same image, known to have no pixel that is not opaque.
+    pub(super) fn known_opaque(self) -> Self {
+        Self {
+            opaque: true,
+            ..self
+        }
     }
 
     /// Width in pixels.
@@ -95,8 +121,14 @@ impl ImageData {
     pub fn decode(&self, dark: bool) -> Result<DecodedImage, BackgroundError> {
         let (width, height, mut rgba) = decode_png(&self.png)?;
         if dark {
+            // A page has long runs of one colour.
+            let (mut light, mut dark) = ([0; 4], dark_pixel([0; 4]));
             for pixel in rgba.as_chunks_mut::<4>().0 {
-                *pixel = dark_pixel(*pixel);
+                if *pixel != light {
+                    light = *pixel;
+                    dark = dark_pixel(light);
+                }
+                *pixel = dark;
             }
         }
         Ok(DecodedImage {

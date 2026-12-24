@@ -1,12 +1,12 @@
 //! Keeps the open drawing in a file without a Save press: when to write,
 //! the write itself and the pointer to the last drawing (T240, ADR-T240-1).
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::thread::{Builder, JoinHandle, ThreadId};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::core::editor::Editor;
+use crate::core::file::DocFile;
 use crate::core::input::{InputEvent, Key, Modifiers};
 use crate::shell::autosave::Launch;
 use crate::shell::diag::{self, Level};
@@ -20,30 +20,33 @@ pub const SETTLE: Duration = Duration::from_secs(2);
 /// How soon the loop looks again while a write runs.
 pub const WRITING_WAKE: Duration = Duration::from_millis(100);
 
+/// The longest the loop waits for a save that somebody asked to see
+/// (ADR-T274-1).
+pub const LOOP_WAIT: Duration = Duration::from_millis(100);
+
 /// The file of the state folder that names the last drawing.
 pub const LAST_FILE: &str = "last-drawing";
 
-/// What is remembered of a text on disk, to tell whether another is the same
-/// (ADR-T252-1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TextMark {
-    len: usize,
-    hash: u64,
+/// The longest wait of a change after a slow write (ADR-T274-1).
+const LONGEST_SETTLE: Duration = Duration::from_secs(30);
+
+/// How long a change waits when the last write took `took`.
+fn settle_after(took: Duration) -> Duration {
+    took.saturating_mul(4).clamp(SETTLE, LONGEST_SETTLE)
 }
 
-impl TextMark {
-    fn of(text: &str) -> Self {
-        let mut hasher = DefaultHasher::new();
-        text.hash(&mut hasher);
-        Self {
-            len: text.len(),
-            hash: hasher.finish(),
-        }
-    }
+/// A write that went well.
+#[derive(Debug)]
+struct Saved {
+    path: PathBuf,
+    /// What was written; it shares the images of the editor.
+    file: DocFile,
+    /// How long the text and the write took.
+    took: Duration,
 }
 
-/// How a write went: the file and the mark of its text.
-type Written = Result<(PathBuf, TextMark), String>;
+/// How a write went.
+type Written = Result<Saved, String>;
 
 /// The open drawing's file: when it is written, and how that went.
 #[derive(Debug)]
@@ -56,9 +59,11 @@ pub struct DrawingStore {
     seen_revision: Option<u64>,
     /// When the change that waits is due.
     due: Option<Instant>,
-    /// The mark of the text on disk; `None` when it is not known, as while
-    /// the writer runs.
-    on_disk: Option<TextMark>,
+    /// What is on disk; `None` when it is not known, as while the writer
+    /// runs. It shares the images of the editor.
+    on_disk: Option<DocFile>,
+    /// How long a change waits before it is written.
+    settle: Duration,
     /// The running write.
     writer: Option<JoinHandle<Written>>,
     failure: Option<String>,
@@ -86,7 +91,8 @@ impl DrawingStore {
             path,
             seen_revision: Some(editor.document_revision()),
             due: None,
-            on_disk: Some(TextMark::of(&editor.file().to_text())),
+            on_disk: Some(editor.file()),
+            settle: SETTLE,
             writer: None,
             failure: None,
             failed_writes: 0,
@@ -103,7 +109,7 @@ impl DrawingStore {
         let revision = editor.document_revision();
         if self.seen_revision != Some(revision) {
             self.seen_revision = Some(revision);
-            self.due = Some(now + SETTLE);
+            self.due = Some(now + self.settle);
         }
         if self.writer.is_some() {
             return Some(WRITING_WAKE);
@@ -137,18 +143,57 @@ impl DrawingStore {
         if self.stays_unwritten(editor) {
             return;
         }
-        let text = editor.file().to_text();
-        if self.on_disk == Some(TextMark::of(&text)) {
+        let drawing = editor.file();
+        if self.on_disk.as_ref() == Some(&drawing) {
             return;
         }
         let result = write_drawing(
             self.path.clone(),
             self.files_dir.as_deref(),
             self.state_dir.as_deref(),
-            &text,
+            drawing,
         );
         self.taken(editor);
         self.finish(result);
+    }
+
+    /// Writes what is not on disk yet, the view included, and waits for it
+    /// up to `limit`: whether it is all on disk. What is not goes on without
+    /// the caller, which must keep calling [`DrawingStore::tick`]
+    /// (ADR-T274-1).
+    pub fn save_within(&mut self, editor: &Editor, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        if !self.wait_until(end) {
+            // The next tick after that write sees the change as due.
+            self.seen_revision = Some(editor.document_revision());
+            self.due = Some(Instant::now());
+            return false;
+        }
+        if self.stays_unwritten(editor) || self.on_disk.as_ref() == Some(&editor.file()) {
+            return true;
+        }
+        self.start(editor);
+        self.wait_until(end)
+    }
+
+    /// Waits for the running write, if any, until `end`: whether none runs.
+    fn wait_until(&mut self, end: Instant) -> bool {
+        while let Some(writer) = &self.writer {
+            if writer.is_finished() {
+                self.wait();
+            } else if Instant::now() >= end {
+                return false;
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        true
+    }
+
+    /// Whether a write runs.
+    #[must_use]
+    pub fn is_writing(&self) -> bool {
+        self.writer.is_some()
     }
 
     /// Waits for the running write, if any.
@@ -223,8 +268,8 @@ impl DrawingStore {
         if drawings::taken(&path) {
             return Err(DrawingError::Taken(name));
         }
-        let text = editor.file().to_text();
-        let result = write_drawing(Some(path), None, self.state_dir.as_deref(), &text);
+        let drawing = editor.file();
+        let result = write_drawing(Some(path), None, self.state_dir.as_deref(), drawing);
         self.taken(editor);
         self.finish(result);
         match &self.failure {
@@ -272,7 +317,7 @@ impl DrawingStore {
         self.path = to.map(Path::to_path_buf);
         self.seen_revision = Some(editor.document_revision());
         self.due = None;
-        self.on_disk = Some(TextMark::of(&editor.file().to_text()));
+        self.on_disk = Some(editor.file());
         self.failure = None;
         if let Some(to) = to {
             point_to(self.state_dir.as_deref(), to);
@@ -303,8 +348,7 @@ impl DrawingStore {
         let files_dir = self.files_dir.clone();
         let state_dir = self.state_dir.clone();
         let spawned = Builder::new().name("draw-store".to_owned()).spawn(move || {
-            let text = drawing.to_text();
-            write_drawing(path, files_dir.as_deref(), state_dir.as_deref(), &text)
+            write_drawing(path, files_dir.as_deref(), state_dir.as_deref(), drawing)
         });
         match spawned {
             Ok(writer) => self.writer = Some(writer),
@@ -315,9 +359,10 @@ impl DrawingStore {
     /// Takes in how a write went.
     fn finish(&mut self, result: Written) {
         match result {
-            Ok((path, mark)) => {
-                self.path = Some(path);
-                self.on_disk = Some(mark);
+            Ok(saved) => {
+                self.path = Some(saved.path);
+                self.on_disk = Some(saved.file);
+                self.settle = settle_after(saved.took);
                 self.failure = None;
             }
             Err(failure) => {
@@ -331,21 +376,27 @@ impl DrawingStore {
     }
 }
 
-/// Writes `text` to `path`, or to a new file of `files_dir`, then the
+/// Writes `drawing` to `path`, or to a new file of `files_dir`, then the
 /// pointer to it in `state_dir`.
 fn write_drawing(
     path: Option<PathBuf>,
     files_dir: Option<&Path>,
     state_dir: Option<&Path>,
-    text: &str,
+    drawing: DocFile,
 ) -> Written {
+    let start = Instant::now();
     let path = match path {
         Some(path) => path,
         None => new_path(files_dir.ok_or_else(|| NO_FILES_DIR.to_owned())?)?,
     };
-    file::write_atomic(&path, text).map_err(|err| format!("{}: {err}", path.display()))?;
+    file::write_atomic(&path, &drawing.to_text())
+        .map_err(|err| format!("{}: {err}", path.display()))?;
     point_to(state_dir, &path);
-    Ok((path, TextMark::of(text)))
+    Ok(Saved {
+        path,
+        file: drawing,
+        took: start.elapsed(),
+    })
 }
 
 /// Makes the pointer of `state_dir` name `path`.

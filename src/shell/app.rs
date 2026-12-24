@@ -57,7 +57,7 @@ use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
 use crate::shell::drawing_menu::{self, OpenDrawing};
-use crate::shell::drawing_store::{DrawingStore, open_last, starts_from_last};
+use crate::shell::drawing_store::{DrawingStore, LOOP_WAIT, open_last, starts_from_last};
 use crate::shell::drawings::{self, Trashed};
 use crate::shell::drawings_screen::{self, DrawingsScreen, Previews, RenameField, ScreenRequest};
 use crate::shell::eraser_pace::{self, EraserPace};
@@ -1129,6 +1129,12 @@ fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
     dirty
 }
 
+/// The folder of the snapshot autosave. Nothing on Android opens one, and the
+/// store saves the drawing there (ADR-T274-1).
+fn snapshots_dir(state_dir: Option<PathBuf>) -> Option<PathBuf> {
+    state_dir.filter(|_| cfg!(not(target_os = "android")))
+}
+
 /// Runs the application until the window is closed, over `platform` and
 /// `gpu`, as `options` say, on `backend` and with the pen mode of `tablet`
 /// (ADR-T94-1, ADR-T154-1). `main` picks the two interpreters.
@@ -1147,7 +1153,7 @@ pub async fn run<P: Platform, G: Gpu>(
     let tablet_ui = tablet_ui_enabled(options.tablet_ui);
     let (mut save_path, mut store) =
         open_drawing(&mut editor, inputs, tablet_ui, state_dir.as_deref());
-    let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
+    let mut autosaver = Autosaver::new(snapshots_dir(state_dir), &editor, Instant::now());
     let mut frame = init_cached_frame(options.msaa_samples, options.frame_times, options.renderer);
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
@@ -1382,8 +1388,15 @@ fn show_drawings<P: Platform, G: Gpu>(
             back::leave(platform, store, editor);
         }
     }
-    if step_previews(ctx, &mut frame.previews, shell, editor, samples) {
+    if let (Some(store), Some(dir)) = (store.as_ref(), crate::shell::paths::files_dir()) {
+        dirty |= read_list_again(shell, store, &dir);
+    }
+    let open = store.as_ref().and_then(DrawingStore::path);
+    let made = step_previews(ctx, &mut frame.previews, shell, editor, open, samples);
+    if made || shell.list_stale || (shell.drawings.is_some() && frame.previews.is_reading()) {
         platform.schedule_update();
+    }
+    if made {
         dirty = true;
     }
     if step_page_previews(ctx, &mut frame.page_previews, shell, editor, samples) {
@@ -1404,11 +1417,25 @@ fn open_drawings<G: Gpu>(
     let (Some(store), Some(dir)) = (store.as_mut(), crate::shell::paths::files_dir()) else {
         return false;
     };
-    store.flush(editor);
+    // A long save goes on in its thread, and the list is read again when it
+    // ends (ADR-T274-1).
+    shell.list_stale = !store.save_within(editor, LOOP_WAIT);
     let screen = DrawingsScreen::new(&dir, store.path());
     previews.prune(&screen.entries);
     shell.drawings = Some(screen);
     true
+}
+
+/// Reads the list of the drawings screen again once the save it did not wait
+/// for has ended. True when it did.
+fn read_list_again(shell: &mut TabletShell, store: &DrawingStore, dir: &Path) -> bool {
+    let Some(screen) = shell.drawings.as_mut() else {
+        shell.list_stale = false;
+        return false;
+    };
+    let read = shell.list_stale && !store.is_writing() && screen.read_again(dir, store.path());
+    shell.list_stale &= !read;
+    read
 }
 
 /// Makes one missing preview of the cards in view. True when one was
@@ -1418,6 +1445,7 @@ fn step_previews<G: Gpu>(
     previews: &mut Previews<G>,
     shell: &TabletShell,
     editor: &Editor,
+    open: Option<&Path>,
     samples: i32,
 ) -> bool {
     let Some(screen) = &shell.drawings else {
@@ -1429,7 +1457,8 @@ fn step_previews<G: Gpu>(
         .iter()
         .filter_map(|card| screen.entries.get(card.index))
         .collect();
-    previews.step(ctx, &cards, u8::try_from(samples).unwrap_or(1))
+    let open = open.map(|path| (path, editor));
+    previews.step_with(ctx, &cards, u8::try_from(samples).unwrap_or(1), open)
 }
 
 /// Makes one missing preview of the pages in view. True when one was made.
@@ -2582,6 +2611,9 @@ pub struct TabletShell {
     pub pages: Option<PagesPanel>,
     /// *All drawings* was asked for, until the loop does it (T248).
     pub drawings_asked: bool,
+    /// The drawings screen shows the list of before a save that still runs
+    /// (T274).
+    pub list_stale: bool,
     /// What waits has to be written, until the loop does it (T248).
     pub save_asked: bool,
     /// Where the flow of a PDF stands (T254).
@@ -2738,6 +2770,7 @@ impl TabletShell {
             renaming: None,
             pages: None,
             drawings_asked: false,
+            list_stale: false,
             save_asked: false,
             pdf: PdfFlow::Idle,
             pdf_asked: None,
@@ -8533,6 +8566,35 @@ mod tests {
         let card = must(layout.cards.first(), "card").preview.center();
         rig.state.tablet_shell.drawings = Some(screen);
         (rig, card)
+    }
+
+    /// T274 AC-1.
+    #[test]
+    fn list_is_read_again_when_the_save_ends() -> std::io::Result<()> {
+        // Arrange: the list of before a drawing was written.
+        let dir = std::env::temp_dir().join(format!("draw-list-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let (mut rig, _) = drawings_rig();
+        let store = DrawingStore::new(Some(dir.clone()), None, None, &rig.editor);
+        std::fs::write(dir.join("B.draw"), rig.editor.file().to_text())?;
+        let shell = &mut rig.state.tablet_shell;
+
+        // Act, Assert: only when it is stale, and once.
+        assert!(!read_list_again(shell, &store, &dir));
+        shell.list_stale = true;
+        assert!(read_list_again(shell, &store, &dir));
+        assert!(!shell.list_stale);
+        assert!(!read_list_again(shell, &store, &dir));
+        let names = shell.drawings.iter().flat_map(|screen| &screen.entries);
+        let names: Vec<&str> = names.map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["B"]);
+
+        // Act, Assert: a screen that was closed needs no list.
+        shell.list_stale = true;
+        shell.drawings = None;
+        assert!(!read_list_again(shell, &store, &dir));
+        assert!(!shell.list_stale);
+        std::fs::remove_dir_all(&dir)
     }
 
     #[test]

@@ -18,6 +18,7 @@ use crate::core::command::{Command, Tool};
 use crate::core::document::Document;
 use crate::core::editor::{Editor, PAGE_LIMIT};
 use crate::core::geom::{Aabb, Vec2};
+use crate::core::image::ImageData;
 use crate::core::input::{InputEvent, PointerButton};
 use crate::shell::app::TabletShell;
 use crate::shell::drawing_store::DrawingStore;
@@ -396,16 +397,15 @@ pub fn pdf_page_image(
     name: &str,
     page: usize,
 ) -> Result<BackgroundImage, BackgroundError> {
-    // Loaded again with the scale that gives the page its width.
-    let scale = PAGE_WIDTH
-        / BackgroundImage::from_png(png.clone(), Vec2::ZERO, 1.0)?
-            .bounds()
-            .width();
+    // Its own width gives the scale. Android or draw has just made the file,
+    // so it is checked and not decoded (ADR-T274-1).
+    let width = ImageData::from_stored(png.clone())?.width();
+    let scale = PAGE_WIDTH / width as f32;
     let source = PageSource {
         name: name.to_owned(),
         page: u32::try_from(page.saturating_add(1)).unwrap_or(u32::MAX),
     };
-    let image = BackgroundImage::from_png(png, Vec2::ZERO, scale)?;
+    let image = BackgroundImage::from_stored(png, Vec2::ZERO, scale, true)?;
     Ok(image.with_dark(true).with_source(Some(source)))
 }
 

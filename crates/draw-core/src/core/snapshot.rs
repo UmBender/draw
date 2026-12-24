@@ -446,7 +446,7 @@ impl<'a> Reader<'a> {
             let png =
                 decode_base64(t.word("image png")?).map_err(|err| t.error(err.to_string()))?;
             t.end()?;
-            images.push(ImageData::from_png(png).map_err(|err| t.error(err.to_string()))?);
+            images.push(ImageData::from_stored(png).map_err(|err| t.error(err.to_string()))?);
         }
         self.images = images.into();
         Ok(())
@@ -1382,8 +1382,7 @@ impl Snap for BackgroundImage {
         let encoded = t.word("background png")?;
         let png = crate::core::background::decode_base64(encoded)
             .map_err(|err| t.error(err.to_string()))?;
-        Self::from_png_with_locked(png, origin, scale, locked)
-            .map_err(|err| t.error(err.to_string()))
+        Self::from_stored(png, origin, scale, locked).map_err(|err| t.error(err.to_string()))
     }
 }
 

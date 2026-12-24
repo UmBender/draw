@@ -19,7 +19,8 @@ usage() {
         '' \
         'Subcommands:' \
         '  check      Cross-check libdraw for aarch64-linux-android (arm64-v8a, API 26)' \
-        '  build      Build libdraw.so via cargo-ndk and assemble app-debug.apk with Gradle' \
+        '  build      Build an optimised libdraw.so via cargo-ndk and assemble app-debug.apk' \
+        '             with Gradle; --debug first builds it without optimisation' \
         '  install    Install the debug APK on a connected device via adb' \
         '  log        Stream device logs via adb logcat' \
         '  --help     Show this help message' \
@@ -115,9 +116,15 @@ cmd_build() {
     local gradle_cmd
     gradle_cmd="$(find_gradle)"
     export RUSTFLAGS="${RUSTFLAGS:--D warnings}"
+    # Without optimisation a book of many pages is too slow to use (ADR-T274-1).
+    local profile=(--release)
+    if [[ "${1:-}" == "--debug" ]]; then
+        profile=()
+        shift
+    fi
     mkdir -p -- "${JNILIBS_DIR}"
     cd -- "${REPO_ROOT}"
-    cargo ndk -t "${ABI}" -P "${MIN_SDK}" -o "${JNILIBS_DIR}" build --lib "$@"
+    cargo ndk -t "${ABI}" -P "${MIN_SDK}" -o "${JNILIBS_DIR}" build --lib ${profile[@]+"${profile[@]}"} "$@"
     (
         cd -- "${ANDROID_DIR}"
         "${gradle_cmd}" :app:assembleDebug

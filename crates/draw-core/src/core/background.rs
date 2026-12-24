@@ -178,10 +178,37 @@ impl BackgroundImage {
         scale: f32,
         locked: bool,
     ) -> Result<Self, BackgroundError> {
-        if !(origin.is_finite() && scale.is_finite() && scale > 0.0) {
+        if !valid_place(origin, scale) {
             return Err(BackgroundError::NonFiniteGeometry);
         }
-        let data = ImageData::from_png(png)?;
+        Self::of_data(ImageData::from_png(png)?, origin, scale, locked)
+    }
+
+    /// The background image of a file, checked without decoding it, as
+    /// [`ImageData::from_stored`] (ADR-T274-1).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if geometry is invalid, dimensions exceed
+    /// the limits, or `png` is damaged.
+    pub fn from_stored(
+        png: Vec<u8>,
+        origin: Vec2,
+        scale: f32,
+        locked: bool,
+    ) -> Result<Self, BackgroundError> {
+        if !valid_place(origin, scale) {
+            return Err(BackgroundError::NonFiniteGeometry);
+        }
+        Self::of_data(ImageData::from_stored(png)?, origin, scale, locked)
+    }
+
+    fn of_data(
+        data: ImageData,
+        origin: Vec2,
+        scale: f32,
+        locked: bool,
+    ) -> Result<Self, BackgroundError> {
         let max_x = origin.x + (data.width() as f32) * scale;
         let max_y = origin.y + (data.height() as f32) * scale;
         if !(max_x.is_finite()
@@ -283,7 +310,16 @@ impl BackgroundImage {
     #[must_use]
     pub fn with_source(self, source: Option<PageSource>) -> Self {
         let source = source.filter(|source| source.page > 0);
-        Self { source, ..self }
+        // Such a page was drawn on white paper (ADR-T274-1).
+        let data = match source {
+            Some(_) => self.data.known_opaque(),
+            None => self.data,
+        };
+        Self {
+            data,
+            source,
+            ..self
+        }
     }
 
     /// The file and page the image was made from, if known.
@@ -343,6 +379,151 @@ impl BackgroundImage {
     }
 }
 
+/// Whether an image can be at `origin` with `scale`.
+fn valid_place(origin: Vec2, scale: f32) -> bool {
+    origin.is_finite() && scale.is_finite() && scale > 0.0
+}
+
+/// The CRC-32 tables of PNG for eight bytes at a time.
+const CRC_TABLES: [[u32; 256]; 8] = {
+    let mut tables = [[0_u32; 256]; 8];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut crc = byte as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            bit += 1;
+        }
+        tables[0][byte] = crc;
+        byte += 1;
+    }
+    let mut table = 1;
+    while table < 8 {
+        let mut byte = 0;
+        while byte < 256 {
+            let before = tables[table - 1][byte];
+            tables[table][byte] = (before >> 8) ^ tables[0][(before & 0xff) as usize];
+            byte += 1;
+        }
+        table += 1;
+    }
+    tables
+};
+
+/// The CRC-32 of `bytes`, as in a chunk of a PNG.
+fn crc32(bytes: &[u8]) -> u32 {
+    let step =
+        |crc: u32, byte: u8| (crc >> 8) ^ CRC_TABLES[0][usize::from(crc.to_le_bytes()[0] ^ byte)];
+    let (chunks, rest) = bytes.as_chunks::<8>();
+    let crc = chunks.iter().fold(u32::MAX, |crc, chunk| {
+        let mixed = u64::from_le_bytes(*chunk) ^ u64::from(crc);
+        let bytes = mixed.to_le_bytes();
+        bytes
+            .iter()
+            .zip(CRC_TABLES.iter().rev())
+            .fold(0, |sum, (&byte, table)| sum ^ table[usize::from(byte)])
+    });
+    !rest.iter().fold(crc, |crc, &byte| step(crc, byte))
+}
+
+/// Checks the header and the sum of every chunk of `png` without decoding
+/// it: its width, its height and whether it has no transparency.
+pub(super) fn check_png(png: &[u8]) -> Result<(u32, u32, bool), BackgroundError> {
+    let bad = |what: &str| BackgroundError::InvalidPng(what.to_owned());
+    let mut rest = png
+        .strip_prefix(b"\x89PNG\r\n\x1a\n")
+        .ok_or_else(|| bad("no signature"))?;
+    let mut head = None;
+    let (mut has_data, mut has_holes) = (false, false);
+    loop {
+        let (length, after) = rest
+            .split_first_chunk::<4>()
+            .ok_or_else(|| bad("cut short"))?;
+        let length = u32::from_be_bytes(*length) as usize;
+        let (body, after) = length
+            .checked_add(4)
+            .and_then(|end| after.split_at_checked(end))
+            .ok_or_else(|| bad("cut short"))?;
+        let (sum, after) = after
+            .split_first_chunk::<4>()
+            .ok_or_else(|| bad("cut short"))?;
+        if crc32(body) != u32::from_be_bytes(*sum) {
+            return Err(bad("a wrong checksum"));
+        }
+        rest = after;
+        let (kind, data) = body
+            .split_first_chunk::<4>()
+            .ok_or_else(|| bad("cut short"))?;
+        match (kind, head) {
+            (b"IHDR", None) => head = Some(check_header(data)?),
+            (b"IHDR", Some(_)) | (_, None) => return Err(bad("a misplaced header")),
+            (b"IDAT", _) => has_data = true,
+            (b"tRNS", _) => has_holes = true,
+            (b"IEND", Some((width, height, opaque))) => {
+                return if has_data {
+                    Ok((width, height, opaque && !has_holes))
+                } else {
+                    Err(bad("no image data"))
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Reads the header of a PNG: its width, its height and whether its kind has
+/// no alpha channel.
+fn check_header(data: &[u8]) -> Result<(u32, u32, bool), BackgroundError> {
+    let bad = || BackgroundError::InvalidPng("an unknown header".to_owned());
+    let &[
+        w0,
+        w1,
+        w2,
+        w3,
+        h0,
+        h1,
+        h2,
+        h3,
+        depth,
+        color,
+        0,
+        0,
+        interlace,
+    ] = data
+    else {
+        return Err(bad());
+    };
+    let known = match color {
+        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+        3 => matches!(depth, 1 | 2 | 4 | 8),
+        2 | 4 | 6 => matches!(depth, 8 | 16),
+        _ => false,
+    };
+    if !known || interlace > 1 {
+        return Err(bad());
+    }
+    let width = u32::from_be_bytes([w0, w1, w2, w3]);
+    let height = u32::from_be_bytes([h0, h1, h2, h3]);
+    check_size(width, height)?;
+    Ok((width, height, matches!(color, 0 | 2 | 3)))
+}
+
+/// Whether an image of this size is within the limits.
+fn check_size(width: u32, height: u32) -> Result<(), BackgroundError> {
+    if width == 0 || height == 0 {
+        return Err(BackgroundError::ZeroSize);
+    }
+    if width > MAX_BACKGROUND_SIDE
+        || height > MAX_BACKGROUND_SIDE
+        || u64::from(width).saturating_mul(u64::from(height)) > MAX_BACKGROUND_PIXELS
+    {
+        return Err(BackgroundError::TooLarge { width, height });
+    }
+    Ok(())
+}
+
 /// Whether every pixel of `rgba` is opaque.
 pub(super) fn is_opaque(rgba: &[u8]) -> bool {
     rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255)
@@ -361,15 +542,7 @@ pub(super) fn decode_png(png: &[u8]) -> Result<(u32, u32, Vec<u8>), BackgroundEr
     let info = reader.info();
     let width = info.width;
     let height = info.height;
-    if width == 0 || height == 0 {
-        return Err(BackgroundError::ZeroSize);
-    }
-    if width > MAX_BACKGROUND_SIDE
-        || height > MAX_BACKGROUND_SIDE
-        || u64::from(width).saturating_mul(u64::from(height)) > MAX_BACKGROUND_PIXELS
-    {
-        return Err(BackgroundError::TooLarge { width, height });
-    }
+    check_size(width, height)?;
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let frame = reader
         .next_frame(&mut buf)
@@ -467,34 +640,50 @@ const fn base64_value(byte: u8) -> Option<u8> {
 /// breaks).
 #[must_use]
 pub fn encode_base64(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let digit = |n: u32| BASE64_TABLE[(n & 0x3f) as usize];
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
     let (chunks, remainder) = bytes.as_chunks::<3>();
-    for chunk in chunks {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
-        out.push(char::from(BASE64_TABLE[((n >> 18) & 0x3f) as usize]));
-        out.push(char::from(BASE64_TABLE[((n >> 12) & 0x3f) as usize]));
-        out.push(char::from(BASE64_TABLE[((n >> 6) & 0x3f) as usize]));
-        out.push(char::from(BASE64_TABLE[(n & 0x3f) as usize]));
+    for &[b0, b1, b2] in chunks {
+        let n = u32::from_be_bytes([0, b0, b1, b2]);
+        out.extend_from_slice(&[digit(n >> 18), digit(n >> 12), digit(n >> 6), digit(n)]);
     }
-    match remainder {
-        [] => {}
+    match *remainder {
         [b0] => {
-            let n = u32::from(*b0) << 16;
-            out.push(char::from(BASE64_TABLE[((n >> 18) & 0x3f) as usize]));
-            out.push(char::from(BASE64_TABLE[((n >> 12) & 0x3f) as usize]));
-            out.push('=');
-            out.push('=');
+            let n = u32::from_be_bytes([0, b0, 0, 0]);
+            out.extend_from_slice(&[digit(n >> 18), digit(n >> 12), b'=', b'=']);
         }
         [b0, b1] => {
-            let n = (u32::from(*b0) << 16) | (u32::from(*b1) << 8);
-            out.push(char::from(BASE64_TABLE[((n >> 18) & 0x3f) as usize]));
-            out.push(char::from(BASE64_TABLE[((n >> 12) & 0x3f) as usize]));
-            out.push(char::from(BASE64_TABLE[((n >> 6) & 0x3f) as usize]));
-            out.push('=');
+            let n = u32::from_be_bytes([0, b0, b1, 0]);
+            out.extend_from_slice(&[digit(n >> 18), digit(n >> 12), digit(n >> 6), b'=']);
         }
-        _ => unreachable!(),
+        _ => {}
     }
-    out
+    // Only ASCII was written.
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// The value of each base64 byte, and `0xff` for any other.
+const BASE64_VALUES: [u8; 256] = {
+    let mut values = [0xff; 256];
+    let mut value = 0;
+    while value < 64 {
+        values[BASE64_TABLE[value] as usize] = value as u8;
+        value += 1;
+    }
+    values
+};
+
+/// The bytes of `chunks` with no padding, `None` when a character is not
+/// base64.
+fn decode_whole_chunks(chunks: &[[u8; 4]]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((chunks.len() + 1) * 3);
+    let mut seen = 0;
+    for chunk in chunks {
+        let [v0, v1, v2, v3] = chunk.map(|byte| BASE64_VALUES[usize::from(byte)]);
+        seen |= v0 | v1 | v2 | v3;
+        out.extend_from_slice(&[(v0 << 2) | (v1 >> 4), (v1 << 4) | (v2 >> 2), (v2 << 6) | v3]);
+    }
+    (seen < 64).then_some(out)
 }
 
 /// Decodes standard RFC 4648 base64 (`A-Za-z0-9+/=`, strict padding, no
@@ -505,6 +694,21 @@ pub fn encode_base64(bytes: &[u8]) -> String {
 /// Returns [`BackgroundError::InvalidBase64`] on bad length, invalid
 /// characters, misplaced padding, or non-zero trailing pad bits.
 pub fn decode_base64(input: &str) -> Result<Vec<u8>, BackgroundError> {
+    // All but the last chunk at once; what is wrong is found chunk by chunk.
+    if let (chunks, []) = input.as_bytes().as_chunks::<4>()
+        && let Some((last, whole)) = chunks.split_last()
+        && let Some(mut out) = decode_whole_chunks(whole)
+        && let Ok(tail) = std::str::from_utf8(last)
+        && let Ok(tail) = decode_base64_slowly(tail)
+    {
+        out.extend_from_slice(&tail);
+        return Ok(out);
+    }
+    decode_base64_slowly(input)
+}
+
+/// [`decode_base64`], naming the character that is wrong.
+fn decode_base64_slowly(input: &str) -> Result<Vec<u8>, BackgroundError> {
     if input.is_empty() {
         return Ok(Vec::new());
     }
@@ -602,7 +806,7 @@ mod tests {
         out
     }
 
-    fn crc32(bytes: &[u8]) -> u32 {
+    fn slow_crc32(bytes: &[u8]) -> u32 {
         let mut crc = 0xffff_ffffu32;
         for &byte in bytes {
             crc ^= u32::from(byte);
@@ -620,7 +824,8 @@ mod tests {
         chunk.extend_from_slice(&len.to_be_bytes());
         chunk.extend_from_slice(&kind);
         chunk.extend_from_slice(data);
-        let crc = crc32(&chunk[4..]);
+        let crc = slow_crc32(&chunk[4..]);
+        assert_eq!(crc, crc32(&chunk[4..]));
         chunk.extend_from_slice(&crc.to_be_bytes());
         chunk
     }
@@ -930,7 +1135,7 @@ mod tests {
         // One pixel that is not opaque: there may be no paper at all.
         let clear = two_pixels([255; 4], [255, 255, 255, 254]);
         assert_eq!(clear.paper(), None);
-        assert_eq!(clear.with_dark(true).paper(), None);
+        assert_eq!(clear.clone().with_dark(true).paper(), None);
 
         // T274: a page of a PDF was drawn on white paper.
         let source = PageSource {

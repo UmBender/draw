@@ -6,6 +6,8 @@ use std::fs;
 use std::hash::{Hash as _, Hasher as _};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread::Builder;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use draw_gfx::gpu::{Color, Filter, Gpu, TextureDesc};
@@ -13,6 +15,7 @@ use draw_sys::android::lifecycle::SafeInsets;
 
 use crate::core::command::{Command, Tool};
 use crate::core::editor::Editor;
+use crate::core::file::DocFile;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::TabletShell;
@@ -34,6 +37,9 @@ pub const PREVIEW_SIZE: (u32, u32) = (480, 300);
 
 /// The folder of the previews, inside the state folder.
 pub const PREVIEWS_DIR: &str = "previews";
+
+/// The size in bytes of a file whose preview would hold the loop.
+const READ_AWAY_FROM: u64 = 4 * 1024 * 1024;
 
 /// How far a finger may move and still tap, in dp.
 pub const TAP_SLOP_DP: f32 = 10.0;
@@ -161,6 +167,16 @@ impl DrawingsScreen {
         if self.entries.is_empty() {
             self.scroll = 0.0;
         }
+    }
+
+    /// Reads the list again after a save, unless that would move a card under
+    /// a finger, an open menu or the rename field. Whether it did.
+    pub fn read_again(&mut self, files_dir: &Path, open: Option<&Path>) -> bool {
+        let free = self.menu.is_none() && self.rename.is_none() && self.press.is_none();
+        if free {
+            self.refresh(files_dir, open);
+        }
+        free
     }
 
     /// Whether anything changed, and what to do. Swallows every event.
@@ -736,12 +752,24 @@ fn delete(
     drawings::delete(path, unix_secs)
 }
 
+/// A file that a thread reads for its preview.
+struct Reading {
+    /// The [`preview_file`] of its entry.
+    key: String,
+    /// The drawing, `None` when it cannot be opened.
+    drawing: Receiver<Option<Box<DocFile>>>,
+}
+
 /// The preview textures of the cards, and the folder that keeps them.
 pub struct Previews<G: Gpu> {
     dir: Option<PathBuf>,
     /// By [`preview_file`]; `None` is a drawing that has no preview.
     textures: HashMap<String, Option<G::Texture>>,
     rendered: u32,
+    /// The large drawing that a thread reads.
+    reading: Option<Reading>,
+    /// Files of this many bytes are read on a thread.
+    read_away_from: u64,
     /// The page previews of the PDF chooser (T254).
     pub pdf: PdfPreviews<G>,
 }
@@ -754,6 +782,8 @@ impl<G: Gpu> Previews<G> {
             dir,
             textures: HashMap::new(),
             rendered: 0,
+            reading: None,
+            read_away_from: READ_AWAY_FROM,
             pdf: PdfPreviews::new(),
         }
     }
@@ -762,6 +792,41 @@ impl<G: Gpu> Previews<G> {
     /// textures of the others. True when one was missing: draw, then call
     /// again.
     pub fn step(&mut self, ctx: &mut RenderCtx<G>, cards: &[&DrawingEntry], samples: u8) -> bool {
+        self.step_with(ctx, cards, samples, None)
+    }
+
+    /// Whether a thread reads a drawing: step again soon.
+    #[must_use]
+    pub fn is_reading(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    /// [`Previews::step`], where `open` is the file and the editor of the
+    /// open drawing, which need not be read. A large file is read on a
+    /// thread, and its preview is made by a later step (ADR-T274-1).
+    pub fn step_with(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        cards: &[&DrawingEntry],
+        samples: u8,
+        open: Option<(&Path, &Editor)>,
+    ) -> bool {
+        if let Some(reading) = self.reading.take() {
+            match reading.drawing.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    self.reading = Some(reading);
+                    return false;
+                }
+                Ok(Some(drawing)) => {
+                    let texture = self.render(ctx, *drawing, &reading.key, samples);
+                    self.textures.insert(reading.key, texture);
+                }
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    self.textures.insert(reading.key, None);
+                }
+            }
+            return true;
+        }
         let keys: Vec<String> = cards.iter().map(|entry| preview_file(entry)).collect();
         self.textures
             .retain(|key, texture| texture.is_none() || keys.contains(key));
@@ -772,9 +837,17 @@ impl<G: Gpu> Previews<G> {
         let Some((key, entry)) = missing else {
             return false;
         };
-        let texture = self
-            .load(ctx, &key)
-            .or_else(|| self.render(ctx, entry, &key, samples));
+        let mut texture = self.load(ctx, &key);
+        if texture.is_none() && entry.pages.is_ok() {
+            let editor = open.filter(|(path, _)| *path == entry.path);
+            if let Some((_, editor)) = editor {
+                texture = self.render_editor(ctx, editor, &key, samples);
+            } else if entry.bytes >= self.read_away_from && self.read_away(entry, &key) {
+                return false;
+            } else if let Opened::Loaded(drawing) = file::open(&entry.path) {
+                texture = self.render(ctx, *drawing, &key, samples);
+            }
+        }
         self.textures.insert(key, texture);
         true
     }
@@ -814,23 +887,52 @@ impl<G: Gpu> Previews<G> {
         upload(ctx, PREVIEW_SIZE, &decode(&bytes)?)
     }
 
+    /// Starts to read the drawing of `entry` on a thread; `false` when none
+    /// can be started.
+    fn read_away(&mut self, entry: &DrawingEntry, key: &str) -> bool {
+        let (send, drawing) = channel();
+        let path = entry.path.clone();
+        let started = Builder::new()
+            .name("draw-previews".to_owned())
+            .spawn(move || {
+                let drawing = match file::open(&path) {
+                    Opened::Loaded(drawing) => Some(drawing),
+                    Opened::Missing | Opened::Empty | Opened::Refused(_) => None,
+                };
+                // Nobody waits for it when the screen is gone.
+                let _ = send.send(drawing);
+            });
+        if started.is_ok() {
+            let key = key.to_owned();
+            self.reading = Some(Reading { key, drawing });
+        }
+        started.is_ok()
+    }
+
     /// The preview made from the drawing, kept in the folder if it can be.
     fn render(
         &mut self,
         ctx: &mut RenderCtx<G>,
-        entry: &DrawingEntry,
+        drawing: DocFile,
         key: &str,
         samples: u8,
     ) -> Option<G::Texture> {
-        entry.pages.as_ref().ok()?;
-        let Opened::Loaded(loaded) = file::open(&entry.path) else {
-            return None;
-        };
         let mut editor = Editor::new();
-        editor.apply_file(*loaded);
+        editor.apply_file(drawing);
+        self.render_editor(ctx, &editor, key, samples)
+    }
+
+    /// The preview of the drawing in `editor`, kept as by [`Self::render`].
+    fn render_editor(
+        &mut self,
+        ctx: &mut RenderCtx<G>,
+        editor: &Editor,
+        key: &str,
+        samples: u8,
+    ) -> Option<G::Texture> {
         let page = (0..editor.page_count())
-            .find(|&page| page_image::content_box(&editor, Content::Page(page)).is_some())?;
-        let image = page_image::thumbnail(ctx, &editor, page, PREVIEW_SIZE, samples).ok()?;
+            .find(|&page| page_image::content_box(editor, Content::Page(page)).is_some())?;
+        let image = page_image::thumbnail(ctx, editor, page, PREVIEW_SIZE, samples).ok()?;
         self.rendered += 1;
         let (width, height) = image.size;
         if let Some(dir) = &self.dir
@@ -2036,14 +2138,18 @@ mod tests {
         // Act, Assert: each arrives in a later step.
         for _ in 0..10_000 {
             previews.step(&mut ctx, &cards, SAMPLES);
-            if !previews.is_reading() {
+            if previews.rendered() == 2 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(!previews.is_reading());
         assert_eq!(previews.rendered(), 2);
-        assert!(entries.iter().all(|entry| previews.texture(entry).is_some()));
+        assert!(
+            entries
+                .iter()
+                .all(|entry| previews.texture(entry).is_some())
+        );
         rig.end()
     }
 
