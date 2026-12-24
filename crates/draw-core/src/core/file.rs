@@ -380,6 +380,148 @@ mod tests {
         }
     }
 
+    // ---- T255 images ---------------------------------------------------------
+
+    use crate::core::background::encode_base64;
+    use crate::core::image::testkit::{data, data_of, grey_png, image_shape};
+
+    fn reloaded(text: &str) -> Editor {
+        let file = DocFile::parse(text).unwrap_or_else(|err| panic!("{err}\n{text}"));
+        let mut ed = Editor::new();
+        ed.apply_file(file);
+        ed
+    }
+
+    #[test]
+    fn repeated_image_is_stored_once() {
+        // Arrange: twice on page 1; the same bytes, loaded apart, on page 2.
+        let image = data(4, 2, 100);
+        let mut ed = Editor::new();
+        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &image));
+        ed.insert_shape(image_shape(50.0, 0.0, 80.0, 40.0, &image));
+        ed.apply(Command::GoToPage(1));
+        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
+
+        // Act
+        let text = ed.file().to_text();
+        let mut loaded = reloaded(&text);
+
+        // Assert: one record, before the pages.
+        let record = format!(
+            "\nimage-data {}\n[page]\n",
+            encode_base64(image.png_bytes())
+        );
+        assert_eq!(text.matches("image-data").count(), 1, "{text}");
+        assert!(text.contains(&record), "{text}");
+        assert_eq!(text.matches(" image 0 ").count(), 3, "{text}");
+        assert_eq!(loaded.file().to_text(), text);
+
+        // Every copy has the same buffer after loading.
+        let mut found = Vec::new();
+        for page in [1, 0] {
+            loaded.apply(Command::GoToPage(page));
+            ed.apply(Command::GoToPage(page));
+            assert_eq!(loaded.document(), ed.document());
+            found.extend(
+                loaded
+                    .document()
+                    .shapes()
+                    .map(|(_, shape)| data_of(shape).clone()),
+            );
+        }
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|other| other.shares(&found[0])));
+
+        // Another image is another record, after the first one used.
+        ed.insert_shape(image_shape(0.0, 90.0, 10.0, 10.0, &data(3, 3, 7)));
+        let text = ed.file().to_text();
+        assert_eq!(text.matches("image-data").count(), 2, "{text}");
+        assert_eq!(text.matches(" image 1 ").count(), 1, "{text}");
+        assert_eq!(reloaded(&text).file().to_text(), text);
+    }
+
+    #[test]
+    fn images_need_file_version_two() {
+        // Arrange
+        let mut ed = walked(&[(0, true)]);
+        assert_eq!(ed.file_version(), 1);
+
+        // Act / Assert
+        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
+        assert_eq!(ed.file_version(), 2);
+        assert!(ed.file().to_text().starts_with("draw-file 2\n"));
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed.file_version(), 1);
+        assert!(!ed.file().to_text().contains("image"));
+
+        // One on a page that is not current counts too.
+        assert!(ed.apply(Command::Redo));
+        ed.apply(Command::GoToPage(1));
+        assert_eq!(ed.file_version(), 2);
+    }
+
+    #[test]
+    fn bad_images_are_refused() {
+        // Arrange: the image is on line 6 and the shape on line 13; version
+        // 1 has no `total`.
+        let with = |version: u32, records: &str, shape: &str| {
+            let total = if version >= 2 { "total 1\n" } else { "" };
+            format!(
+                "draw-file {version}\n[pages]\ncurrent 0\n{total}count 1\n{records}[page]\n\
+                 index 0\ncamera 0.0 0.0 1.0\nnumber 1\n[document]\nnext-id 1\nshape 0 {shape}\n"
+            )
+        };
+        let base64 = |width, height| encode_base64(&grey_png(width, height, 100));
+        let image = format!("image-data {}\n", base64(4, 2));
+        let good = "image 0 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 0 -";
+        for shape in [
+            good,
+            "image 0 0.0 0.0 5.0 5.0 0.25 0.0 0.5 1.0 1 3 \"a b.pdf\"",
+        ] {
+            let text = with(2, &image, shape);
+            assert_eq!(reloaded(&text).file().to_text(), text);
+        }
+
+        // Version 1 has neither record.
+        let refused = |text: &str| DocFile::parse(text).err().map(|err| err.line);
+        assert_eq!(refused(&with(1, &image, good)), Some(5));
+        assert_eq!(refused(&with(1, "", good)), Some(11));
+
+        // A bad image.
+        for record in [
+            "image-data\n".to_owned(),
+            "image-data ???\n".to_owned(),
+            format!("image-data {}\n", encode_base64(b"not a png")),
+            format!("image-data {}\n", base64(8193, 1)),
+            format!("image-data {}\n", base64(1, 8193)),
+            format!("image-data {} 1\n", base64(4, 2)),
+        ] {
+            let text = with(2, &record, good);
+            assert_eq!(refused(&text), Some(6), "{record}");
+        }
+
+        // A bad shape: no such image, a bad crop, box, flag or source, and
+        // more or less than there is to say.
+        assert_eq!(refused(&with(2, "", good)), Some(12));
+        for shape in [
+            "image 1 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 0 -",
+            "image -1 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 0 -",
+            "image 0 10.0 20.0 50.0 40.0 0.5 0.0 0.5 1.0 0 -",
+            "image 0 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.5 0 -",
+            "image 0 10.0 20.0 50.0 40.0 0.0 NaN 1.0 1.0 0 -",
+            "image 0 10.0 20.0 10.0 40.0 0.0 0.0 1.0 1.0 0 -",
+            "image 0 50.0 20.0 10.0 40.0 0.0 0.0 1.0 1.0 0 -",
+            "image 0 10.0 20.0 inf 40.0 0.0 0.0 1.0 1.0 0 -",
+            "image 0 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 2 -",
+            "image 0 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 0 0 \"a.pdf\"",
+            "image 0 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 0 3",
+            "image 0 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 0 - -",
+            "image 0 10.0 20.0 50.0 40.0 0.0 0.0 1.0 1.0 0",
+        ] {
+            assert_eq!(refused(&with(2, &image, shape)), Some(13), "{shape}");
+        }
+    }
+
     #[test]
     fn page_count_refuses_a_bad_head() {
         for head in [

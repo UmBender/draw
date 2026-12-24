@@ -130,7 +130,8 @@ Shape::Image { a: Vec2, b: Vec2, data: ImageData, crop: Crop, dark: bool,
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T255): …`
-- [ ] tests — `test(T255): …`
+- [x] tests of `draw-core` — `test(T255): …`
+- [ ] tests in `tests/` — `test(T255): …`
 - [ ] models — `feat(T255): …`
 - [ ] behaviour — `feat(T255): …`
 - [ ] quality — `chore(T255): …`
@@ -152,3 +153,9 @@ No tutorial: sharing with `Arc` was already taught with the backgrounds.
   limit; adding or removing it does.
 - 2026-12-23 — Files owned widened to `src/shell/minimap.rs` and
   `crates/draw-gfx/src/tessellate.rs`: each has a `match` over every shape.
+- 2026-12-23 — The tests step is two commits, as it is too big for one session. The
+  first has the unit tests of `draw-core`, with the helpers in `core::image::testkit`.
+  They do not compile until the models step, so only their names were checked.
+  Left for the second: `images_fixture_loads_and_saves_the_same_bytes` with
+  `tests/files/v2-images.draw`, `image_snapshot_round_trips`, and images and
+  `background_to_image` in `tests/fuzz.rs` and `tests/model.rs`.

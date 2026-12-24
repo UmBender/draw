@@ -2576,6 +2576,70 @@ mod tests {
         check(&ed, 4, "on another page");
     }
 
+    /// T255 AC-6; `core::editor` has the case of the clipboard alone.
+    #[test]
+    fn image_shapes_round_trip() {
+        use crate::core::image::testkit::{data, image_shape};
+        let check = |ed: &Editor, images: usize, what: &str| {
+            let text = ed.snapshot().to_text();
+            assert_eq!(ed.snapshot_version(), 4, "{what}");
+            assert!(text.starts_with(&format!("{HEADER} 4\nimage-data ")));
+            assert_eq!(text.matches("image-data").count(), images, "{what}");
+            assert_eq!(round_trip(ed).snapshot().to_text(), text, "{what}");
+            assert_eq!(round_trip(ed), *ed, "{what}");
+        };
+
+        // Act / Assert
+        let mut ed = Editor::new();
+        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
+        check(&ed, 1, "on the page");
+        ed.apply(Command::SelectAll);
+        ed.apply(Command::Copy);
+        check(&ed, 1, "in the clipboard too");
+        assert!(ed.apply(Command::DeleteSelection));
+        check(&ed, 1, "in undo entries");
+
+        let mut ed = Editor::new();
+        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
+        assert!(ed.apply(Command::Undo));
+        check(&ed, 1, "only in a redo entry");
+        assert!(ed.apply(Command::Redo));
+        ed.apply(Command::GoToPage(1));
+        check(&ed, 1, "on another page");
+        ed.insert_shape(image_shape(0.0, 0.0, 9.0, 9.0, &data(3, 3, 7)));
+        check(&ed, 2, "two images");
+    }
+
+    /// T255 AC-6.
+    #[test]
+    fn damaged_image_shapes_are_refused() {
+        use crate::core::image::testkit::{data, image_shape};
+        let mut ed = Editor::new();
+        ed.insert_shape(image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100)));
+        let text = ed.snapshot().to_text();
+        let refused = |line: usize, with: &str| {
+            let result = Snapshot::parse(&edited(&ed, line, with));
+            result.err().map(|err| err.line)
+        };
+
+        // Version 3 has no images.
+        assert_eq!(refused(0, &format!("{HEADER} 3")), Some(2));
+        let record = line_of(&text, "image-data ");
+        for with in ["image-data", "image-data ???", "image-data AAAA"] {
+            assert_eq!(refused(record, with), Some(record + 1), "{with}");
+        }
+        let shape = line_of(&text, "shape 0 image ");
+        for with in [
+            "image 1 0.0 0.0 40.0 20.0 0.0 0.0 1.0 1.0 0 -",
+            "image 0 0.0 0.0 40.0 20.0 0.5 0.0 0.5 1.0 0 -",
+            "image 0 0.0 0.0 0.0 20.0 0.0 0.0 1.0 1.0 0 -",
+            "image 0 0.0 0.0 40.0 20.0 0.0 0.0 1.0 1.0 0 - -",
+        ] {
+            let line = format!("shape 0 {with}");
+            assert_eq!(refused(shape, &line), Some(shape + 1), "{with}");
+        }
+    }
+
     /// T249 AC-5.
     #[test]
     fn bad_page_totals_are_refused() {

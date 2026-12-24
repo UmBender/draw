@@ -11979,6 +11979,219 @@ mod tests {
         assert_eq!(ed.background(), Some(&bg));
     }
 
+    // ---- T255 images ---------------------------------------------------------
+
+    use crate::core::image::testkit::{data, data_of, image_shape};
+
+    /// The shapes, bottom to top, with their ids and locks.
+    fn contents(ed: &Editor) -> (Vec<(ShapeId, Shape)>, Vec<ShapeId>) {
+        let doc = ed.document();
+        (
+            doc.shapes()
+                .map(|(id, shape)| (id, shape.clone()))
+                .collect(),
+            doc.locked_ids().collect(),
+        )
+    }
+
+    #[test]
+    fn eraser_leaves_images() {
+        for (tool, button) in [
+            (Tool::Eraser, PointerButton::Left),
+            (Tool::Select, PointerButton::Right),
+        ] {
+            // Arrange: a stroke on an image.
+            let stroke = Shape::Stroke {
+                points: vec![Vec2::new(200.0, 120.0), Vec2::new(200.0, 180.0)],
+                widths: None,
+                style: Style {
+                    color: ColorId::INK,
+                    width: 3.0,
+                },
+            };
+            let image = image_shape(100.0, 100.0, 200.0, 100.0, &data(4, 2, 100));
+            let mut ed = shape_text_editor(vec![image.clone(), stroke], tool);
+            let mut erase = |ed: &mut Editor| {
+                down(ed, button, 150.0, 150.0);
+                move_to(ed, 200.0, 150.0);
+                move_to(ed, 250.0, 150.0);
+                up(ed, button, 250.0, 150.0);
+            };
+
+            // Act / Assert: only the stroke goes, and then nothing.
+            erase(&mut ed);
+            assert_eq!(only_shape(&ed), image, "{tool:?}");
+            let revision = ed.document_revision();
+            erase(&mut ed);
+            assert_eq!(only_shape(&ed), image, "{tool:?}");
+            assert_eq!(ed.document_revision(), revision, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn image_is_edited_like_any_shape() {
+        // Arrange: a rectangle below an image; both or the image selected.
+        let start = |both: bool| {
+            let image = image_shape(20.0, 20.0, 40.0, 20.0, &data(4, 2, 100));
+            let shapes = vec![rect(300.0, 100.0, 50.0, 50.0), image];
+            let mut ed = shape_text_editor(shapes, Tool::Select);
+            click(&mut ed, 30.0, 30.0);
+            let all = ids(&ed);
+            assert_eq!(ed.selection(), [all[1]]);
+            if both {
+                ed.view.selection = all;
+            }
+            ed
+        };
+        let undone = |ed: &mut Editor, before: &(Vec<(ShapeId, Shape)>, Vec<ShapeId>)| {
+            let after = contents(ed);
+            assert_ne!(after, *before);
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(contents(ed), *before);
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(contents(ed), after);
+        };
+
+        // Act / Assert: move.
+        let mut ed = start(false);
+        let before = contents(&ed);
+        down(&mut ed, PointerButton::Left, 30.0, 30.0);
+        move_to(&mut ed, 60.0, 50.0);
+        up(&mut ed, PointerButton::Left, 60.0, 50.0);
+        let bounds = contents(&ed).0[1].1.bounds();
+        assert!(bounds.min.approx_eq(Vec2::new(50.0, 40.0), 1e-3));
+        undone(&mut ed, &before);
+
+        for (command, both, count) in [
+            (Command::Align(Side::Left), true, 2),
+            (Command::LowerSelection, false, 2),
+            (Command::Duplicate, false, 3),
+            (Command::DeleteSelection, false, 1),
+            (Command::LockSelection, false, 2),
+        ] {
+            let mut ed = start(both);
+            let before = contents(&ed);
+            assert!(ed.apply(command), "{command:?}");
+            assert_eq!(ids(&ed).len(), count, "{command:?}");
+            undone(&mut ed, &before);
+        }
+
+        // Locked, a click does not reach it until it is unlocked.
+        let mut ed = start(false);
+        let all = ids(&ed);
+        ed.apply(Command::LockSelection);
+        click(&mut ed, 30.0, 30.0);
+        assert_eq!(ed.selection(), []);
+        let before = contents(&ed);
+        assert!(ed.apply(Command::UnlockAll));
+        undone(&mut ed, &before);
+        click(&mut ed, 200.0, 300.0);
+        click(&mut ed, 30.0, 30.0);
+        assert_eq!(ed.selection(), [all[1]]);
+        ed.apply(Command::LowerSelection);
+        assert_eq!(ids(&ed), [all[1], all[0]]);
+    }
+
+    #[test]
+    fn colour_width_and_fill_leave_images_alone() {
+        // Arrange: an image on a rectangle.
+        let image = image_shape(20.0, 20.0, 40.0, 20.0, &data(4, 2, 100));
+        let shapes = vec![rect(0.0, 0.0, 100.0, 100.0), image.clone()];
+        let mut ed = shape_text_editor(shapes, Tool::Select);
+        click(&mut ed, 30.0, 30.0);
+        let before = contents(&ed);
+
+        // Act / Assert
+        for command in [
+            Command::SetColor(ColorId::new(2).unwrap_or(ColorId::INK)),
+            Command::WidthUp,
+            Command::WidthDown,
+        ] {
+            ed.apply(command);
+            assert_eq!(contents(&ed), before, "{command:?}");
+        }
+        ed.apply(Command::SetTool(Tool::Bucket));
+        click(&mut ed, 30.0, 30.0);
+        let after = contents(&ed).0;
+        assert!(after[0].1.fill().is_some(), "the rectangle is filled");
+        assert_eq!(after[1].1, image);
+    }
+
+    #[test]
+    fn background_becomes_a_locked_image() {
+        use crate::core::background::{BackgroundImage, PageSource};
+        let source = PageSource {
+            name: "a.pdf".to_owned(),
+            page: 3,
+        };
+        for locked in [true, false] {
+            // Arrange: 4 × 3 pixels at scale 10, below a rectangle.
+            let png = data(4, 3, 100).png_bytes().to_vec();
+            let origin = Vec2::new(10.0, 20.0);
+            let page = BackgroundImage::from_png_with_locked(png, origin, 10.0, locked)
+                .unwrap_or_else(|err| panic!("{err}"))
+                .with_dark(true)
+                .with_source(Some(source.clone()));
+            let mut ed = editor_with(vec![rect(0.0, 0.0, 50.0, 50.0)]);
+            ed.load_background(page.clone());
+            let before = contents(&ed);
+
+            // Act
+            assert!(ed.background_to_image());
+
+            // Assert: the image is at the back, and nothing else changed.
+            assert_eq!(ed.background(), None);
+            assert_eq!(ed.document_base_revision(), ed.document_revision());
+            let after = contents(&ed);
+            assert_eq!(after.0.len(), 2);
+            assert_eq!(after.0[1], before.0[0]);
+            let (id, image) = &after.0[0];
+            assert_eq!(after.1, [*id]);
+            assert_eq!(image.bounds(), page.bounds());
+            assert!(data_of(image).shares(page.data()));
+            let Shape::Image {
+                crop,
+                dark,
+                source: from,
+                ..
+            } = image
+            else {
+                panic!("{image:?}");
+            };
+            assert_eq!(*crop, crate::core::image::Crop::FULL);
+            assert!(*dark);
+            assert_eq!(from.as_deref(), Some(&source));
+
+            // One step back, and again.
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(ed.background(), Some(&page));
+            assert_eq!(contents(&ed), before);
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(ed.background(), None);
+            assert_eq!(contents(&ed), after);
+        }
+    }
+
+    #[test]
+    fn page_without_background_makes_no_image() {
+        let mut ed = Editor::new();
+        assert!(!ed.background_to_image());
+        assert!(!ed.can_undo());
+        assert!(ed.document().is_empty());
+    }
+
+    #[test]
+    fn snapshot_keeps_an_image_only_in_the_clipboard() {
+        let mut ed = Editor::new();
+        let image = image_shape(0.0, 0.0, 40.0, 20.0, &data(4, 2, 100));
+        ed.clipboard = Clipboard::from_shapes(vec![image.clone(), image]);
+        let text = ed.snapshot().to_text();
+        assert_eq!(ed.snapshot_version(), 4);
+        assert_eq!(text.matches("image-data").count(), 1, "{text}");
+        let loaded = crate::core::snapshot::Snapshot::parse(&text);
+        assert_eq!(loaded, Ok(ed.snapshot()));
+    }
+
     #[test]
     fn editor_background_is_per_page() {
         // Arrange

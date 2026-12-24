@@ -3483,4 +3483,142 @@ mod tests {
         let hosted = host.slot_text(TextSlot::Shape).map(|t| t.size);
         assert!(hosted.is_some_and(|s| approx_eq(s, MAX_TEXT_SIZE, EPS)));
     }
+
+    // ---- T255 images ---------------------------------------------------------
+
+    use crate::core::image::testkit::{data, data_of, image_shape};
+    use crate::core::image::{Crop, ImageData};
+
+    /// The left half of `image`, in the box from `a` to `b`.
+    fn left_half(a: Vec2, b: Vec2, image: &ImageData) -> Shape {
+        Shape::Image {
+            a,
+            b,
+            data: image.clone(),
+            crop: Crop::new(v(0.0, 0.0), v(0.5, 1.0)).unwrap_or_else(|| panic!("a good crop")),
+            dark: true,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn image_clone_shares_the_data() {
+        // Arrange
+        let image = data(4, 2, 100);
+        let shape = image_shape(10.0, 20.0, 40.0, 20.0, &image);
+
+        // Act
+        let copy = shape.clone();
+        let mut moved = shape.clone();
+        moved.translate(v(5.0, -5.0));
+        let grown = scaled(&shape, 2.0, 2.0);
+
+        // Assert
+        assert_eq!(copy, shape);
+        for other in [&copy, &moved, &grown] {
+            assert!(data_of(other).shares(&image), "{other:?}");
+        }
+        assert_aabb_eq(moved.bounds(), v(15.0, 15.0), v(55.0, 35.0));
+    }
+
+    #[test]
+    fn image_hit_and_bounds_are_the_box() {
+        // Arrange
+        let shape = image_shape(10.0, 20.0, 40.0, 20.0, &data(4, 2, 100));
+
+        // Assert: no outline around the box.
+        assert_aabb_eq(shape.bounds(), v(10.0, 20.0), v(50.0, 40.0));
+        assert_aabb_eq(shape.geometry_bounds(), v(10.0, 20.0), v(50.0, 40.0));
+
+        for inside in [v(30.0, 30.0), v(11.0, 21.0), v(49.0, 39.0), v(12.0, 38.0)] {
+            assert!(shape.hit(inside, 0.0), "{inside:?}");
+            assert!(shape.hit_outline(inside, 0.0), "{inside:?}");
+            assert!(!shape.contains(inside), "{inside:?}");
+            assert_eq!(shape.text_slot_at(inside), None);
+            assert_eq!(shape.text_host_at(inside), None);
+        }
+        for outside in [v(7.0, 30.0), v(53.0, 30.0), v(30.0, 17.0), v(30.0, 43.0)] {
+            assert!(!shape.hit(outside, 2.0), "{outside:?}");
+            assert!(!shape.hit_outline(outside, 2.0), "{outside:?}");
+            assert!(shape.hit(outside, 4.0), "{outside:?}");
+        }
+        assert!(!shape.hit(v(f32::NAN, 30.0), 2.0));
+
+        // It is not a host of anything.
+        assert!(!shape.is_closed());
+        assert_eq!((shape.fill(), shape.label()), (None, None));
+        assert!(shape.placed_texts().is_empty());
+        assert_eq!(shape.clone().with_fill(Some(red())), shape);
+        assert_eq!(shape.clone().with_label(Some(1)), shape);
+        assert_eq!(
+            shape.clone().with_slot_text(TextSlot::Shape, st("a", 20.0)),
+            shape
+        );
+    }
+
+    #[test]
+    fn image_with_bad_box_is_not_finite() {
+        // Arrange
+        let image = data(4, 2, 100);
+        let with = |a: Vec2, b: Vec2| left_half(a, b, &image);
+        assert!(with(v(0.0, 0.0), v(10.0, 10.0)).is_finite());
+
+        // Act / Assert
+        for (a, b) in [
+            (v(f32::NAN, 0.0), v(10.0, 10.0)),
+            (v(0.0, 0.0), v(10.0, f32::INFINITY)),
+            // Without area, or the wrong way round.
+            (v(0.0, 0.0), v(0.0, 10.0)),
+            (v(0.0, 0.0), v(10.0, 0.0)),
+            (v(10.0, 0.0), v(0.0, 10.0)),
+            (v(0.0, 10.0), v(10.0, 0.0)),
+            // A side longer than a float.
+            (v(-3e38, 0.0), v(3e38, 10.0)),
+        ] {
+            assert!(!with(a, b).is_finite(), "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn image_resize_keeps_proportions() {
+        // Arrange: whole, and the left half, which is a square.
+        let image = data(4, 2, 100);
+        let whole = image_shape(0.0, 0.0, 40.0, 20.0, &image);
+        let half = left_half(v(0.0, 0.0), v(20.0, 20.0), &image);
+
+        for (shape, w, h) in [(whole, 40.0, 20.0), (half, 20.0, 20.0)] {
+            for (sx, sy, factor) in [
+                (3.0, 2.0, 2.0),
+                (1.5, 4.0, 1.5),
+                (0.5, 1.0, 0.5),
+                (2.0, 0.75, 0.75),
+                (2.0, 2.0, 2.0),
+            ] {
+                // Act: about its top-left corner.
+                let out = shape
+                    .scaled_about(v(0.0, 0.0), sx, sy)
+                    .unwrap_or_else(|| panic!("{sx} {sy}"));
+
+                // Assert
+                assert_aabb_eq(out.bounds(), v(0.0, 0.0), v(w * factor, h * factor));
+            }
+            assert_eq!(shape.scaled_about(v(0.0, 0.0), 0.0, 1.0), None);
+        }
+    }
+
+    #[test]
+    fn image_min_scale_limits_the_shorter_side() {
+        let image = data(4, 2, 100);
+        for (w, h) in [(200.0, 50.0), (50.0, 200.0)] {
+            // Act
+            let floor = image_shape(0.0, 0.0, w, h, &image).min_scale();
+
+            // Assert
+            assert_vec_eq(floor, v(MIN_SCALED_SIZE / 50.0, MIN_SCALED_SIZE / 50.0));
+        }
+
+        // One that is already smaller does not shrink.
+        let small = image_shape(0.0, 0.0, 100.0, MIN_SCALED_SIZE / 2.0, &image);
+        assert_vec_eq(small.min_scale(), v(1.0, 1.0));
+    }
 }

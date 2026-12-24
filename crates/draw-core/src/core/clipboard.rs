@@ -307,6 +307,30 @@ mod tests {
         assert_eq!(fx.history.undo_len(), 0);
     }
 
+    /// T255 AC-6.
+    #[test]
+    fn pasted_image_shares_the_data() {
+        use crate::core::image::testkit::{data, data_of, image_shape};
+
+        // Arrange
+        let image = data(4, 2, 100);
+        let (mut fx, ids) = Fixture::new(vec![image_shape(0.0, 0.0, 40.0, 20.0, &image)]);
+        fx.selection = vec![ids[0]];
+        fx.cursor = Vec2::new(100.0, 100.0);
+
+        // Act
+        copy(&mut fx.ctx(Tool::Select));
+        assert!(paste(&mut fx.ctx(Tool::Select)));
+
+        // Assert
+        assert!(data_of(&fx.clipboard.shapes()[0]).shares(&image));
+        let pasted = fx.shape(fx.ids()[1]);
+        assert!(data_of(&pasted).shares(&image));
+        let bounds = pasted.bounds();
+        assert!(bounds.min.approx_eq(Vec2::new(80.0, 90.0), 1e-3));
+        assert!(bounds.max.approx_eq(Vec2::new(120.0, 110.0), 1e-3));
+    }
+
     #[test]
     fn copy_with_empty_selection_keeps_clipboard() {
         let (mut fx, ids) = Fixture::new(vec![rect(0.0, 0.0, 1.0, 1.0)]);
