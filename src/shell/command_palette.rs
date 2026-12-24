@@ -7,7 +7,7 @@
 
 use crate::shell::{ui_shapes, ui_text};
 
-use crate::core::command::Command;
+use crate::core::command::{Command, PageAction};
 use crate::core::command_palette::{CommandPalette, VISIBLE_ROWS, chord_label, visible_window};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
@@ -229,8 +229,34 @@ pub fn touch_chip_radius(rect: Aabb) -> f32 {
 /// should render with `theme::RED` warning tint.
 #[must_use]
 pub fn command_is_destructive(command: Command) -> bool {
-    command == Command::ClearAll
+    matches!(
+        command,
+        Command::ClearAll | Command::Page(PageAction::Clear | PageAction::Delete, _)
+    )
 }
+
+/// The page commands on the current page, rows of the touch palette after
+/// those of the keymap; they have no key (ADR-T250-1).
+pub const PAGE_COMMANDS: [(Command, &str); 6] = [
+    (
+        Command::Page(PageAction::Add, None),
+        "Add a page after this one",
+    ),
+    (
+        Command::Page(PageAction::Duplicate, None),
+        "Duplicate this page",
+    ),
+    (
+        Command::Page(PageAction::MoveEarlier, None),
+        "Move this page earlier",
+    ),
+    (
+        Command::Page(PageAction::MoveLater, None),
+        "Move this page later",
+    ),
+    (Command::Page(PageAction::Clear, None), "Clear this page"),
+    (Command::Page(PageAction::Delete, None), "Delete this page"),
+];
 
 /// Category filter chips displayed in the touch command palette (M3, ADR-T231-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -369,8 +395,9 @@ pub struct TouchPaletteRow {
     pub command: Command,
     /// Human-readable command description.
     pub description: &'static str,
-    /// Keymap shortcut chord for this command.
-    pub chord: KeyChord,
+    /// Keymap shortcut chord for this command, `None` for a command that
+    /// has no key.
+    pub chord: Option<KeyChord>,
     /// Hit and visual rectangle in logical dp (`height >= TOUCH_ROW_DP`).
     pub rect: Aabb,
 }
@@ -542,8 +569,15 @@ pub fn touch_layout(
         .collect();
 
     let list_clip = Aabb::from_corners(Vec2::new(inner_x, y), Vec2::new(inner_right, inner_bottom));
-    let filtered: Vec<_> = palette
+    let keymap = palette
         .rows()
+        .map(|(chord, command, description)| (Some(chord), command, description));
+    let pages = PAGE_COMMANDS
+        .iter()
+        .filter(|(_, description)| palette.finds(description))
+        .map(|&(command, description)| (None, command, description));
+    let filtered: Vec<_> = keymap
+        .chain(pages)
         .filter(|(_, cmd, _)| !settings && state.category.matches(*cmd))
         .collect();
     let total_rows = filtered.len();
@@ -878,13 +912,11 @@ fn draw_touch_rows<G: Gpu>(
             label_color,
         );
         let chord_y = center_y - ROW_PX * 0.5;
-        if chord_y >= list_clip.min.y && chord_y + ROW_PX <= list_clip.max.y {
-            draw_key_caps(
-                ctx,
-                &chord_label(row.chord),
-                clipped.max.x - PAD_PX,
-                chord_y,
-            );
+        if let Some(chord) = row.chord
+            && chord_y >= list_clip.min.y
+            && chord_y + ROW_PX <= list_clip.max.y
+        {
+            draw_key_caps(ctx, &chord_label(chord), clipped.max.x - PAD_PX, chord_y);
         }
     }
 }
@@ -1511,6 +1543,84 @@ mod tests {
         assert_eq!(state.view, PaletteView::Settings);
     }
 
+    /// The commands of the rows at the end of the list, which must be the
+    /// `count` last ones and have no chord, and the number of all rows.
+    fn last_rows(
+        palette: &CommandPalette,
+        category: PaletteCategory,
+        count: usize,
+    ) -> (Vec<(Command, &'static str)>, usize) {
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let state = TouchPaletteState {
+            category,
+            scroll_px: f32::MAX,
+            ..TouchPaletteState::default()
+        };
+        let layout = touch_layout(WINDOWS[0], SafeInsets::default(), palette, &state);
+        let start = layout.rows.len().saturating_sub(count);
+        for (index, row) in layout.rows.iter().enumerate() {
+            assert_eq!(row.chord.is_none(), index >= start, "{row:?}");
+        }
+        let rows = layout.rows[start..].iter();
+        let rows = rows.map(|row| (row.command, row.description));
+        (rows.collect(), layout.total_rows)
+    }
+
+    #[test]
+    fn touch_palette_lists_the_page_commands() {
+        use crate::core::command::PageAction;
+        use draw_sys::android::lifecycle::SafeInsets;
+
+        let labels = [
+            "Add a page after this one",
+            "Duplicate this page",
+            "Move this page earlier",
+            "Move this page later",
+            "Clear this page",
+            "Delete this page",
+        ];
+        let expected: Vec<_> = PageAction::ALL
+            .iter()
+            .zip(labels)
+            .map(|(&action, label)| (Command::Page(action, None), label))
+            .collect();
+        assert_eq!(PAGE_COMMANDS.to_vec(), expected);
+
+        // After the rows of the keymap, in the two categories that fit.
+        let palette = CommandPalette::new();
+        for category in PaletteCategory::ALL {
+            let keymap = palette.rows().filter(|row| category.matches(row.1)).count();
+            let listed = matches!(category, PaletteCategory::All | PaletteCategory::View);
+            let expected = if listed { expected.as_slice() } else { &[] };
+            let (rows, total) = last_rows(&palette, category, expected.len());
+            assert_eq!(rows, expected, "{category:?}");
+            assert_eq!(total, keymap + expected.len(), "{category:?}");
+        }
+
+        // The query filters them.
+        let mut palette = CommandPalette::new();
+        for ch in "duplicate this page".chars() {
+            palette.insert(ch);
+        }
+        let (rows, total) = last_rows(&palette, PaletteCategory::All, 1);
+        assert_eq!(rows, expected[1..2]);
+        assert_eq!(total, palette.rows().count() + 1);
+
+        // The settings have no commands, whatever the query.
+        let insets = SafeInsets::default();
+        let layout = touch_layout(WINDOWS[0], insets, &palette, &settings_state());
+        assert_eq!((layout.rows.len(), layout.total_rows), (0, 0));
+
+        for (command, _) in PAGE_COMMANDS {
+            let destructive = matches!(
+                command,
+                Command::Page(PageAction::Clear | PageAction::Delete, _)
+            );
+            assert_eq!(command_is_destructive(command), destructive);
+        }
+    }
+
     #[test]
     fn commands_view_has_no_quick_actions() {
         use draw_sys::android::lifecycle::SafeInsets;
@@ -1526,7 +1636,10 @@ mod tests {
             assert_eq!(layout.quick_actions, []);
             assert_eq!(layout.chips.len(), PaletteCategory::ALL.len());
             assert_ne!(layout.rows, []);
-            assert_eq!(layout.total_rows, palette.rows().count());
+            assert_eq!(
+                layout.total_rows,
+                palette.rows().count() + PAGE_COMMANDS.len()
+            );
 
             // The chips start where the quick actions did.
             assert_eq!(layout.panel, settings.panel);

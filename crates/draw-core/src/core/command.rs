@@ -74,6 +74,35 @@ pub enum Axis {
     Vertical,
 }
 
+/// What [`Command::Page`] does to a page (ADR-T250-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PageAction {
+    /// Put a blank page after it and show that one.
+    Add,
+    /// Put a copy of it after it and show the copy.
+    Duplicate,
+    /// Swap it with the page before it.
+    MoveEarlier,
+    /// Swap it with the page after it.
+    MoveLater,
+    /// Remove its unlocked shapes.
+    Clear,
+    /// Take it out of the drawing.
+    Delete,
+}
+
+impl PageAction {
+    /// Every action, in the order they are listed.
+    pub const ALL: [Self; 6] = [
+        Self::Add,
+        Self::Duplicate,
+        Self::MoveEarlier,
+        Self::MoveLater,
+        Self::Clear,
+        Self::Delete,
+    ];
+}
+
 /// A discrete editor action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Command {
@@ -152,6 +181,9 @@ pub enum Command {
     /// Show page `n` (`0` is page 1, up to 8): its own shapes, selection,
     /// view and history (ADR-T116-1).
     GoToPage(usize),
+    /// Do a [`PageAction`] on a page (`0` is page 1), or on the current one
+    /// for `None` (ADR-T250-1).
+    Page(PageAction, Option<usize>),
     /// Show or hide the toolbar.
     ToggleToolbar,
     /// Ask the shell to write the view to a PNG file (ADR-T92-2).

@@ -19,7 +19,7 @@ use crate::core::background::BackgroundImage;
 use crate::core::camera::Camera;
 use crate::core::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::core::clipboard::{self, Clipboard};
-use crate::core::command::{Command, Tool};
+use crate::core::command::{Command, PageAction, Tool};
 use crate::core::command_palette::CommandPalette;
 use crate::core::document::{
     Document, Edit, IdSet, ShapeId, tx_clear, tx_insert, tx_lock, tx_remove, tx_replace,
@@ -32,6 +32,7 @@ use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::keymap;
 use crate::core::minimap::{self, Minimap};
 use crate::core::numbering::{self, FIRST_NUMBER};
+use crate::core::page_log::{PageEdit, PageLog};
 use crate::core::palette::ColorId;
 use crate::core::recognize;
 use crate::core::shape::{CellStep, GRID_MAX_CELLS, Shape, Style, TextSlot, stepped_cells};
@@ -177,12 +178,28 @@ impl Page {
         }
     }
 
+    /// A page that holds `doc` and is otherwise fresh.
+    #[cfg(test)]
+    pub(crate) fn with_document(doc: Document) -> Self {
+        Self {
+            doc,
+            ..Self::fresh(FIRST_NUMBER)
+        }
+    }
+
     /// Whether a document file leaves this page out: nothing on it, the
     /// default view and the first number (ADR-T108-1).
     fn is_blank(&self) -> bool {
         self.doc == Document::new()
             && self.camera == Camera::default()
             && self.next_number <= FIRST_NUMBER
+    }
+
+    /// Estimated heap bytes: document, history and selection.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.doc.heap_bytes()
+            + self.history.bytes()
+            + self.selection.capacity() * std::mem::size_of::<ShapeId>()
     }
 }
 
@@ -240,6 +257,8 @@ pub struct Editor {
     /// The modal region: the open palette or sheet, which captures the keys
     /// (ADR-T111-1, ADR-T113-1, ADR-T135-1). Not saved state.
     modal: Modal,
+    /// Undo and redo of the page operations (ADR-T250-1). Not saved state.
+    page_log: PageLog,
 }
 
 impl Default for Editor {
@@ -290,6 +309,7 @@ impl Editor {
             doc_base_revision: 0,
             minimap_content: None,
             modal: Modal::default(),
+            page_log: PageLog::default(),
             ..snapshot.0
         }
     }
@@ -496,6 +516,7 @@ impl Editor {
             effects: Vec::new(),
             minimap_content: None,
             modal: Modal::default(),
+            page_log: PageLog::default(),
         })
     }
 
@@ -527,6 +548,7 @@ impl Editor {
             effects: Vec::new(),
             minimap_content: None,
             modal: Modal::default(),
+            page_log: PageLog::default(),
         }
     }
 
@@ -583,6 +605,7 @@ impl Editor {
         self.doc = loaded.doc;
         self.view.camera = loaded.view.camera;
         self.history = History::new();
+        self.page_log.clear();
         self.view.selection.clear();
         self.reedit = None;
         self.style.helpers.next_number = loaded.style.helpers.next_number.max(first);
@@ -757,6 +780,261 @@ impl Editor {
         self.pages.count()
     }
 
+    /// Does `action` on `page`, or on the current page for `None`
+    /// (ADR-T250-1). Returns whether anything changed.
+    fn page_action(&mut self, action: PageAction, page: Option<usize>) -> bool {
+        let count = self.pages.count();
+        let at = page.unwrap_or(self.pages.current);
+        if at >= count {
+            return false;
+        }
+        let edit = match action {
+            PageAction::Add | PageAction::Duplicate if count >= PAGE_LIMIT => {
+                self.notice = Some(format!(
+                    "page refused: a drawing has at most {PAGE_LIMIT} pages"
+                ));
+                return false;
+            }
+            PageAction::Add => PageEdit::Insert {
+                at: at + 1,
+                page: None,
+                show: at + 1,
+            },
+            PageAction::Duplicate => {
+                self.cancel_gesture();
+                PageEdit::Insert {
+                    at: at + 1,
+                    page: self.copy_of_page(at),
+                    show: at + 1,
+                }
+            }
+            PageAction::MoveEarlier if at > 0 => PageEdit::Swap {
+                first: at - 1,
+                show: at - 1,
+            },
+            PageAction::MoveLater if at + 1 < count => PageEdit::Swap {
+                first: at,
+                show: at + 1,
+            },
+            PageAction::MoveEarlier | PageAction::MoveLater => return false,
+            PageAction::Clear => return self.clear_page(at),
+            PageAction::Delete if count > 1 => PageEdit::Remove {
+                at,
+                show: at.min(count - 2),
+            },
+            // The only page, so the current one.
+            PageAction::Delete => {
+                if self.doc.is_empty()
+                    && self.doc.background().is_none()
+                    && self.view.camera == Camera::default()
+                    && self.style.helpers.next_number <= FIRST_NUMBER
+                {
+                    return false;
+                }
+                PageEdit::Replace {
+                    at,
+                    page: None,
+                    show: at,
+                }
+            }
+        };
+        let Some(inverse) = self.apply_page_edit(edit) else {
+            return false;
+        };
+        self.page_log.record(inverse);
+        true
+    }
+
+    /// The shapes, view and number counter of page `page`, with an empty
+    /// history and no selection; `None` for a blank page.
+    fn copy_of_page(&self, page: usize) -> Option<Box<Page>> {
+        let first = self.style.helpers.first_number();
+        let (doc, camera, next_number) = if page == self.pages.current {
+            (&self.doc, self.view.camera, self.style.helpers.next_number)
+        } else {
+            let stored = self.pages.slots.get(page)?.as_deref()?;
+            (&stored.doc, stored.camera, stored.next_number)
+        };
+        let copy = Page {
+            doc: doc.clone(),
+            camera,
+            next_number,
+            ..Page::fresh(first)
+        };
+        (copy != Page::fresh(first)).then(|| Box::new(copy))
+    }
+
+    /// Removes the unlocked shapes of page `page`. On the current page this
+    /// is [`Command::ClearAll`]; on another it is a step of that page's
+    /// history that the page log can undo (ADR-T250-1).
+    fn clear_page(&mut self, page: usize) -> bool {
+        if page == self.pages.current {
+            return self.track_document(false, Self::clear_all);
+        }
+        let Some(stored) = self.pages.slots.get_mut(page).and_then(Option::as_mut) else {
+            return false;
+        };
+        let tx = tx_clear(&stored.doc);
+        if tx.is_empty() || stored.history.commit(&mut stored.doc, tx).is_err() {
+            return false;
+        }
+        stored.selection.clear();
+        self.cancel_gesture();
+        self.page_log.record(PageEdit::UndoIn { page });
+        self.redraw_document();
+        true
+    }
+
+    /// Takes the latest entry of the page log that `command` (undo or redo)
+    /// asks for, applies it and keeps its inverse for the way back
+    /// (ADR-T250-1).
+    fn step_page_log(&mut self, command: Command) -> bool {
+        let cancelled = self.cancel_gesture();
+        let undo = command == Command::Undo;
+        let edit = if undo {
+            self.page_log.take_undo()
+        } else {
+            self.page_log.take_redo()
+        };
+        let Some(inverse) = edit.and_then(|edit| self.apply_page_edit(edit)) else {
+            return cancelled;
+        };
+        if undo {
+            self.page_log.push_redo(inverse);
+        } else {
+            self.page_log.push_undo(inverse);
+        }
+        true
+    }
+
+    /// Applies `edit` to the pages and gives its inverse, `None` if nothing
+    /// changed (ADR-T250-1).
+    fn apply_page_edit(&mut self, edit: PageEdit) -> Option<PageEdit> {
+        let count = self.pages.count();
+        let shown = self.pages.current;
+        let inverse = match edit {
+            PageEdit::Insert { at, page, show } => {
+                if at > count || count >= PAGE_LIMIT {
+                    return None;
+                }
+                self.park_page();
+                self.pages.slots.insert(at, page);
+                self.show_page(show);
+                PageEdit::Remove { at, show: shown }
+            }
+            PageEdit::Remove { at, show } => {
+                if at >= count || count <= 1 {
+                    return None;
+                }
+                self.park_page();
+                let page = self.pages.slots.remove(at);
+                self.show_page(show);
+                PageEdit::Insert {
+                    at,
+                    page,
+                    show: shown,
+                }
+            }
+            PageEdit::Replace { at, page, show } => {
+                if at >= count {
+                    return None;
+                }
+                self.park_page();
+                let old = std::mem::replace(&mut self.pages.slots[at], page);
+                self.show_page(show);
+                PageEdit::Replace {
+                    at,
+                    page: old,
+                    show: shown,
+                }
+            }
+            PageEdit::Swap { first, show } => {
+                if first + 1 >= count {
+                    return None;
+                }
+                self.park_page();
+                self.pages.slots.swap(first, first + 1);
+                self.show_page(show);
+                PageEdit::Swap { first, show: shown }
+            }
+            PageEdit::UndoIn { page } => {
+                if page == shown {
+                    let before = self.history.changes();
+                    self.undo();
+                    if self.history.changes() == before {
+                        return None;
+                    }
+                } else {
+                    let stored = self.pages.slots.get_mut(page)?.as_mut()?;
+                    if !stored.history.undo(&mut stored.doc) {
+                        return None;
+                    }
+                    select::prune(&mut stored.selection, &stored.doc);
+                }
+                PageEdit::RedoIn { page }
+            }
+            PageEdit::RedoIn { page } => {
+                if page == shown {
+                    let before = self.history.changes();
+                    self.redo();
+                    if self.history.changes() == before {
+                        return None;
+                    }
+                } else {
+                    let stored = self.pages.slots.get_mut(page)?.as_mut()?;
+                    if !stored.history.redo(&mut stored.doc) {
+                        return None;
+                    }
+                    select::prune(&mut stored.selection, &stored.doc);
+                }
+                PageEdit::UndoIn { page }
+            }
+        };
+        self.redraw_document();
+        Some(inverse)
+    }
+
+    /// Puts the state of the current page into its slot, the first half of
+    /// a page change.
+    fn park_page(&mut self) {
+        self.cancel_gesture();
+        let first = self.style.helpers.first_number();
+        let outgoing = Page {
+            doc: std::mem::take(&mut self.doc),
+            history: std::mem::take(&mut self.history),
+            camera: std::mem::take(&mut self.view.camera),
+            selection: std::mem::take(&mut self.view.selection),
+            next_number: self.style.helpers.next_number,
+        };
+        // A page left as it was found takes no slot.
+        self.pages.slots[self.pages.current] =
+            (outgoing != Page::fresh(first)).then(|| Box::new(outgoing));
+    }
+
+    /// Takes page `page` out of its slot and shows it, the second half of a
+    /// page change.
+    fn show_page(&mut self, page: usize) {
+        let first = self.style.helpers.first_number();
+        let incoming = match self.pages.slots[page].take() {
+            Some(stored) => *stored,
+            None => Page::fresh(first),
+        };
+        self.doc = incoming.doc;
+        self.history = incoming.history;
+        self.view.camera = incoming.camera;
+        self.view.selection = incoming.selection;
+        // The first number may have changed (zero-based) while the page
+        // was away.
+        self.style.helpers.next_number = incoming.next_number.max(first);
+        self.pages.current = page;
+    }
+
+    /// Advances both document revisions: the shell redraws its cached layer.
+    fn redraw_document(&mut self) {
+        self.doc_revision = self.doc_revision.wrapping_add(1);
+        self.doc_base_revision = self.doc_revision;
+    }
+
     /// Shows page `page` (`0` is page 1): cancels the gesture, closes an
     /// open text edit and swaps the page states (ADR-T116-1). Adds the
     /// blank pages up to `page`, which is not an undo step; from
@@ -766,32 +1044,15 @@ impl Editor {
         if page >= PAGE_LIMIT || page == self.pages.current {
             return false;
         }
+        // Added pages make the page operations out of date (ADR-T250-1).
+        if page >= self.pages.count() {
+            self.page_log.clear();
+        }
         self.pages.reach(page);
-        self.cancel_gesture();
-        let first = self.style.helpers.first_number();
-        let incoming = match self.pages.slots[page].take() {
-            Some(stored) => *stored,
-            None => Page::fresh(first),
-        };
-        let outgoing = Page {
-            doc: std::mem::replace(&mut self.doc, incoming.doc),
-            history: std::mem::replace(&mut self.history, incoming.history),
-            camera: std::mem::replace(&mut self.view.camera, incoming.camera),
-            selection: std::mem::replace(&mut self.view.selection, incoming.selection),
-            // The first number may have changed (zero-based) while the
-            // page was away.
-            next_number: std::mem::replace(
-                &mut self.style.helpers.next_number,
-                incoming.next_number.max(first),
-            ),
-        };
-        // A page left as it was found takes no slot.
-        self.pages.slots[self.pages.current] =
-            (outgoing != Page::fresh(first)).then(|| Box::new(outgoing));
-        self.pages.current = page;
-        // A different document: the shell redraws its cached layer.
-        self.doc_revision = self.doc_revision.wrapping_add(1);
-        self.doc_base_revision = self.doc_revision;
+        self.park_page();
+        self.show_page(page);
+        // A different document.
+        self.redraw_document();
         true
     }
 
@@ -1159,7 +1420,11 @@ impl Editor {
             let committed = self.finish_text();
             return self.apply(command) || committed;
         }
-        if edits_document(command) {
+        let logged = (command == Command::Undo && self.page_log.can_undo())
+            || (command == Command::Redo && self.page_log.can_redo());
+        if logged {
+            self.step_page_log(command)
+        } else if edits_document(command) {
             let appends = matches!(command, Command::Paste | Command::Duplicate);
             self.track_document(appends, |ed| ed.execute(command))
         } else {
@@ -1194,15 +1459,7 @@ impl Editor {
                 true
             }
             Command::Undo => self.undo(),
-            Command::Redo => {
-                let cancelled = self.cancel_gesture();
-                let next = self.helpers().next_number;
-                let before = numbering::label_count(&self.doc, next);
-                let changed = self.history.redo(&mut self.doc);
-                self.advance_numbering(before);
-                self.prune_selection();
-                changed || cancelled
-            }
+            Command::Redo => self.redo(),
             Command::Copy => self.run_edit(clipboard::copy),
             Command::Cut => self.run_edit(clipboard::cut),
             Command::Paste => self.run_edit(clipboard::paste),
@@ -1254,6 +1511,7 @@ impl Editor {
                 self.resize_selected_grid(0, delta)
             }
             Command::GoToPage(page) => self.go_to_page(page),
+            Command::Page(action, page) => self.page_action(action, page),
             Command::ExportView => self.ask_export(),
             Command::SaveFile => {
                 self.ask(Effect::Save);
@@ -1284,6 +1542,16 @@ impl Editor {
         let helpers = &mut self.style.helpers;
         helpers.next_number =
             numbering::roll_back(helpers.next_number, before, after, helpers.first_number());
+        self.prune_selection();
+        changed || cancelled
+    }
+
+    fn redo(&mut self) -> bool {
+        let cancelled = self.cancel_gesture();
+        let next = self.helpers().next_number;
+        let before = numbering::label_count(&self.doc, next);
+        let changed = self.history.redo(&mut self.doc);
+        self.advance_numbering(before);
         self.prune_selection();
         changed || cancelled
     }
@@ -1591,19 +1859,20 @@ impl Editor {
     /// Whether there is an action to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
+        self.page_log.can_undo() || self.history.can_undo()
     }
 
     /// Whether there is an action to redo.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
+        self.page_log.can_redo() || self.history.can_redo()
     }
 
-    /// Estimated heap bytes held by the undo history (ADR-T49-1).
+    /// Estimated heap bytes held by the undo history (ADR-T49-1) and the
+    /// log of page operations (ADR-T250-1).
     #[must_use]
     pub fn history_bytes(&self) -> usize {
-        self.history.bytes()
+        self.history.bytes() + self.page_log.bytes()
     }
 
     /// Viewport size in pixels, as last reported by [`InputEvent::Resize`].
@@ -1764,6 +2033,8 @@ impl Editor {
         let len = self.doc.len();
         let changed = edit(self);
         if self.history.changes() != before {
+            // An edit ends the undo of the page operations (ADR-T250-1).
+            self.page_log.clear();
             self.doc_revision = self.doc_revision.wrapping_add(1);
             if !(appends && self.doc.len() > len) {
                 self.doc_base_revision = self.doc_revision;
@@ -2443,6 +2714,7 @@ fn apply_helper(helpers: &mut Helpers, command: Command) -> bool {
         | Command::ResetView
         | Command::FitView
         | Command::GoToPage(_)
+        | Command::Page(..)
         | Command::ToggleToolbar
         | Command::ExportView
         | Command::SaveFile
@@ -10528,6 +10800,478 @@ mod tests {
         assert_eq!(fresh_counter, FIRST_NUMBER);
         assert_eq!(on_second, vec![Some(FIRST_NUMBER)]);
         assert_eq!(ed.helpers().next_number, FIRST_NUMBER + 2);
+    }
+
+    // ---- T250 page operations --------------------------------------------
+
+    use crate::core::command::PageAction;
+
+    fn act(ed: &mut Editor, action: PageAction, page: Option<usize>) -> bool {
+        ed.apply(Command::Page(action, page))
+    }
+
+    /// One page per count, each with that many rectangles (one undo step
+    /// each), all selected, and a view of its own; `current` is shown.
+    fn paged_editor(counts: &[usize], current: usize) -> Editor {
+        let mut ed = Editor::new();
+        for (page, &count) in counts.iter().enumerate() {
+            go(&mut ed, page);
+            for n in 0..count {
+                let tx = tx_insert(&mut ed.doc, vec![rect(n as f32 * 20.0, 0.0, 9.0, 9.0)]);
+                assert!(ed.history.commit(&mut ed.doc, tx).is_ok());
+            }
+            if count > 0 {
+                ed.view.selection = ids(&ed);
+                ed.view.camera = view_of(count);
+            }
+        }
+        go(&mut ed, current);
+        ed
+    }
+
+    /// The view [`paged_editor`] gives a page with `count` rectangles.
+    fn view_of(count: usize) -> Camera {
+        Camera::new(Vec2::new(count as f32 * 10.0, 5.0), 2.0)
+    }
+
+    /// The documents of all pages and the page shown.
+    fn pages_of(ed: &Editor) -> (Vec<Document>, usize) {
+        let doc = |page| ed.page_document(page).cloned();
+        let docs = (0..ed.page_count()).map(|page| doc(page).unwrap_or_else(Document::new));
+        (docs.collect(), ed.page())
+    }
+
+    /// How many shapes each page has, and the page shown.
+    fn counts_of(ed: &Editor) -> (Vec<usize>, usize) {
+        let (docs, page) = pages_of(ed);
+        (docs.iter().map(Document::len).collect(), page)
+    }
+
+    fn draw_rect(ed: &mut Editor) {
+        ed.apply(Command::SetTool(Tool::Rect));
+        down(ed, PointerButton::Left, 300.0, 300.0);
+        move_to(ed, 400.0, 380.0);
+        up(ed, PointerButton::Left, 400.0, 380.0);
+    }
+
+    #[test]
+    fn add_page_after_shows_it() {
+        for (page, counts, shown) in [
+            (Some(0), [1, 0, 2, 3], 1),
+            (Some(1), [1, 2, 0, 3], 2),
+            (Some(2), [1, 2, 3, 0], 3),
+            (None, [1, 2, 0, 3], 2),
+        ] {
+            let mut ed = paged_editor(&[1, 2, 3], 1);
+
+            assert!(act(&mut ed, PageAction::Add, page));
+
+            assert_eq!(counts_of(&ed), (counts.to_vec(), shown));
+            assert_eq!(ed.view.camera, Camera::default());
+            assert!(ed.selection().is_empty() && !ed.history.can_undo());
+            // The page that was shown kept its state.
+            go(&mut ed, if page == Some(0) { 2 } else { 1 });
+            assert_eq!(ed.view.camera, view_of(2));
+            assert_eq!(ed.selection().len(), 2);
+        }
+    }
+
+    #[test]
+    fn duplicate_page_copies_shapes_and_view() {
+        for (page, source, count) in [
+            (None, 1, 2),
+            (Some(1), 1, 2),
+            (Some(0), 0, 1),
+            (Some(2), 2, 0),
+        ] {
+            let mut ed = paged_editor(&[1, 2, 0], source);
+            if count > 0 {
+                ed.style.helpers.next_number = 7;
+            }
+            let number = ed.helpers().next_number;
+            go(&mut ed, 1);
+            let original = pages_of(&ed).0[source].clone();
+
+            assert!(act(&mut ed, PageAction::Duplicate, page));
+
+            assert_eq!((ed.page(), ed.page_count()), (source + 1, 4));
+            assert_eq!(ed.document(), &original);
+            let view = if count > 0 {
+                view_of(count)
+            } else {
+                Camera::default()
+            };
+            assert_eq!(ed.view.camera, view);
+            assert_eq!(ed.helpers().next_number, number);
+            assert_eq!(ed.selection(), []);
+            assert!(!ed.history.can_undo() && !ed.history.can_redo());
+            draw_rect(&mut ed);
+            assert_eq!(ed.document().len(), count + 1);
+            assert_eq!(pages_of(&ed).0[source], original);
+        }
+    }
+
+    #[test]
+    fn add_page_at_the_limit_leaves_a_notice() {
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+        go(&mut ed, PAGE_LIMIT - 1);
+        let before = ed.clone();
+        for action in [PageAction::Add, PageAction::Duplicate] {
+            for page in [None, Some(0)] {
+                assert!(!act(&mut ed, action, page));
+                assert_eq!(ed, before);
+                assert!(!ed.can_undo());
+                let notice = ed.take_notice();
+                let text = "page refused: a drawing has at most 500 pages";
+                assert_eq!(notice.as_deref(), Some(text));
+            }
+            assert!(!act(&mut ed, action, Some(PAGE_LIMIT)));
+            assert_eq!(ed.take_notice(), None);
+        }
+    }
+
+    #[test]
+    fn moved_page_keeps_its_state() {
+        use PageAction::{MoveEarlier, MoveLater};
+        for (current, page, action, counts, shown) in [
+            (1, None, MoveEarlier, [2, 1, 3], 0),
+            (1, None, MoveLater, [1, 3, 2], 2),
+            (0, Some(2), MoveEarlier, [1, 3, 2], 1),
+            (2, Some(0), MoveLater, [2, 1, 3], 1),
+            (2, Some(1), MoveLater, [1, 3, 2], 2),
+        ] {
+            let mut ed = paged_editor(&[1, 2, 3], current);
+
+            assert!(act(&mut ed, action, page));
+
+            assert_eq!(counts_of(&ed), (counts.to_vec(), shown));
+            let count = counts[shown];
+            assert_eq!(ed.view.camera, view_of(count));
+            assert_eq!(ed.selection(), ids(&ed).as_slice());
+            assert_eq!(ed.history.undo_len(), count);
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(counts_of(&ed), (vec![1, 2, 3], current));
+            go(&mut ed, page.unwrap_or(current));
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(ed.document().len(), count - 1);
+        }
+    }
+
+    #[test]
+    fn move_page_past_the_ends_does_nothing() {
+        let mut ed = paged_editor(&[1, 2], 0);
+        let before = ed.clone();
+        for (action, page) in [
+            (PageAction::MoveEarlier, None),
+            (PageAction::MoveEarlier, Some(0)),
+            (PageAction::MoveLater, Some(1)),
+        ] {
+            assert!(!act(&mut ed, action, page));
+            assert_eq!(ed, before);
+        }
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![0, 2], 0));
+    }
+
+    #[test]
+    fn delete_page_shows_the_neighbour() {
+        for current in 0..3 {
+            for (deleted, counts) in [(0, [2, 3]), (1, [1, 3]), (2, [1, 2])] {
+                let mut ed = paged_editor(&[1, 2, 3], current);
+                assert!(act(&mut ed, PageAction::Delete, Some(deleted)));
+                let shown = deleted.min(1);
+                assert_eq!(counts_of(&ed), (counts.to_vec(), shown));
+                assert_eq!(ed.view.camera, view_of(counts[shown]));
+            }
+        }
+    }
+
+    #[test]
+    fn delete_only_page_leaves_a_blank_one() {
+        let mut ed = paged_editor(&[2], 0);
+        let before = ed.clone();
+        assert!(act(&mut ed, PageAction::Delete, None));
+        assert_eq!(counts_of(&ed), (vec![0], 0));
+        assert_eq!(ed.view.camera, Camera::default());
+        assert!(!ed.history.can_undo() && ed.can_undo());
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed, before);
+
+        // Already blank: nothing to delete, and its redo stays.
+        let mut ed = Editor::new();
+        draw_rect(&mut ed);
+        ed.apply(Command::Undo);
+        for page in [None, Some(0)] {
+            assert!(!act(&mut ed, PageAction::Delete, page));
+        }
+        assert!(!ed.can_undo() && ed.apply(Command::Redo));
+        assert_eq!(ed.document().len(), 1);
+    }
+
+    #[test]
+    fn undo_reverts_the_page_operation() {
+        for current in 0..3 {
+            for action in PageAction::ALL {
+                for page in [None, Some(0), Some(1), Some(2)] {
+                    let mut ed = paged_editor(&[1, 2, 3], current);
+                    let before = pages_of(&ed);
+                    let changed = act(&mut ed, action, page);
+                    let after = pages_of(&ed);
+                    assert_eq!(changed, after != before, "{action:?} {page:?}");
+                    if !changed {
+                        continue;
+                    }
+                    for (command, state) in [
+                        (Command::Undo, &before),
+                        (Command::Redo, &after),
+                        (Command::Undo, &before),
+                    ] {
+                        assert!(ed.apply(command));
+                        assert_eq!(&pages_of(&ed), state, "{action:?} {page:?} {command:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn undo_of_a_deleted_page_brings_its_history_back() {
+        let mut ed = paged_editor(&[1, 2, 3], 1);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        for (command, count) in [(Command::Undo, 2), (Command::Undo, 1), (Command::Redo, 2)] {
+            assert!(ed.apply(command));
+            assert_eq!(counts_of(&ed), (vec![1, count, 3], 1));
+        }
+    }
+
+    #[test]
+    fn page_operations_are_undone_one_by_one() {
+        let mut ed = paged_editor(&[1, 2], 0);
+        let mut states = vec![pages_of(&ed)];
+        for (action, page) in [
+            (PageAction::Add, Some(0)),
+            (PageAction::MoveLater, None),
+            (PageAction::Delete, Some(0)),
+        ] {
+            assert!(act(&mut ed, action, page));
+            states.push(pages_of(&ed));
+        }
+        assert_eq!(counts_of(&ed), (vec![2, 0], 0));
+        for state in states[..3].iter().rev() {
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(&pages_of(&ed), state);
+        }
+        for state in &states[1..] {
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(&pages_of(&ed), state);
+        }
+        // A new operation ends the redo.
+        ed.apply(Command::Undo);
+        assert!(ed.can_redo() && act(&mut ed, PageAction::Add, None));
+        assert!(!ed.can_redo());
+    }
+
+    #[test]
+    fn edit_after_a_page_operation_ends_its_undo() {
+        let mut ed = paged_editor(&[1, 2, 3], 1);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        draw_rect(&mut ed);
+        for count in [4, 3, 2] {
+            assert_eq!(counts_of(&ed), (vec![1, count], 1));
+            assert!(ed.apply(Command::Undo));
+        }
+
+        // Neither can an operation be repeated after an edit.
+        let mut ed = paged_editor(&[1, 2], 0);
+        assert!(act(&mut ed, PageAction::Delete, Some(1)) && ed.apply(Command::Undo));
+        draw_rect(&mut ed);
+        assert!(!ed.can_redo() && !ed.apply(Command::Redo));
+        assert_eq!(counts_of(&ed), (vec![2, 2], 0));
+    }
+
+    #[test]
+    fn going_to_a_page_keeps_the_page_undo_until_pages_are_added() {
+        let mut ed = paged_editor(&[1, 2, 3], 2);
+        assert!(act(&mut ed, PageAction::Delete, Some(0)));
+        go(&mut ed, 1);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![1, 2, 3], 2));
+
+        assert!(act(&mut ed, PageAction::Delete, Some(0)));
+        go(&mut ed, 5);
+        assert!(!ed.can_undo() && !ed.apply(Command::Undo));
+        assert_eq!(ed.page_count(), 6);
+    }
+
+    #[test]
+    fn opening_a_file_ends_the_page_undo() {
+        let mut ed = paged_editor(&[1, 0], 0);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        let file = ed.file();
+        ed.apply_file(file);
+        assert!(!ed.can_undo() && !ed.can_redo());
+    }
+
+    #[test]
+    fn page_undo_is_not_saved() {
+        let mut ed = paged_editor(&[1, 0], 0);
+        assert!(act(&mut ed, PageAction::Delete, None));
+        assert!(ed.can_undo());
+        let loaded = Editor::from_snapshot(ed.snapshot());
+        assert_eq!(loaded, ed);
+        assert!(!loaded.can_undo() && !loaded.can_redo());
+    }
+
+    #[test]
+    fn can_undo_and_can_redo_see_the_page_log() {
+        let mut ed = Editor::new();
+        for (command, undo, redo) in [
+            (Command::Page(PageAction::Add, None), true, false),
+            (Command::Undo, false, true),
+            (Command::Redo, true, false),
+        ] {
+            assert!(ed.apply(command));
+            assert_eq!((ed.can_undo(), ed.can_redo()), (undo, redo));
+        }
+    }
+
+    #[test]
+    fn deleted_page_counts_in_history_bytes() {
+        let bg = background_image(40, 30, Vec2::ZERO, 1.0, [9, 9, 9, 255]);
+        let mut ed = paged_editor(&[1, 0], 0);
+        ed.load_background(bg.clone());
+        let history = ed.history.bytes();
+        assert!(act(&mut ed, PageAction::Delete, None));
+        assert!(ed.history_bytes() >= history + bg.heap_bytes());
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed.history_bytes(), history);
+    }
+
+    #[test]
+    fn page_operations_advance_both_revisions() {
+        for action in PageAction::ALL {
+            for page in [None, Some(0), Some(2)] {
+                let mut ed = paged_editor(&[1, 2, 3], 1);
+                let command = Command::Page(action, page);
+                for command in [command, Command::Undo, Command::Redo] {
+                    let before = ed.document_revision();
+                    if !ed.apply(command) {
+                        assert_eq!(ed.document_revision(), before);
+                        break;
+                    }
+                    assert!(ed.document_revision() > before, "{action:?} {command:?}");
+                    assert_eq!(ed.document_base_revision(), ed.document_revision());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clear_other_page_keeps_locked_shapes() {
+        let bg = background_image(4, 4, Vec2::ZERO, 1.0, [9, 9, 9, 255]);
+        let mut ed = paged_editor(&[3, 1], 0);
+        let kept = ids(&ed)[1];
+        ed.view.selection = vec![kept];
+        ed.apply(Command::LockSelection);
+        ed.view.selection = vec![ids(&ed)[0]];
+        ed.load_background(bg.clone());
+        go(&mut ed, 1);
+        let before = pages_of(&ed);
+
+        assert!(act(&mut ed, PageAction::Clear, Some(0)));
+        let after = pages_of(&ed);
+        assert_eq!(counts_of(&ed), (vec![1, 1], 1));
+        assert!(after.0[0].is_locked(kept));
+        assert_eq!(after.0[0].background(), Some(&bg));
+
+        // Undone and redone from the other page and from the page itself.
+        for page in [1, 0] {
+            go(&mut ed, page);
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(pages_of(&ed), (before.0.clone(), page));
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(pages_of(&ed), (after.0.clone(), page));
+        }
+        assert_eq!(ed.selection(), []);
+    }
+
+    #[test]
+    fn clear_other_page_stays_in_its_history() {
+        let mut ed = paged_editor(&[2, 1], 1);
+        assert!(act(&mut ed, PageAction::Clear, Some(0)));
+        draw_rect(&mut ed);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![0, 1], 1));
+        go(&mut ed, 0);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![2, 1], 0));
+    }
+
+    #[test]
+    fn clear_current_page_is_clear_all() {
+        for page in [None, Some(1)] {
+            let mut ed = paged_editor(&[1, 2, 3], 1);
+            assert!(act(&mut ed, PageAction::Add, Some(2)));
+            go(&mut ed, 1);
+            let mut other = ed.clone();
+            for (one, two) in [
+                (Command::Page(PageAction::Clear, page), Command::ClearAll),
+                (Command::Undo, Command::Undo),
+            ] {
+                assert!(ed.apply(one) && other.apply(two));
+                assert_eq!(ed, other);
+                assert_eq!(ed.document_revision(), other.document_revision());
+                assert!(!ed.page_log.can_undo() && !ed.page_log.can_redo());
+            }
+        }
+    }
+
+    #[test]
+    fn clear_page_without_unlocked_shapes_does_nothing() {
+        let mut ed = paged_editor(&[2, 0], 0);
+        ed.apply(Command::LockSelection);
+        for current in [0, 1] {
+            go(&mut ed, current);
+            let before = ed.clone();
+            for page in [None, Some(0), Some(1)] {
+                assert!(!act(&mut ed, PageAction::Clear, page));
+                assert_eq!(ed, before);
+                assert!(!ed.page_log.can_undo());
+            }
+        }
+    }
+
+    #[test]
+    fn page_operation_on_a_missing_page_does_nothing() {
+        let mut ed = paged_editor(&[1, 2, 3], 1);
+        let before = ed.clone();
+        for action in PageAction::ALL {
+            for page in [3, usize::MAX] {
+                assert!(!act(&mut ed, action, Some(page)));
+                assert_eq!(ed, before);
+                assert_eq!(ed.take_notice(), None);
+                assert!(!ed.page_log.can_undo());
+            }
+        }
+    }
+
+    #[test]
+    fn page_operation_ends_the_gesture_and_the_open_text() {
+        let mut ed = Editor::new();
+        ed.apply(Command::SetTool(Tool::Rect));
+        down(&mut ed, PointerButton::Left, 10.0, 10.0);
+        move_to(&mut ed, 60.0, 50.0);
+        assert!(act(&mut ed, PageAction::Add, None));
+        up(&mut ed, PointerButton::Left, 60.0, 50.0);
+        assert_eq!(counts_of(&ed), (vec![0, 0], 1));
+
+        let mut ed = text_editor();
+        place(&mut ed, 100.0, 100.0, "abc");
+        assert!(act(&mut ed, PageAction::Add, None));
+        assert!(ed.text_edit().is_none());
+        assert_eq!(counts_of(&ed), (vec![1, 0], 1));
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(counts_of(&ed), (vec![1], 0));
     }
 
     // ---- T113 shortcut sheet -------------------------------------------------
