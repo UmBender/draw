@@ -433,6 +433,7 @@ flowchart TD
   T259 --> T265[T265 Command list for touch]
   T263 --> T266[T266 Gesture guide]
   T260 --> T266
+  T230 --> T267[T267 Eraser area follows the speed]
   T254 --> T233
 ```
 
@@ -577,6 +578,7 @@ flowchart TD
 | 134 | [[T264 Open and receive files from other apps]] |
 | 135 | [[T265 Command list for touch]] |
 | 136 | [[T266 Gesture guide]] |
+| 137 | [[T267 Eraser area follows the speed]] |
 
 ## Status
 
@@ -846,3 +848,4 @@ flowchart TD
 | [[T264 Open and receive files from other apps]] | ready | T259 | `task/T264-open-and-receive-files-from-other-apps` |
 | [[T265 Command list for touch]] | ready | T259 | `task/T265-command-list-for-touch` |
 | [[T266 Gesture guide]] | todo | T263, T260 | `task/T266-gesture-guide` |
+| [[T267 Eraser area follows the speed]] | done | T230 | `task/T267-eraser-area-follows-the-speed` |

@@ -1,7 +1,7 @@
 ---
 id: T267
 title: Eraser area follows the speed
-status: review
+status: done
 wave: 137
 branch: task/T267-eraser-area-follows-the-speed
 depends_on: [T230]
@@ -80,3 +80,4 @@ No tutorial: a small addition to [[10 Selection, clipboard and fill]].
 - 2026-12-24 — Docs: [[Editing tools]] and [[Touch interface]]; no tutorial. Status
   `review`. To check by hand on the tablet: the feel of the sizes and of the speed with the
   pen, and the circle under the pen's button and eraser end.
+- 2026-12-24 — The owner tried it on the tablet and accepted the feel. Status `done`.

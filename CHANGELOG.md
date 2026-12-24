@@ -111,6 +111,9 @@ All notable changes to draw are listed here. The format follows
   several per page, that can be resized, cropped and locked.
 - Page images and other images can be shown as dark paper, so that light ink
   is readable on a white scan.
+- The eraser has an area, shown as a circle at the tip of the pen, finger
+  or mouse: it grows when the hand moves fast and shrinks when it slows
+  down, and every shape it touches is erased.
 
 ### Changed
 

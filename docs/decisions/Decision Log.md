@@ -238,3 +238,4 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 227 | [[ADR-T256-1 Images are drawn between the chunks]] | accepted | decision | T255-1, T252-1, T173-1, T180-1, T228-1 | amends T252-1 |
 | 228 | [[ADR-T257-1 Cropping is a mode of the shell]] | accepted | decision | T255-1, T231-1, T91-1 | — |
 | 229 | [[ADR-T258-1 Photos arrive as one PNG file at a time]] | accepted | decision | 0014, T242-1, T253-1 | — |
+| 230 | [[ADR-T267-1 The shell measures the speed of the eraser]] | accepted | decision | 0003, 0006, T08-1, T21-2, T230-1 | amends T230-1 |
