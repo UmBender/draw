@@ -26,6 +26,7 @@ use draw::core::editor::Editor;
 use draw::core::geom::Vec2;
 use draw::core::input::{InputEvent, Modifiers};
 use draw::core::palette::ColorId;
+use draw::core::scribble::Scribble;
 use draw::core::shape::{CellFill, Shape, Style};
 use draw::core::smoothing::{Smoother, SmoothingLevel, simplify_rdp};
 use draw::core::snap::{DragKind, Snaps, Targets, snap_drag};
@@ -54,6 +55,9 @@ const SNAP_BUDGET: Duration = Duration::from_millis(4);
 /// Budget of an autosave on the main thread: the overlay-only re-render of
 /// ADR-T24-5 (ADR-T94-1).
 const AUTOSAVE_BUDGET: Duration = Duration::from_millis(2);
+
+/// Budget of lifting the pen after a scribble: one full redraw (ADR-T24-5).
+const SCRIBBLE_BUDGET: Duration = Duration::from_millis(16);
 
 /// Timed runs per measurement.
 const RUNS: usize = 101;
@@ -360,6 +364,40 @@ fn perf_snap_drag_with_10k_shapes_is_under_4ms() {
 
     // Assert
     assert_within_budget("snap drag move, 10k shapes", median, SNAP_BUDGET);
+}
+
+#[test]
+#[ignore = "perf: run with `cargo test --release -- --ignored perf`"]
+fn perf_scribble_over_10k_shapes_is_under_16ms() {
+    // Arrange: 40 sweeps across the whole world, so nothing is far from it.
+    if !optimised() {
+        return;
+    }
+    let doc = benchmark_document();
+    let points = (0..=40)
+        .map(|i| Vec2::new((i % 2) as f32 * WORLD, i as f32 * WORLD / 40.0))
+        .collect();
+    let stroke = Shape::Stroke {
+        points,
+        widths: None,
+        style: Style {
+            color: ColorId::INK,
+            width: 3.0,
+        },
+    };
+
+    // Act
+    let median = median_time(
+        || (),
+        |()| {
+            let scribble = Scribble::detect(&stroke);
+            assert!(scribble.is_some());
+            scribble.map(|s| doc.shapes().filter(|(_, shape)| s.covers(shape)).count())
+        },
+    );
+
+    // Assert
+    assert_within_budget("scribble over 10k shapes", median, SCRIBBLE_BUDGET);
 }
 
 /// Every other shape of `doc`: half the document selected (T25).

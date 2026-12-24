@@ -10194,6 +10194,93 @@ mod tests {
             assert_eq!(shapes_of(&ed), once);
             assert_eq!(ed.history.undo_len(), undo);
         }
+
+        // ---- T268: scribble to erase ----
+
+        /// [`scribble_path`] with the events of a real pen, about 9 px apart:
+        /// with only the turns, the smoothing would halve the sweeps.
+        fn scribble_events() -> Vec<Vec2> {
+            scribble_path(300.0, 300.0)
+                .windows(2)
+                .flat_map(|w| (0..=20).map(|k| w[0].lerp(w[1], k as f32 / 20.0)))
+                .collect()
+        }
+
+        /// A circle and a line with a scribble over them both.
+        fn scribbled_out() -> (Editor, Vec<(ShapeId, Shape)>) {
+            let mut ed = pen_editor();
+            let ring: Vec<Vec2> = circle_path(400.0, 400.0)
+                .iter()
+                .map(|p| Vec2::new(390.0, 390.0) + (*p - Vec2::new(400.0, 400.0)) * 0.4)
+                .collect();
+            drag_through(&mut ed, &ring);
+            drag_through(&mut ed, &[Vec2::new(340.0, 350.0), Vec2::new(440.0, 430.0)]);
+            let drawn = shapes_of(&ed);
+            assert_eq!(drawn.len(), 2);
+            drag_through(&mut ed, &scribble_events());
+            (ed, drawn)
+        }
+
+        #[test]
+        fn undo_after_a_scribble_gives_the_drawings_back() {
+            // Arrange
+            let (mut ed, drawn) = scribbled_out();
+            assert_eq!(shapes_of(&ed), []);
+
+            // Act / Assert: first the drawings, with the scribble as ink.
+            assert!(ed.apply(Command::Undo));
+            let back = shapes_of(&ed);
+            assert_eq!(back[..2], drawn);
+            assert_eq!(back.len(), 3);
+            assert!(matches!(back[2].1, Shape::Stroke { .. }));
+
+            // Then without it.
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(shapes_of(&ed), drawn);
+        }
+
+        #[test]
+        fn redo_after_a_scribble_erases_again() {
+            let (mut ed, _) = scribbled_out();
+            assert!(ed.apply(Command::Undo));
+            assert!(ed.apply(Command::Undo));
+
+            assert!(ed.apply(Command::Redo));
+            assert!(ed.apply(Command::Redo));
+
+            assert_eq!(shapes_of(&ed), []);
+            assert!(!ed.can_redo());
+        }
+
+        #[test]
+        fn z_after_a_scribble_does_nothing() {
+            let (mut ed, _) = scribbled_out();
+            let undo = ed.history.undo_len();
+
+            assert!(!key(&mut ed, Key::Z));
+
+            assert_eq!(shapes_of(&ed), []);
+            assert_eq!(ed.history.undo_len(), undo);
+        }
+
+        #[test]
+        fn cancelled_scribble_erases_nothing() {
+            // Arrange
+            let mut ed = pen_editor();
+            drag_through(&mut ed, &[Vec2::new(340.0, 350.0), Vec2::new(440.0, 430.0)]);
+            let drawn = shapes_of(&ed);
+            let path = scribble_events();
+            down(&mut ed, PointerButton::Left, path[0].x, path[0].y);
+            for p in &path[1..] {
+                move_to(&mut ed, p.x, p.y);
+            }
+
+            // Act
+            ed.apply(Command::Cancel);
+
+            // Assert
+            assert_eq!(shapes_of(&ed), drawn);
+        }
     }
 
     // ---- T110: minimap ----------------------------------------------------

@@ -4,12 +4,15 @@
 //! world positions, `Up` finishes the stroke and commits it as one undo step
 //! (ADR-0007, ADR-T08-1). The width is chosen in screen pixels and stored in
 //! world units at the zoom of the `Down` (ADR-0013). A pen with pressure
-//! gives every point a width factor (ADR-T35-2).
+//! gives every point a width factor (ADR-T35-2). A stroke that scribbles other
+//! shapes out erases them (ADR-T268-1).
 
+use super::eraser::erasable;
 use super::{Overlay, Phase, Pointer, ToolCtx, ToolView};
-use crate::core::document::tx_insert;
+use crate::core::document::{Document, ShapeId, tx_insert, tx_remove};
 use crate::core::geom::Vec2;
 use crate::core::pressure::width_factor;
+use crate::core::scribble::Scribble;
 use crate::core::shape::{Shape, Style};
 use crate::core::smoothing::Smoother;
 use crate::core::snapshot::{Reader, SnapshotError, Writer};
@@ -33,7 +36,8 @@ struct LiveStroke {
 /// Handles one pointer event of a gesture. Returns whether a redraw is needed.
 ///
 /// `Down` starts a stroke (restarting any stale one), `Move` extends it and
-/// `Up` commits it as one undo step. `Move` and `Up` without a stroke are
+/// `Up` commits it as one undo step. A scribble over other shapes then
+/// removes them and itself, as a second step (ADR-T268-1). `Move` and `Up` without a stroke are
 /// ignored.
 pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) -> bool {
     let world = ctx.camera.screen_to_world(pointer.pos);
@@ -63,11 +67,30 @@ pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) ->
             if !shape.is_finite() {
                 return true;
             }
+            let covered = scribbled_out(ctx.doc, &shape);
             let tx = tx_insert(ctx.doc, [shape]);
-            ctx.commit(tx);
+            if ctx.commit(tx) && !covered.is_empty() {
+                // A second undo step: the first undo gives the drawings back
+                // and leaves the scribble as ink (ADR-T268-1).
+                let gone: Vec<ShapeId> = (covered.into_iter())
+                    .chain(ctx.doc.topmost_where(|_| true))
+                    .collect();
+                let tx = tx_remove(ctx.doc, &gone);
+                ctx.commit(tx);
+            }
             true
         }
     }
+}
+
+/// What `stroke` scribbles out: nothing if it is not a scribble.
+fn scribbled_out(doc: &Document, stroke: &Shape) -> Vec<ShapeId> {
+    Scribble::detect(stroke).map_or_else(Vec::new, |scribble| {
+        erasable(doc)
+            .filter(|(_, shape)| scribble.covers(shape))
+            .map(|(id, _)| id)
+            .collect()
+    })
 }
 
 /// What the gesture in progress draws on top of the document: the live
@@ -156,6 +179,7 @@ mod tests {
     use crate::core::editor::DrawStyle;
     use crate::core::geom::{Vec2, approx_eq};
     use crate::core::history::History;
+    use crate::core::image::testkit::{data, image_shape};
     use crate::core::input::Modifiers;
     use crate::core::palette::ColorId;
     use crate::core::pressure::{MAX_WIDTH_FACTOR, MIN_WIDTH_FACTOR};
@@ -246,6 +270,191 @@ mod tests {
             Shape::Stroke { points, .. } => points,
             other => panic!("expected a stroke, got {other:?}"),
         }
+    }
+
+    // ---- scribble to erase (T268) -------------------------------------------
+
+    impl Fixture {
+        fn with(shapes: Vec<Shape>) -> Self {
+            let mut f = Self::new();
+            let tx = tx_insert(&mut f.doc, shapes);
+            assert!(f.doc.apply(&tx).is_ok());
+            f
+        }
+
+        /// Scribbles over the box from `(x0, y0)` to `(x1, y1)`, in sweeps
+        /// 8 apart.
+        fn scribble(&mut self, [x0, y0, x1, y1]: [f32; 4]) {
+            self.send(Phase::Down, x0, y0);
+            let sweeps = ((y1 - y0) / 8.0) as usize;
+            for i in 1..=sweeps {
+                let x = if i.is_multiple_of(2) { x0 } else { x1 };
+                self.send(Phase::Move, x, y0 + 8.0 * i as f32);
+            }
+            self.send(
+                Phase::Up,
+                if sweeps.is_multiple_of(2) { x0 } else { x1 },
+                y1,
+            );
+        }
+
+        fn ids(&self) -> Vec<ShapeId> {
+            self.doc.shapes().map(|(id, _)| id).collect()
+        }
+    }
+
+    fn thin() -> Style {
+        Style {
+            color: ColorId::INK,
+            width: 2.0,
+        }
+    }
+
+    fn line(a: (f32, f32), b: (f32, f32)) -> Shape {
+        Shape::Line {
+            a: Vec2::new(a.0, a.1),
+            b: Vec2::new(b.0, b.1),
+            style: thin(),
+        }
+    }
+
+    fn rect(a: (f32, f32), b: (f32, f32)) -> Shape {
+        Shape::Rect {
+            a: Vec2::new(a.0, a.1),
+            b: Vec2::new(b.0, b.1),
+            style: thin(),
+            fill: None,
+            label: None,
+            text: None,
+        }
+    }
+
+    #[test]
+    fn scribble_erases_the_shapes_it_covers() {
+        // Arrange: ink, a line, an arrow, a rectangle, an ellipse and text
+        // under the scribble, and a line beside it.
+        let (a, b) = (Vec2::new(130.0, 120.0), Vec2::new(200.0, 160.0));
+        let ink = to_shape(vec![a, Vec2::new(150.0, 170.0), b], None, thin());
+        let arrow = Shape::Arrow {
+            a,
+            b,
+            style: thin(),
+        };
+        let ellipse = Shape::Ellipse {
+            a,
+            b,
+            style: thin(),
+            fill: ColorId::new(3),
+            label: None,
+            text: None,
+        };
+        let text = Shape::Text {
+            origin: Vec2::new(130.0, 120.0),
+            text: "x".to_owned(),
+            size: 20.0,
+            style: thin(),
+        };
+        let mut f = Fixture::with(vec![
+            ink,
+            line((120.0, 130.0), (220.0, 170.0)),
+            arrow,
+            rect((130.0, 120.0), (210.0, 170.0)),
+            ellipse,
+            text,
+            line((400.0, 100.0), (400.0, 200.0)),
+        ]);
+        let beside = f.ids()[6];
+
+        // Act
+        f.scribble([100.0, 100.0, 240.0, 196.0]);
+
+        // Assert: the scribble is gone too.
+        assert_eq!(f.ids(), [beside]);
+    }
+
+    #[test]
+    fn scribble_keeps_a_shape_it_only_crosses() {
+        // Arrange: a table, a long line and a number in one of the cells.
+        let grid = Shape::Grid {
+            a: Vec2::new(0.0, 0.0),
+            b: Vec2::new(400.0, 400.0),
+            cols: 4,
+            rows: 4,
+            axes: false,
+            style: thin(),
+            fills: Vec::new(),
+            texts: Vec::new(),
+        };
+        let number = to_shape(
+            vec![Vec2::new(150.0, 120.0), Vec2::new(150.0, 180.0)],
+            None,
+            thin(),
+        );
+        let mut f = Fixture::with(vec![grid, line((0.0, 150.0), (900.0, 150.0)), number]);
+        let ids = f.ids();
+
+        // Act
+        f.scribble([110.0, 110.0, 190.0, 190.0]);
+
+        // Assert
+        assert_eq!(f.ids(), ids[..2]);
+    }
+
+    #[test]
+    fn hatching_in_a_cell_keeps_the_cell() {
+        // Arrange
+        let mut f = Fixture::with(vec![rect((100.0, 100.0), (200.0, 200.0))]);
+        let cell = f.ids()[0];
+
+        // Act: from wall to wall.
+        f.scribble([101.0, 104.0, 199.0, 196.0]);
+
+        // Assert: the hatching is ink.
+        assert_eq!(f.doc.len(), 2);
+        assert_eq!(f.ids()[0], cell);
+    }
+
+    #[test]
+    fn scribble_over_nothing_stays_ink() {
+        let mut f = Fixture::new();
+
+        f.scribble([100.0, 100.0, 240.0, 196.0]);
+
+        assert!(stroke_points(f.only_shape()).len() > 6);
+        assert_eq!(f.history.undo_len(), 1);
+    }
+
+    #[test]
+    fn writing_over_a_drawing_erases_nothing() {
+        // Arrange
+        let mut f = Fixture::with(vec![line((110.0, 120.0), (150.0, 120.0))]);
+
+        // Act: a `w` over the line.
+        f.send(Phase::Down, 100.0, 100.0);
+        for (x, y) in [(115.0, 140.0), (130.0, 105.0), (145.0, 140.0)] {
+            f.send(Phase::Move, x, y);
+        }
+        f.send(Phase::Up, 160.0, 100.0);
+
+        // Assert
+        assert_eq!(f.doc.len(), 2);
+    }
+
+    #[test]
+    fn scribble_skips_locked_shapes_and_images() {
+        // Arrange
+        let image = image_shape(120.0, 110.0, 100.0, 70.0, &data(4, 4, 128));
+        let mut f = Fixture::with(vec![line((120.0, 150.0), (220.0, 150.0)), image]);
+        let ids = f.ids();
+        let lock = crate::core::document::tx_lock(&f.doc, &ids[..1]);
+        assert!(f.doc.apply(&lock).is_ok());
+
+        // Act
+        f.scribble([100.0, 100.0, 240.0, 196.0]);
+
+        // Assert: nothing it may erase, so it is ink.
+        assert_eq!(f.doc.len(), 3);
+        assert_eq!(f.ids()[..2], ids);
     }
 
     #[test]
