@@ -1,7 +1,7 @@
 ---
 id: T271
 title: Study and exam proposal
-status: in-progress
+status: review
 wave: 141
 branch: task/T271-study-and-exam-proposal
 depends_on: [T269, T270]
@@ -63,7 +63,7 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 ## Subtasks (one commit each)
 
 - [x] research — `docs(T271): survey study and exam tools`
-- [ ] concepts — `docs(T271): propose study and exam concepts`
+- [x] concepts — `docs(T271): propose study and exam concepts`
 
 ## Learning path
 
@@ -73,3 +73,17 @@ None: a proposal, no user-facing code.
 
 - 2026-12-24 — Written from a request of the owner, before any answer about the feature.
 - 2026-12-24 — Started. Dependencies [[T269 Study and exam interview]] and [[T270 Proposal pipeline]] are `done`.
+- 2026-12-24 — Survey: the belief that nothing is like it is half right. Answer sheets with time per
+  question and a key exist (OMR Master is the closest). Read from store pages and documentation;
+  no app was installed.
+- 2026-12-24 — Three concepts: C1 *Answer sheet*, C2 *Session that drives draw*, C3 *Prepared block*.
+  Recommended: C1 first, growing into C2.
+- 2026-12-24 — Found while reading: [[T232 Stroke times and session mode]] cannot return a result on
+  exit when draw is opened in split screen. The change is in the proposal; T232 was not edited.
+- 2026-12-24 — To confirm on the tablet: whether the Google Drive app lets another app choose one of
+  its folders.
+- 2026-12-24 — Checked by script: wikilinks, scores and their order, ideas against the ranking, and
+  one coverage row for each of the 13 must haves.
+- 2026-12-24 — Tests, models, behaviour and quality steps skipped: no Rust code.
+- 2026-12-24 — **Waits for the owner**: which concepts go to the prototype. The answer is written in
+  *Recommendation*, and [[T272 Study and exam prototypes]] does not start before it.
