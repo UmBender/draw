@@ -690,6 +690,25 @@ impl<G: Gpu> Default for PagePreviews<G> {
     }
 }
 
+/// Draws the dark paper switches, ringed when on.
+fn draw_paper_switch<G: Gpu>(ctx: &mut RenderCtx<G>, found: &PanelLayout, editor: &Editor) {
+    let dark = editor
+        .background()
+        .is_some_and(crate::core::background::BackgroundImage::is_dark);
+    let all_dark = papers(editor).all(|dark| dark);
+    for (rect, name, on) in [
+        (found.dark_page, "Dark paper", dark),
+        (found.dark_all, "On all pages", all_dark),
+    ] {
+        let Some(rect) = rect else { continue };
+        boxed(ctx, rect);
+        if on {
+            ui_shapes::ring(ctx, rect, RADIUS, 2.0, hex_color(theme::TOOLBAR_ACTIVE));
+        }
+        centred(ctx, name, rect, hex_color(theme::TOOLBAR_TEXT));
+    }
+}
+
 /// Draws the panel.
 pub fn draw<G: Gpu>(
     ctx: &mut RenderCtx<G>,
@@ -764,19 +783,7 @@ pub fn draw<G: Gpu>(
         boxed(ctx, clear);
         centred(ctx, "Remove the background image", clear, text);
     }
-    let dark = editor.background().is_some_and(|image| image.is_dark());
-    let all_dark = papers(editor).all(|dark| dark);
-    for (rect, name, on) in [
-        (found.dark_page, "Dark paper", dark),
-        (found.dark_all, "On all pages", all_dark),
-    ] {
-        let Some(rect) = rect else { continue };
-        boxed(ctx, rect);
-        if on {
-            ui_shapes::ring(ctx, rect, RADIUS, 2.0, accent);
-        }
-        centred(ctx, name, rect, text);
-    }
+    draw_paper_switch(ctx, &found, editor);
 
     if let Some((rows, page)) = found.menu.zip(panel.menu) {
         let whole = Aabb {

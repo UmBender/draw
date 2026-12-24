@@ -9,9 +9,7 @@ use std::time::Instant;
 
 use draw_gfx::gpu::Gpu;
 use draw_sys::android::lifecycle::SafeInsets;
-use draw_sys::android::pdf::{
-    PdfError, PdfEvent, PdfId, PdfInfo, PdfPageRequest, PdfScale,
-};
+use draw_sys::android::pdf::{PdfError, PdfEvent, PdfId, PdfInfo, PdfPageRequest, PdfScale};
 use draw_sys::platform::Platform;
 
 use crate::core::background::{BackgroundError, BackgroundImage, DecodedImage, PageSource};
@@ -129,7 +127,9 @@ impl PdfChooser {
     #[must_use]
     pub fn chosen(&self) -> Vec<usize> {
         let ticked = self.ticked.iter().enumerate();
-        ticked.filter_map(|(page, &on)| on.then_some(page)).collect()
+        ticked
+            .filter_map(|(page, &on)| on.then_some(page))
+            .collect()
     }
 
     /// Handles an event: whether to draw again, and what is asked for.
@@ -173,7 +173,16 @@ impl PdfChooser {
                 Some(press) if !press.moved => (true, self.tap(pos, viewport, insets)),
                 _ => (false, None),
             },
-            _ => (false, None),
+            InputEvent::PointerDown { .. }
+            | InputEvent::PointerUp { .. }
+            | InputEvent::Scroll { .. }
+            | InputEvent::KeyDown { .. }
+            | InputEvent::KeyUp { .. }
+            | InputEvent::Char { .. }
+            | InputEvent::Pressure { .. }
+            | InputEvent::Paste(_)
+            | InputEvent::PasteGrid(_)
+            | InputEvent::Resize { .. } => (false, None),
         }
     }
 
@@ -388,7 +397,10 @@ pub fn pdf_page_image(
     page: usize,
 ) -> Result<BackgroundImage, BackgroundError> {
     // Loaded again with the scale that gives the page its width.
-    let scale = PAGE_WIDTH / BackgroundImage::from_png(png.clone(), Vec2::ZERO, 1.0)?.bounds().width();
+    let scale = PAGE_WIDTH
+        / BackgroundImage::from_png(png.clone(), Vec2::ZERO, 1.0)?
+            .bounds()
+            .width();
     let source = PageSource {
         name: name.to_owned(),
         page: u32::try_from(page.saturating_add(1)).unwrap_or(u32::MAX),
@@ -416,9 +428,7 @@ pub fn place(
         .find(|page| !import.failed.contains(page));
     if let Some(&last) = last {
         let is_last = |place: &usize| {
-            let image = editor
-                .page_document(*place)
-                .and_then(Document::background);
+            let image = editor.page_document(*place).and_then(Document::background);
             image
                 .and_then(BackgroundImage::source)
                 .is_some_and(|source| {
@@ -837,7 +847,11 @@ fn new_drawing(
         .switch(editor, None)
         .map_err(|error| error.to_string())?;
     editor.apply(Command::SetTool(Tool::Pen));
-    let stem = match name.len().checked_sub(4).and_then(|at| name.split_at_checked(at)) {
+    let stem = match name
+        .len()
+        .checked_sub(4)
+        .and_then(|at| name.split_at_checked(at))
+    {
         Some((stem, end)) if end.eq_ignore_ascii_case(".pdf") => stem,
         _ => name,
     };
@@ -1060,7 +1074,7 @@ mod tests {
 
     /// A PNG with the shape of an A4 page.
     fn png() -> Vec<u8> {
-        must(encode_png(60, 85, &[200; 60 * 85 * 4]).ok(), "PNG")
+        must(encode_png(60, 85, &vec![200; 60 * 85 * 4]).ok(), "PNG")
     }
 
     fn image(page: usize) -> BackgroundImage {
@@ -1655,7 +1669,7 @@ mod tests {
         rig.arrive(1);
         draw(&mut rig.editor);
         rig.arrive(2);
-        assert!(rig.platform.closed.is_empty());
+        assert_eq!(rig.platform.closed, []);
         rig.arrive(3);
 
         assert_eq!(sources(&rig.editor), [1, 2, 3]);

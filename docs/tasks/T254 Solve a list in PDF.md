@@ -158,7 +158,7 @@ Other files:
 - [x] tests — `test(T254): …`
 - [x] models — `feat(T254): …`
 - [x] behaviour — `feat(T254): …`
-- [ ] quality — `chore(T254): …`
+- [x] quality — `chore(T254): …`
 - [ ] docs — `docs(T254): …`
 
 ## Learning path
@@ -178,3 +178,4 @@ No tutorial: no new Rust idea; the worker thread is the one of [[T252 Page image
 - 2026-12-23 — Models in; the workspace tests compile with them. Placeholders for the behaviour step: `ScreenLayout::pdf_button` is empty, `PanelLayout::{dark_page, dark_all}` are `None`, and new match arms are `todo!()` (also `Icon::Pdf`). `PdfDesk` gets its worker fields there.
 - 2026-12-23 — Behaviour step, in progress (uncommitted): `editor.rs`, `message.rs`, `pdf_chooser.rs` and the chooser events in `app.rs` are written, not compiled. All behaviour and wiring is written and `cargo build` passes; 950 tests of one binary pass, the full run exceeded 600 s and was not seen to the end. Left: `cargo test --workspace` (in the background, filter `FAILED|panicked|test result`), fix, commit `feat(T254)`, tick *behaviour*.
 - 2026-12-23 — Behaviour done: `cargo test --workspace` passes with no failure.
+- 2026-12-23 — UNATTENDED CHOICE: clippy rejected two lines of the committed tests in `pdf_chooser.rs` (`large_stack_arrays`, `assert_is_empty`). Only their form changed (`&vec![…]`, `assert_eq!(…, [])`); what they check is the same.

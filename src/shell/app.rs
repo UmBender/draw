@@ -1055,6 +1055,36 @@ fn gather_input<P: Platform>(
     }
 }
 
+/// Serves the drawings screen, then moves the PDF flow one turn on: the
+/// desk, the previews of an open chooser and the next turn it needs (T254).
+/// Returns whether to draw again.
+fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
+    platform: &mut P,
+    ctx: &mut RenderCtx<G>,
+    desk: &mut PdfDesk,
+    shell: &mut TabletShell,
+    store: &mut Option<DrawingStore>,
+    editor: &mut Editor,
+    frame: &mut CachedFrame<G>,
+) -> bool {
+    let mut dirty = serve_drawings(shell, store, editor);
+    dirty |= desk.step(
+        platform,
+        shell,
+        store.as_mut(),
+        editor,
+        crate::shell::paths::files_dir().as_deref(),
+        Instant::now(),
+    );
+    if let PdfFlow::Choosing(chooser) = &shell.pdf {
+        dirty |= frame.previews.pdf.step(ctx, chooser.doc, &mut desk.ready);
+    }
+    if desk.is_working() {
+        platform.schedule_update();
+    }
+    dirty
+}
+
 /// Runs the application until the window is closed, over `platform` and
 /// `gpu`, as `options` say, on `backend` and with the pen mode of `tablet`
 /// (ADR-T94-1, ADR-T154-1). `main` picks the two interpreters.
@@ -1066,26 +1096,18 @@ pub async fn run<P: Platform, G: Gpu>(
     tablet: tablet::Choice,
 ) {
     let inputs = StartupInputs::of(&options);
-    let Options {
-        msaa_samples,
-        frame_times,
-        e2e: e2e_files,
-        renderer,
-        tablet_ui,
-        ..
-    } = options;
     let mut ctx = render_ctx(gpu);
     let mut collector = input_collector(backend, &tablet);
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
     let state_dir = crate::shell::paths::state_dir();
-    let tablet_ui = tablet_ui_enabled(tablet_ui);
+    let tablet_ui = tablet_ui_enabled(options.tablet_ui);
     let (mut save_path, mut store) =
         open_drawing(&mut editor, inputs, tablet_ui, state_dir.as_deref());
     let mut autosaver = Autosaver::new(state_dir, &editor, Instant::now());
-    let mut frame = init_cached_frame(msaa_samples, frame_times, renderer);
+    let mut frame = init_cached_frame(options.msaa_samples, options.frame_times, options.renderer);
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
-    let mut input = input_state(&e2e_files, tablet_ui);
+    let mut input = input_state(&options.e2e, tablet_ui);
     let mut pdf_desk = PdfDesk::new(crate::shell::paths::files_dir().as_deref());
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
@@ -1119,26 +1141,15 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input.tablet_shell,
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
-        gathered.dirty |= serve_drawings(&mut input.tablet_shell, &mut store, &mut editor);
-        gathered.dirty |= pdf_desk.step(
+        gathered.dirty |= serve_drawings_and_pdf(
             &mut platform,
+            &mut ctx,
+            &mut pdf_desk,
             &mut input.tablet_shell,
-            store.as_mut(),
+            &mut store,
             &mut editor,
-            crate::shell::paths::files_dir().as_deref(),
-            Instant::now(),
+            &mut frame,
         );
-        if let PdfFlow::Choosing(chooser) = &input.tablet_shell.pdf
-            && frame
-                .previews
-                .pdf
-                .step(&mut ctx, chooser.doc, &mut pdf_desk.ready)
-        {
-            gathered.dirty = true;
-        }
-        if pdf_desk.is_working() {
-            platform.schedule_update();
-        }
         let image_wake = turn_page_images(&platform, &mut ctx, &mut frame, &input, &editor);
         gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input, image_wake);
         if gathered.leave {
@@ -1153,9 +1164,8 @@ pub async fn run<P: Platform, G: Gpu>(
             &editor,
             &mut frame,
             gathered.open_drawings,
-            msaa_samples,
+            options.msaa_samples,
         );
-        let drawing = open_drawing_name(store.as_ref(), save_path.as_deref());
         let _ = present_turn(
             &mut platform,
             &mut ctx,
@@ -1175,7 +1185,7 @@ pub async fn run<P: Platform, G: Gpu>(
             gathered.dump_asked,
             input.hooks.as_mut(),
             &mut input.tablet_shell,
-            &drawing,
+            &open_drawing_name(store.as_ref(), save_path.as_deref()),
         )
         .await;
         if should_exit(platform.close_state(), &mut autosaver, &mut store, &editor) {
@@ -2909,6 +2919,33 @@ fn open_pages(editor: &mut Editor, shell: &mut TabletShell, effects: &mut Vec<Ef
     true
 }
 
+/// Does the action of the message at `pos`, if one is there. Returns whether
+/// the press was on a message.
+fn tap_message(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    pos: Vec2,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let Some(tap) = shell.message_at(editor, pos) else {
+        return false;
+    };
+    if let Some(action) = shell.messages.tap(tap) {
+        if let MessageAction::ExportAgain(request) = action {
+            shell.export_asked = Some(request);
+        } else if action == MessageAction::RestoreDrawing {
+            shell.drawing_asked = shell.trashed.take().map(ScreenRequest::Restore);
+        } else if action == MessageAction::StopPdf {
+            if let Some(doc) = shell.pdf.stop() {
+                shell.pdf_closing = Some(doc);
+            }
+        } else if let Some(command) = action.command() {
+            apply_editor(editor, command, effects);
+        }
+    }
+    true
+}
+
 /// Routes one [`InputEvent`] through either the adaptive tablet touch
 /// interface (when `shell.enabled`) or the classic desktop toolbar, then into
 /// [`Editor`] (T231, ADR-T231-1). Returns whether the view needs a redraw.
@@ -2934,21 +2971,8 @@ pub fn dispatch_with_shell(
         button: PointerButton::Left,
         ..
     } = event
-        && let Some(tap) = shell.message_at(editor, pos)
+        && tap_message(editor, shell, pos, effects)
     {
-        if let Some(action) = shell.messages.tap(tap) {
-            if let MessageAction::ExportAgain(request) = action {
-                shell.export_asked = Some(request);
-            } else if action == MessageAction::RestoreDrawing {
-                shell.drawing_asked = shell.trashed.take().map(ScreenRequest::Restore);
-            } else if action == MessageAction::StopPdf {
-                if let Some(doc) = shell.pdf.stop() {
-                    shell.pdf_closing = Some(doc);
-                }
-            } else if let Some(command) = action.command() {
-                apply_editor(editor, command, effects);
-            }
-        }
         return true;
     }
 

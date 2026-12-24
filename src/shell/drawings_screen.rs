@@ -16,13 +16,13 @@ use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::TabletShell;
-use crate::shell::pdf_chooser::{PdfEntry, PdfPreviews};
 use crate::shell::diag::file::utc_stamp;
 use crate::shell::drawing_store::DrawingStore;
 use crate::shell::drawings::{self, DrawingEntry, DrawingError, MAX_NAME_CHARS, Trashed};
 use crate::shell::file::{self, Opened};
 use crate::shell::message::{Message, MessageAction};
 use crate::shell::page_image::{self, Content};
+use crate::shell::pdf_chooser::{PdfEntry, PdfPreviews};
 use crate::shell::render::hex_color;
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::ui_shapes::Icon;
@@ -619,7 +619,11 @@ pub fn serve(
     let leaves = match &request {
         ScreenRequest::Open(_) | ScreenRequest::New => true,
         ScreenRequest::Delete(path) => store.path() == Some(path.as_path()),
-        _ => false,
+        ScreenRequest::Rename { .. }
+        | ScreenRequest::RenameOpen { .. }
+        | ScreenRequest::Duplicate(_)
+        | ScreenRequest::Restore(_)
+        | ScreenRequest::OpenPdf => false,
     };
     if leaves && let Some(doc) = shell.pdf.stop() {
         shell.pdf_closing = Some(doc);
@@ -892,7 +896,14 @@ pub(crate) fn cut(text: &str, px: u16, width: f32) -> String {
 }
 
 /// `text` with its left end at `x`, centred on the height `middle`.
-pub(crate) fn label<G: Gpu>(ctx: &mut RenderCtx<G>, text: &str, x: f32, middle: f32, px: u16, color: Color) {
+pub(crate) fn label<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    text: &str,
+    x: f32,
+    middle: f32,
+    px: u16,
+    color: Color,
+) {
     let y = middle + ui_text::measure("A", px).offset_y * 0.5;
     ctx.draw_menu_label(text, x, y, px, color);
 }
