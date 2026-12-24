@@ -8,6 +8,9 @@ Every task follows **Spec-Driven Development** (the spec is written and agreed
 before code) and **Test-Driven Development** (tests are written before the code
 that makes them pass).
 
+It starts at a task that is already defined. A new feature that is still only an idea goes
+through the [[Proposal Pipeline]] first.
+
 The project skill `.claude/skills/implement-task` encodes this workflow; the
 coding rules come from `.claude/skills/rust-skills` (vendored from
 [leonardomso/rust-skills](https://github.com/leonardomso/rust-skills), MIT).
