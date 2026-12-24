@@ -4,12 +4,14 @@
 mod common;
 
 use common::scenes::{self, v};
+use draw::core::background::{BackgroundImage, decode_base64};
 use draw::core::command::{Command, Tool};
 use draw::core::editor::Editor;
 use draw::core::file::{DocFile, VERSION};
 
 const V1: &str = include_str!("files/v1.draw");
 const V2: &str = include_str!("files/v2.draw");
+const V2_IMAGES: &str = include_str!("files/v2-images.draw");
 
 fn load(text: &str) -> Editor {
     let file = DocFile::parse(text).unwrap_or_else(|err| panic!("{err}"));
@@ -62,6 +64,35 @@ fn version_two_keeps_every_page() {
     // Looking at every page and coming back changes no byte.
     ed.apply(Command::GoToPage(2));
     assert_eq!(ed.file().to_text(), V2);
+}
+
+/// T255 AC-4: two images, used four times on two pages.
+#[test]
+fn images_fixture_loads_and_saves_the_same_bytes() {
+    // Arrange: the PNGs of the fixture are good.
+    let records: Vec<&str> = V2_IMAGES
+        .lines()
+        .filter_map(|line| line.strip_prefix("image-data "))
+        .collect();
+    assert_eq!(records.len(), 2);
+    for record in records {
+        let png = decode_base64(record).unwrap_or_else(|err| panic!("{err}"));
+        assert!(BackgroundImage::from_png(png, v(0.0, 0.0), 1.0).is_ok());
+    }
+
+    // Act
+    let mut ed = load(V2_IMAGES);
+
+    // Assert
+    assert_eq!(ed.file().to_text(), V2_IMAGES);
+    assert_eq!((ed.page_count(), ed.page()), (2, 0));
+    assert_eq!(ed.document().shapes().count(), 4);
+    assert_eq!(ed.document().locked_ids().count(), 1);
+    assert!(ed.background().is_none());
+    ed.apply(Command::GoToPage(1));
+    assert_eq!(ed.document().shapes().count(), 1);
+    ed.apply(Command::GoToPage(0));
+    assert_eq!(ed.file().to_text(), V2_IMAGES);
 }
 
 fn drawn() -> Editor {
@@ -128,7 +159,7 @@ fn version_zero_and_foreign_headers_are_refused() {
 
 #[test]
 fn every_truncation_of_the_fixture_is_handled() {
-    for text in [V1, V2] {
+    for text in [V1, V2, V2_IMAGES] {
         for end in 0..text.len() {
             if text.is_char_boundary(end) {
                 // Must not panic; a cut at a section edge may still be valid.

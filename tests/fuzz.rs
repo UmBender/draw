@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use draw::core::background::{BackgroundImage, decode_base64};
 use draw::core::camera::{ZOOM_MAX, ZOOM_MIN};
 use draw::core::command::{Command, PageAction, Tool};
 use draw::core::document::{Document, ShapeId};
@@ -1428,7 +1429,8 @@ fn anchor_of(shape: &Shape) -> Vec<u32> {
         Shape::Line { a, b, .. }
         | Shape::Arrow { a, b, .. }
         | Shape::Rect { a, b, .. }
-        | Shape::Ellipse { a, b, .. } => vec![*a, *b],
+        | Shape::Ellipse { a, b, .. }
+        | Shape::Image { a, b, .. } => vec![*a, *b],
         Shape::Grid {
             a, b, cols, rows, ..
         } => vec![*a, *b, Vec2::new(*cols as f32, *rows as f32)],
@@ -2022,9 +2024,12 @@ proptest! {
     #![proptest_config(config())]
 
     #[test]
-    fn editor_never_panics_and_keeps_invariants(session in arb_session()) {
+    fn editor_never_panics_and_keeps_invariants(
+        session in arb_session(),
+        images in any::<bool>(),
+    ) {
         // Arrange / Act / Assert: invariants are checked after every event.
-        run_session(&session)?;
+        run_session_on(start_editor(images), &session)?;
     }
 
     #[test]
@@ -2111,9 +2116,9 @@ proptest! {
     }
 
     #[test]
-    fn any_document_exports_to_svg(session in arb_session()) {
+    fn any_document_exports_to_svg(session in arb_session(), images in any::<bool>()) {
         // Arrange
-        let editor = run_session_on(Editor::new(), &session)?;
+        let editor = run_session_on(start_editor(images), &session)?;
         let Ok(outlines) = FontOutlines::new(TEXT_FONT, MATH_FONT) else {
             return Err(TestCaseError::fail("the embedded fonts do not parse"));
         };
@@ -2131,8 +2136,8 @@ proptest! {
     }
 
     #[test]
-    fn undo_all_then_redo_all_is_symmetric(session in arb_session()) {
-        check_undo_redo_symmetric(&session, Editor::new())?;
+    fn undo_all_then_redo_all_is_symmetric(session in arb_session(), images in any::<bool>()) {
+        check_undo_redo_symmetric(&session, start_editor(images))?;
     }
 
     #[test]
@@ -2166,6 +2171,36 @@ proptest! {
     fn pressure_undo_all_then_redo_all_is_symmetric(session in arb_pressure_session()) {
         check_undo_redo_symmetric(&session, pen_editor())?;
     }
+}
+
+/// Turns a background with image `n` (0 or 1) of the fixture, a square of
+/// `side` at `(x, y)`, into a locked image at the back (T255).
+fn place_image(editor: &mut Editor, n: usize, (x, y): (f32, f32), side: f32) {
+    let png = include_str!("files/v2-images.draw")
+        .lines()
+        .filter_map(|line| line.strip_prefix("image-data "))
+        .nth(n)
+        .and_then(|record| decode_base64(record).ok())
+        .unwrap_or_default();
+    let image =
+        BackgroundImage::from_png(png, Vec2::new(x, y), side).unwrap_or_else(|err| panic!("{err}"));
+    // No change if an undo left the same one there.
+    editor.set_background(Some(image));
+    assert!(editor.background_to_image());
+}
+
+/// A new editor; with `images`, two that can be edited, which share their
+/// data, and a locked one below them (T255).
+fn start_editor(images: bool) -> Editor {
+    if !images {
+        return Editor::new();
+    }
+    let mut editor = arrange_editor(&[]);
+    place_image(&mut editor, 0, (100.0, 80.0), 300.0);
+    place_image(&mut editor, 0, (500.0, 200.0), 150.0);
+    editor.apply(Command::UnlockAll);
+    place_image(&mut editor, 1, (300.0, 100.0), 500.0);
+    editor
 }
 
 /// An editor with the pen tap slop on (T34).
@@ -2370,6 +2405,9 @@ enum PageStep {
     Run(Command),
     /// Runs a page operation, then its undo and its redo.
     Operate(PageAction, Option<usize>),
+    /// Turns a background with this image into a shape, then its undo and
+    /// its redo (T255).
+    Image(usize),
 }
 
 fn arb_page_operations() -> impl Strategy<Value = Vec<PageStep>> {
@@ -2388,6 +2426,7 @@ fn arb_page_operations() -> impl Strategy<Value = Vec<PageStep>> {
         2 => go.prop_map(|page| PageStep::Run(Command::GoToPage(page))),
         6 => (select(PageAction::ALL.to_vec()), page)
             .prop_map(|(action, page)| PageStep::Operate(action, page)),
+        2 => (0usize..2).prop_map(PageStep::Image),
     ];
     prop::collection::vec(step, 0..24)
 }
@@ -2427,12 +2466,29 @@ fn check_page_step(editor: &mut Editor, step: PageStep) -> Result<(), TestCaseEr
                 prop_assert_eq!(all_pages(editor), after, "redo of {:?}", step);
             }
         }
+        PageStep::Image(n) => {
+            let shapes = shapes_of(editor);
+            place_image(editor, n, (40.0, 60.0), 120.0);
+            let after = shapes_of(editor);
+            prop_assert_eq!(&after[1..], &shapes[..]);
+            prop_assert!(matches!(after[0].1, Shape::Image { .. }));
+            prop_assert!(editor.document().is_locked(after[0].0));
+            prop_assert!(editor.background().is_none());
+            prop_assert!(editor.can_undo() && editor.apply(Command::Undo));
+            prop_assert_eq!(shapes_of(editor), shapes, "undo of {:?}", step);
+            prop_assert!(editor.background().is_some());
+            prop_assert!(editor.can_redo() && editor.apply(Command::Redo));
+            prop_assert_eq!(shapes_of(editor), after, "redo of {:?}", step);
+            prop_assert!(editor.background().is_none());
+        }
     }
     Ok(())
 }
 
 /// Tokens that appear in snapshot text, for mutations.
-const SNAPSHOT_TOKENS: [&str; 35] = [
+const SNAPSHOT_TOKENS: [&str; 37] = [
+    "image",
+    "image-data",
     "-",
     "0",
     "1",
@@ -2871,8 +2927,11 @@ proptest! {
     /// T107 AC-5: lock and unlock mixed into editing sessions never let a
     /// locked shape move or vanish, except through undo or redo.
     #[test]
-    fn lock_sessions_never_move_or_remove_locked_shapes(session in arb_lock_session()) {
-        let mut editor = Editor::new();
+    fn lock_sessions_never_move_or_remove_locked_shapes(
+        session in arb_lock_session(),
+        images in any::<bool>(),
+    ) {
+        let mut editor = start_editor(images);
         for (step, event) in session.into_iter().enumerate() {
             // Arrange
             let held = locked_anchors(&editor);
@@ -2899,8 +2958,9 @@ proptest! {
     fn snapshot_round_trip_continues_equal(
         session in arb_session(),
         cut in any::<prop::sample::Index>(),
+        images in any::<bool>(),
     ) {
-        check_snapshot_continues_equal(&session, cut, Editor::new())?;
+        check_snapshot_continues_equal(&session, cut, start_editor(images))?;
     }
 
     /// T116 AC-5: page switches (`Alt+1`…`Alt+9`) mixed into the session.
@@ -2937,9 +2997,9 @@ proptest! {
     /// T108 AC-5: any session's document survives a file round trip and
     /// the text is canonical.
     #[test]
-    fn file_round_trip_is_equal_and_canonical(session in arb_session()) {
+    fn file_round_trip_is_equal_and_canonical(session in arb_session(), images in any::<bool>()) {
         // Arrange
-        let editor = run_session_on(Editor::new(), &session)?;
+        let editor = run_session_on(start_editor(images), &session)?;
         let text = editor.file().to_text();
 
         // Act
@@ -3047,9 +3107,13 @@ proptest! {
         steps in arb_page_steps(),
         mutations in prop::collection::vec(arb_mutation(), 0..6),
         cut in any::<prop::sample::Index>(),
+        image in prop::option::of(0usize..2),
     ) {
         let mut editor = walked_editor(&steps);
         editor.apply(Command::GoToPage(7));
+        if let Some(n) = image {
+            place_image(&mut editor, n, (100.0, 80.0), 300.0);
+        }
         let full = editor.file().to_text();
         prop_assert!(full.starts_with("draw-file 2\n"), "{}", full);
         let mut text = mutate(&full, &mutations);
@@ -3092,9 +3156,10 @@ proptest! {
         session in arb_session(),
         mutations in prop::collection::vec(arb_mutation(), 1..6),
         more in arb_session(),
+        images in any::<bool>(),
     ) {
         // Arrange
-        let editor = run_session_on(Editor::new(), &session)?;
+        let editor = run_session_on(start_editor(images), &session)?;
         let text = mutate(&editor.snapshot().to_text(), &mutations);
 
         // Act

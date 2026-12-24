@@ -131,7 +131,7 @@ Shape::Image { a: Vec2, b: Vec2, data: ImageData, crop: Crop, dark: bool,
 
 - [x] spec — `docs(T255): …`
 - [x] tests of `draw-core` — `test(T255): …`
-- [ ] tests in `tests/` — `test(T255): …`
+- [x] tests in `tests/` — `test(T255): …`
 - [ ] models — `feat(T255): …`
 - [ ] behaviour — `feat(T255): …`
 - [ ] quality — `chore(T255): …`
@@ -159,3 +159,8 @@ No tutorial: sharing with `Arc` was already taught with the backgrounds.
   Left for the second: `images_fixture_loads_and_saves_the_same_bytes` with
   `tests/files/v2-images.draw`, `image_snapshot_round_trips`, and images and
   `background_to_image` in `tests/fuzz.rs` and `tests/model.rs`.
+- 2026-12-23 — Second tests commit. The existing properties of `tests/fuzz.rs` start
+  with images in half of the cases, and page operations have a step that turns a
+  background into an image. In `tests/model.rs` a new action does it and unlocks the
+  image. `tests/files.rs` and `tests/snapshots.rs` compile and fail at the first
+  `image-data` record; the other two do not compile until the types exist.

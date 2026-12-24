@@ -1,0 +1,25 @@
+draw-file 2
+[pages]
+current 0
+total 2
+count 2
+image-data iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
+image-data iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=
+[page]
+index 0
+camera 0.0 0.0 1.0
+number 1
+[document]
+next-id 4
+shape 0 image 0 10.0 20.0 50.0 60.0 0.0 0.0 1.0 1.0 1 3 "a b.pdf"
+shape 1 line 0 3.0 20.0 30.0 220.0 90.0
+shape 2 image 1 100.0 120.0 130.0 180.0 0.25 0.0 0.75 1.0 0 -
+shape 3 image 0 300.0 120.0 340.0 160.0 0.0 0.0 1.0 1.0 0 -
+locked 0
+[page]
+index 1
+camera 0.0 0.0 1.0
+number 1
+[document]
+next-id 1
+shape 0 image 1 0.0 0.0 80.0 80.0 0.0 0.0 1.0 1.0 0 -
