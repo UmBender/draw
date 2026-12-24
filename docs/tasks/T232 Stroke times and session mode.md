@@ -4,7 +4,7 @@ title: Stroke times and session mode
 status: todo
 wave: 105
 branch: task/T232-stroke-times-and-session-mode
-depends_on: [T228, T229]
+depends_on: [T228, T229, T264]
 adrs: []
 feature: ""
 tutorial: ""
@@ -32,6 +32,29 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 - Session mode on the desktop: the same through command-line flags, so it is testable.
 - Times are wall-clock UTC in milliseconds; no other data about the user is stored.
 
+## Amendment (2026-12-24)
+
+From [[Study and exam proposal#What T232 needs to change]] (ideas D1, D2 and D3, verdict `later`).
+Where it differs from the draft above, this holds. **Do not start before the owner asks for it**: the
+study tool has to be in use first.
+
+- **Split in two at the spec step.** Stroke times (core, any system) come first, then the link
+  (Android). They are useful apart, and strokes made without times stay without.
+- **Stroke times.** Version 3 of the document, written only when a stroke has times, and times are
+  recorded only in a session. Every other drawing keeps version 1 or 2. Say what happens to the time
+  of erased strokes, or the time spent writing comes out too short.
+- **No result on exit.** An app opened beside another one cannot return a result, and draw stays
+  open for the whole session. The study tool lends draw addresses to write to, never paths, and draw
+  writes at each page change and when it is paused.
+- **Messages while open.** *Go to this question* arrives with draw closed or open, and is handled
+  when the pen is up. The intent is received as in [[T264 Open and receive files from other apps]].
+- **Pages.** A PDF opened as in [[T254 Solve a list in PDF]], or a blank page headed with the reference
+  of the question. No PNG as background.
+- **Picture of the page (D3).** The whole-page image of [[T243 Whole-page image]], written to the lent
+  address. Making it must not delay the next page: measure it.
+- **Open for the owner:** the page turns by itself or asks, and one page per question or one long page.
+- The flags for the desktop stay, to test the link without a tablet.
+
 ## Out of scope
 
 - Analysing the times (that is the caller's job).
@@ -56,3 +79,5 @@ Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction propo
 Settled in the spec step.
 
 ## Log
+
+- 2026-12-24 — Amended from the study and exam proposal ([[T273 Study and exam feedback and plan]]).

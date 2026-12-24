@@ -646,6 +646,26 @@ binary, format or dependencies. Only D1 to D3 change draw.
 - **Dependency** — D1.
 - **Budgets** — Making the picture must not delay the next page; to be measured.
 
+## Tasks
+
+The tasks of the new tool are planned in its own repository, beside this one, as decided. Each
+accepted idea has its own there:
+
+| Idea | Tasks there | Cut |
+|------|-------------|-----|
+| — | E00 sessions with OMR Master, **by the owner, before anything else**; E01 the empty app | first |
+| S5 | E02 the folder and Drive, checked on the tablet | first |
+| S3 | E03 the record | first |
+| S1 | E04 the rules of a session, E05 its screens | first |
+| S4 | E06 mathematics | first |
+| S2 | E07 correction and reasons | first |
+| R1 | E08 review queue | second |
+| N1, N2 | E09 numbers and hours, E10 streak | second |
+| E1 | E11 mock exam | second |
+
+Here, only [[T232 Stroke times and session mode]] concerns it. It was amended for D1, D2 and D3, which
+are for later: it waits until the first two cuts are in use. R2, N3 and N4 have no task yet.
+
 ## Left out
 
 - **Reading the question site or its app** — its terms forbid it.
