@@ -34,6 +34,17 @@ pub struct Chunk {
     bounds: Option<Aabb>,
 }
 
+/// The chunks of `items`: [`CHUNK_LEN`] at a time, with each image alone in
+/// its chunk (ADR-T256-1).
+#[must_use]
+pub fn groups<'i, 'a>(items: &'i [Item<'a>]) -> Vec<&'i [Item<'a>]> {
+    let plain = |item: &Item<'_>| !matches!(item.shape, Shape::Image { .. });
+    items
+        .chunk_by(|a, b| plain(a) && plain(b))
+        .flat_map(|run| run.chunks(CHUNK_LEN))
+        .collect()
+}
+
 impl Chunk {
     /// Monotonic revision bumped whenever this chunk is built or rebuilt.
     #[must_use]
@@ -92,7 +103,7 @@ impl ChunkCache {
     /// Brings the cache in line with `items` (bottom to top), tessellating
     /// only the chunks whose key changed.
     pub fn update(&mut self, items: &[Item<'_>]) -> UpdateStats {
-        let groups: Vec<&[Item<'_>]> = items.chunks(CHUNK_LEN).collect();
+        let groups = groups(items);
         self.chunks.truncate(groups.len());
         let mut dirty_slots = Vec::new();
         let mut dirty_shapes = Vec::new();
@@ -152,8 +163,8 @@ impl ChunkCache {
         let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         let meshes = tessellate_many_at(&shapes, bucket, threads);
         let mut offset = 0;
-        items
-            .chunks(CHUNK_LEN)
+        groups(items)
+            .into_iter()
             .map(|g| {
                 let end = offset + g.len();
                 let chunk = assemble(g, &meshes[offset..end], 0);
@@ -207,5 +218,73 @@ fn assemble(group: &[Item<'_>], parts: &[Mesh], revision: u64) -> Chunk {
         revision,
         bounds: Aabb::from_points(&points),
         mesh,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use draw_core::core::image::{Crop, ImageData};
+    use draw_core::core::palette::ColorId;
+    use draw_core::core::shape::Style;
+
+    use super::*;
+    use crate::background::tests::stored_rgba_png;
+
+    /// T256 AC-1.
+    #[test]
+    fn image_is_alone_in_its_chunk() {
+        // Arrange
+        let line = Shape::Line {
+            a: Vec2::ZERO,
+            b: Vec2::new(5.0, 5.0),
+            style: Style {
+                color: ColorId::INK,
+                width: 2.0,
+            },
+        };
+        let image = Shape::Image {
+            a: Vec2::ZERO,
+            b: Vec2::new(5.0, 5.0),
+            data: ImageData::from_png(stored_rgba_png(1, 1, [9; 4]))
+                .unwrap_or_else(|err| panic!("{err}")),
+            crop: Crop::FULL,
+            dark: false,
+            source: None,
+        };
+        let cases: [(usize, &[usize], &[usize]); 8] = [
+            // How many shapes, which are images, the length of each group.
+            (0, &[], &[]),
+            (64, &[], &[64]),
+            (130, &[], &[64, 64, 2]),
+            (70, &[0], &[1, 64, 5]),
+            (100, &[10], &[10, 1, 64, 25]),
+            (65, &[64], &[64, 1]),
+            (10, &[3, 4], &[3, 1, 1, 5]),
+            (1, &[0], &[1]),
+        ];
+        for (count, images, expected) in cases {
+            let items: Vec<Item<'_>> = (0..count)
+                .map(|i| Item {
+                    id: ShapeId(i as u64),
+                    revision: 1,
+                    shape: if images.contains(&i) { &image } else { &line },
+                })
+                .collect();
+
+            // Act
+            let found = groups(&items);
+
+            // Assert: the lengths, and every shape once in order.
+            let lengths: Vec<usize> = found.iter().map(|group| group.len()).collect();
+            assert_eq!(lengths, expected, "{count} {images:?}");
+            let ids: Vec<ShapeId> = found.iter().flat_map(|g| g.iter()).map(|i| i.id).collect();
+            assert_eq!(ids, items.iter().map(|i| i.id).collect::<Vec<_>>());
+
+            // Assert: the cache has the same chunks.
+            let mut cache = ChunkCache::new();
+            cache.update(&items);
+            assert_eq!(cache.chunks().len(), expected.len());
+            assert_eq!(ChunkCache::recompute(&items).len(), expected.len());
+        }
     }
 }

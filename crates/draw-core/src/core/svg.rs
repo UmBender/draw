@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use crate::core::background::BackgroundImage;
 use crate::core::document::Document;
 use crate::core::geom::{Aabb, Vec2};
+use crate::core::image::{Crop, ImageData};
 use crate::core::palette::{ColorId, Rgba, palette};
 use crate::core::shape::{
     GRID_MAX_CELLS, Shape, TextSlot, arrow_head, grid_axis_labels, grid_cell_rect, grid_lines,
@@ -97,8 +98,17 @@ pub fn to_svg_with_background<'a>(
         y = number(y),
     ));
     let dark = image.is_some_and(BackgroundImage::is_dark);
-    if dark {
+    if dark || writer.dark_images {
         writer.defs.push(DARK_PAPER.to_owned());
+    }
+    for (id, data) in writer.images.iter().enumerate() {
+        writer.defs.push(format!(
+            "<image id=\"image{id}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" \
+             href=\"data:image/png;base64,{}\"/>",
+            data.width(),
+            data.height(),
+            crate::core::background::encode_base64(data.png_bytes()),
+        ));
     }
     if !writer.defs.is_empty() {
         out.push_str("<defs>\n");
@@ -206,6 +216,10 @@ struct Writer<'o, O: Outlines> {
     glyphs: HashMap<(Face, char), Option<(usize, Outline)>>,
     /// The shapes written so far.
     body: String,
+    /// The image of each `image<n>` definition, stored once.
+    images: Vec<ImageData>,
+    /// Whether an image shape is shown as dark paper.
+    dark_images: bool,
 }
 
 impl<'o, O: Outlines> Writer<'o, O> {
@@ -221,6 +235,8 @@ impl<'o, O: Outlines> Writer<'o, O> {
             defs: Vec::new(),
             glyphs: HashMap::new(),
             body: String::new(),
+            images: Vec::new(),
+            dark_images: false,
         }
     }
 
@@ -366,6 +382,21 @@ impl<'o, O: Outlines> Writer<'o, O> {
         ));
     }
 
+    fn arrow(&mut self, a: Vec2, b: Vec2, width: f32, color: Rgba) {
+        let [tip, left, right] = arrow_head(a, b, width);
+        self.line(a, left.lerp(right, 0.5), width, color, "round");
+        self.emit(format_args!(
+            "<polygon points=\"{},{} {},{} {},{}\" fill=\"{}\"/>\n",
+            number(tip.x),
+            number(tip.y),
+            number(left.x),
+            number(left.y),
+            number(right.x),
+            number(right.y),
+            hex(color),
+        ));
+    }
+
     fn shape(&mut self, shape: &Shape) {
         let style = shape.style();
         let width = style.width;
@@ -375,20 +406,7 @@ impl<'o, O: Outlines> Writer<'o, O> {
                 self.stroke(points, widths.as_deref(), width, color);
             }
             Shape::Line { a, b, .. } => self.line(*a, *b, width, color, "round"),
-            Shape::Arrow { a, b, .. } => {
-                let [tip, left, right] = arrow_head(*a, *b, width);
-                self.line(*a, left.lerp(right, 0.5), width, color, "round");
-                self.emit(format_args!(
-                    "<polygon points=\"{},{} {},{} {},{}\" fill=\"{}\"/>\n",
-                    number(tip.x),
-                    number(tip.y),
-                    number(left.x),
-                    number(left.y),
-                    number(right.x),
-                    number(right.y),
-                    hex(color),
-                ));
-            }
+            Shape::Arrow { a, b, .. } => self.arrow(*a, *b, width, color),
             Shape::Rect { a, b, fill, .. } => {
                 let rect = Aabb::from_corners(*a, *b);
                 self.emit(format_args!(
@@ -461,9 +479,44 @@ impl<'o, O: Outlines> Writer<'o, O> {
             Shape::Text {
                 origin, text, size, ..
             } => self.text_block(*origin, text, *size, color),
-            // Images are exported from T256 on.
-            Shape::Image { .. } => {}
+            Shape::Image {
+                a,
+                b,
+                data,
+                crop,
+                dark,
+                ..
+            } => self.image(Aabb::from_corners(*a, *b), data, *crop, *dark),
         }
+    }
+
+    /// The `crop` of the image `data` stretched over `rect`.
+    fn image(&mut self, rect: Aabb, data: &ImageData, crop: Crop, dark: bool) {
+        let stored = self
+            .images
+            .iter()
+            .position(|other| other.png_bytes() == data.png_bytes());
+        let id = stored.unwrap_or_else(|| {
+            self.images.push(data.clone());
+            self.images.len() - 1
+        });
+        self.dark_images |= dark;
+        // The view box is the crop in pixels of the image.
+        let size = Vec2::new(data.width() as f32, data.height() as f32);
+        let (min, max) = (crop.min(), crop.max());
+        self.emit(format_args!(
+            "<svg x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\" \
+             preserveAspectRatio=\"none\"><use xlink:href=\"#image{id}\"{}/></svg>\n",
+            number(rect.min.x),
+            number(rect.min.y),
+            number(rect.width()),
+            number(rect.height()),
+            fixed(min.x * size.x, 4),
+            fixed(min.y * size.y, 4),
+            fixed((max.x - min.x) * size.x, 4),
+            fixed((max.y - min.y) * size.y, 4),
+            if dark { DARK_PAPER_USE } else { "" },
+        ));
     }
 
     /// A stroke: a round polyline, or one segment per pair of points when
@@ -1157,6 +1210,95 @@ mod tests {
         let line = svg.find("<line");
         let rect = svg.rfind("<rect");
         assert!(line < rect, "{svg}");
+    }
+
+    // ---- T256 AC-4: images ---------------------------------------------------
+
+    /// `data` in the box (10, 20) to (50, 50), cropped to its middle half.
+    fn cropped(data: &crate::core::image::ImageData, dark: bool) -> Shape {
+        Shape::Image {
+            a: v(10.0, 20.0),
+            b: v(50.0, 50.0),
+            data: data.clone(),
+            crop: crate::core::image::Crop::new(v(0.25, 0.0), v(0.75, 1.0))
+                .unwrap_or_else(|| panic!("crop")),
+            dark,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn image_is_cropped_in_svg() {
+        // Arrange
+        let data = crate::core::image::testkit::data(4, 3, 200);
+        let b64 = crate::core::background::encode_base64(data.png_bytes());
+
+        for (dark, filter) in [(false, ""), (true, DARK_PAPER_USE)] {
+            // Act
+            let svg = render(&[cropped(&data, dark)]);
+
+            // Assert
+            let stored = format!(
+                "<image id=\"image0\" width=\"4\" height=\"3\" preserveAspectRatio=\"none\" \
+                 href=\"data:image/png;base64,{b64}\"/>\n"
+            );
+            let shown = format!(
+                "<svg x=\"10\" y=\"20\" width=\"40\" height=\"30\" viewBox=\"1 0 2 3\" \
+                 preserveAspectRatio=\"none\"><use xlink:href=\"#image0\"{filter}/></svg>\n"
+            );
+            assert!(is_well_formed(&svg), "{svg}");
+            assert_eq!((count(&svg, &stored), count(&svg, &shown)), (1, 1), "{svg}");
+            assert!(svg.find(&stored) < svg.find("</defs>"), "{svg}");
+            assert!(svg.find("</defs>") < svg.find(&shown), "{svg}");
+            assert!(svg.contains("viewBox=\"-14 -4 88 78\""), "{svg}");
+            assert_eq!(count(&svg, "<filter "), usize::from(dark), "{svg}");
+        }
+    }
+
+    #[test]
+    fn repeated_image_is_stored_once_in_svg() {
+        use crate::core::image::testkit::{data, image_shape};
+
+        // Arrange: equal bytes loaded apart, and another image.
+        let shapes = [
+            image_shape(0.0, 0.0, 40.0, 30.0, &data(4, 3, 200)),
+            cropped(&data(4, 3, 200), true),
+            image_shape(0.0, 0.0, 20.0, 20.0, &data(2, 2, 90)),
+        ];
+
+        // Act, Assert
+        let svg = render(&shapes[..2]);
+        assert_eq!((count(&svg, "<image "), count(&svg, "<use ")), (1, 2));
+        let svg = render(&shapes);
+        assert_eq!((count(&svg, "<image "), count(&svg, "<use ")), (2, 3));
+        assert_eq!(count(&svg, "<use xlink:href=\"#image1\"/>"), 1, "{svg}");
+
+        // Act, Assert: a dark background and a dark image share the filter.
+        let dark = sample_background().with_dark(true);
+        let canvas = Rgba::from_hex(theme::CANVAS);
+        let svg = to_svg_with_background(&shapes, canvas, Some(&dark), &Squares);
+        assert!(is_well_formed(&svg), "{svg}");
+        assert_eq!(count(&svg, "<filter "), 1, "{svg}");
+        assert_eq!(count(&svg, DARK_PAPER_USE), 2, "{svg}");
+    }
+
+    #[test]
+    fn image_keeps_its_place_in_svg() {
+        // Arrange
+        let below = Shape::Line {
+            a: v(0.0, 0.0),
+            b: v(60.0, 60.0),
+            style: style(2.0),
+        };
+        let image = cropped(&crate::core::image::testkit::data(4, 3, 200), false);
+
+        // Act
+        let svg = render(&[below, image, rect(None, None)]);
+
+        // Assert
+        let (line, shown) = (svg.find("<line"), svg.find("xlink:href=\"#image0\""));
+        assert!(line.is_some() && line < shown, "{svg}");
+        assert!(shown < svg.rfind("<rect"), "{svg}");
     }
 
     fn sample_background() -> crate::core::background::BackgroundImage {

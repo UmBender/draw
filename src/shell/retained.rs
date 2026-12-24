@@ -5,8 +5,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use draw_gfx::chunks::{CHUNK_LEN, ChunkCache, Item};
-use draw_gfx::gpu::{Camera as GfxCamera, Gpu};
+use draw_gfx::background::{Picture, image_quad};
+use draw_gfx::chunks::{ChunkCache, Item, groups};
+use draw_gfx::gpu::{Camera as GfxCamera, Gpu, Vertex};
 use draw_gfx::text::{TextCache, TextSpec, for_each_glyph};
 
 use crate::core::camera::Camera;
@@ -29,6 +30,30 @@ struct BufferedChunk<B> {
     count: u32,
 }
 
+/// The image alone in a chunk slot, ready to be drawn.
+#[derive(Debug)]
+struct SlotImage {
+    picture: Picture,
+    vertices: [Vertex; 4],
+    indices: [u32; 6],
+    bounds: Aabb,
+}
+
+impl SlotImage {
+    /// `None` for a shape that is not a finite image.
+    fn of(shape: &Shape) -> Option<Self> {
+        let picture = Picture::of_shape(shape)?;
+        let (vertices, indices) = image_quad(shape)?;
+        let at = |i: usize| Vec2::new(vertices[i].pos[0], vertices[i].pos[1]);
+        Some(Self {
+            picture,
+            bounds: Aabb::from_corners(at(0), at(2)),
+            vertices,
+            indices,
+        })
+    }
+}
+
 /// The chunks of a document, their GPU buffers, its text caches and the
 /// revisions that key them.
 #[derive(Debug)]
@@ -43,6 +68,8 @@ pub struct RetainedScene<B> {
     built_for: Option<(u64, Vec<ShapeId>)>,
     /// Cached text and label quads keyed by synthetic ids, with the dpi built for.
     text: Option<(f32, TextCache)>,
+    /// The image of each chunk slot that holds one (ADR-T256-1).
+    images: Vec<Option<SlotImage>>,
     /// Text-bearing visible shape ids, grouped by chunk slot.
     chunk_text_owners: Vec<Vec<ShapeId>>,
     /// Synthetic `TextCache` ids owned by each visible text-bearing shape.
@@ -63,6 +90,7 @@ impl<B> Default for RetainedScene<B> {
             next_revision: 0,
             built_for: None,
             text: None,
+            images: Vec::new(),
             chunk_text_owners: Vec::new(),
             text_slots: HashMap::new(),
             next_text_id: 0,
@@ -166,7 +194,11 @@ impl<B> RetainedScene<B> {
     fn rebuild_text_owners(&mut self, items: &[Item<'_>]) {
         self.chunk_text_owners.clear();
         let mut live_owners = HashSet::new();
-        for group in items.chunks(CHUNK_LEN) {
+        self.images.clear();
+        for group in groups(items) {
+            // An image is alone in its group.
+            let image = group.first().and_then(|item| SlotImage::of(item.shape));
+            self.images.push(image);
             let mut owners = Vec::new();
             for item in group {
                 if shape_has_text(item.shape) {
@@ -312,6 +344,15 @@ impl<B> RetainedScene<B> {
                     }),
                     None => draws.push(WorldDraw::Feathered(chunk.mesh())),
                 }
+            }
+            if let Some(image) = self.images.get(slot).and_then(Option::as_ref)
+                && image.bounds.intersects(&view)
+            {
+                draws.push(WorldDraw::Image {
+                    picture: &image.picture,
+                    vertices: &image.vertices,
+                    indices: &image.indices,
+                });
             }
             if let (Some(text_cache), Some(owners)) = (text_cache, self.chunk_text_owners.get(slot))
             {
@@ -739,6 +780,60 @@ mod tests {
             .unwrap_or_else(|err| panic!("embedded fonts load: {err}"));
         ctx.set_glyph_atlas(atlas);
         ctx
+    }
+
+    /// T256 AC-1.
+    #[test]
+    fn text_below_an_image_is_drawn_before_it() {
+        use crate::core::image::{Crop, ImageData};
+
+        // Arrange: a text, an image over it and a stroke over both.
+        let mut ctx = text_ctx();
+        let png = crate::shell::export::encode_png(2, 2, &[200; 16])
+            .unwrap_or_else(|err| panic!("{err}"));
+        let shapes = [
+            Shape::Text {
+                origin: Vec2::new(10.0, 20.0),
+                text: "AB".to_owned(),
+                size: 24.0,
+                style: line(0.0).style(),
+            },
+            Shape::Image {
+                a: Vec2::ZERO,
+                b: Vec2::new(90.0, 90.0),
+                data: ImageData::from_png(png).unwrap_or_else(|err| panic!("{err}")),
+                crop: Crop::FULL,
+                dark: false,
+                source: None,
+            },
+            line(0.0),
+        ];
+
+        // Act
+        RetainedScene::new().draw(&mut ctx, &items(&shapes), &[], &Camera::default(), PORT);
+
+        // Assert: glyphs, then the image, then the stroke.
+        let calls = ctx.gpu_mut().take_calls();
+        let image = calls.iter().find_map(|call| match call {
+            GpuCall::CreateTexture { handle, desc } if (desc.width, desc.height) == (2, 2) => {
+                Some(*handle)
+            }
+            _ => None,
+        });
+        assert!(image.is_some(), "the image is uploaded");
+        let mut order = Vec::new();
+        for call in &calls {
+            if let GpuCall::Submit { commands } = call {
+                order.extend(commands.iter().filter_map(|command| match command {
+                    Command::Draw { texture: None, .. } => Some("stroke"),
+                    Command::Draw { texture, .. } if *texture == image => Some("image"),
+                    Command::Draw { .. } => Some("glyphs"),
+                    _ => None,
+                }));
+            }
+        }
+        order.dedup();
+        assert_eq!(order, ["glyphs", "image", "stroke"]);
     }
 
     #[test]

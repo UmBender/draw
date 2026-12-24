@@ -2285,7 +2285,7 @@ fn render_selection<G: Gpu>(
                 .shapes()
                 .filter(|(id, _)| selected.contains(id))
                 .map(|(_, shape)| shape);
-            ctx.draw_shapes(shapes, &camera, extent);
+            ctx.draw_shapes_now(shapes, &camera, extent);
         },
     );
     if render::text_overflowed() {
@@ -3571,6 +3571,7 @@ impl<G: Gpu> CachedFrame<G> {
             .and_then(|map| self.update_overview(ctx, editor, map, dpi));
         let revision = editor.document_revision();
         let mut draw_scene = |ctx: &mut RenderCtx<G>, cam: &Camera, port: Vec2| {
+            ctx.keep_images(editor.document());
             ctx.draw_background_world(editor.background(), cam);
             ctx.draw_underlay(editor, cam, port);
             let zoom_same = scene.is_current(revision, &overlay.hidden);
@@ -3806,6 +3807,7 @@ fn draw_document<G: Gpu>(
     from: usize,
 ) {
     if from == 0 {
+        ctx.keep_images(editor.document());
         ctx.draw_background(editor.background(), camera);
         ctx.draw_underlay(editor, camera, viewport);
     }

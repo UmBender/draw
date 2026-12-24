@@ -1,11 +1,113 @@
 //! GPU texture cache and textured quad helpers for the per-page background
 //! image layer (T228, ADR-T228-1, ADR-T252-1).
 
-use draw_core::core::background::{BackgroundImage, DecodedImage, ImageKey};
+use draw_core::core::background::{
+    BackgroundError, BackgroundImage, DecodedImage, ImageKey, dark_pixel,
+};
 use draw_core::core::camera::Camera;
+use draw_core::core::document::Document;
 use draw_core::core::geom::Aabb;
+use draw_core::core::image::ImageData;
+use draw_core::core::shape::Shape;
 
 use crate::gpu::{Command, CommandOf, Filter, Geometry, Gpu, GpuError, TextureDesc, Vertex};
+
+/// One image to show: of the background or of an image shape (T256).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    /// The PNG and its size.
+    pub data: ImageData,
+    /// Whether it is shown as dark paper.
+    pub dark: bool,
+}
+
+impl Picture {
+    /// The picture of the background of a page.
+    #[must_use]
+    pub fn of_background(background: &BackgroundImage) -> Self {
+        Self {
+            data: background.data().clone(),
+            dark: background.is_dark(),
+        }
+    }
+
+    /// The picture of a finite image shape; `None` for any other shape.
+    #[must_use]
+    pub fn of_shape(shape: &Shape) -> Option<Self> {
+        let Shape::Image { data, dark, .. } = shape else {
+            return None;
+        };
+        shape.is_finite().then(|| Self {
+            data: data.clone(),
+            dark: *dark,
+        })
+    }
+
+    /// What its texture is cached by.
+    #[must_use]
+    pub fn key(&self) -> ImageKey {
+        self.data.key(self.dark)
+    }
+
+    /// The pixels, with dark paper applied.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackgroundError`] if the PNG cannot be decoded.
+    pub fn decode(&self) -> Result<DecodedImage, BackgroundError> {
+        self.data.decode(self.dark)
+    }
+
+    /// The colour shown until it is ready: none for an image with holes.
+    #[must_use]
+    pub fn paper(&self) -> Option<[u8; 4]> {
+        let white = [255; 4];
+        let paper = if self.dark { dark_pixel(white) } else { white };
+        self.data.is_opaque().then_some(paper)
+    }
+}
+
+/// The pictures of a page: the background, then the images from the bottom;
+/// each key once.
+#[must_use]
+pub fn page_pictures(document: &Document) -> Vec<Picture> {
+    let background = document.background().map(Picture::of_background);
+    let images = document
+        .shapes()
+        .filter_map(|(_, shape)| Picture::of_shape(shape));
+    let mut found: Vec<Picture> = Vec::new();
+    for picture in background.into_iter().chain(images) {
+        let key = picture.key();
+        if !found.iter().any(|other| other.key() == key) {
+            found.push(picture);
+        }
+    }
+    found
+}
+
+/// The world-space quad of a finite image shape, with its crop as uv and
+/// white vertices; `None` for any other shape.
+#[must_use]
+pub fn image_quad(shape: &Shape) -> Option<([Vertex; 4], [u32; 6])> {
+    let Shape::Image { a, b, crop, .. } = shape else {
+        return None;
+    };
+    if !shape.is_finite() {
+        return None;
+    }
+    let (mut vertices, indices) = quad(Aabb::from_corners(*a, *b))?;
+    let (min, max) = (crop.min(), crop.max());
+    let corners = [
+        [min.x, min.y],
+        [max.x, min.y],
+        [max.x, max.y],
+        [min.x, max.y],
+    ];
+    for (vertex, uv) in vertices.iter_mut().zip(corners) {
+        vertex.uv = uv;
+    }
+    Some((vertices, indices))
+}
 
 /// One uploaded background texture and the key of its image.
 struct CachedBackground<G: Gpu> {
@@ -67,6 +169,25 @@ impl<G: Gpu> BackgroundLayer<G> {
         }
         self.cached.retain(|entry| entry.key == key);
         Ok(self.get(&key))
+    }
+
+    /// The texture of `picture`, decoded and uploaded if it is missing.
+    /// Drops nothing.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`GpuError`] returned by [`Gpu::create_texture`], and
+    /// answers [`GpuError::Backend`] when the image cannot be decoded.
+    pub fn load(&mut self, gpu: &mut G, picture: &Picture) -> Result<&G::Texture, GpuError> {
+        let key = picture.key();
+        if self.get(&key).is_none() {
+            let image = picture
+                .decode()
+                .map_err(|err| GpuError::Backend(err.to_string()))?;
+            self.put(gpu, &image)?;
+        }
+        self.get(&key)
+            .ok_or_else(|| GpuError::Backend("the image has no texture".to_owned()))
     }
 
     /// The texture of the image with `key`, if it is there.
@@ -201,7 +322,7 @@ pub fn draw_command<G: Gpu>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -250,7 +371,7 @@ mod tests {
     }
 
     /// Minimal valid RGBA8 PNG using an uncompressed stored deflate block.
-    fn stored_rgba_png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
+    pub(crate) fn stored_rgba_png(width: u32, height: u32, fill: [u8; 4]) -> Vec<u8> {
         let mut row = Vec::with_capacity(1 + (width as usize) * 4);
         row.push(0); // filter type None
         for _ in 0..width {
@@ -659,5 +780,61 @@ mod tests {
         layer.retain(&[]);
         assert!(layer.is_empty());
         assert_eq!(gpu.live_textures(), 0);
+    }
+
+    // ---- T256 images ---------------------------------------------------------
+
+    #[test]
+    fn image_quad_has_the_crop_as_uv() {
+        use draw_core::core::image::{Crop, ImageData};
+        use draw_core::core::palette::ColorId;
+        use draw_core::core::shape::{Shape, Style};
+
+        // Arrange
+        let data = ImageData::from_png(stored_rgba_png(4, 2, [1, 2, 3, 255]))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let crop = Crop::new(Vec2::new(0.25, 0.5), Vec2::new(0.75, 1.0));
+        let image = |b: Vec2| Shape::Image {
+            a: Vec2::new(10.0, 20.0),
+            b,
+            data: data.clone(),
+            crop: crop.unwrap_or_else(|| panic!("crop")),
+            dark: true,
+            source: None,
+        };
+
+        // Act
+        let shape = image(Vec2::new(50.0, 80.0));
+        let Some((vertices, indices)) = image_quad(&shape) else {
+            panic!("a finite image has a quad");
+        };
+
+        // Assert
+        let pos = [[10.0, 20.0], [50.0, 20.0], [50.0, 80.0], [10.0, 80.0]];
+        let uv = [[0.25, 0.5], [0.75, 0.5], [0.75, 1.0], [0.25, 1.0]];
+        for (i, vertex) in vertices.iter().enumerate() {
+            for axis in 0..2 {
+                assert!(approx_eq(vertex.pos[axis], pos[i][axis], EPS));
+                assert!(approx_eq(vertex.uv[axis], uv[i][axis], EPS));
+            }
+            assert_eq!(vertex.color, [255; 4]);
+        }
+        assert_eq!(indices, [0, 1, 2, 0, 2, 3]);
+        let picture = Picture::of_shape(&shape).map(|picture| picture.key());
+        assert_eq!(picture, Some(data.key(true)));
+
+        // Assert: nothing for the other shapes.
+        let line = Shape::Line {
+            a: Vec2::ZERO,
+            b: Vec2::new(5.0, 5.0),
+            style: Style {
+                color: ColorId::INK,
+                width: 2.0,
+            },
+        };
+        for other in [line, image(Vec2::new(f32::NAN, 80.0))] {
+            assert!(image_quad(&other).is_none());
+            assert!(Picture::of_shape(&other).is_none());
+        }
     }
 }

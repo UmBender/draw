@@ -1178,12 +1178,12 @@ impl<G: Gpu> RenderCtx<G> {
     }
 
     /// Draws the shape being created with feathered anti-aliased edges,
-    /// falling back to [`Self::draw_preview`] for text blocks.
+    /// falling back to [`Self::draw_preview`] for text blocks and images.
     pub fn draw_feathered_preview(&mut self, shape: &Shape, camera: &Camera) {
         if !shape.is_finite() {
             return;
         }
-        if matches!(shape, Shape::Text { .. }) {
+        if matches!(shape, Shape::Text { .. } | Shape::Image { .. }) {
             self.draw_preview(shape, camera);
             return;
         }
@@ -1428,8 +1428,11 @@ fn draw_shape<G: Gpu>(batch: &mut CtxBatch<'_, G>, shape: &Shape, camera: &Camer
         Shape::Text {
             origin, text, size, ..
         } => draw_text_block(batch, *origin, text, *size, camera, color),
-        // Images are drawn from T256 on.
-        Shape::Image { .. } => {}
+        Shape::Image { .. } => {
+            // What is batched so far lies below the image.
+            batch.flush();
+            batch.sink_mut().ctx.draw_image(shape, camera);
+        }
     }
 }
 
