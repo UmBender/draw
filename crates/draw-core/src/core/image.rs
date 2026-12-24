@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::core::background::{
-    BackgroundError, DecodedImage, ImageKey, dark_pixel, decode_png, is_opaque,
+    BackgroundError, DecodedImage, ImageKey, check_png, dark_pixel, decode_png, is_opaque,
 };
 use crate::core::geom::{Aabb, Vec2};
 
@@ -48,6 +48,32 @@ impl ImageData {
             height,
             opaque: is_opaque(&rgba),
         })
+    }
+
+    /// Keeps `png`, which a file holds, without decoding it: its header and
+    /// the sum of every chunk are checked (ADR-T274-1). An image with an
+    /// alpha channel does not count as opaque.
+    ///
+    /// # Errors
+    ///
+    /// As [`ImageData::from_png`], except that image data with valid sums
+    /// that do not decode are only found by [`ImageData::decode`].
+    pub fn from_stored(png: Vec<u8>) -> Result<Self, BackgroundError> {
+        let (width, height, opaque) = check_png(&png)?;
+        Ok(Self {
+            png: Arc::from(png),
+            width,
+            height,
+            opaque,
+        })
+    }
+
+    /// The same image, known to have no pixel that is not opaque.
+    pub(super) fn known_opaque(self) -> Self {
+        Self {
+            opaque: true,
+            ..self
+        }
     }
 
     /// Width in pixels.
@@ -95,8 +121,14 @@ impl ImageData {
     pub fn decode(&self, dark: bool) -> Result<DecodedImage, BackgroundError> {
         let (width, height, mut rgba) = decode_png(&self.png)?;
         if dark {
+            // A page has long runs of one colour.
+            let (mut light, mut dark) = ([0; 4], dark_pixel([0; 4]));
             for pixel in rgba.as_chunks_mut::<4>().0 {
-                *pixel = dark_pixel(*pixel);
+                if *pixel != light {
+                    light = *pixel;
+                    dark = dark_pixel(light);
+                }
+                *pixel = dark;
             }
         }
         Ok(DecodedImage {
@@ -352,5 +384,80 @@ mod tests {
                 ImageData::from_png(grey_png(width, height, 0));
             assert!(refused.is_err(), "{width} x {height}");
         }
+    }
+
+    // ---- T274 images of a file ----------------------------------------------
+
+    fn png(color: png::ColorType, width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(pixels))
+            .unwrap_or_else(|err| panic!("{err}"));
+        out
+    }
+
+    #[test]
+    fn stored_image_is_checked_without_decoding() {
+        // Arrange, Act, Assert: the same image, and opaque without alpha.
+        let pixels = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        for (color, bytes, opaque) in [
+            (png::ColorType::Grayscale, 1, true),
+            (png::ColorType::Rgb, 3, true),
+            (png::ColorType::GrayscaleAlpha, 2, false),
+            (png::ColorType::Rgba, 4, false),
+        ] {
+            let png = png(color, 3, 1, &pixels[..3 * bytes]);
+            let stored = ImageData::from_stored(png.clone())
+                .unwrap_or_else(|err| panic!("{color:?}: {err}"));
+            assert_eq!(ImageData::from_png(png), Ok(stored.clone()));
+            assert_eq!((stored.width(), stored.height()), (3, 1), "{color:?}");
+            assert_eq!(stored.is_opaque(), opaque, "{color:?}");
+        }
+
+        // Act, Assert: any changed byte and any missing end are found.
+        let whole = grey_png(3, 2, 200);
+        for at in 0..whole.len() {
+            let mut changed = whole.clone();
+            changed[at] ^= 0x10;
+            assert!(ImageData::from_stored(changed).is_err(), "byte {at}");
+            let cut = whole[..at].to_vec();
+            assert!(ImageData::from_stored(cut).is_err(), "cut at {at}");
+        }
+
+        // Act, Assert: the limits are those of a decoded one.
+        for (width, height) in [(MAX_BACKGROUND_SIDE + 1, 1), (1, MAX_BACKGROUND_SIDE + 1)] {
+            let refused = ImageData::from_stored(grey_png(width, height, 0));
+            assert!(
+                matches!(refused, Err(BackgroundError::TooLarge { .. })),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dark_image_equals_dark_pixels() {
+        // Arrange: runs of a colour, and colours that change each pixel.
+        let mut pixels = Vec::new();
+        for i in 0..64_u8 {
+            pixels.extend([i / 8 * 30, 255 - i, i * 3, 255 - i / 16]);
+        }
+        let image = ImageData::from_png(png(png::ColorType::Rgba, 16, 4, &pixels))
+            .unwrap_or_else(|err| panic!("{err}"));
+
+        // Act
+        let dark = image.decode(true).unwrap_or_else(|err| panic!("{err}"));
+
+        // Assert
+        let wanted: Vec<u8> = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&pixel| dark_pixel(pixel))
+            .collect();
+        assert_eq!(dark.rgba, wanted);
     }
 }

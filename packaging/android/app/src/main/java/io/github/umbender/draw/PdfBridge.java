@@ -36,6 +36,9 @@ final class PdfBridge {
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
+    /** Deflates the strips of a page while the worker waits. */
+    private final ExecutorService packers = Executors.newFixedThreadPool(PngWriter.STRIPS);
+
     // The opening the picker is open for; UI thread only.
     private long pickerDoc;
     private File pickerFolder;
@@ -110,7 +113,11 @@ final class PdfBridge {
 
     /** Frees the renderer after the work that is left, and takes no more. */
     void close() {
-        worker.execute(() -> closeRenderer());
+        worker.execute(() -> {
+            closeRenderer();
+            // The worker used them last.
+            packers.shutdown();
+        });
         worker.shutdown();
     }
 
@@ -182,9 +189,7 @@ final class PdfBridge {
                 page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
             }
             try (OutputStream out = new FileOutputStream(target)) {
-                if (!image.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                    throw new IOException("the page cannot be written");
-                }
+                PngWriter.write(image, out, packers);
             }
             report(doc, DONE, "");
         } catch (Exception | OutOfMemoryError e) {

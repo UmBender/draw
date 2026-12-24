@@ -54,8 +54,14 @@ meanwhile.
 In landscape the page is at the left, with room for the working beside it. In
 portrait it fills the width.
 
+A book of hundreds of pages never holds the app
+([[ADR-T274-1 A book of many pages never holds the loop]]): pages are written as
+grey PNG files when they have no colour, a drawing opens without decoding its
+pages, and a long save goes on while the drawings screen shows.
+
 ## Limits
 
+- A change in a large drawing is written up to 30 s later, or when draw is left.
 - Android only: the other platforms cannot open a PDF.
 - Adding PDF pages is not an undo step, and it empties the undo of page
   operations. Delete unwanted pages in the Pages panel.

@@ -10,7 +10,7 @@ use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::{TabletShell, apply_and_report, open_palette};
 use crate::shell::command_palette::PaletteView;
-use crate::shell::drawing_store::DrawingStore;
+use crate::shell::drawing_store::{DrawingStore, LOOP_WAIT};
 use crate::shell::drawings_screen::{RenameField, ScreenRequest, rename_layout};
 use crate::shell::tablet_ui::{ActivePopover, DockControl, DockControlKind};
 use crate::shell::ui_shapes::Icon;
@@ -240,7 +240,8 @@ pub fn refresh(
     if std::mem::take(&mut shell.save_asked)
         && let Some(store) = store.as_deref_mut()
     {
-        store.flush(editor);
+        // A longer save goes on in its thread.
+        store.save_within(editor, LOOP_WAIT);
     }
     let store = store.as_deref();
     let save = SaveState::of(store);
