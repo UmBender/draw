@@ -320,9 +320,10 @@ impl AndroidPlatform {
     }
 
     /// Takes a result of `PdfBridge.java`: it ends the opening of `doc` or
-    /// its page in progress, sends the next page and wakes the shell. A
-    /// document that is no longer open only has its folder removed
-    /// (ADR-T253-1).
+    /// its page in progress and wakes the shell, whose [`Platform::poll_pdf`]
+    /// sends the next page: the pump that calls this holds the runtime, so
+    /// Java cannot be reached from here. A document that is no longer open
+    /// only has its folder removed (ADR-T253-1).
     pub fn deliver_pdf_result(&mut self, doc: u64, code: i32, text: &str) {
         if !self.pdf_requests.is_current(doc) {
             self.remove_pdf_folder(doc);
@@ -346,7 +347,6 @@ impl AndroidPlatform {
             self.pdf_requests.deliver_page(doc, page)
         };
         if delivered {
-            self.send_pdf_page();
             self.schedule_update();
         }
     }
@@ -686,6 +686,8 @@ impl Platform for AndroidPlatform {
     }
 
     fn poll_pdf(&mut self) -> Option<PdfEvent> {
+        // Here and not where the result arrives: see `deliver_pdf_result`.
+        self.send_pdf_page();
         self.pdf_requests.poll()
     }
 
@@ -2313,6 +2315,50 @@ mod tests {
         platform.deliver_pdf_result(doc.get(), 0, "");
         assert_eq!(platform.poll_pdf(), None);
         assert!(folder.join("1-page.png").exists());
+    }
+
+    /// On the tablet only the first page of a PDF arrived. `pump_native` takes
+    /// the runtime out while it delivers results, so a page sent from there
+    /// finds no Java and fails, and so does every page after it.
+    #[test]
+    fn regression_t253_pages_after_the_first_are_sent_by_the_poll() {
+        // Arrange: three pages asked for, the first in progress.
+        let root = TempRoot::new("pdf-next-page");
+        let mut platform = platform_in(&root.0);
+        let doc = open_pdf(&mut platform);
+        platform.deliver_pdf_result(doc.get(), 0, "Lista.pdf\n595 842\n595 842\n595 842");
+        assert!(platform.poll_pdf().is_some());
+        let requests = [0, 1, 2].map(|page| PdfPageRequest {
+            doc,
+            page,
+            scale: PdfScale::Page,
+        });
+        for request in requests {
+            assert_eq!(platform.request_pdf_page(request), Ok(()));
+        }
+
+        for (at, request) in requests.into_iter().enumerate() {
+            assert_eq!(platform.pdf_requests.in_progress(), Some(request));
+
+            // Act: the result arrives inside the pump.
+            platform.update_scheduled = false;
+            platform.deliver_pdf_result(doc.get(), 0, "");
+
+            // Assert: nothing is sent there; the shell wakes and its poll,
+            // outside the pump, sends the next page.
+            assert_eq!(platform.pdf_requests.in_progress(), None);
+            assert!(platform.update_scheduled);
+            let event = platform.poll_pdf();
+            assert!(
+                matches!(&event, Some(PdfEvent::PageReady { request: ready, .. })
+                    if *ready == request),
+                "{event:?}"
+            );
+            assert_eq!(
+                platform.pdf_requests.in_progress(),
+                requests.get(at + 1).copied()
+            );
+        }
     }
 
     /// T253 AC-4: no file of a document outlives it.
