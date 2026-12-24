@@ -114,6 +114,8 @@ All notable changes to draw are listed here. The format follows
 - The eraser has an area, shown as a circle at the tip of the pen, finger
   or mouse: it grows when the hand moves fast and shrinks when it slows
   down, and every shape it touches is erased.
+- Scribbling over something with the pen tool erases it, and the scribble
+  with it. One undo brings it back and leaves the scribble as ink.
 
 ### Changed
 

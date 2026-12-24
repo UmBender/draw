@@ -1,7 +1,7 @@
 ---
 id: T268
 title: Scribble to erase
-status: review
+status: done
 wave: 138
 branch: task/T268-scribble-to-erase
 depends_on: [T117, T267]

@@ -863,7 +863,7 @@ flowchart TD
 | [[T265 Command list for touch]] | ready | T259 | `task/T265-command-list-for-touch` |
 | [[T266 Gesture guide]] | todo | T263, T260 | `task/T266-gesture-guide` |
 | [[T267 Eraser area follows the speed]] | done | T230 | `task/T267-eraser-area-follows-the-speed` |
-| [[T268 Scribble to erase]] | ready | T117, T267 | `task/T268-scribble-to-erase` |
+| [[T268 Scribble to erase]] | done | T117, T267 | `task/T268-scribble-to-erase` |
 | [[T269 Study and exam interview]] | ready | T254 | `task/T269-study-and-exam-interview` |
 | [[T270 Proposal pipeline]] | todo | T269 | `task/T270-proposal-pipeline` |
 | [[T271 Study and exam proposal]] | todo | T269, T270 | `task/T271-study-and-exam-proposal` |
