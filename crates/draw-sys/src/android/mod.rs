@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::future::Future;
+use std::path::PathBuf;
 
 use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 
@@ -18,12 +19,16 @@ pub mod input;
 pub mod jni;
 pub mod keymap;
 pub mod lifecycle;
+pub mod pdf;
 pub mod storage;
 
 use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::ime::{ImeEvent, ImeState};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
+use self::pdf::{
+    PdfError, PdfEvent, PdfFailure, PdfId, PdfJob, PdfOpen, PdfPageRequest, PdfRequests,
+};
 use self::storage::{
     AndroidPaths, FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests,
     FileResult, SafQueue,
@@ -88,6 +93,7 @@ pub struct AndroidPlatform {
     paths: Option<AndroidPaths>,
     saf_queue: SafQueue,
     file_requests: FileRequests,
+    pdf_requests: PdfRequests,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -308,6 +314,111 @@ impl AndroidPlatform {
         self.schedule_update();
     }
 
+    /// Takes a result of `PdfBridge.java`: it ends the opening of `doc` or
+    /// its page in progress, sends the next page and wakes the shell. A
+    /// document that is no longer open only has its folder removed
+    /// (ADR-T253-1).
+    pub fn deliver_pdf_result(&mut self, doc: u64, code: i32, text: &str) {
+        if !self.pdf_requests.is_current(doc) {
+            self.remove_pdf_folder(doc);
+            return;
+        }
+        let delivered = if self.pdf_requests.is_opening(doc) {
+            let open = PdfOpen::from_code(code, text);
+            if !matches!(open, PdfOpen::Done(_)) {
+                self.remove_pdf_folder(doc);
+            }
+            self.pdf_requests.deliver_open(doc, open)
+        } else {
+            let path = self
+                .pdf_requests
+                .in_progress()
+                .and_then(|request| self.pdf_page_path(request));
+            let page = match path {
+                Some(path) if code == 0 => Ok(path),
+                _ => Err(PdfFailure::from_code(code, text)),
+            };
+            self.pdf_requests.deliver_page(doc, page)
+        };
+        if delivered {
+            self.send_pdf_page();
+            self.schedule_update();
+        }
+    }
+
+    /// Makes the folder of `doc`, the only one in the folder of the PDF files,
+    /// and on Android opens the picker.
+    fn start_pdf(&self, doc: PdfId) -> Result<(), PdfError> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Err(PdfError::Write("no storage folder".to_owned()));
+        };
+        let pdf_dir = paths.pdf_dir();
+        let folder = pdf_dir.join(doc.get().to_string());
+        // Usually there is nothing to remove; a real problem shows up below.
+        let _ = fs::remove_dir_all(&pdf_dir);
+        fs::create_dir_all(&folder).map_err(|err| PdfError::Write(err.to_string()))?;
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            let sent = java
+                .zip(folder.to_str())
+                .is_some_and(|(java, folder)| java.open_pdf(doc.get(), folder));
+            if !sent {
+                return Err(PdfError::Launch);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends the next page that waits, unless one is in progress. A page that
+    /// Java does not take fails, and the one after it goes.
+    fn send_pdf_page(&mut self) {
+        while let Some(job) = self.pdf_requests.next_page() {
+            if self.start_pdf_page(job) {
+                return;
+            }
+            let failure = PdfFailure::Other("Android did not draw the page".to_owned());
+            self.pdf_requests
+                .deliver_page(job.request.doc.get(), Err(failure));
+        }
+    }
+
+    /// Hands `job` to `DrawActivity`; without Java it stays in progress.
+    /// Returns whether it started.
+    fn start_pdf_page(&self, job: PdfJob) -> bool {
+        let Some(path) = self.pdf_page_path(job.request) else {
+            return false;
+        };
+        #[cfg(target_os = "android")]
+        let started = self
+            .runtime
+            .as_ref()
+            .and_then(|rt| rt.java.as_ref())
+            .zip(path.to_str())
+            .is_some_and(|(java, path)| java.render_pdf_page(job, path));
+        #[cfg(not(target_os = "android"))]
+        let started = path.file_name().is_some();
+        started
+    }
+
+    /// The file of a page; `None` without storage folders.
+    fn pdf_page_path(&self, request: PdfPageRequest) -> Option<PathBuf> {
+        let folder = self
+            .paths
+            .as_ref()?
+            .pdf_dir()
+            .join(request.doc.get().to_string());
+        Some(folder.join(request.file_name()))
+    }
+
+    /// Removes the files of the document `doc`, if there are any.
+    fn remove_pdf_folder(&self, doc: u64) {
+        if let Some(paths) = self.paths.as_ref() {
+            // A folder that stays behind goes with the next opening.
+            let _ = fs::remove_dir_all(paths.pdf_dir().join(doc.to_string()));
+        }
+    }
+
     /// Writes the bytes of the request `id` to an empty outbox and, on
     /// Android, hands the file to `DrawActivity`.
     fn start_file_request(
@@ -478,6 +589,42 @@ impl Platform for AndroidPlatform {
     fn poll_file_result(&mut self) -> Option<FileResult> {
         self.file_requests.poll()
     }
+
+    fn open_pdf(&mut self) -> Result<PdfId, PdfError> {
+        let doc = self.pdf_requests.begin_open()?;
+        if let Err(err) = self.start_pdf(doc) {
+            self.pdf_requests.abort(doc);
+            self.remove_pdf_folder(doc.get());
+            return Err(err);
+        }
+        Ok(doc)
+    }
+
+    fn request_pdf_page(&mut self, request: PdfPageRequest) -> Result<(), PdfError> {
+        self.pdf_requests.request_page(request)?;
+        self.send_pdf_page();
+        if self.pdf_requests.in_progress().is_none() {
+            // The page failed at once, and no result will wake the shell.
+            self.schedule_update();
+        }
+        Ok(())
+    }
+
+    fn poll_pdf(&mut self) -> Option<PdfEvent> {
+        self.pdf_requests.poll()
+    }
+
+    fn close_pdf(&mut self, doc: PdfId) {
+        if !self.pdf_requests.close(doc) {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(java) = self.runtime.as_ref().and_then(|rt| rt.java.as_ref()) {
+            java.close_pdf(doc.get());
+        }
+        // A page still being drawn has its folder removed when it arrives.
+        self.remove_pdf_folder(doc.get());
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -604,6 +751,25 @@ mod native_entry {
         });
     }
 
+    // TEST: failures_have_a_reason
+    unsafe extern "C" fn pdf_result(
+        env: *mut JNIEnv,
+        _class: JObject,
+        doc: i64,
+        code: i32,
+        text: JObject,
+    ) {
+        // TEST: failures_have_a_reason
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let text = unsafe { jni::read_string(env, text) };
+        push_to_current(NativeCmd::PdfResult {
+            // No document has the id 0.
+            doc: u64::try_from(doc).unwrap_or(0),
+            code,
+            text,
+        });
+    }
+
     // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
     unsafe extern "C" fn ime_commit(env: *mut JNIEnv, _class: JObject, text: JObject) {
         // TEST: ime_commit_portuguese_accents_emits_chars_without_keys
@@ -679,6 +845,11 @@ mod native_entry {
                 c"(JILjava/lang/String;)V",
                 file_result as *const c_void,
             ),
+            row(
+                c"nativePdfResult",
+                c"(JILjava/lang/String;)V",
+                pdf_result as *const c_void,
+            ),
         ];
         // TEST: draw_activity_uses_only_stock_sdk_and_declares_natives
         // SAFETY: caller guarantees `activity`, whose `env` is this thread's;
@@ -697,6 +868,12 @@ mod native_entry {
         FileResult {
             id: u64,
             outcome: FileOutcome,
+        },
+        /// How the opening or a page of a PDF ended (ADR-T253-1).
+        PdfResult {
+            doc: u64,
+            code: i32,
+            text: String,
         },
         RedrawNeeded,
         InitWindow {
@@ -973,6 +1150,9 @@ mod native_entry {
                     }
                     NativeCmd::FileResult { id, outcome } => {
                         self.deliver_file_result(id, outcome);
+                    }
+                    NativeCmd::PdfResult { doc, code, text } => {
+                        self.deliver_pdf_result(doc, code, &text);
                     }
                     NativeCmd::RedrawNeeded => {
                         let _ = self.push_cmd(AppCmd::RedrawNeeded);
@@ -1469,6 +1649,7 @@ mod tests {
     use std::path::Path;
 
     use super::lifecycle::{AppCmd, ContentRect, SafeInsets, SurfaceAction};
+    use super::pdf::{PdfError, PdfEvent, PdfFailure, PdfId, PdfPageRequest, PdfScale};
     use super::storage::{
         FileOutcome, FileRequest, FileRequestError, FileResult, FileTarget, SafMimeType,
     };
@@ -1885,6 +2066,180 @@ mod tests {
                 .request_file(png_request(FileTarget::Folder, b"a"))
                 .is_ok()
         );
+    }
+
+    /// A platform whose files folder is `root`.
+    fn platform_in(root: &Path) -> AndroidPlatform {
+        let mut platform = AndroidPlatform::new();
+        platform.set_paths(TempRoot::paths(root));
+        platform
+    }
+
+    fn open_pdf(platform: &mut AndroidPlatform) -> PdfId {
+        platform
+            .open_pdf()
+            .unwrap_or_else(|err| panic!("the opening was refused: {err}"))
+    }
+
+    fn write_file(path: &Path) {
+        fs::write(path, b"png").unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    }
+
+    /// T253 AC-2: Rust makes the folder of a document and names its pages.
+    #[test]
+    fn pdf_page_files_live_in_the_folder_of_the_document() {
+        // Arrange: a document left there by an earlier run.
+        let root = TempRoot::new("pdf-pages");
+        let pdf_dir = root.0.join("cache").join("pdf");
+        assert_eq!(TempRoot::paths(&root.0).pdf_dir(), pdf_dir);
+        let leftover = pdf_dir.join("leftover");
+        fs::create_dir_all(&leftover).unwrap_or_else(|err| panic!("{}: {err}", leftover.display()));
+        write_file(&leftover.join("0-page.png"));
+
+        // Act and Assert: without a folder nothing opens.
+        let blocked = root.0.join("not-a-folder");
+        write_file(&blocked);
+        let mut platform = AndroidPlatform::new();
+        let without_paths = platform.open_pdf();
+        assert!(
+            matches!(without_paths, Err(PdfError::Write(_))),
+            "{without_paths:?}"
+        );
+        platform.set_paths(TempRoot::paths(&blocked));
+        let without_folder = platform.open_pdf();
+        assert!(
+            matches!(without_folder, Err(PdfError::Write(_))),
+            "{without_folder:?}"
+        );
+        assert_eq!(platform.poll_pdf(), None);
+
+        // Act and Assert: only the new document is there.
+        platform.set_paths(TempRoot::paths(&root.0));
+        let doc = open_pdf(&mut platform);
+        assert_eq!(names_in(&pdf_dir), [doc.get().to_string()]);
+
+        // A second opening is refused and touches no file.
+        let folder = pdf_dir.join(doc.get().to_string());
+        write_file(&folder.join("document.pdf"));
+        assert_eq!(platform.open_pdf(), Err(PdfError::Busy));
+        assert_eq!(names_in(&folder), ["document.pdf"]);
+
+        // The opening ends and wakes the shell.
+        platform.update_scheduled = false;
+        platform.deliver_pdf_result(doc.get(), 0, "Lista.pdf\n595 842\n595 842");
+        assert!(platform.update_scheduled);
+        let event = platform.poll_pdf();
+        assert!(
+            matches!(&event, Some(PdfEvent::Opened { doc: id, info })
+                if *id == doc && info.pages.len() == 2),
+            "{event:?}"
+        );
+
+        // Each result answers the page in progress and starts the next one.
+        let asked = [
+            (0, PdfScale::Preview, "0-preview.png"),
+            (1, PdfScale::Page, "1-page.png"),
+        ]
+        .map(|(page, scale, file)| (PdfPageRequest { doc, page, scale }, folder.join(file)));
+        for (request, _) in &asked {
+            assert_eq!(platform.request_pdf_page(*request), Ok(()));
+        }
+        for (request, path) in asked {
+            assert_eq!(platform.poll_pdf(), None);
+            write_file(&path);
+            platform.update_scheduled = false;
+            platform.deliver_pdf_result(doc.get(), 0, "");
+            assert!(platform.update_scheduled);
+            assert!(path.exists());
+            assert_eq!(
+                platform.poll_pdf(),
+                Some(PdfEvent::PageReady { request, path })
+            );
+        }
+
+        // A page that fails says why; a result nobody waits for does nothing.
+        let request = PdfPageRequest {
+            doc,
+            page: 0,
+            scale: PdfScale::Page,
+        };
+        assert_eq!(platform.request_pdf_page(request), Ok(()));
+        platform.deliver_pdf_result(doc.get(), 4, "");
+        assert_eq!(
+            platform.poll_pdf(),
+            Some(PdfEvent::PageFailed {
+                request,
+                failure: PdfFailure::Damaged,
+            })
+        );
+        platform.deliver_pdf_result(doc.get(), 0, "");
+        assert_eq!(platform.poll_pdf(), None);
+        assert!(folder.join("1-page.png").exists());
+    }
+
+    /// T253 AC-4: no file of a document outlives it.
+    #[test]
+    fn closing_a_pdf_removes_its_files() {
+        // Arrange: a document with a page in progress.
+        let root = TempRoot::new("pdf-close");
+        let pdf_dir = root.0.join("cache").join("pdf");
+        let mut platform = platform_in(&root.0);
+        let doc = open_pdf(&mut platform);
+        let folder = pdf_dir.join(doc.get().to_string());
+        write_file(&folder.join("document.pdf"));
+        platform.deliver_pdf_result(doc.get(), 0, "Lista.pdf\n595 842");
+        assert!(platform.poll_pdf().is_some());
+        assert_eq!(
+            platform.request_pdf_page(PdfPageRequest {
+                doc,
+                page: 0,
+                scale: PdfScale::Page,
+            }),
+            Ok(())
+        );
+
+        // Act
+        platform.close_pdf(doc);
+
+        // Assert
+        assert!(!folder.exists());
+        assert_eq!(platform.poll_pdf(), None);
+
+        // The page in progress is written after the close, while a newer
+        // document is open: only the folder of the old one goes.
+        let newer = open_pdf(&mut platform);
+        let newer_folder = pdf_dir.join(newer.get().to_string());
+        write_file(&newer_folder.join("document.pdf"));
+        fs::create_dir_all(&folder).unwrap_or_else(|err| panic!("{}: {err}", folder.display()));
+        write_file(&folder.join("0-page.png"));
+        platform.update_scheduled = false;
+        platform.deliver_pdf_result(doc.get(), 0, "");
+        assert!(!folder.exists());
+        assert!(!platform.update_scheduled);
+        assert_eq!(platform.poll_pdf(), None);
+
+        // Closing the old one again leaves the newer one alone.
+        platform.close_pdf(doc);
+        assert_eq!(names_in(&newer_folder), ["document.pdf"]);
+        assert_eq!(platform.open_pdf(), Err(PdfError::Busy));
+        platform.close_pdf(newer);
+        assert!(!newer_folder.exists());
+
+        // An opening that does not end well leaves nothing either.
+        for code in [1, 2, 3, 4] {
+            let doc = open_pdf(&mut platform);
+            let folder = pdf_dir.join(doc.get().to_string());
+            write_file(&folder.join("document.pdf"));
+            platform.deliver_pdf_result(doc.get(), code, "");
+            assert!(!folder.exists(), "code {code}");
+            let event = platform.poll_pdf();
+            let ended = if code == 1 {
+                event == Some(PdfEvent::OpenCancelled { doc })
+            } else {
+                matches!(&event, Some(PdfEvent::OpenFailed { doc: id, .. }) if *id == doc)
+            };
+            assert!(ended, "code {code}: {event:?}");
+        }
     }
 
     #[test]

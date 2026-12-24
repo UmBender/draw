@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use crate::android::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest};
 use crate::android::storage::{FileRequest, FileRequestError, FileRequestId, FileResult};
 
 /// A seat device of a Wayland seat.
@@ -452,6 +453,37 @@ pub trait Platform {
     fn poll_file_result(&mut self) -> Option<FileResult> {
         None
     }
+
+    /// Lets the person choose a PDF and opens it (ADR-T253-1). How it ends
+    /// comes later, from [`Platform::poll_pdf`]. One document is open at a
+    /// time, until [`Platform::close_pdf`].
+    ///
+    /// # Errors
+    /// The reason the opening did not start; always
+    /// [`PdfError::Unsupported`] on desktop platforms.
+    fn open_pdf(&mut self) -> Result<PdfId, PdfError> {
+        Err(PdfError::Unsupported)
+    }
+
+    /// Asks for one page of the open document as a PNG file. The page comes
+    /// later, from [`Platform::poll_pdf`].
+    ///
+    /// # Errors
+    /// The reason the page cannot be asked for; always
+    /// [`PdfError::Unsupported`] on desktop platforms.
+    fn request_pdf_page(&mut self, _request: PdfPageRequest) -> Result<(), PdfError> {
+        Err(PdfError::Unsupported)
+    }
+
+    /// Pops the oldest event of a PDF; defaults to `None` on desktop
+    /// platforms.
+    fn poll_pdf(&mut self) -> Option<PdfEvent> {
+        None
+    }
+
+    /// Closes a PDF, open or opening: drops the pages that wait and removes
+    /// its files. Does nothing for another document and on desktop platforms.
+    fn close_pdf(&mut self, _doc: PdfId) {}
 }
 
 #[cfg(test)]
@@ -607,6 +639,32 @@ mod tests {
             assert_eq!(answer, Err(FileRequestError::Unsupported));
             assert_eq!(platform.poll_file_result(), None);
         }
+    }
+
+    /// T253 AC-1: a desktop platform refuses PDF requests and has no events.
+    #[test]
+    fn platform_pdf_defaults_are_no_ops() {
+        use crate::android::pdf::{PdfError, PdfPageRequest, PdfRequests, PdfScale};
+
+        // Arrange
+        let mut platform = Bare;
+        let doc = PdfRequests::new()
+            .begin_open()
+            .unwrap_or_else(|err| panic!("the opening was refused: {err}"));
+
+        // Act
+        let open = platform.open_pdf();
+        let page = platform.request_pdf_page(PdfPageRequest {
+            doc,
+            page: 0,
+            scale: PdfScale::Page,
+        });
+        platform.close_pdf(doc);
+
+        // Assert
+        assert_eq!(open, Err(PdfError::Unsupported));
+        assert_eq!(page, Err(PdfError::Unsupported));
+        assert_eq!(platform.poll_pdf(), None);
     }
 
     #[test]

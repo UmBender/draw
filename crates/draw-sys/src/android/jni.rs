@@ -14,6 +14,7 @@ use super::ime::{
     JNI_NEW_STRING, JNI_REGISTER_NATIVES, JNI_VM_ATTACH_CURRENT_THREAD,
     JNI_VM_DETACH_CURRENT_THREAD,
 };
+use super::pdf::PdfJob;
 use super::storage::FileTarget;
 
 /// `JNI_OK`.
@@ -232,6 +233,9 @@ pub struct JavaActivity {
     restart_ime: *mut c_void,
     send_file: *mut c_void,
     leave: *mut c_void,
+    open_pdf: *mut c_void,
+    render_pdf_page: *mut c_void,
+    close_pdf: *mut c_void,
 }
 
 impl JavaActivity {
@@ -266,6 +270,9 @@ impl JavaActivity {
             restart_ime: null_mut(),
             send_file: null_mut(),
             leave: null_mut(),
+            open_pdf: null_mut(),
+            render_pdf_page: null_mut(),
+            close_pdf: null_mut(),
         };
         java.set_ime_visible = java.method(c"setImeVisible", c"(Z)V")?;
         java.restart_ime = java.method(c"restartIme", c"()V")?;
@@ -274,6 +281,9 @@ impl JavaActivity {
             c"(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
         )?;
         java.leave = java.method(c"leave", c"()V")?;
+        java.open_pdf = java.method(c"openPdf", c"(JLjava/lang/String;)V")?;
+        java.render_pdf_page = java.method(c"renderPdfPage", c"(JIIILjava/lang/String;)V")?;
+        java.close_pdf = java.method(c"closePdf", c"(J)V")?;
         Some(java)
     }
 
@@ -371,6 +381,62 @@ impl JavaActivity {
             unsafe { delete_local(self.env, string) };
         }
         sent
+    }
+
+    /// Calls `method`, which takes `args` and then the string `path`. Returns
+    /// whether it threw no exception.
+    fn call_with_path(&self, method: *mut c_void, mut args: Vec<JValue>, path: &str) -> bool {
+        // TEST: android_pdf_reports_failures_by_kind
+        // SAFETY: `env` belongs to this attached thread, and every call here
+        // clears its exceptions.
+        let path = unsafe { new_string(self.env, path) };
+        if path.is_null() {
+            return false;
+        }
+        args.push(JValue { object: path });
+        let called = self.call(method, &args);
+        // TEST: jni_slots_match_the_jni_specification
+        // SAFETY: made above on this thread and not used after this.
+        unsafe { delete_local(self.env, path) };
+        called
+    }
+
+    /// Asks the activity for a PDF, to be copied into `folder` and opened as
+    /// `doc`. Returns whether it accepted; the result comes later through
+    /// `nativePdfResult`.
+    #[must_use]
+    pub fn open_pdf(&self, doc: u64, folder: &str) -> bool {
+        i64::try_from(doc)
+            .is_ok_and(|doc| self.call_with_path(self.open_pdf, vec![JValue { long: doc }], folder))
+    }
+
+    /// Asks the activity to draw one page of an open PDF to the PNG file
+    /// `path`. Returns whether it accepted; the result comes later through
+    /// `nativePdfResult`.
+    #[must_use]
+    pub fn render_pdf_page(&self, job: PdfJob, path: &str) -> bool {
+        let Ok(doc) = i64::try_from(job.request.doc.get()) else {
+            return false;
+        };
+        let (Ok(page), Ok(width), Ok(height)) = (
+            i32::try_from(job.request.page),
+            i32::try_from(job.width),
+            i32::try_from(job.height),
+        ) else {
+            return false;
+        };
+        let args = vec![
+            JValue { long: doc },
+            JValue { int: page },
+            JValue { int: width },
+            JValue { int: height },
+        ];
+        self.call_with_path(self.render_pdf_page, args, path)
+    }
+
+    /// Asks the activity to close the PDF `doc`, which gives no result.
+    pub fn close_pdf(&self, doc: u64) -> bool {
+        i64::try_from(doc).is_ok_and(|doc| self.call(self.close_pdf, &[JValue { long: doc }]))
     }
 }
 
