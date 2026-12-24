@@ -1,8 +1,8 @@
 ---
 id: T274
 title: Books of many pages
-status: review
-wave: 130
+status: done
+wave: 139
 branch: task/T274-books-of-many-pages
 depends_on: [T254]
 adrs: ["[[ADR-T274-1 A book of many pages never holds the loop]]"]

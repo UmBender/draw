@@ -240,3 +240,4 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 229 | [[ADR-T258-1 Photos arrive as one PNG file at a time]] | accepted | decision | 0014, T242-1, T253-1 | — |
 | 230 | [[ADR-T267-1 The shell measures the speed of the eraser]] | accepted | decision | 0003, 0006, T08-1, T21-2, T230-1 | amends T230-1 |
 | 231 | [[ADR-T268-1 A dense back-and-forth pen stroke erases]] | accepted | decision | 0003, 0005, T107-1, T109-1, T117-1, T255-1 | — |
+| 232 | [[ADR-T274-1 A book of many pages never holds the loop]] | accepted | decision | T240-1, T252-1, T253-1 | amends T94-1, T240-1, T252-1, T253-1 |

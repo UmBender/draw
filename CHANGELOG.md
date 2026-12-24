@@ -134,6 +134,9 @@ All notable changes to draw are listed here. The format follows
 
 ### Fixed
 
+- On Android, a drawing of hundreds of PDF pages no longer closes draw when
+  the drawings screen opens. It opens, saves and turns pages much faster,
+  and a PDF converts several times faster.
 - On Android, all the chosen pages of a PDF join the drawing: only the
   first one arrived.
 - `draw.exe` shows its frames: the window stayed blank on Windows, as
