@@ -173,12 +173,8 @@ impl Crop {
     #[must_use]
     pub fn shown_box(self, whole: Aabb) -> Aabb {
         let size = Vec2::new(whole.max.x - whole.min.x, whole.max.y - whole.min.y);
-        let at = |part: Vec2| {
-            Vec2::new(
-                whole.min.x + size.x * part.x,
-                whole.min.y + size.y * part.y,
-            )
-        };
+        let at =
+            |part: Vec2| Vec2::new(whole.min.x + size.x * part.x, whole.min.y + size.y * part.y);
         Aabb {
             min: at(self.min),
             max: at(self.max),

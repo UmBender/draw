@@ -205,7 +205,7 @@ crop is open, right after `renaming`; `back` drops a stale crop first, then clos
 - [x] tests — `test(T257): …`
 - [x] models — `feat(T257): …`
 - [x] behaviour — `feat(T257): …`
-- [ ] quality — `chore(T257): …`
+- [x] quality — `chore(T257): …`
 - [ ] docs — `docs(T257): …`
 
 ## Learning path
@@ -239,3 +239,7 @@ No tutorial: modes of the shell and shared images were already taught.
 - 2026-12-24 — Behaviour: all tests green. `CropEdit` has one more private field,
   `gap`, the least side of the drag, fixed at the press. Left for the quality
   step: fmt, clippy and `scripts/check.sh`.
+- 2026-12-24 — Quality: `scripts/check.sh` green. `dispatch_with_shell` hands the route
+  to `serve_route`. Two clippy lints inside the tests stopped the gate, fixed without
+  touching an assertion: a needless `clone` of a `Command` in `image_edit.rs`, and an
+  `expect(clippy::too_many_lines)` on the table of the image bar in `tablet_ui.rs`.

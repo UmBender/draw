@@ -579,7 +579,21 @@ pub fn selection_control_is_active(
         SelectionControlKind::DarkPaper => image_edit::selected_image(editor)
             .and_then(|id| editor.document().get(id))
             .is_some_and(|shape| matches!(shape, Shape::Image { dark: true, .. })),
-        _ => false,
+        SelectionControlKind::Duplicate
+        | SelectionControlKind::Copy
+        | SelectionControlKind::Cut
+        | SelectionControlKind::Lock
+        | SelectionControlKind::Crop
+        | SelectionControlKind::Delete
+        | SelectionControlKind::Color(_)
+        | SelectionControlKind::Paste
+        | SelectionControlKind::SelectAll
+        | SelectionControlKind::Raise
+        | SelectionControlKind::Lower
+        | SelectionControlKind::ToTop
+        | SelectionControlKind::ToBottom
+        | SelectionControlKind::Align(_)
+        | SelectionControlKind::Distribute(_) => false,
     }
 }
 
@@ -2755,7 +2769,12 @@ fn route_page_buttons(
 }
 
 /// Draws a centred ASCII label inside `rect`.
-pub(crate) fn draw_centered_text<G: Gpu>(ctx: &mut RenderCtx<G>, label: &str, rect: Aabb, color: Color) {
+pub(crate) fn draw_centered_text<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    label: &str,
+    rect: Aabb,
+    color: Color,
+) {
     let size = ui_text::measure(label, LABEL_TEXT_PX);
     let x = rect.center().x - size.width * 0.5;
     let y = rect.center().y + size.offset_y * 0.5;
@@ -5012,6 +5031,7 @@ mod tests {
 
     /// T257 AC-4.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one table of the bar and its routes")]
     fn image_selection_bar_has_its_own_actions() {
         use crate::shell::image_edit::testkit::{add_image, editor_with_image};
 

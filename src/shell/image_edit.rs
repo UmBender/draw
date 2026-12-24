@@ -92,12 +92,12 @@ impl CropEdit {
 
     /// Starts dragging `side`, whose handle is at `handle`, from `pos`.
     fn grab(&mut self, side: Side, handle: Vec2, pos: Vec2) {
-        let (off, size) = match side {
+        let (off, span) = match side {
             Side::Left | Side::Right => (pos.x - handle.x, self.crop.max().x - self.crop.min().x),
             Side::Top | Side::Bottom => (pos.y - handle.y, self.crop.max().y - self.crop.min().y),
         };
         self.drag = Some((side, off));
-        self.gap = MIN_CROP.min(size);
+        self.gap = MIN_CROP.min(span);
     }
 
     /// Moves the dragged side under the pointer at `pos`, over the image shown
@@ -224,10 +224,7 @@ pub fn layout(
     let buttons = sizes.map(|(kind, w)| {
         let min = Vec2::new(left, corner.y + BAR_GAP_DP);
         left += w + BAR_GAP_DP;
-        (
-            kind,
-            Aabb::from_corners(min, min + Vec2::new(w, BUTTON_DP)),
-        )
+        (kind, Aabb::from_corners(min, min + Vec2::new(w, BUTTON_DP)))
     });
     Some(CropLayout {
         whole,
@@ -318,7 +315,16 @@ pub fn handle(
         InputEvent::KeyDown {
             key: Key::Enter, ..
         } => CropButton::Done,
-        _ => return false,
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyDown { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_)
+        | InputEvent::Resize { .. } => return false,
     };
     match button {
         CropButton::Cancel => *crop = None,
@@ -811,7 +817,7 @@ mod tests {
             assert!(!rig.edit().is_stale(&rig.editor));
 
             // Act
-            assert!(rig.editor.apply(command.clone()), "{command:?}");
+            assert!(rig.editor.apply(command), "{command:?}");
 
             // Assert
             let viewport = rig.editor.viewport();

@@ -3019,7 +3019,16 @@ fn watch_locked_tap(
             button: PointerButton::Left,
             ..
         } => shell.lock_press.take().map(|(id, _)| id),
-        _ => None,
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyDown { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_)
+        | InputEvent::Resize { .. } => None,
     }
 }
 
@@ -3103,10 +3112,7 @@ pub fn dispatch_with_shell(
 
     // The window and the view still reach the editor.
     if shell.crop.is_some()
-        && !matches!(
-            event,
-            InputEvent::Resize { .. } | InputEvent::Scroll { .. }
-        )
+        && !matches!(event, InputEvent::Resize { .. } | InputEvent::Scroll { .. })
     {
         let metrics = TouchMetrics::for_dpi(shell.dpi);
         return image_edit::handle(&mut shell.crop, editor, shell.insets, metrics, &event);
@@ -3134,6 +3140,17 @@ pub fn dispatch_with_shell(
     );
     // Opening the menu writes what waits, so *Saved* is true when shown.
     shell.save_asked |= !was_open && shell.ui.popover == ActivePopover::Drawing;
+    serve_route(editor, shell, route, effects)
+}
+
+/// Does what [`tablet_ui::route`] decided for an event. Returns whether the
+/// view needs a redraw.
+fn serve_route(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    route: TabletRoute,
+    effects: &mut Vec<Effect>,
+) -> bool {
     match route {
         TabletRoute::Forward(ev) => {
             shell.canvas_pressed |= matches!(
