@@ -9,6 +9,7 @@ pub mod command_palette;
 pub mod crash;
 pub mod diag;
 pub mod drawing_store;
+pub mod drawings;
 pub mod export;
 pub mod export_menu;
 pub mod file;

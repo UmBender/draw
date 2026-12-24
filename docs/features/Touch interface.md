@@ -146,6 +146,12 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   change and when the app is paused, and it opens again at the next start
   ([[ADR-T240-1 The open drawing is always in a file]]). A pan or zoom alone is
   written only on pause and on exit.
+- The drawings have names, and can be listed, renamed, duplicated, deleted to a
+  trash folder kept for 30 days, and switched (`src/shell/drawings.rs`,
+  `DrawingStore::switch`), but no screen offers it yet: [[T247 Drawings screen]]
+  is the first caller. A new drawing is called by the UTC day, as in
+  `Drawing 22 Dec.draw`. See
+  [[ADR-T246-1 A drawing is named by its file and deleted to a trash folder]].
 - A message does not offer **Share** yet, and clipboard copies show none
   ([[T241 Result messages]]).
 - On Windows with `--tablet-ui` there is no timed wake, so a message goes away
