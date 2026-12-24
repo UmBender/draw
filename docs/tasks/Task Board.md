@@ -391,6 +391,7 @@ flowchart TD
   T226 --> T231
   T228 --> T232[T232 Stroke times and session mode]
   T229 --> T232
+  T264 --> T232
   T228 --> T233[T233 PDF pages as backgrounds]
   T227 --> T233
   T229 --> T234[T234 Android rotation and EGL surface resize]
@@ -827,7 +828,7 @@ flowchart TD
 | [[T229 Android platform]] | done | T227 | `task/T229-android-platform` |
 | [[T230 Touch and pen input on Android]] | done | T229, T226 | `task/T230-touch-and-pen-input-on-android` |
 | [[T231 Touch interface]] | done | T230, T226 | `task/T231-touch-interface` |
-| [[T232 Stroke times and session mode]] | todo | T228, T229 | `task/T232-stroke-times-and-session-mode` |
+| [[T232 Stroke times and session mode]] | todo | T228, T229, T264 | `task/T232-stroke-times-and-session-mode` |
 | [[T233 PDF pages as backgrounds]] | ready | T228, T227, T254 | `task/T233-pdf-pages-as-backgrounds` |
 | [[T234 Android rotation and EGL surface resize]] | done | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
 | [[T235 Tablet UI icons and prototype visual parity]] | done | T231 | `task/T235-tablet-ui-icons-and-prototype-parity` |
@@ -868,4 +869,4 @@ flowchart TD
 | [[T270 Proposal pipeline]] | done | T269 | `task/T270-proposal-pipeline` |
 | [[T271 Study and exam proposal]] | done | T269, T270 | `task/T271-study-and-exam-proposal` |
 | [[T272 Study and exam prototypes]] | done | T271 | `task/T272-study-and-exam-prototypes` |
-| [[T273 Study and exam feedback and plan]] | ready | T272 | `task/T273-study-and-exam-feedback-and-plan` |
+| [[T273 Study and exam feedback and plan]] | done | T272 | `task/T273-study-and-exam-feedback-and-plan` |

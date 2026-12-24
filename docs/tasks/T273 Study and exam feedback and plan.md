@@ -1,7 +1,7 @@
 ---
 id: T273
 title: Study and exam feedback and plan
-status: review
+status: done
 wave: 143
 branch: task/T273-study-and-exam-feedback-and-plan
 depends_on: [T272]
