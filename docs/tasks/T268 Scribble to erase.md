@@ -1,7 +1,7 @@
 ---
 id: T268
 title: Scribble to erase
-status: in-progress
+status: review
 wave: 138
 branch: task/T268-scribble-to-erase
 depends_on: [T117, T267]
@@ -101,11 +101,11 @@ The owner accepted the recommended options on 2026-12-24:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T268): …`
-- [ ] tests — `test(T268): …`
-- [ ] models — `feat(T268): …`
-- [ ] behaviour — `feat(T268): …`
-- [ ] quality — `chore(T268): …`
-- [ ] docs — `docs(T268): …`
+- [x] tests — `test(T268): …`
+- [x] models — `feat(T268): …`
+- [x] behaviour — `feat(T268): …`
+- [x] quality — `chore(T268): …`
+- [x] docs — `docs(T268): …`
 
 ## Learning path
 
@@ -115,3 +115,11 @@ Settled in the spec step.
 
 - 2026-12-24 — Written from a request of the owner.
 - 2026-12-24 — The owner accepted the five decisions as recommended.
+- 2026-12-24 — Models and behaviour are one commit: the new type is of no use alone. The
+  signatures came with the tests, so that these compile.
+- 2026-12-24 — Letters: a joined `mmm` moves on by 0.22 of a sweep, so the limit is 0.2.
+- 2026-12-24 — A scribble over all of 10 000 shapes takes 12.8 ms on the laptop
+  (`perf_scribble_over_10k_shapes_is_under_16ms`). Not measured on the tablet.
+- 2026-12-24 — Quality: `scripts/check.sh` green with no code change, so no commit for it.
+- 2026-12-24 — AC-8 is left for the owner: the corpus is generated, so real scribbles and
+  real handwriting may still differ.

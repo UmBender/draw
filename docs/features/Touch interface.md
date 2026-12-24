@@ -27,6 +27,7 @@ desktop UI unchanged when tablet mode is off.
 | Switch drawing tools | Tap a tool button on the floating dock ; in the wide top dock the five shapes share one button that shows the last one used (tap it to use that shape, tap it again for the **Shapes** popover), and Medium and side docks have a **Shapes** button |
 | Pick colour, width, smoothing, or helpers | Tap a colour dot or open the **Style** popover (`Width -/+`, smoothing cycle, Smart Snap, Grid Snap, Numbering, and Grid `cols`/`rows` steppers when the Grid tool is active) |
 | Erase | Drag with the eraser tool, the pen's button or its eraser end: a circle at the tip shows what is erased, wider the faster you move ([[Editing tools]]) |
+| Erase without changing tool | With the pen tool, scribble back and forth over it and lift the pen; one **Undo** brings it back ([[Editing tools]]) |
 | Undo / redo | Tap **Undo** / **Redo** on the dock (in addition to T230 two/three-finger tap gestures) |
 | Change page | Tap `‹` or `›` of the `‹ 3/12 ›` in the bottom corner opposite the writing hand; they stop at the first and last page |
 | See and manage the pages | Tap the number to open the **Pages** panel: a preview of every page, opened at the current one; tap a card to show it, or **Blank page** at the end to add one. The footer has **Dots on the canvas** and, when the page has one, **Remove the background image** |

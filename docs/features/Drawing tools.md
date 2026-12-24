@@ -95,5 +95,7 @@ Both tools implement the tool API of
   triangles, arrows or polygons) and works on demand, not while drawing.
   A redo that brings the last stroke back, or a paste / duplicate of a
   single stroke, makes `Z` available again.
+- A dense back-and-forth stroke over other shapes erases them instead of being
+  drawn; over nothing it is ink ([[Editing tools]]).
 - Zooming with the wheel in the middle of a gesture keeps the width and
   smoothing scale sampled on `Down`.

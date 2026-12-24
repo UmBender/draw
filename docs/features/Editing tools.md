@@ -1,7 +1,7 @@
 ---
 title: Editing tools
 task: "[[T10 Editing tools]]"
-adrs: ["[[ADR-0004 Vector object model]]", "[[ADR-0005 Undo via transaction log]]", "[[ADR-T08-1 Tool context and gesture overlay]]", "[[ADR-T91-1 Resize handles and scale rules]]", "[[ADR-T91-2 Scaled text stays within the largest text size]]", "[[ADR-T100-1 Z-order keys and restack transactions]]", "[[ADR-T101-1 Align and distribute keys]]", "[[ADR-T107-1 Lock flag kept by the document]]", "[[ADR-T107-2 Ctrl+K locks and Ctrl+Shift+K unlocks]]", "[[ADR-T267-1 The shell measures the speed of the eraser]]"]
+adrs: ["[[ADR-0004 Vector object model]]", "[[ADR-0005 Undo via transaction log]]", "[[ADR-T08-1 Tool context and gesture overlay]]", "[[ADR-T91-1 Resize handles and scale rules]]", "[[ADR-T91-2 Scaled text stays within the largest text size]]", "[[ADR-T100-1 Z-order keys and restack transactions]]", "[[ADR-T101-1 Align and distribute keys]]", "[[ADR-T107-1 Lock flag kept by the document]]", "[[ADR-T107-2 Ctrl+K locks and Ctrl+Shift+K unlocks]]", "[[ADR-T267-1 The shell measures the speed of the eraser]]", "[[ADR-T268-1 A dense back-and-forth pen stroke erases]]"]
 tutorial: "[[10 Selection, clipboard and fill]]"
 shortcuts: ["E", "B", "V", "Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+D", "Ctrl+A", "Delete", "Backspace", "Alt+[", "Alt+]", "Ctrl+[", "Ctrl+]", "Ctrl+Shift+[", "Ctrl+Shift+]", "Alt+←", "Alt+→", "Alt+↑", "Alt+↓", "Alt+H", "Alt+V", "Ctrl+K", "Ctrl+Shift+K"]
 tags: [feature]
@@ -17,7 +17,7 @@ the select tool picks, rubber-bands, moves, resizes and duplicates shapes. An in
 clipboard copies, cuts, pastes (at the cursor) and duplicates the selection.
 Locking a shape keeps a background grid or diagram from being selected,
 moved, resized or erased by accident, while it still takes fills and text.
-Every change is a single undo step.
+Every change is a single undo step, except scribbling out, which is two.
 
 ## How to use
 
@@ -29,6 +29,7 @@ what the tools do with them.
 | Eraser tool | `E`, then drag over shapes |
 | Erase from any tool | right drag |
 | Erase a wider area | move faster while erasing: the circle at the tip grows, and shrinks again when you slow down |
+| Scribble something out | with the pen tool, go back and forth over it, close together, and lift the pen: it goes, and the scribble too. `Ctrl+Z` once brings it back |
 | Bucket tool | `B`, then click inside a rectangle or ellipse |
 | Select tool | `V` |
 | Select the topmost shape under the pointer | click (its handles show at once) |
@@ -64,6 +65,13 @@ what the tools do with them.
   sampled at most 6 px or half a radius apart (capped at 1024 samples), so a
   fast flick does not jump over a thin line. Marked ids go into
   `Overlay::hidden`; the release commits one `tx_remove`.
+- `src/core/scribble.rs` — decides when the pen is lifted whether the stroke is a
+  scribble: it turns back at least 5 times, in nearly straight sweeps that move on
+  by at most a fifth of a sweep. The strip between the sweeps and the ink are what
+  it covers; a shape goes when at least half of its outline is in there (half of the
+  box for text). The stroke and the removal are two undo steps, so after a wrong
+  guess one undo gives the drawings back with the stroke as ink
+  ([[ADR-T268-1 A dense back-and-forth pen stroke erases]]).
 - `src/shell/eraser_pace.rs` — once per turn it measures how fast the eraser
   moves and sets its radius with `eraser::next_radius`: 6 px up to 200 px/s,
   40 px from 1500 px/s on. The circle that is drawn is the one that erases.
@@ -150,7 +158,10 @@ what the tools do with them.
 - Distribute uses the order of the near edges before the move, and
   always centres on the first shape's line; to line up on another shape,
   align with `Alt+arrow` first.
-- The eraser removes whole shapes, never parts of a stroke.
+- The eraser and a scribble remove whole shapes, never parts of a stroke.
+- A scribble has to go over most of a drawing: a flat one through the middle of
+  tall letters erases nothing. It leaves locked shapes and images alone, always
+  works (there is no switch), and dense hatching over earlier ink counts as one.
 - The bucket fills only rectangles and ellipses, not regions enclosed by
   strokes or lines.
 - A press-release under 3 px is a click, so moves smaller than that are not
