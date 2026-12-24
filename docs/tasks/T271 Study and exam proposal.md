@@ -62,7 +62,7 @@ The *tests*, *models*, *behaviour* and *quality* steps are skipped: there is no 
 
 ## Subtasks (one commit each)
 
-- [ ] research — `docs(T271): survey study and exam tools`
+- [x] research — `docs(T271): survey study and exam tools`
 - [ ] concepts — `docs(T271): propose study and exam concepts`
 
 ## Learning path
