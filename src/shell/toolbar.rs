@@ -9,7 +9,7 @@
 //! marking the active tool, colour and the helpers that are on with `accent`.
 
 use crate::core::command::{Command, Tool};
-use crate::core::editor::{Editor, PAGE_COUNT};
+use crate::core::editor::{Editor, PAGE_BUTTONS};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::InputEvent;
 use crate::core::palette::{ColorId, PALETTE_LEN, Rgba, palette};
@@ -228,13 +228,14 @@ const PAGE_BAR_INSET_PX: f32 = 9.0;
 /// Space between that bar and the bottom of the cell.
 const PAGE_BAR_LIFT_PX: f32 = 4.0;
 
-/// The page switcher (ADR-T125-1): one square button per page, 1…`PAGE_COUNT`,
-/// one per row like the colours, in an island under the history buttons.
+/// The page switcher (ADR-T125-1): one square button for each of the first
+/// [`PAGE_BUTTONS`] pages, also for the ones that do not exist yet, one per
+/// row like the colours, in an island under the history buttons.
 /// Buttons whose island would cross the bottom of the window are left out.
 #[must_use]
 pub fn page_layout(viewport: Vec2) -> Vec<Button> {
     let (_, top) = groups();
-    let (buttons, _) = stack((0..PAGE_COUNT).map(ButtonKind::Page), top);
+    let (buttons, _) = stack((0..PAGE_BUTTONS).map(ButtonKind::Page), top);
     buttons
         .into_iter()
         .filter(|cell| cell.rect.max.y + INSET_PX <= viewport.y)
@@ -733,7 +734,7 @@ mod tests {
 
         // Assert
         let kinds: Vec<ButtonKind> = cells.iter().map(|c| c.kind).collect();
-        let expected: Vec<ButtonKind> = (0..PAGE_COUNT).map(ButtonKind::Page).collect();
+        let expected: Vec<ButtonKind> = (0..PAGE_BUTTONS).map(ButtonKind::Page).collect();
         assert_eq!(kinds, expected);
         let history_bottom = layout(TALL).last().map_or(0.0, |b| b.rect.max.y);
         for (i, cell) in cells.iter().enumerate() {
@@ -767,7 +768,7 @@ mod tests {
         let cells = page_layout(VIEWPORT);
 
         // Assert
-        assert!(cells.len() < PAGE_COUNT);
+        assert!(cells.len() < PAGE_BUTTONS);
         assert!(cells.iter().all(|c| c.rect.max.y <= VIEWPORT.y));
         assert_eq!(page_layout(Vec2::new(1280.0, 100.0)), []);
     }
@@ -789,6 +790,33 @@ mod tests {
 
         // Assert
         assert_eq!(routed, Route::Apply(Command::GoToPage(2)));
+    }
+
+    /// T249 AC-2.
+    #[test]
+    fn six_page_buttons_reach_their_pages_in_any_drawing() {
+        assert_eq!(PAGE_BUTTONS, 6);
+        for pages in [1, 8] {
+            // Arrange
+            let mut ed = Editor::new();
+            ed.apply(Command::GoToPage(pages - 1));
+            assert_eq!(ed.page_count(), pages);
+
+            // Act
+            let cells = page_layout(TALL);
+
+            // Assert
+            assert_eq!(cells.len(), PAGE_BUTTONS);
+            for (page, cell) in cells.iter().enumerate() {
+                let click = press(cell.rect.center(), PointerButton::Left);
+                let Route::Apply(command) = route(true, false, TALL, click) else {
+                    panic!("button {page} does nothing");
+                };
+                ed.apply(command);
+                assert_eq!(ed.page(), page);
+                assert_eq!(ed.page_count(), pages.max(page + 1));
+            }
+        }
     }
 
     #[test]

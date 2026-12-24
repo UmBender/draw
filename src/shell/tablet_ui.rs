@@ -7,7 +7,7 @@ use draw_sys::android::lifecycle::SafeInsets;
 
 use crate::core::background::BackgroundImage;
 use crate::core::command::{Axis, Command, Side, Tool};
-use crate::core::editor::{Editor, PAGE_COUNT};
+use crate::core::editor::{Editor, PAGE_BUTTONS};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
@@ -674,10 +674,16 @@ impl BackgroundSummary {
     }
 }
 
+/// How many pages the page label and *Next* count: every page of the
+/// drawing, and at least the ones that have a tile (ADR-T249-1).
+fn shown_pages(editor: &Editor) -> usize {
+    editor.page_count().max(PAGE_BUTTONS)
+}
+
 /// Page switcher and background layer section inside the Pages popover (M4).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageDrawerLayout {
-    /// Laid-out page tiles (`0..PAGE_COUNT`).
+    /// Laid-out page tiles (`0..PAGE_BUTTONS`).
     pub tiles: Vec<PageTile>,
     /// Active page background metadata, if a background image is loaded.
     pub background: Option<BackgroundSummary>,
@@ -2074,9 +2080,9 @@ fn layout_pages_popover(editor: &Editor) -> (Vec2, Vec<DockControl>, PageDrawerL
     let mut y = pad + header_h;
 
     let mut controls = Vec::new();
-    let mut tiles = Vec::with_capacity(PAGE_COUNT);
+    let mut tiles = Vec::with_capacity(PAGE_BUTTONS);
     let active_page = editor.page();
-    for page in 0..PAGE_COUNT {
+    for page in 0..PAGE_BUTTONS {
         let col = page % cols;
         let row = page / cols;
         let x = pad + col as f32 * (tile_w + gap);
@@ -2099,7 +2105,7 @@ fn layout_pages_popover(editor: &Editor) -> (Vec2, Vec<DockControl>, PageDrawerL
             rect,
         });
     }
-    let tile_rows = PAGE_COUNT.div_ceil(cols);
+    let tile_rows = PAGE_BUTTONS.div_ceil(cols);
     y += tile_rows as f32 * tile_h + tile_rows.saturating_sub(1) as f32 * gap + header_h;
 
     let background = BackgroundSummary::from_image(editor.background());
@@ -2494,7 +2500,7 @@ fn route_dock_control(
         DockControlKind::PageNext => {
             state.popover = ActivePopover::None;
             TabletRoute::Apply(Command::GoToPage(
-                (editor.page() + 1).min(PAGE_COUNT.saturating_sub(1)),
+                (editor.page() + 1).min(shown_pages(editor).saturating_sub(1)),
             ))
         }
         DockControlKind::PageTile(page) => {
@@ -2893,7 +2899,7 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         DockControlKind::Undo => !editor.can_undo(),
         DockControlKind::Redo => !editor.can_redo(),
         DockControlKind::PagePrev => editor.page() == 0,
-        DockControlKind::PageNext => editor.page() + 1 >= PAGE_COUNT,
+        DockControlKind::PageNext => editor.page() + 1 >= shown_pages(editor),
         DockControlKind::Export(control) => !state
             .export
             .is_enabled(control, editor.selection_bounds().is_some()),
@@ -2957,7 +2963,7 @@ fn dock_control_label<'a>(
             owned_label.as_str()
         }
         DockControlKind::OpenPopover(ActivePopover::Pages) => {
-            *owned_label = format!("{}/{}", editor.page() + 1, PAGE_COUNT);
+            *owned_label = format!("{}/{}", editor.page() + 1, shown_pages(editor));
             owned_label.as_str()
         }
         DockControlKind::PageTile(p) => {
@@ -3461,7 +3467,7 @@ mod tests {
 
     use crate::core::background::BackgroundImage;
     use crate::core::command::{Axis, Command, Side, Tool};
-    use crate::core::editor::{Editor, PAGE_COUNT};
+    use crate::core::editor::{Editor, PAGE_BUTTONS};
     use crate::core::geom::{Aabb, Vec2, approx_eq};
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::core::palette::{ColorId, PALETTE_LEN};
@@ -4917,7 +4923,7 @@ mod tests {
         );
         let pop = must(layout_popover(&dock, &state, &editor), "Pages popover");
         let drawer = must(pop.page_drawer.as_ref(), "PageDrawerLayout");
-        assert_eq!(drawer.tiles.len(), PAGE_COUNT);
+        assert_eq!(drawer.tiles.len(), PAGE_BUTTONS);
         assert_eq!(drawer.tiles[0].state, PageTileState::Used);
         assert_eq!(drawer.tiles[1].state, PageTileState::Empty);
         assert_eq!(drawer.tiles[2].state, PageTileState::Current);
@@ -4938,6 +4944,27 @@ mod tests {
             ),
             TabletRoute::Apply(Command::GoToPage(4))
         );
+    }
+
+    /// T249 AC-2.
+    #[test]
+    fn page_step_and_label_follow_a_long_drawing() {
+        let state = TabletUiState::default();
+        let pill = DockControlKind::OpenPopover(ActivePopover::Pages);
+        let next = DockControlKind::PageNext;
+        for (pages, page, shown, last) in [
+            (1, 0, "1/6", false),
+            (1, 5, "6/6", true),
+            (8, 5, "6/8", false),
+            (8, 7, "8/8", true),
+        ] {
+            let mut editor = editor_with_viewport(Vec2::new(1440.0, 900.0));
+            editor.apply(Command::GoToPage(pages - 1));
+            editor.apply(Command::GoToPage(page));
+            let mut owned = String::new();
+            assert_eq!(dock_control_label(pill, &editor, state, &mut owned), shown);
+            assert_eq!(dock_control_is_disabled(next, &editor, state), last);
+        }
     }
 
     /// The rect of the name button, which must be in the dock.

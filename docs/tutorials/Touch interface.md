@@ -110,7 +110,7 @@ Design choices are recorded in
   `snap_dock_edge(pos, safe)` to move the dock cleanly between edges.
 - `layout_popover` computes one mutually exclusive `ActivePopover` (`Style`,
   `Shapes`, `Zoom`, or `Pages`) anchored to the dock and clamped inside
-  `safe_rect`. In `ActivePopover::Pages`, `PageDrawerLayout` builds `PAGE_COUNT`
+  `safe_rect`. In `ActivePopover::Pages`, `PageDrawerLayout` builds `PAGE_BUTTONS`
   (6) `48 dp+` tiles tagged `PageTileState::{Current, Used, Empty}` from
   `Editor::page()` and `Editor::page_has_shapes(i)`, alongside
   `BackgroundSummary::from_image(editor.background())` (`T228`) with a

@@ -52,8 +52,11 @@ a positional `.png` and `--background` is refused.
   move/resize, fill, eraser and `Command::Clear` ignore it automatically, while
   `Command::FitView` and `minimap::content_bounds` include its world bounds.
 - **`.draw` file format & snapshots (`crates/draw-core/src/core/snapshot.rs`):**
-  The file format stays at `draw-file 1`
-  ([[ADR-T108-1 The draw file format and its promise]]). Inside `[document]`, a
+  A background does not change the version of the file: it is the same record
+  in `draw-file 1` and `draw-file 2`
+  ([[ADR-T108-1 The draw file format and its promise]],
+  [[ADR-T249-1 Any number of pages and the smallest version that holds them]]).
+  Inside `[document]`, a
   page with a background writes one optional trailing line
   `background <origin.x> <origin.y> <scale> <locked> <base64-png>`. Pages
   without a background omit the record, so existing `.draw` files load and

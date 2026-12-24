@@ -17,7 +17,9 @@
 //! Version 2 added the optional `locked` record and the `lock` and
 //! `unlock` edits (ADR-T107-1). Version 3 added the final `[pages]`
 //! section and a `[page]` section per stored page (ADR-T116-1); version 2
-//! still loads, as one page.
+//! still loads, as one page. Version 4 added the `total` record, the number
+//! of pages with the blank ones; a state that version 3 holds exactly is
+//! still written as version 3 (ADR-T249-1).
 //!
 //! [`Editor::snapshot`] captures a state, [`Snapshot::to_text`] writes it,
 //! [`Snapshot::parse`] reads and validates text, and
@@ -30,7 +32,7 @@ use std::str::FromStr;
 
 use crate::core::command::Tool;
 use crate::core::document::{Document, Edit, IdSet, ShapeId, Transaction};
-use crate::core::editor::Editor;
+use crate::core::editor::{Editor, FIXED_PAGES, PAGE_LIMIT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{Modifiers, PointerButton};
 use crate::core::palette::ColorId;
@@ -40,9 +42,9 @@ use crate::core::smoothing::SmoothingLevel;
 /// First token of a snapshot's first line.
 pub const HEADER: &str = "draw-snapshot";
 
-/// Version of the format this build writes and reads. Bumped, with an ADR,
+/// The newest version this build reads and writes. Bumped, with an ADR,
 /// whenever the text changes (ADR-T74-1).
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Oldest version this build still reads: version 2 has no `[pages]`
 /// section, so it loads as a single page (ADR-T116-1).
@@ -113,10 +115,11 @@ impl Snapshot {
     /// The canonical text of this state.
     #[must_use]
     pub fn to_text(&self) -> String {
+        let version = self.0.snapshot_version();
         let mut w = Writer::default();
         w.out.push_str(HEADER);
-        let _ = writeln!(w.out, " {VERSION}");
-        self.0.write_snapshot(&mut w);
+        let _ = writeln!(w.out, " {version}");
+        self.0.write_snapshot(&mut w, version);
         w.out
     }
 
@@ -141,6 +144,35 @@ impl Snapshot {
         r.finish()?;
         Ok(Self(editor))
     }
+}
+
+/// Reads the `current` record of a `[pages]` section and, when the format
+/// has it, `total`: the current page and the number of pages, always above
+/// it. Without `total` the page is one of the first [`FIXED_PAGES`]
+/// (ADR-T249-1).
+pub(crate) fn read_page_range(
+    r: &mut Reader<'_>,
+    has_total: bool,
+) -> Result<(usize, Option<usize>), SnapshotError> {
+    let limit = if has_total { PAGE_LIMIT } else { FIXED_PAGES };
+    let mut t = r.record("current")?;
+    let current: usize = t.number("current page")?;
+    t.end()?;
+    if current >= limit {
+        return Err(t.error(format!("page {current} out of range")));
+    }
+    if !has_total {
+        return Ok((current, None));
+    }
+    let mut t = r.record("total")?;
+    let total: usize = t.number("number of pages")?;
+    t.end()?;
+    if total > limit || total <= current {
+        return Err(t.error(format!(
+            "{total} pages with page {current} as the current one"
+        )));
+    }
+    Ok((current, Some(total)))
 }
 
 /// Builds snapshot text section by section.
@@ -1897,7 +1929,7 @@ mod tests {
 
         // Assert
         assert_eq!(again.as_deref(), Ok(text.as_str()));
-        assert!(text.starts_with(&format!("{HEADER} {VERSION}\n")));
+        assert!(text.starts_with(&format!("{HEADER} 3\n")));
         assert!(text.ends_with('\n'));
     }
 
@@ -2333,8 +2365,92 @@ mod tests {
     }
 
     #[test]
-    fn version_is_three() {
-        assert_eq!(VERSION, 3);
+    fn version_is_four() {
+        assert_eq!((MIN_VERSION, VERSION), (2, 4));
+    }
+
+    /// T249 AC-5: version 3 has no `total`.
+    #[test]
+    fn previous_snapshot_version_loads() {
+        // Arrange: the sections before `[pages]` did not change.
+        let new = Editor::new().snapshot().to_text();
+        let before: String = new
+            .split_inclusive('\n')
+            .take(line_of(&new, "[pages]"))
+            .skip(1)
+            .collect();
+        let page = "[page]\nindex 2\ncamera 5.0 6.0 2.0\nnumber 1\nselection\n\
+                    [document]\nnext-id 1\nshape 0 line 0 3.0 20.0 30.0 220.0 90.0\n\
+                    [history]\nlimits 200 1000000\n";
+        for (pages, current, count) in [
+            (format!("current 0\nstored 1\n{page}"), 0, 3),
+            (format!("current 4\nstored 1\n{page}"), 4, 5),
+            ("current 0\nstored 0\n".to_owned(), 0, 1),
+        ] {
+            let text = format!("draw-snapshot 3\n{before}[pages]\n{pages}");
+
+            // Act
+            let snapshot = Snapshot::parse(&text).unwrap_or_else(|err| panic!("{err}\n{text}"));
+            let loaded = Editor::from_snapshot(snapshot);
+
+            // Assert
+            assert_eq!((loaded.page(), loaded.page_count()), (current, count));
+            assert_eq!(loaded.page_has_shapes(2), count > 1);
+            assert_eq!(loaded.snapshot().to_text(), text);
+        }
+    }
+
+    /// T249 AC-5: the rule of the document file.
+    #[test]
+    fn smallest_snapshot_version_is_written() {
+        let walk = |mut ed: Editor, pages: &[usize]| {
+            for &page in pages {
+                ed.apply(Command::GoToPage(page));
+            }
+            ed
+        };
+        for (ed, version, pages) in [
+            (Editor::new(), 3, 1),
+            (paged_editor(), 3, 5),
+            (walk(Editor::new(), &[5]), 3, 6),
+            (walk(Editor::new(), &[3, 0]), 4, 4),
+            (walk(paged_editor(), &[5, 0]), 4, 6),
+            (walk(paged_editor(), &[7]), 4, 8),
+        ] {
+            // Act
+            let text = ed.snapshot().to_text();
+            let loaded = round_trip(&ed);
+
+            // Assert
+            assert_eq!(ed.snapshot_version(), version);
+            assert!(text.starts_with(&format!("{HEADER} {version}\n")));
+            assert_eq!((ed.page_count(), loaded.page_count()), (pages, pages));
+            assert_eq!(loaded, ed);
+        }
+    }
+
+    /// T249 AC-5.
+    #[test]
+    fn bad_page_totals_are_refused() {
+        // Arrange: page 5 is the last one stored and page 8 is current.
+        let mut ed = paged_editor();
+        ed.apply(Command::GoToPage(7));
+        let text = ed.snapshot().to_text();
+        let line = line_of(&text, "total ");
+
+        // Act / Assert
+        for total in [0, 501, 7] {
+            let result = Snapshot::parse(&edited(&ed, line, &format!("total {total}")));
+            assert_eq!(result.err().map(|err| err.line), Some(line + 1), "{total}");
+        }
+
+        // An index at the total: page 5 of 4, with page 1 current.
+        ed.apply(Command::GoToPage(0));
+        let text = ed.snapshot().to_text();
+        let line = line_of(&text, "total ");
+        let index = line_of(&text, "index 4");
+        let result = Snapshot::parse(&edited(&ed, line, "total 4"));
+        assert_eq!(result.err().map(|err| err.line), Some(index + 1));
     }
 
     /// [`busy_editor`] with a rectangle on page 2 and another on page 5,

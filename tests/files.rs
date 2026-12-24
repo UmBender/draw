@@ -9,6 +9,7 @@ use draw::core::editor::Editor;
 use draw::core::file::{DocFile, VERSION};
 
 const V1: &str = include_str!("files/v1.draw");
+const V2: &str = include_str!("files/v2.draw");
 
 fn load(text: &str) -> Editor {
     let file = DocFile::parse(text).unwrap_or_else(|err| panic!("{err}"));
@@ -22,8 +23,9 @@ fn v1_fixture_loads() {
     // Arrange / Act
     let mut ed = load(V1);
 
-    // Assert: page 3 is current and holds the ellipse.
-    assert_eq!(VERSION, 1);
+    // Assert: page 3 is the last one, is current and holds the ellipse.
+    assert_eq!(VERSION, 2);
+    assert_eq!(ed.page_count(), 3);
     assert_eq!(ed.page(), 2);
     assert_eq!(ed.document().shapes().count(), 1);
     ed.apply(Command::GoToPage(0));
@@ -37,6 +39,29 @@ fn v1_fixture_loads() {
 #[test]
 fn fixture_saved_again_is_the_same_bytes() {
     assert_eq!(load(V1).file().to_text(), V1);
+}
+
+/// T249 AC-3: eight pages, the third current, the eighth blank.
+#[test]
+fn version_two_keeps_every_page() {
+    // Arrange / Act
+    let mut ed = load(V2);
+
+    // Assert
+    assert_eq!(ed.file().to_text(), V2);
+    assert_eq!((ed.page_count(), ed.page()), (8, 2));
+    for (page, shapes) in [2, 0, 1, 0, 0, 0, 1, 0].into_iter().enumerate() {
+        ed.apply(Command::GoToPage(page));
+        assert_eq!(ed.document().shapes().count(), shapes, "page {page}");
+        assert!(!ed.can_undo(), "page {page}");
+    }
+    assert_eq!(ed.page_count(), 8);
+    ed.apply(Command::GoToPage(6));
+    assert!((ed.camera().zoom() - 0.5).abs() < 1e-6);
+
+    // Looking at every page and coming back changes no byte.
+    ed.apply(Command::GoToPage(2));
+    assert_eq!(ed.file().to_text(), V2);
 }
 
 fn drawn() -> Editor {
@@ -83,9 +108,13 @@ fn file_holds_no_history_or_settings() {
 
 #[test]
 fn newer_version_is_refused() {
-    let text = V1.replacen("draw-file 1", "draw-file 2", 1);
+    let newer = VERSION + 1;
+    let text = V2.replacen("draw-file 2", &format!("draw-file {newer}"), 1);
     match DocFile::parse(&text) {
-        Err(err) => assert!(err.to_string().contains("version"), "{err}"),
+        Err(err) => assert!(
+            err.message.contains(&format!("version {newer}")) && err.line == 1,
+            "{err}"
+        ),
         Ok(_) => panic!("a newer file must be refused"),
     }
 }
@@ -99,10 +128,12 @@ fn version_zero_and_foreign_headers_are_refused() {
 
 #[test]
 fn every_truncation_of_the_fixture_is_handled() {
-    for end in 0..V1.len() {
-        if V1.is_char_boundary(end) {
-            // Must not panic; a cut at a section edge may still be valid.
-            let _ = DocFile::parse(&V1[..end]);
+    for text in [V1, V2] {
+        for end in 0..text.len() {
+            if text.is_char_boundary(end) {
+                // Must not panic; a cut at a section edge may still be valid.
+                let _ = DocFile::parse(&text[..end]);
+            }
         }
     }
     assert!(DocFile::parse(&V1[..V1.len() - 9]).is_err());

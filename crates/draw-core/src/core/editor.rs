@@ -25,7 +25,7 @@ use crate::core::document::{
     Document, Edit, IdSet, ShapeId, tx_clear, tx_insert, tx_lock, tx_remove, tx_replace,
     tx_restack, tx_unlock_all,
 };
-use crate::core::file::DocFile;
+use crate::core::file::{self, DocFile};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::history::History;
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
@@ -141,8 +141,17 @@ pub enum ActiveGesture {
     Tool(Tool),
 }
 
-/// How many pages there are (ADR-T116-1).
-pub const PAGE_COUNT: usize = draw_types::ids::PAGE_COUNT;
+/// The most pages a drawing can have (ADR-T249-1).
+pub const PAGE_LIMIT: usize = draw_types::ids::PAGE_LIMIT;
+
+/// How many pages have a button and a key of their own: the strip of the
+/// desktop, the tiles of the tablet drawer and `Alt+1` to `Alt+6`
+/// (ADR-T125-1, ADR-T249-1).
+pub const PAGE_BUTTONS: usize = 6;
+
+/// The most pages that version 1 of the file and versions 2 and 3 of the
+/// snapshot can hold (ADR-T249-1).
+pub(crate) const FIXED_PAGES: usize = 6;
 
 /// What one page owns besides the shapes: the state of a page that is not
 /// the current one (ADR-T116-1).
@@ -167,7 +176,16 @@ impl Page {
             next_number: first_number,
         }
     }
+
+    /// Whether a document file leaves this page out: nothing on it, the
+    /// default view and the first number (ADR-T108-1).
+    fn is_blank(&self) -> bool {
+        self.doc == Document::new()
+            && self.camera == Camera::default()
+            && self.next_number <= FIRST_NUMBER
+    }
 }
+
 /// All editor state: document, history, view, tools and settings.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)]
@@ -276,8 +294,28 @@ impl Editor {
         }
     }
 
-    /// Writes every section after the header (ADR-T74-1).
-    pub(crate) fn write_snapshot(&self, w: &mut Writer) {
+    /// The smallest snapshot version that holds this state exactly
+    /// (ADR-T249-1).
+    pub(crate) fn snapshot_version(&self) -> u32 {
+        let last_stored = matches!(self.pages.slots.last(), Some(Some(_)));
+        if self.fits_without_total(last_stored) {
+            3
+        } else {
+            snapshot::VERSION
+        }
+    }
+
+    /// Whether a format that does not say how many pages there are holds
+    /// this state: at most [`FIXED_PAGES`], the last one written or current
+    /// (ADR-T249-1).
+    fn fits_without_total(&self, last_written: bool) -> bool {
+        let count = self.page_count();
+        count <= FIXED_PAGES && (last_written || self.pages.current + 1 == count)
+    }
+
+    /// Writes every section after the header of `version`, one that holds
+    /// this state (ADR-T74-1).
+    pub(crate) fn write_snapshot(&self, w: &mut Writer, version: u32) {
         let helpers = self.style.helpers;
         w.section("editor");
         w.record("tool", |l| {
@@ -359,7 +397,7 @@ impl Editor {
         snapshot::write_transactions(w, "redo", redo);
         snapshot::write_clipboard(w, self.clipboard.shapes());
         self.tools.write_snapshot(w);
-        self.write_pages(w);
+        self.write_pages(w, version);
     }
 
     /// Reads every section after the header and checks the editor's
@@ -427,17 +465,14 @@ impl Editor {
         let clipboard = Clipboard::from_shapes(snapshot::read_clipboard(r)?);
         let tools = ToolStates::read_snapshot(r, &doc)?;
         // Version 2 has one page.
-        let (page, pages) = if version >= 3 {
-            Self::read_pages(r)?
+        let pages = if version >= 3 {
+            Self::read_pages(r, version)?
         } else {
-            (0, empty_pages())
+            Pages::new()
         };
 
         Ok(Self {
-            pages: Pages {
-                current: page,
-                slots: pages,
-            },
+            pages,
             doc,
             history,
             view: View { camera, selection },
@@ -569,12 +604,29 @@ impl Editor {
         std::mem::take(&mut self.effects)
     }
 
-    /// Writes the pages for a document file (ADR-T108-1).
+    /// The smallest file version that holds this drawing exactly
+    /// (ADR-T249-1).
+    pub(crate) fn file_version(&self) -> u32 {
+        let last_written = self
+            .pages
+            .slots
+            .last()
+            .and_then(Option::as_ref)
+            .is_some_and(|page| !page.is_blank());
+        if self.fits_without_total(last_written) {
+            1
+        } else {
+            file::VERSION
+        }
+    }
+
+    /// Writes the pages for a document file of `version`, one that holds
+    /// this drawing (ADR-T108-1).
     ///
     /// A page that is still empty at the default view is left out; the
     /// numbers are at least 1 so the text does not depend on the
     /// zero-based setting of the writer.
-    pub(crate) fn write_file(&self, w: &mut Writer) {
+    pub(crate) fn write_file(&self, w: &mut Writer, version: u32) {
         let current = Page {
             doc: self.doc.clone(),
             history: History::new(),
@@ -582,24 +634,25 @@ impl Editor {
             selection: Vec::new(),
             next_number: self.style.helpers.next_number,
         };
-        let blank = Page::fresh(FIRST_NUMBER);
-        let written: Vec<(usize, &Page)> = (0..PAGE_COUNT)
+        let written: Vec<(usize, &Page)> = (0..self.page_count())
             .filter_map(|index| {
                 let page = if index == self.pages.current {
                     &current
                 } else {
                     self.pages.slots.get(index)?.as_deref()?
                 };
-                let empty = page.doc == blank.doc
-                    && page.camera == blank.camera
-                    && page.next_number <= FIRST_NUMBER;
-                (!empty).then_some((index, page))
+                (!page.is_blank()).then_some((index, page))
             })
             .collect();
         w.section("pages");
         w.record("current", |l| {
             l.word(self.pages.current);
         });
+        if version >= 2 {
+            w.record("total", |l| {
+                l.word(self.page_count());
+            });
+        }
         w.record("count", |l| {
             l.word(written.len());
         });
@@ -620,36 +673,26 @@ impl Editor {
 
     /// Reads the pages of a document file of `version` (ADR-T108-1).
     ///
-    /// Version 1 is the only one so far; a later version keeps a branch
-    /// here for every older one.
+    /// Version 1 does not say how many pages there are: they end at the
+    /// last one written or current (ADR-T249-1).
     pub(crate) fn read_file(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
-        debug_assert!(version >= 1);
         r.set_shape_text(true);
-        r.section("pages")?;
-        let mut t = r.record("current")?;
-        let current: usize = t.number("current page")?;
-        t.end()?;
-        if current >= PAGE_COUNT {
-            return Err(t.error(format!("page {current} out of range")));
-        }
-        let mut t = r.record("count")?;
-        let count: usize = t.number("page count")?;
-        t.end()?;
-        if count > PAGE_COUNT {
-            return Err(t.error(format!("{count} pages")));
-        }
+        let head = file::read_pages_head(r, version)?;
+        let current = head.current;
+        let limit = head.total.unwrap_or(FIXED_PAGES);
         let mut ed = Self::new();
-        ed.pages.current = current;
+        ed.pages = Pages::with_current(current, head.total);
         let mut last: Option<usize> = None;
-        for _ in 0..count {
+        for _ in 0..head.count {
             r.section("page")?;
             let mut t = r.record("index")?;
             let index: usize = t.number("page index")?;
             t.end()?;
-            if index >= PAGE_COUNT || last.is_some_and(|l| index <= l) {
+            if index >= limit || last.is_some_and(|l| index <= l) {
                 return Err(t.error(format!("page {index} out of place")));
             }
             last = Some(index);
+            ed.pages.reach(index);
             let camera = read_camera(r)?;
             let mut t = r.record("number")?;
             let next_number: u32 = t.number("next number")?;
@@ -707,13 +750,23 @@ impl Editor {
         self.pages.current
     }
 
-    /// Shows page `page` (`0..PAGE_COUNT`): cancels the gesture, closes an
-    /// open text edit and swaps the page states (ADR-T116-1). Returns
-    /// whether the view needs a redraw.
+    /// How many pages the drawing has, blank ones included: 1 to
+    /// [`PAGE_LIMIT`], always above [`Editor::page`] (ADR-T249-1).
+    #[must_use]
+    pub fn page_count(&self) -> usize {
+        self.pages.count()
+    }
+
+    /// Shows page `page` (`0` is page 1): cancels the gesture, closes an
+    /// open text edit and swaps the page states (ADR-T116-1). Adds the
+    /// blank pages up to `page`, which is not an undo step; from
+    /// [`PAGE_LIMIT`] on it does nothing (ADR-T249-1). Returns whether the
+    /// view needs a redraw.
     fn go_to_page(&mut self, page: usize) -> bool {
-        if page >= PAGE_COUNT || page == self.pages.current {
+        if page >= PAGE_LIMIT || page == self.pages.current {
             return false;
         }
+        self.pages.reach(page);
         self.cancel_gesture();
         let first = self.style.helpers.first_number();
         let incoming = match self.pages.slots[page].take() {
@@ -744,11 +797,16 @@ impl Editor {
 
     /// Writes the `[pages]` section and one `[page]` per stored page
     /// (ADR-T116-1).
-    fn write_pages(&self, w: &mut Writer) {
+    fn write_pages(&self, w: &mut Writer, version: u32) {
         w.section("pages");
         w.record("current", |l| {
             l.word(self.pages.current);
         });
+        if version >= 4 {
+            w.record("total", |l| {
+                l.word(self.page_count());
+            });
+        }
         let stored = self.pages.slots.iter().flatten().count();
         w.record("stored", |l| {
             l.word(stored);
@@ -781,33 +839,30 @@ impl Editor {
         }
     }
 
-    /// Reads what [`Editor::write_pages`] wrote: the current page and the
-    /// stored ones, each checked like the current page.
-    fn read_pages(r: &mut Reader<'_>) -> Result<(usize, PageSlots), SnapshotError> {
+    /// Reads what [`Editor::write_pages`] wrote in `version`: the current
+    /// page and the stored ones, each checked like the current page.
+    fn read_pages(r: &mut Reader<'_>, version: u32) -> Result<Pages, SnapshotError> {
         r.section("pages")?;
-        let mut t = r.record("current")?;
-        let current: usize = t.number("current page")?;
-        t.end()?;
-        if current >= PAGE_COUNT {
-            return Err(t.error(format!("page {current} out of range")));
-        }
+        let (current, total) = snapshot::read_page_range(r, version >= 4)?;
+        let limit = total.unwrap_or(FIXED_PAGES);
         let mut t = r.record("stored")?;
         let stored: usize = t.number("stored pages")?;
         t.end()?;
-        if stored >= PAGE_COUNT {
+        if stored >= limit {
             return Err(t.error(format!("{stored} stored pages")));
         }
-        let mut pages = empty_pages();
+        let mut pages = Pages::with_current(current, total);
         let mut last: Option<usize> = None;
         for _ in 0..stored {
             r.section("page")?;
             let mut t = r.record("index")?;
             let index: usize = t.number("page index")?;
             t.end()?;
-            if index >= PAGE_COUNT || index == current || last.is_some_and(|l| index <= l) {
+            if index >= limit || index == current || last.is_some_and(|l| index <= l) {
                 return Err(t.error(format!("page {index} out of place")));
             }
             last = Some(index);
+            pages.reach(index);
             let camera = read_camera(r)?;
             let mut t = r.record("number")?;
             // May sit below the first number: the switch clamps it.
@@ -821,7 +876,7 @@ impl Editor {
             let doc = read_numbered_document(r)?;
             snapshot::check_unlocked_ids(&selection_tokens, &doc, &selection)?;
             let history = read_history(r)?;
-            pages[index] = Some(Box::new(Page {
+            pages.slots[index] = Some(Box::new(Page {
                 doc,
                 history,
                 camera,
@@ -829,7 +884,7 @@ impl Editor {
                 next_number,
             }));
         }
-        Ok((current, pages))
+        Ok(pages)
     }
 
     /// Sets the tap slop in screen pixels: a press released within it is a
@@ -2264,9 +2319,6 @@ impl Editor {
     }
 }
 
-/// One slot per page (see [`Editor`]).
-type PageSlots = Vec<Option<Box<Page>>>;
-
 /// Reads a `camera` record: offset and a zoom inside the zoom range.
 fn read_camera(r: &mut Reader<'_>) -> Result<Camera, SnapshotError> {
     let mut t = r.record("camera")?;
@@ -2277,11 +2329,6 @@ fn read_camera(r: &mut Reader<'_>) -> Result<Camera, SnapshotError> {
         return Err(t.error(format!("zoom {zoom} outside [{ZOOM_MIN}, {ZOOM_MAX}]")));
     }
     Ok(Camera::new(offset, zoom))
-}
-
-/// Slots for the pages that are not current: all untouched.
-fn empty_pages() -> PageSlots {
-    vec![None; PAGE_COUNT]
 }
 
 /// Whether `tool` commits only new shapes on top, on pointer up.
@@ -10151,8 +10198,77 @@ mod tests {
     }
 
     #[test]
-    fn page_count_is_six() {
-        assert_eq!(PAGE_COUNT, 6);
+    fn pages_grow_up_to_the_limit() {
+        // Arrange
+        assert_eq!((PAGE_LIMIT, PAGE_BUTTONS), (500, 6));
+        let mut ed = Editor::new();
+        assert_eq!(ed.page_count(), 1);
+
+        for pages in [1, PAGE_LIMIT] {
+            // Act
+            go(&mut ed, pages - 1);
+
+            // Assert: past the limit nothing changes.
+            assert_eq!((ed.page(), ed.page_count()), (pages - 1, pages));
+            let before = ed.clone();
+            assert!(!go(&mut ed, PAGE_LIMIT));
+            assert!(!go(&mut ed, usize::MAX));
+            assert_eq!(ed, before);
+        }
+    }
+
+    #[test]
+    fn go_to_page_adds_the_missing_pages() {
+        // Arrange
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+
+        // Act / Assert: page 4 adds pages 2 to 4, and they stay.
+        assert!(go(&mut ed, 3));
+        assert_eq!((ed.page(), ed.page_count()), (3, 4));
+        assert!(!ed.can_undo());
+        assert!(go(&mut ed, 1));
+        assert!(go(&mut ed, 0));
+        assert_eq!(ed.page_count(), 4);
+        assert_eq!(ed.page_document(3), None, "a blank page takes no slot");
+
+        // The one undo step is the rectangle.
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.document().is_empty() && !ed.can_undo());
+        assert_eq!(ed.page_count(), 4);
+    }
+
+    #[test]
+    fn pages_past_the_sixth_keep_their_own_state() {
+        // Arrange: pages 1 and 8 each with shapes, a selection and a view.
+        let near = Camera::new(Vec2::new(40.0, 30.0), 2.0);
+        let far = Camera::new(Vec2::new(-7.0, 8.0), 0.5);
+        let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
+        ed.view.selection = ids(&ed);
+        ed.view.camera = near;
+        go(&mut ed, 7);
+        assert!(ed.document().is_empty() && ed.selection().is_empty());
+        assert_eq!(ed.view.camera, Camera::default());
+        let tx = tx_insert(
+            &mut ed.doc,
+            vec![rect(9.0, 9.0, 1.0, 1.0), rect(5.0, 5.0, 1.0, 1.0)],
+        );
+        assert!(ed.history.commit(&mut ed.doc, tx).is_ok());
+        ed.view.selection = ids(&ed);
+        ed.view.camera = far;
+
+        // Act / Assert
+        for (page, shapes, camera) in [(0, 1, near), (7, 2, far)] {
+            go(&mut ed, page);
+            assert_eq!(ed.document().len(), shapes);
+            assert_eq!(ed.selection(), ids(&ed).as_slice());
+            assert_eq!(ed.view.camera, camera);
+        }
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.document().is_empty() && !ed.can_undo());
+        go(&mut ed, 0);
+        assert_eq!(ed.document().len(), 1);
+        assert!(ed.can_undo() && !ed.can_redo());
+        assert_eq!(ed.page_count(), 8);
     }
 
     #[test]
@@ -10161,12 +10277,12 @@ mod tests {
         let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
 
         // Act
-        let redraw = go(&mut ed, PAGE_COUNT - 1);
+        let redraw = go(&mut ed, PAGE_LIMIT - 1);
 
         // Assert
         assert!(redraw);
-        assert_eq!(ed.page(), PAGE_COUNT - 1);
-        assert!(!ed.page_has_shapes(PAGE_COUNT - 1));
+        assert_eq!(ed.page(), PAGE_LIMIT - 1);
+        assert!(!ed.page_has_shapes(PAGE_LIMIT - 1));
         assert!(ed.page_has_shapes(0));
     }
 
@@ -10178,7 +10294,7 @@ mod tests {
         // Assert: current page, another page, out of range.
         assert!(ed.page_has_shapes(0));
         assert!(!ed.page_has_shapes(2));
-        assert!(!ed.page_has_shapes(PAGE_COUNT));
+        assert!(!ed.page_has_shapes(PAGE_LIMIT));
         // A page that was left keeps its answer, and an emptied one flips.
         go(&mut ed, 2);
         assert!(ed.page_has_shapes(0));
@@ -10203,7 +10319,7 @@ mod tests {
         assert_eq!(ed.page_document(0), Some(&first));
         assert_eq!(ed.page_document(2), Some(ed.document()));
         assert_eq!(ed.page_document(4), None);
-        assert_eq!(ed.page_document(PAGE_COUNT), None);
+        assert_eq!(ed.page_document(PAGE_LIMIT), None);
         assert_eq!(ed.page_document(usize::MAX), None);
         assert_eq!(ed, before);
     }
@@ -10213,7 +10329,7 @@ mod tests {
         let mut ed = editor_with(vec![rect(0.0, 0.0, 1.0, 1.0)]);
         let before = ed.clone();
 
-        assert!(!go(&mut ed, PAGE_COUNT));
+        assert!(!go(&mut ed, PAGE_LIMIT));
         assert_eq!(ed, before);
     }
 

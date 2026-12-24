@@ -2336,6 +2336,31 @@ fn check_snapshot_continues_equal(
     Ok(())
 }
 
+/// Pages to go to, and whether to draw on each (T249).
+fn arb_page_steps() -> impl Strategy<Value = Vec<(usize, bool)>> {
+    let page = prop_oneof![4 => 0usize..9, 1 => 0usize..500];
+    prop::collection::vec((page, any::<bool>()), 0..8)
+}
+
+/// A new editor taken through `steps`, one line per drawn step.
+fn walked_editor(steps: &[(usize, bool)]) -> Editor {
+    let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+    let (from, to) = (Vec2::new(20.0, 30.0), Vec2::new(220.0, 90.0));
+    let mut editor = arrange_editor(&[]);
+    editor.apply(Command::SetTool(Tool::Line));
+    for &(page, draw) in steps {
+        editor.apply(Command::GoToPage(page));
+        if draw {
+            let pos = from;
+            editor.handle(InputEvent::PointerDown { pos, button, mods });
+            let pos = to;
+            editor.handle(InputEvent::PointerMove { pos, mods });
+            editor.handle(InputEvent::PointerUp { pos, button, mods });
+        }
+    }
+    editor
+}
+
 /// Tokens that appear in snapshot text, for mutations.
 const SNAPSHOT_TOKENS: [&str; 35] = [
     "-",
@@ -2881,6 +2906,68 @@ proptest! {
             end -= 1;
         }
         text.truncate(end);
+
+        match DocFile::parse(&text) {
+            Err(err) => prop_assert!(err.line >= 1, "{}", err),
+            Ok(file) => {
+                let canonical = file.to_text();
+                let again = DocFile::parse(&canonical)
+                    .map_err(|err| TestCaseError::fail(format!("{err}\n{canonical}")))?;
+                prop_assert_eq!(again.to_text(), canonical);
+            }
+        }
+    }
+
+    /// T249 AC-6: every page survives a file and a snapshot, in the
+    /// smallest version that holds them.
+    #[test]
+    fn file_round_trip_keeps_any_number_of_pages(steps in arb_page_steps()) {
+        // Arrange
+        let editor = walked_editor(&steps);
+        let last = steps.iter().map(|&(page, _)| page).max().unwrap_or(0);
+        prop_assert_eq!(editor.page_count(), last + 1);
+
+        // Act
+        let text = editor.file().to_text();
+        let file = DocFile::parse(&text)
+            .map_err(|err| TestCaseError::fail(format!("own text rejected: {err}\n{text}")))?;
+        let mut loaded = Editor::new();
+        loaded.apply_file(file);
+
+        // Assert
+        let fits = last < 6 && (editor.page() == last || editor.page_has_shapes(last));
+        let version = if fits { 1 } else { 2 };
+        let header = format!("draw-file {version}\n");
+        prop_assert!(text.starts_with(&header), "{}", text);
+        prop_assert_eq!(loaded.file().to_text(), text);
+        prop_assert_eq!(loaded.page(), editor.page());
+        prop_assert_eq!(loaded.page_count(), last + 1);
+        for page in 0..=last {
+            prop_assert_eq!(loaded.page_document(page), editor.page_document(page));
+        }
+        prop_assert!(snapshot_round_trip(&editor)? == editor);
+    }
+
+    /// T249 AC-6: [`file_mutated_or_truncated_text_is_total`] for version 2.
+    #[test]
+    fn file_v2_mutated_or_truncated_text_is_total(
+        steps in arb_page_steps(),
+        mutations in prop::collection::vec(arb_mutation(), 0..6),
+        cut in any::<prop::sample::Index>(),
+    ) {
+        let mut editor = walked_editor(&steps);
+        editor.apply(Command::GoToPage(7));
+        let full = editor.file().to_text();
+        prop_assert!(full.starts_with("draw-file 2\n"), "{}", full);
+        let mut text = mutate(&full, &mutations);
+        let mut end = cut.index(text.len() + 1);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        // Half of the cases keep the whole text.
+        if end % 2 == 0 {
+            text.truncate(end);
+        }
 
         match DocFile::parse(&text) {
             Err(err) => prop_assert!(err.line >= 1, "{}", err),

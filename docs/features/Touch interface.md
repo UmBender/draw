@@ -159,6 +159,13 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   window `SafeInsets` into `run()` and ergonomic testing on the physical
   Lenovo Tab M11 (TB330FU) are verified on-device after merging the Android
   stack.
+- The `Pages` drawer has tiles for the first six pages only. In a longer
+  drawing `<` / `>` reach every page and the pill counts them all (`7/8`); with
+  fewer than six pages it still counts six (`1/6`). *New page* and tiles for
+  every page come with [[T251 Page buttons and Pages panel]].
+- The number of pages on a card can be low for a drawing with blank pages
+  between used ones: a version 1 file says only how many pages are written
+  ([[ADR-T249-1 Any number of pages and the smallest version that holds them]]).
 - PDF page selection in the `Pages` drawer awaits [[T233 PDF pages as backgrounds]],
   which plugs into `BackgroundSummary`.
 - The open drawing is saved on its own, without **Save**, 2 s after the last

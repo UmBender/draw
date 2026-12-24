@@ -4,17 +4,21 @@
 //! Unlike a [`crate::core::snapshot::Snapshot`] it holds the document only:
 //! every page's shapes, locks and view. Every later build reads every
 //! version from 1 up; `tests/files/v1.draw` must keep loading.
+//!
+//! Version 2 added the `total` record, the number of pages with the blank
+//! ones. A drawing that version 1 holds exactly is still written as version
+//! 1, so older builds keep reading it (ADR-T249-1).
 
 use std::fmt::Write as _;
 
-use crate::core::editor::{Editor, PAGE_COUNT};
-use crate::core::snapshot::{Reader, SnapshotError, Writer};
+use crate::core::editor::{Editor, FIXED_PAGES};
+use crate::core::snapshot::{self, Reader, SnapshotError, Writer};
 
 /// First word of the first line of a document file.
 pub const HEADER: &str = "draw-file";
 
-/// The version this build writes and the newest it reads.
-pub const VERSION: u32 = 1;
+/// The newest version this build reads and writes.
+pub const VERSION: u32 = 2;
 
 /// A validated document file: what [`Editor::file`] captures and
 /// [`DocFile::parse`] accepts. Applying it cannot fail.
@@ -30,30 +34,19 @@ impl DocFile {
     /// A [`SnapshotError`], as [`DocFile::parse`] gives for the same lines.
     pub fn page_count(head: &str) -> Result<usize, SnapshotError> {
         let mut r = Reader::new(head);
-        read_header(&mut r)?;
-        r.section("pages")?;
-        let mut t = r.record("current")?;
-        let current: usize = t.number("current page")?;
-        t.end()?;
-        if current >= PAGE_COUNT {
-            return Err(t.error(format!("page {current} out of range")));
-        }
-        let mut t = r.record("count")?;
-        let count: usize = t.number("page count")?;
-        t.end()?;
-        if count > PAGE_COUNT {
-            return Err(t.error(format!("{count} pages")));
-        }
-        Ok(count.max(1))
+        let version = read_header(&mut r)?;
+        let head = read_pages_head(&mut r, version)?;
+        Ok(head.total.unwrap_or(head.count.max(head.current + 1)))
     }
 
     /// The canonical text of this file.
     #[must_use]
     pub fn to_text(&self) -> String {
+        let version = self.0.file_version();
         let mut w = Writer::default();
         w.out.push_str(HEADER);
-        let _ = writeln!(w.out, " {VERSION}");
-        self.0.write_file(&mut w);
+        let _ = writeln!(w.out, " {version}");
+        self.0.write_file(&mut w, version);
         w.out
     }
 
@@ -87,10 +80,46 @@ fn read_header(r: &mut Reader<'_>) -> Result<u32, SnapshotError> {
     Ok(version)
 }
 
+/// The start of the `[pages]` section of a document file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PagesHead {
+    /// The current page, `0` for page 1.
+    pub(crate) current: usize,
+    /// How many pages there are, above `current`; `None` in version 1.
+    pub(crate) total: Option<usize>,
+    /// How many `[page]` sections follow.
+    pub(crate) count: usize,
+}
+
+/// Reads the `[pages]` section of a file of `version` up to its `count`
+/// line (ADR-T249-1).
+pub(crate) fn read_pages_head(
+    r: &mut Reader<'_>,
+    version: u32,
+) -> Result<PagesHead, SnapshotError> {
+    r.section("pages")?;
+    let (current, total) = snapshot::read_page_range(r, version >= 2)?;
+    let mut t = r.record("count")?;
+    let count: usize = t.number("page count")?;
+    t.end()?;
+    if count > total.unwrap_or(FIXED_PAGES) {
+        return Err(t.error(format!("{count} pages")));
+    }
+    Ok(PagesHead {
+        current,
+        total,
+        count,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::editor::PAGE_COUNT;
+    use crate::core::command::Command;
+    use crate::core::editor::PAGE_LIMIT;
+    use crate::core::geom::Vec2;
+    use crate::core::palette::ColorId;
+    use crate::core::shape::{Shape, Style};
 
     // ---- T246 AC-6 number of pages ------------------------------------------
 
@@ -98,7 +127,11 @@ mod tests {
     fn page_count_is_read_from_the_head() {
         for (head, pages) in [
             // Cut right after the `count` line.
-            ("draw-file 1\n[pages]\ncurrent 2\ncount 2\n", 2),
+            ("draw-file 1\n[pages]\ncurrent 2\ncount 2\n", 3),
+            ("draw-file 1\n[pages]\ncurrent 5\ncount 0\n", 6),
+            // Version 2 says it.
+            ("draw-file 2\n[pages]\ncurrent 2\ntotal 8\ncount 3\n", 8),
+            ("draw-file 2\n[pages]\ncurrent 0\ntotal 500\ncount 0\n", 500),
             // Cut inside a later line.
             ("draw-file 1\n[pages]\ncurrent 0\ncount 1\n[page]\nind", 1),
             // Nothing after `count` is looked at.
@@ -114,7 +147,123 @@ mod tests {
         let blank = Editor::new().file().to_text();
         assert_eq!(DocFile::page_count(&blank), Ok(1));
         let v1 = include_str!("../../../../tests/files/v1.draw");
-        assert_eq!(DocFile::page_count(v1), Ok(2));
+        assert_eq!(DocFile::page_count(v1), Ok(3));
+        let v2 = include_str!("../../../../tests/files/v2.draw");
+        assert_eq!(DocFile::page_count(v2), Ok(8));
+    }
+
+    // ---- T249 any number of pages -------------------------------------------
+
+    /// A page to go to, and whether to put a shape on it.
+    type Step = (usize, bool);
+
+    /// An editor taken through `steps`.
+    fn walked(steps: &[Step]) -> Editor {
+        let mut ed = Editor::new();
+        for &(page, draw) in steps {
+            ed.apply(Command::GoToPage(page));
+            if draw {
+                ed.insert_shape(Shape::Rect {
+                    a: Vec2::new(0.0, 0.0),
+                    b: Vec2::new(10.0, 10.0),
+                    style: Style {
+                        color: ColorId::INK,
+                        width: 1.0,
+                    },
+                    fill: None,
+                    label: None,
+                    text: None,
+                });
+            }
+        }
+        ed
+    }
+
+    #[test]
+    fn smallest_version_that_fits_is_written() {
+        let cases: [(&[Step], u32, usize); 10] = [
+            (&[], 1, 1),
+            (&[(0, true)], 1, 1),
+            // The last page is current, or drawn on.
+            (&[(3, false)], 1, 4),
+            (&[(3, true), (0, false)], 1, 4),
+            (&[(5, false)], 1, 6),
+            (&[(5, true), (1, true)], 1, 6),
+            // It is neither.
+            (&[(3, false), (0, false)], 2, 4),
+            (&[(1, true), (3, false), (0, true)], 2, 4),
+            // A seventh page.
+            (&[(6, false)], 2, 7),
+            (&[(6, true), (0, false)], 2, 7),
+        ];
+        for (steps, version, pages) in cases {
+            // Act
+            let ed = walked(steps);
+            let text = ed.file().to_text();
+            let mut loaded = Editor::new();
+            loaded.apply_file(DocFile::parse(&text).unwrap_or_else(|err| panic!("{err}\n{text}")));
+
+            // Assert
+            assert_eq!(ed.file_version(), version, "{steps:?}");
+            assert!(
+                text.starts_with(&format!("draw-file {version}\n")),
+                "{text}"
+            );
+            assert_eq!((ed.page_count(), loaded.page_count()), (pages, pages));
+            assert_eq!(loaded.page(), ed.page());
+            assert_eq!(loaded.file().to_text(), text);
+        }
+
+        let text = walked(&[(3, false), (0, false)]).file().to_text();
+        assert_eq!(text, "draw-file 2\n[pages]\ncurrent 0\ntotal 4\ncount 0\n");
+    }
+
+    /// A file with `head` after its `[pages]` line and one shape on each
+    /// page of `indexes`; a page takes 7 lines.
+    fn listed(version: u32, head: &str, indexes: &[usize]) -> String {
+        let mut text = format!("draw-file {version}\n[pages]\n{head}");
+        for index in indexes {
+            let _ = write!(
+                text,
+                "[page]\nindex {index}\ncamera 0.0 0.0 1.0\nnumber 1\n[document]\nnext-id 1\n\
+                 shape 0 line 0 3.0 20.0 30.0 220.0 90.0\n"
+            );
+        }
+        text
+    }
+
+    #[test]
+    fn bad_page_lists_are_refused() {
+        let good = listed(2, "current 0\ntotal 8\ncount 2\n", &[1, 6]);
+        assert_eq!(DocFile::parse(&good).err(), None);
+        let good = listed(1, "current 0\ncount 2\n", &[1, 5]);
+        assert_eq!(DocFile::parse(&good).err(), None);
+
+        let cases: [(u32, &str, &[usize], usize); 14] = [
+            (2, "current 0\ntotal 0\ncount 0\n", &[], 4),
+            (2, "current 0\ntotal 501\ncount 0\n", &[], 4),
+            (2, "current 8\ntotal 8\ncount 0\n", &[], 4),
+            (2, "current 0\ntotal 1\ncount 2\n", &[0, 1], 5),
+            // An index out of range, repeated, then lower.
+            (2, "current 0\ntotal 2\ncount 1\n", &[2], 7),
+            (2, "current 0\ntotal 3\ncount 2\n", &[1, 1], 14),
+            (2, "current 0\ntotal 3\ncount 2\n", &[2, 1], 14),
+            // One page too few, then one too many.
+            (2, "current 0\ntotal 3\ncount 2\n", &[1], 13),
+            (2, "current 0\ntotal 3\ncount 1\n", &[1, 2], 13),
+            // No `total`.
+            (2, "current 0\ncount 0\n", &[], 4),
+            // Version 1 keeps its six pages and has no `total`.
+            (1, "current 6\ncount 0\n", &[], 3),
+            (1, "current 0\ncount 7\n", &[], 4),
+            (1, "current 0\ncount 1\n", &[6], 6),
+            (1, "current 0\ntotal 1\ncount 0\n", &[], 4),
+        ];
+        for (version, head, indexes, line) in cases {
+            let text = listed(version, head, indexes);
+            let refused = DocFile::parse(&text).err().map(|err| err.line);
+            assert_eq!(refused, Some(line), "{text}");
+        }
     }
 
     #[test]
@@ -128,10 +277,16 @@ mod tests {
             format!("draw-file {}\n[pages]\ncurrent 0\ncount 1\n", VERSION + 1),
             "draw-file 1 1\n[pages]\ncurrent 0\ncount 1\n".to_owned(),
             "draw-file 1\n[page]\ncurrent 0\ncount 1\n".to_owned(),
-            format!("draw-file 1\n[pages]\ncurrent {PAGE_COUNT}\ncount 1\n"),
+            "draw-file 1\n[pages]\ncurrent 6\ncount 1\n".to_owned(),
+            "draw-file 1\n[pages]\ncurrent 0\ncount 7\n".to_owned(),
+            "draw-file 1\n[pages]\ncurrent 0\ntotal 1\ncount 1\n".to_owned(),
+            "draw-file 2\n[pages]\ncurrent 0\ncount 1\n".to_owned(),
+            "draw-file 2\n[pages]\ncurrent 0\ntotal 0\ncount 0\n".to_owned(),
+            "draw-file 2\n[pages]\ncurrent 3\ntotal 3\ncount 1\n".to_owned(),
+            "draw-file 2\n[pages]\ncurrent 0\ntotal 3\ncount 4\n".to_owned(),
             format!(
-                "draw-file 1\n[pages]\ncurrent 0\ncount {}\n",
-                PAGE_COUNT + 1
+                "draw-file 2\n[pages]\ncurrent 0\ntotal {}\ncount 1\n",
+                PAGE_LIMIT + 1
             ),
             "draw-file 1\n[pages]\ncurrent 0\ncount x\n".to_owned(),
             "draw-file 1\n[pages]\ncurrent 0\ncount 1 2\n".to_owned(),

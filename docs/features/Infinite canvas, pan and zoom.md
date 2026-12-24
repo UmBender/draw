@@ -147,7 +147,14 @@ colour with a bar, empty ones dimmed; a click goes there
 ([[ADR-T124-1 Ten pages and a switcher under undo and redo]], amended by
 [[ADR-T125-1 Six pages, one button per row]]). It needs a window about
 1000 px tall; a shorter one shows the cells that fit,
-and the keys always work. Pages are created lazily (empty until visited). Switching cancels
+and the keys always work.
+
+A drawing starts with one page and can hold up to 500 (T249,
+[[ADR-T249-1 Any number of pages and the smallest version that holds them]]).
+Going to a page that does not exist yet adds the blank pages up to it, and
+they stay; a blank page takes almost no memory. Six is only the number of keys
+and buttons: a file with more pages keeps them all, but on the
+desktop no key or button goes to the seventh and later ones yet. Switching cancels
 a gesture, closes an open text edit like `Esc`, is never an undo step and
 costs one re-render of the document layer. Export, snapping, numbering
 and `Ctrl+Backspace` act on the current page. See [[ADR-T116-1 Nine pages swapped into the editor]].

@@ -4,7 +4,7 @@
 use crate::core::camera::Camera;
 use crate::core::command_palette::CommandPalette;
 use crate::core::document::ShapeId;
-use crate::core::editor::{PAGE_COUNT, Page};
+use crate::core::editor::Page;
 use crate::core::sheet::Sheet;
 
 /// Which modal overlay is open: an [`Interaction`](super::Interaction) that
@@ -94,8 +94,9 @@ impl Modal {
     }
 }
 
-/// The page region: the current page's index and the slots of the other
-/// pages (ADR-T116-1). A slot of a page never touched is `None`.
+/// The page region: the current page's index and one slot per page
+/// (ADR-T116-1, ADR-T249-1), so `current < slots.len()`. The slot of a blank
+/// page and the one of the current page are `None`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages {
     pub(crate) current: usize,
@@ -103,13 +104,37 @@ pub struct Pages {
 }
 
 impl Pages {
-    /// The first page current, every slot empty.
+    /// One blank page.
     #[must_use]
     pub fn new() -> Self {
         Self {
             current: 0,
-            slots: vec![None; PAGE_COUNT],
+            slots: vec![None],
         }
+    }
+
+    /// `total` blank pages, or as many as it takes to reach `current`, with
+    /// `current` shown.
+    pub(crate) fn with_current(current: usize, total: Option<usize>) -> Self {
+        let mut pages = Self {
+            current,
+            slots: vec![None; total.unwrap_or(0)],
+        };
+        pages.reach(current);
+        pages
+    }
+
+    /// Adds the blank pages that are missing up to `page`.
+    pub(crate) fn reach(&mut self, page: usize) {
+        if page >= self.slots.len() {
+            self.slots.resize(page + 1, None);
+        }
+    }
+
+    /// How many pages there are, blank ones included: at least one.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.slots.len()
     }
 
     /// The current page's index.

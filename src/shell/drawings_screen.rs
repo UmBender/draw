@@ -12,7 +12,7 @@ use draw_gfx::gpu::{Color, Filter, Gpu, TextureDesc};
 use draw_sys::android::lifecycle::SafeInsets;
 
 use crate::core::command::{Command, Tool};
-use crate::core::editor::{Editor, PAGE_COUNT};
+use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::TabletShell;
@@ -790,7 +790,7 @@ impl<G: Gpu> Previews<G> {
         };
         let mut editor = Editor::new();
         editor.apply_file(*loaded);
-        let page = (0..PAGE_COUNT)
+        let page = (0..editor.page_count())
             .find(|&page| page_image::content_box(&editor, Content::Page(page)).is_some())?;
         let image = page_image::thumbnail(ctx, &editor, page, PREVIEW_SIZE, samples).ok()?;
         self.rendered += 1;
