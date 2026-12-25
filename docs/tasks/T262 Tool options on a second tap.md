@@ -151,7 +151,7 @@ pub fn keep_proportions(event: InputEvent, keep: bool, tool: Tool) -> InputEvent
 
 - [x] spec — `docs(T262): …`
 - [x] tests — `test(T262): …`
-- [ ] models — `feat(T262): …`
+- [x] models — `feat(T262): …`
 - [ ] behaviour — `feat(T262): …`
 - [ ] quality — `chore(T262): …`
 - [ ] docs — `docs(T262): …`
@@ -170,3 +170,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-25 — Tests written; they do not compile until the types of *Types and signatures* exist. Checked: the command list has numbering and the grid size (`keymap.rs`), and the lock of a shape is `Document::is_locked`.
 - 2026-12-25 — Old tests changed: `style_popover_routes_six_colours` (was `…_width_smoothing_helpers_and_grid_steppers`) routes only colours; the icon table of `popover_controls_dispatch_icons_and_stroke_width_tiers` has the new controls; `settings.rs` has 13 choices, 192 combinations and a sixth line in the file. New in `tablet_ui.rs`: `tool_option_controls_show_their_state`.
 - 2026-12-25 — For the models step: `SmoothingLevel` is in `core::smoothing`. `KeepProportions` and `Smoothing` have no icon, `ClearInk` has `Icon::Delete`, `ShapeOption` the icon of its tool. A button with a name draws it at 13 px after an icon of 18 and a gap of 6.
+- 2026-12-25 — Models committed (`cargo build` passes). Behaviour left: `todo!()` in `tool_options.rs` (`layout`, `can_clear`, `keep_proportions`) and in `tablet_ui.rs` (`layout_popover` for Pen and Eraser, the four new arms of `route_dock_control`, the second tap on `Tool(t)`); Shapes popover through `tool_options::layout`, labels drawn; `anchor_popover_origin`; `serve_route` passes `Forward` through `keep_proportions`; remove `CycleSmoothing`, `SmartSnap`, `GridSnap` and `layout_shapes_popover`, one colour row in Style; `snap` in `Settings::apply`, `to_text`, `parse`, panel layout and `SettingsFile` changes; `back.rs` if needed.

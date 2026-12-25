@@ -3292,6 +3292,12 @@ fn serve_route(
         TabletRoute::Insert(item) => {
             crate::shell::insert_menu::choose(item, editor, shell, effects)
         }
+        TabletRoute::Smoothing(level) => {
+            crate::shell::settings::Settings::of(editor, shell)
+                .with(crate::shell::settings::SettingChoice::Smoothing(level))
+                .apply(editor, shell);
+            true
+        }
         TabletRoute::OpenPages => open_pages(editor, shell, effects),
         TabletRoute::CropImage => {
             shell.crop = CropEdit::open(editor);

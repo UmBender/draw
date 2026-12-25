@@ -91,6 +91,8 @@ pub struct Settings {
     pub smoothing: SmoothingLevel,
     /// Whether the dots of the canvas are on.
     pub dots: bool,
+    /// Whether shapes snap to other shapes (T262).
+    pub snap: bool,
 }
 
 impl Settings {
@@ -103,6 +105,7 @@ impl Settings {
             handedness: shell.ui.handedness,
             smoothing: editor.smoothing(),
             dots: editor.helpers().grid_snap,
+            snap: editor.helpers().smart_snap,
         }
     }
 
@@ -133,6 +136,7 @@ impl Settings {
             SettingChoice::Hand(hand) => self.handedness = hand,
             SettingChoice::Smoothing(level) => self.smoothing = level,
             SettingChoice::Dots => self.dots = !self.dots,
+            SettingChoice::Snap => self.snap = !self.snap,
         }
         self
     }
@@ -203,6 +207,8 @@ pub enum SettingChoice {
     Smoothing(SmoothingLevel),
     /// The dots of the canvas, flipped.
     Dots,
+    /// *Snap to other shapes*, flipped (T262).
+    Snap,
 }
 
 impl SettingChoice {
@@ -220,6 +226,7 @@ impl SettingChoice {
             Self::Smoothing(SmoothingLevel::Medium) => "Medium",
             Self::Smoothing(SmoothingLevel::High) => "High",
             Self::Dots => "Dots on the canvas",
+            Self::Snap => "Snap to other shapes",
         }
     }
 
@@ -228,6 +235,7 @@ impl SettingChoice {
     pub fn is_chosen(self, settings: Settings) -> bool {
         match self {
             Self::Dots => settings.dots,
+            Self::Snap => settings.snap,
             Self::Finger(_) | Self::Dock(_) | Self::Hand(_) | Self::Smoothing(_) => {
                 settings.with(self) == settings
             }

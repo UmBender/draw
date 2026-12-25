@@ -1,5 +1,78 @@
 //! The options of the tool in use, in a popover beside its dock button (T262).
 
+use crate::core::command::Tool;
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::shell::tablet_ui::{ActivePopover, DockControl};
+
+/// The parts of a panel, from its own corner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OptionsLayout {
+    /// The size of the panel.
+    pub size: Vec2,
+    /// The titles, labels, hints and grid values, with their places.
+    pub labels: Vec<(String, Aabb)>,
+    /// The controls of the panel.
+    pub controls: Vec<DockControl>,
+}
+
+/// The panel of `tool`; `None` for Text, Select and Hand.
+#[must_use]
+pub const fn panel_of(tool: Tool) -> Option<ActivePopover> {
+    match tool {
+        Tool::Pen => Some(ActivePopover::Pen),
+        Tool::Eraser => Some(ActivePopover::Eraser),
+        Tool::Line | Tool::Arrow | Tool::Rect | Tool::Ellipse | Tool::Grid | Tool::Bucket => {
+            Some(ActivePopover::Shapes)
+        }
+        Tool::Text | Tool::Select | Tool::Hand => None,
+    }
+}
+
+/// The parts of `panel` in the safe area `safe`. `extra_tools` adds Text and
+/// Select to the shapes. `None` for a popover of another kind.
+#[must_use]
+pub fn layout(
+    panel: ActivePopover,
+    safe: Aabb,
+    editor: &Editor,
+    extra_tools: bool,
+) -> Option<OptionsLayout> {
+    todo!()
+}
+
+/// The name on a shape or tool button.
+#[must_use]
+pub const fn tool_name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Pen => "Pen",
+        Tool::Eraser => "Eraser",
+        Tool::Line => "Line",
+        Tool::Arrow => "Arrow",
+        Tool::Rect => "Rectangle",
+        Tool::Ellipse => "Ellipse",
+        Tool::Grid => "Grid",
+        Tool::Bucket => "Fill",
+        Tool::Text => "Text",
+        Tool::Select => "Select",
+        Tool::Hand => "Hand",
+    }
+}
+
+/// Whether the current page has an unlocked shape.
+#[must_use]
+pub fn can_clear(editor: &Editor) -> bool {
+    todo!()
+}
+
+/// `event` with `shift` on a pointer event, while `keep` is on and the tool
+/// is Rectangle or Ellipse; else `event` as it is.
+#[must_use]
+pub fn keep_proportions(event: InputEvent, keep: bool, tool: Tool) -> InputEvent {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
