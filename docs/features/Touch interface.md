@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -43,9 +43,9 @@ desktop UI unchanged when tablet mode is off.
 | Unlock an image | With the select tool, tap a locked image and then **Unlock** in the message: it unlocks that image and selects it. Drawing over a locked image just draws |
 | Read what an action did | A message at the bottom reports a failed save, a cleared or deleted page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the drawing menu | Tap the name of the drawing at the start of the dock (an icon in split screen, on a side dock and where there is no room): **Rename** (the row with the name), **New drawing**, **All drawings**, **Duplicate** (needs a file; the open drawing stays open), **Fit to screen**, **Settings** and **All commands**. Under the name it says *Saved*, or why it is not saved, with **Try again**; there is no Save button |
-| Change the settings | **Settings** in the drawing menu: `Finger draws`, dock edge and handedness |
+| Change the settings | **Settings** in the drawing menu: **A finger on the canvas** (*Moves the page* or *Draws*), **Dock position** (*Top*, *Left*, *Right*), **Writing hand** (*Right*, *Left*), **Anti-tremor** (*Off* to *High*) and **Dots on the canvas**. A tap applies at once; **Done**, a tap outside, `Escape`, `Enter` or **Back** closes the panel. The five are remembered when `draw` closes |
 | Run any command by touch | **All commands** in the drawing menu: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
-| Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose the edge / handedness toggle in **Settings** |
+| Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose **Dock position** and **Writing hand** in **Settings** |
 | Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field or crop of an image, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
 | Insert TeX symbols while typing | Use the bar above the keyboard: `$`, `$$`, `\`, `{ }`, `^`, `_`, `\frac`, `\sum`, `\int`, `αβ` (more symbols, and the keys that do not fit), `A−` / `A+`, Paste, **Cancel** and **Done** |
@@ -106,12 +106,22 @@ desktop UI unchanged when tablet mode is off.
   image* stays in the footer until images are shapes
   ([[T255 Images as shapes]]).
 - **Touch command palette (`src/shell/command_palette.rs`):** Layers
-  `PaletteCategory`, `QuickAction`, `PaletteView` (command list or settings), `TouchPaletteState`, `touch_layout`,
+  `PaletteCategory`, `TouchPaletteState`, `touch_layout`,
   `route_touch_palette`, and `draw_touch` on top of `CommandPalette`. Vertical
   finger drags exceeding `8 dp` scroll clamped to `0.0..=max_scroll` without
   firing a row tap; tapping outside dispatches `Command::Cancel`; all keyboard
   events return `TouchPaletteRoute::Ignored` so desktop and hardware-keyboard
   navigation remain unchanged.
+- **Settings (`src/shell/settings.rs`):** the panel is a layer of the tablet
+  shell and takes every event but resize while open. The values stay in
+  `TabletShell` and `Editor`; once per loop turn `settings::turn` compares them
+  with the values last kept, so a change made with the dock grip, the Pages
+  panel or the **Style** popover is saved too (during a grip drag, only at its
+  end). They go to the file `settings` of the state folder, one `key value` line
+  each, and are read at start, after the drawing is restored. Unknown keys are
+  ignored; a damaged file gives the defaults and is left as it is until a
+  setting changes. The desktop interface never reads or writes it
+  ([[ADR-T260-1 Settings file and panel]]).
 - **Overlay pass rendering (`src/shell/app.rs`, `src/shell/tablet_ui.rs`,
   `src/shell/command_palette.rs`):** All tablet chrome renders in the single
   overlay pass through `ui_shapes`, `ui_text`, and `RenderCtx` with Kanagawa

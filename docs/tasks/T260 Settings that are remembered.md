@@ -1,7 +1,7 @@
 ---
 id: T260
 title: Settings that are remembered
-status: in-progress
+status: review
 wave: 130
 branch: task/T260-settings-that-are-remembered
 depends_on: [T259]
@@ -195,7 +195,7 @@ pub fn turn(file: &mut Option<SettingsFile>, editor: &Editor, shell: &TabletShel
 - [x] models — `feat(T260): …`
 - [x] behaviour — `feat(T260): …`
 - [x] quality — `chore(T260): …`
-- [ ] docs — `docs(T260): …`
+- [x] docs — `docs(T260): …`
 
 ## Learning path
 
@@ -212,3 +212,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-25 — Tests step, existing tests that pin the old view and must be updated: `command_palette.rs` (`touch_palette_layout_fits_safe_insets_with_48dp_rows_chips_and_quick_actions`, `touch_palette_routes_category_filter_row_tap_quick_actions_and_outside_dismiss`, `settings_view_has_only_the_settings`, `touch_palette_lists_the_page_commands`, `commands_view_has_no_quick_actions`), `drawing_menu.rs` (the two tests that name `PaletteView::Settings`), `app.rs` (`settings_and_commands_open_their_panels` and the test that taps `QuickAction::ToggleFingerDraws`).
 - 2026-12-25 — Behaviour step done: `cargo test --workspace` is green and the code is formatted. Left for the quality step, from clippy: `app::run` is `too_many_lines` (move the `settings::start` call or another block into a helper); `SettingChoice::label` has `match_same_arms` (`Dock(Left)` and `Hand(LeftHanded)`); wildcard arms in `SettingChoice::is_chosen` and `settings::handle`. Then the rest of `scripts/check.sh`, which stopped at clippy.
 - 2026-12-25 — Quality step done: `scripts/check.sh` is green. The clippy findings are fixed, with the new `app::start_session` for the restore and the settings at start. In test code, two lint fixes that change no assertion: `assert_eq!` for an `is_empty` check in `app.rs`, and `#[expect(clippy::unnecessary_wraps)]` on `Folder::dir` in `settings.rs`.
+- 2026-12-25 — Docs step done; status `review`. Not checked by hand: the panel on the tablet, upright and on its side, and that the five settings come back after draw is closed and opened.
