@@ -453,6 +453,23 @@ mod tests {
         assert_eq!(rig.open(), selected);
     }
 
+    /// T260 AC-1.
+    #[test]
+    fn back_closes_the_settings() {
+        // Arrange: the panel over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        let selected = rig.open();
+        rig.shell.settings_open = true;
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+
+        // Act, Assert: only the panel closes.
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert!(!rig.shell.settings_open);
+        assert_eq!(rig.open(), selected);
+        assert_eq!(rig.topmost(), BackLayer::Selection);
+    }
+
     /// T259 AC-1.
     #[test]
     fn back_closes_the_insert_menu() {

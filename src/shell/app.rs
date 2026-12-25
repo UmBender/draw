@@ -7159,8 +7159,8 @@ mod tests {
         // Arrange
         use crate::core::command::Command;
         use crate::core::input::{Modifiers, PointerButton};
-        use crate::shell::command_palette::{QuickAction, touch_layout};
         use crate::shell::pages_panel;
+        use crate::shell::settings::{self, SettingChoice};
         use crate::shell::tablet_ui::{
             ActivePopover, DockControlKind, SelectionControlKind, layout_dock, layout_page_buttons,
             layout_popover, layout_selection_bar,
@@ -7246,33 +7246,25 @@ mod tests {
         assert!(editor.page_has_shapes(0));
         assert!(!editor.page_has_shapes(1));
 
-        // Act 4: open touch command palette, toggle Finger draws, dismiss on outside tap
+        // Act 4: open the settings, let a finger draw, dismiss on outside tap
         let dock = layout_dock(viewport, shell.insets, &shell.ui, &editor);
         let name = DockControlKind::OpenPopover(ActivePopover::Drawing);
         let name_pos = dock_control_center(&dock, name, "name of the drawing");
         dispatch_with_shell(&mut editor, &mut shell, down(name_pos), &mut effects);
         let menu = must(layout_popover(&dock, &shell.ui, &editor), "drawing menu");
-        let settings =
+        let row =
             DockControlKind::DrawingMenu(crate::shell::drawing_menu::DrawingMenuAction::Settings);
-        let settings_pos = must(
-            menu.controls.iter().find(|c| c.kind == settings),
-            "Settings",
-        )
-        .rect
-        .center();
+        let settings_pos = must(menu.controls.iter().find(|c| c.kind == row), "Settings")
+            .rect
+            .center();
         dispatch_with_shell(&mut editor, &mut shell, down(settings_pos), &mut effects);
-        let pal = must(editor.palette(), "open palette");
+        assert!(shell.settings_open);
 
-        let pal_layout = touch_layout(viewport, shell.insets, pal, &shell.palette);
-        let finger_pos = must(
-            pal_layout
-                .quick_actions
-                .iter()
-                .find(|a| a.action == QuickAction::ToggleFingerDraws),
-            "ToggleFingerDraws quick action",
-        )
-        .rect
-        .center();
+        let panel = settings::layout(viewport, shell.insets);
+        let draws = SettingChoice::Finger(true);
+        let finger_pos = must(panel.choices.iter().find(|c| c.0 == draws), "Draws")
+            .1
+            .center();
         assert!(!shell.finger_draws);
         dispatch_with_shell(&mut editor, &mut shell, down(finger_pos), &mut effects);
         assert!(shell.finger_draws);
@@ -7283,6 +7275,7 @@ mod tests {
             down(Vec2::new(2.0, 2.0)),
             &mut effects,
         );
+        assert!(!shell.settings_open);
         assert!(editor.palette().is_none());
     }
 
@@ -8925,12 +8918,10 @@ mod tests {
 
     #[test]
     fn settings_and_commands_open_their_panels() {
-        use crate::shell::command_palette::PaletteView;
-
         let mut rig = ImeRig::new(true);
-        for (row, view) in [
-            (DrawingMenuAction::AllCommands, PaletteView::Commands),
-            (DrawingMenuAction::Settings, PaletteView::Settings),
+        for (row, settings) in [
+            (DrawingMenuAction::AllCommands, false),
+            (DrawingMenuAction::Settings, true),
         ] {
             // Act
             let name = menu_spot(&rig, None);
@@ -8939,13 +8930,14 @@ mod tests {
             send(&mut rig, press_at(spot));
 
             // Assert
-            assert!(rig.editor.palette().is_some(), "{row:?}");
-            assert_eq!(rig.state.tablet_shell.palette.view, view);
+            assert_eq!(rig.state.tablet_shell.settings_open, settings);
+            assert_eq!(rig.editor.palette().is_some(), !settings, "{row:?}");
             let escape = InputEvent::KeyDown {
                 key: Key::Escape,
                 mods: Modifiers::NONE,
             };
             send(&mut rig, escape);
+            assert!(!rig.state.tablet_shell.settings_open, "{row:?}");
             assert!(rig.editor.palette().is_none(), "{row:?}");
         }
 
@@ -8960,7 +8952,47 @@ mod tests {
         };
         send(&mut rig, chord);
         assert!(rig.editor.palette().is_some());
-        assert_eq!(rig.state.tablet_shell.palette.view, PaletteView::Commands);
+        assert!(!rig.state.tablet_shell.settings_open);
+    }
+
+    /// T260 AC-1.
+    #[test]
+    fn settings_panel_takes_finger_taps() {
+        use crate::shell::settings::{self, SettingChoice};
+        use crate::shell::tablet_ui::DockEdge;
+
+        // Arrange: a finger moves the page; the Text tool would open a text.
+        let mut rig = ImeRig::new(true);
+        let camera = *rig.editor.camera();
+        assert!(!rig.state.tablet_shell.finger_draws);
+        rig.state.tablet_shell.settings_open = true;
+        rig.settle();
+        let panel = settings::layout(rig.editor.viewport(), rig.state.tablet_shell.insets);
+        let spot = |choice: SettingChoice| {
+            let found = panel.choices.iter().find(|c| c.0 == choice);
+            must(found, "choice").1.center()
+        };
+
+        // Act, Assert: a choice, with either use of the finger.
+        rig.tap(
+            ToolType::Finger,
+            spot(SettingChoice::Dock(DockEdge::Left)),
+            1_000,
+        );
+        assert_eq!(rig.state.tablet_shell.ui.dock_edge, DockEdge::Left);
+        rig.tap(ToolType::Finger, spot(SettingChoice::Finger(true)), 3_000);
+        assert!(rig.state.tablet_shell.finger_draws);
+        rig.tap(ToolType::Finger, spot(SettingChoice::Finger(false)), 5_000);
+        assert!(!rig.state.tablet_shell.finger_draws);
+        assert!(rig.state.tablet_shell.settings_open);
+
+        // Act, Assert: *Done*. Nothing reached the canvas or the keyboard.
+        rig.tap(ToolType::Finger, panel.done.center(), 7_000);
+        assert!(!rig.state.tablet_shell.settings_open);
+        assert_eq!(*rig.editor.camera(), camera);
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(rig.editor.document().len(), 0);
+        assert!(rig.platform.ime_calls.is_empty());
     }
 
     #[test]
