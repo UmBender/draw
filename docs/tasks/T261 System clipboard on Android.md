@@ -161,7 +161,7 @@ Widened by the policy of the batch plan, with the smallest edits:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T261): …`
-- [ ] tests — `test(T261): …`
+- [x] tests — `test(T261): …`
 - [ ] models — `feat(T261): …`
 - [ ] behaviour — `feat(T261): …`
 - [ ] quality — `chore(T261): …`
@@ -180,4 +180,8 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-25 — UNATTENDED CHOICE: a clip with an image and text is pasted as an image.
 - 2026-12-25 — UNATTENDED CHOICE: *Paste* with a text open never adds shapes or images; without text in the clip it says so.
 - 2026-12-25 — For the tests step: the tests of `insert_menu.rs` that call `note(bool)` and `is_enabled(bool)`, and the lists of controls in `tablet_ui.rs` and `export_menu.rs`, change with the new signatures and controls. Name each one here.
+- 2026-12-25 — Tests written. The unit tests do not compile, because the types, methods and variants of the spec do not exist yet, so none of their assertions has run. The four new tests of `tests/android.rs` run and fail; the other 25 pass.
+  - Text that Android describes and then does not give (`text()` is `None`) says *There is no text to paste*.
+  - Names the tests need: `TabletShell::paste_asked` becomes `pub`; the `⋯` *Paste* gives `TabletRoute::PasteClipboard`; `SelectionControlKind::CopyImage` gives `TabletRoute::Export`; `FileBridge` and `ImageBridge` have a constant `CLIPBOARD = 3`.
+- 2026-12-25 — Existing tests changed on purpose: `menu_lists_the_sources` (`PasteKind` for `bool`), `paste_needs_something_copied` (the row now asks the shell to paste; the pasted shape is checked in `app.rs`), `assert_selection_overflow_routes` (*Paste* route, *Copy image*) and the export panel test with the list of destinations in `tablet_ui.rs`.
 - 2026-12-25 — Manual checks for the owner: text and an image both ways with another app; no clipboard notice until *Paste* is tapped.

@@ -12707,6 +12707,80 @@ mod tests {
         }
     }
 
+    /// T261 AC-1.
+    #[test]
+    fn copied_text_joins_text_shapes_in_z_order() {
+        let mut ed = shape_text_editor(vec![rect(300.0, 100.0, 50.0, 50.0)], Tool::Select);
+        assert_eq!(ed.copied_text(), None);
+        ed.apply(Command::SelectAll);
+        ed.apply(Command::Copy);
+        assert_eq!(ed.copied_text(), None, "no text shape");
+
+        // The order of the page, not the one of the selection.
+        for (y, text) in [(400.0, "one\ntwo"), (50.0, "ação")] {
+            assert!(ed.insert_text(text, Vec2::new(100.0, y)).is_some());
+        }
+        ed.view.selection = ids(&ed).into_iter().rev().collect();
+        ed.apply(Command::Copy);
+        assert_eq!(ed.copied_text().as_deref(), Some("one\ntwo\nação"));
+    }
+
+    /// T261 AC-1.
+    #[test]
+    fn copy_and_cut_report_copied_only_when_something_was_taken() {
+        for command in [Command::Copy, Command::Cut] {
+            let mut ed = shape_text_editor(vec![rect(0.0, 0.0, 9.0, 9.0)], Tool::Select);
+            ed.apply(command);
+            assert!(!ed.take_effects().contains(&Effect::Copied));
+            ed.apply(Command::SelectAll);
+            ed.apply(command);
+            assert_eq!(ed.take_effects(), [Effect::Copied], "{command:?}");
+        }
+    }
+
+    /// T261 AC-1.
+    #[test]
+    fn inserted_text_is_centred_selected_and_one_undo_step() {
+        // Arrange
+        let mut ed = shape_text_editor(vec![rect(0.0, 0.0, 9.0, 9.0)], Tool::Pen);
+        let (before, undos) = (contents(&ed), ed.history.undo_len());
+        let center = Vec2::new(200.0, 150.0);
+
+        // Act / Assert: nothing to insert, or nowhere.
+        for (text, at) in [
+            ("", center),
+            (" \n\t", center),
+            ("a", Vec2::new(f32::NAN, 0.0)),
+            ("a", Vec2::new(0.0, f32::INFINITY)),
+        ] {
+            assert_eq!(ed.insert_text(text, at), None, "{text:?} {at:?}");
+        }
+        assert_eq!((contents(&ed), ed.tool()), (before.clone(), Tool::Pen));
+
+        // Act
+        let id = ed.insert_text("one\ntwo", center);
+
+        // Assert
+        assert_eq!((id, ed.selection()), (Some(ids(&ed)[1]), &ids(&ed)[1..]));
+        assert_eq!(
+            (ed.tool(), ed.history.undo_len()),
+            (Tool::Select, undos + 1)
+        );
+        let found = ed.selection_bounds().map(|bounds| bounds.center());
+        assert!(
+            found.is_some_and(|at| (at - center).length() < 0.5),
+            "{found:?}"
+        );
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(contents(&ed), before);
+
+        // Act / Assert: an open text keeps the page as it is.
+        let mut ed = text_editor();
+        place(&mut ed, 100.0, 100.0, "ab");
+        assert_eq!(ed.insert_text("x", center), None);
+        assert_eq!(editing(&ed).as_deref(), Some("ab"));
+    }
+
     /// T259 AC-1.
     #[test]
     fn has_copied_follows_the_clipboard() {

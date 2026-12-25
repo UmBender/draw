@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 
+pub mod clipboard;
 pub mod egl;
 #[cfg(target_os = "android")]
 pub mod ffi;

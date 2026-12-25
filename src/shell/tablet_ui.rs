@@ -4117,6 +4117,7 @@ mod tests {
                 (ExportControl::Format(ExportFormat::Svg), true),
                 (ExportControl::What(ExportWhat::Screen), false),
                 (ExportControl::To(ExportDestination::Gallery), false),
+                (ExportControl::To(ExportDestination::Clipboard), false),
                 (ExportControl::Format(ExportFormat::Draw), true),
                 (ExportControl::What(ExportWhat::Page), false),
                 (ExportControl::Format(ExportFormat::Png), true),
@@ -4145,6 +4146,7 @@ mod tests {
                 ExportDestination::Gallery,
                 ExportDestination::Folder,
                 ExportDestination::Share,
+                ExportDestination::Clipboard,
             ] {
                 state.popover = ActivePopover::Export;
                 let control = DockControlKind::Export(ExportControl::To(to));
@@ -5069,36 +5071,63 @@ mod tests {
         editor: &Editor,
         overflow_bar: &SelectionBarLayout,
     ) {
+        // The image of the selection, with the options of the export panel (T261).
+        let copy_image = ExportRequest {
+            what: ExportWhat::Selection,
+            format: ExportFormat::Png,
+            transparent: state.export.transparent,
+            to: ExportDestination::Clipboard,
+            page: editor.page(),
+        };
         let cases = [
-            (SelectionControlKind::Paste, Command::Paste),
-            (SelectionControlKind::SelectAll, Command::SelectAll),
-            (SelectionControlKind::Raise, Command::RaiseSelection),
-            (SelectionControlKind::Lower, Command::LowerSelection),
-            (SelectionControlKind::ToTop, Command::SelectionToTop),
-            (SelectionControlKind::ToBottom, Command::SelectionToBottom),
+            (SelectionControlKind::Paste, TabletRoute::PasteClipboard),
+            (
+                SelectionControlKind::CopyImage,
+                TabletRoute::Export(copy_image),
+            ),
+            (
+                SelectionControlKind::SelectAll,
+                TabletRoute::Apply(Command::SelectAll),
+            ),
+            (
+                SelectionControlKind::Raise,
+                TabletRoute::Apply(Command::RaiseSelection),
+            ),
+            (
+                SelectionControlKind::Lower,
+                TabletRoute::Apply(Command::LowerSelection),
+            ),
+            (
+                SelectionControlKind::ToTop,
+                TabletRoute::Apply(Command::SelectionToTop),
+            ),
+            (
+                SelectionControlKind::ToBottom,
+                TabletRoute::Apply(Command::SelectionToBottom),
+            ),
             (
                 SelectionControlKind::Align(Side::Left),
-                Command::Align(Side::Left),
+                TabletRoute::Apply(Command::Align(Side::Left)),
             ),
             (
                 SelectionControlKind::Align(Side::Right),
-                Command::Align(Side::Right),
+                TabletRoute::Apply(Command::Align(Side::Right)),
             ),
             (
                 SelectionControlKind::Align(Side::Top),
-                Command::Align(Side::Top),
+                TabletRoute::Apply(Command::Align(Side::Top)),
             ),
             (
                 SelectionControlKind::Align(Side::Bottom),
-                Command::Align(Side::Bottom),
+                TabletRoute::Apply(Command::Align(Side::Bottom)),
             ),
             (
                 SelectionControlKind::Distribute(Axis::Horizontal),
-                Command::Distribute(Axis::Horizontal),
+                TabletRoute::Apply(Command::Distribute(Axis::Horizontal)),
             ),
             (
                 SelectionControlKind::Distribute(Axis::Vertical),
-                Command::Distribute(Axis::Vertical),
+                TabletRoute::Apply(Command::Distribute(Axis::Vertical)),
             ),
         ];
         for (kind, expected) in cases {
@@ -5112,7 +5141,7 @@ mod tests {
                 .center();
             assert_eq!(
                 route(viewport, insets, metrics, state, editor, left_down(pos)),
-                TabletRoute::Apply(expected),
+                expected,
                 "{kind:?}"
             );
         }

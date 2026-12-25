@@ -328,7 +328,12 @@ mod tests {
     use draw_sys::android::pdf::{PdfInfo, PdfRequests};
     use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 
-    use super::{ImageDesk, InsertItem, choose, free_view, image_box, is_empty_page, layout};
+    use draw_sys::android::clipboard::{ClipInfo, ClipKind};
+
+    use super::{
+        ImageDesk, InsertItem, PasteKind, choose, free_view, image_box, is_empty_page, layout,
+        paste_kind,
+    };
     use crate::core::background::BackgroundImage;
     use crate::core::camera::Camera;
     use crate::core::command::{Command, Tool};
@@ -609,14 +614,14 @@ mod tests {
         assert_eq!(InsertItem::ALL, expected.map(|(item, ..)| item));
         for (item, label, note, icon) in expected {
             assert_eq!(item.label(), label);
-            assert_eq!(item.note(true), note);
+            assert_eq!(item.note(PasteKind::Shapes), note);
             assert_eq!(item.icon(), icon);
             assert!(Icon::ALL.contains(&icon), "{icon:?}");
-            assert!(item.is_enabled(true));
+            assert!(item.is_enabled(PasteKind::Shapes));
             let is_paste = item == InsertItem::Paste;
-            assert_eq!(item.is_enabled(false), !is_paste);
+            assert_eq!(item.is_enabled(PasteKind::Nothing), !is_paste);
             let without = if is_paste { "Nothing copied" } else { note };
-            assert_eq!(item.note(false), without);
+            assert_eq!(item.note(PasteKind::Nothing), without);
         }
 
         // One column, in that order.
@@ -658,6 +663,98 @@ mod tests {
         }
     }
 
+    /// T261 AC-2: the table of *Which copy is pasted*, row by row.
+    #[test]
+    fn paste_takes_the_newest_copy() {
+        let clip = |kind, own, stamp| Some(ClipInfo { kind, own, stamp });
+        let kinds = [
+            (ClipKind::Text, PasteKind::Text),
+            (ClipKind::Image, PasteKind::Image),
+            (ClipKind::Other, PasteKind::Other),
+        ];
+
+        // No system clipboard, or an empty one: the shapes of draw.
+        for none in [None, clip(ClipKind::Empty, false, 0)] {
+            for remembered in [None, Some(0), Some(7)] {
+                assert_eq!(paste_kind(none, true, remembered), PasteKind::Shapes);
+                assert_eq!(paste_kind(none, false, remembered), PasteKind::Nothing);
+            }
+        }
+        for (kind, theirs) in kinds {
+            // The clip of draw, or the one that was there at the last copy.
+            assert_eq!(
+                paste_kind(clip(kind, true, 9), true, None),
+                PasteKind::Shapes
+            );
+            let same = paste_kind(clip(kind, false, 7), true, Some(7));
+            assert_eq!(same, PasteKind::Shapes);
+            // A newer clip of another app.
+            for remembered in [None, Some(7)] {
+                let newer = paste_kind(clip(kind, false, 9), true, remembered);
+                assert_eq!(newer, theirs, "{kind:?} {remembered:?}");
+            }
+            // No shapes: what the clip has, whoever wrote it.
+            for own in [false, true] {
+                let found = paste_kind(clip(kind, own, 7), false, Some(7));
+                assert_eq!(found, theirs, "{kind:?} own {own}");
+            }
+        }
+    }
+
+    /// T261 AC-2.
+    #[test]
+    fn paste_row_names_the_kind_of_the_clip() {
+        for (kind, note, enabled) in [
+            (PasteKind::Shapes, "Copied shapes", true),
+            (PasteKind::Text, "Text", true),
+            (PasteKind::Image, "Image", true),
+            (PasteKind::Other, "Cannot be pasted here", false),
+            (PasteKind::Nothing, "Nothing copied", false),
+        ] {
+            assert_eq!(InsertItem::Paste.note(kind), note);
+            assert_eq!(InsertItem::Paste.is_enabled(kind), enabled, "{kind:?}");
+            for item in InsertItem::ALL {
+                if item != InsertItem::Paste {
+                    assert!(item.is_enabled(kind), "{item:?} {kind:?}");
+                    assert_eq!(item.note(kind), item.note(PasteKind::Nothing));
+                }
+            }
+        }
+    }
+
+    /// T261 AC-3.
+    #[test]
+    fn pasted_image_is_placed_like_an_inserted_one() {
+        for used in [false, true] {
+            // Act: the same image from a file and from the clipboard.
+            let placed = [ImageSource::File, ImageSource::Clipboard].map(|source| {
+                let name = format!("pasted-{used}-{source:?}");
+                let mut rig = if used {
+                    Rig::used(&name)
+                } else {
+                    Rig::new(&name)
+                };
+                assert!(rig.pick(source, &png(40, 10)));
+                let (id, bounds) = rig.image();
+                let message = rig.shell.messages.message().cloned();
+                let state = (rig.is_locked(id), rig.editor.tool(), rig.count(), message);
+                (bounds, state)
+            });
+
+            // Assert
+            let [file, pasted] = placed;
+            assert_near(pasted.0, file.0);
+            assert_eq!(pasted.1, file.1, "used {used}");
+        }
+
+        // A failure is one of *Paste*.
+        let mut rig = Rig::new("pasted-failure");
+        let failed = ImageOutcome::Failed(ImageFailure::NoCamera);
+        rig.deliver(ImageSource::Clipboard, failed);
+        let text = format!("Could not paste the image: {}", ImageFailure::NoCamera);
+        assert_eq!(rig.failure(), text);
+    }
+
     #[test]
     fn paste_needs_something_copied() {
         // Arrange, Act: nothing was copied.
@@ -668,19 +765,18 @@ mod tests {
         // Assert: nothing happened, and the menu is still there.
         assert_eq!((rig.count(), rig.editor.tool()), (1, Tool::Pen));
         assert_eq!(rig.shell.ui.popover, ActivePopover::Insert);
+        assert!(!rig.shell.paste_asked);
         rig.shell.ui.popover = ActivePopover::None;
 
         // Act: the rectangle was copied.
         rig.editor.apply(Command::SelectAll);
-        let old = rig.editor.selection().to_vec();
         rig.editor.apply(Command::Copy);
         rig.editor.apply(Command::SetTool(Tool::Pen));
         rig.tap_item(InsertItem::Paste);
 
         // Assert
-        assert_eq!((rig.count(), rig.editor.tool()), (2, Tool::Select));
-        assert_eq!(rig.editor.selection().len(), 1);
-        assert_ne!(rig.editor.selection(), old);
+        assert!(rig.shell.paste_asked, "the app pastes after the input");
+        assert_eq!(rig.count(), 1);
         assert_eq!(rig.shell.ui.popover, ActivePopover::None);
     }
 

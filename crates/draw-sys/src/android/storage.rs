@@ -786,6 +786,28 @@ mod tests {
         }
     }
 
+    /// T261 AC-3: *Copy image* hands out a PNG and nothing else.
+    #[test]
+    fn clipboard_takes_only_a_png() {
+        for mime_type in [
+            SafMimeType::DrawDocument,
+            SafMimeType::SvgImage,
+            SafMimeType::PdfDocument,
+        ] {
+            let mut requests = FileRequests::new();
+            assert!(
+                requests.begin(FileTarget::Clipboard, mime_type).is_err(),
+                "{mime_type:?}"
+            );
+            assert_eq!(requests.pending(), None);
+        }
+
+        let mut requests = FileRequests::new();
+        let id = begin_png(&mut requests, FileTarget::Clipboard);
+        assert_eq!(requests.pending(), Some(id));
+        assert_eq!(FileTarget::Clipboard as i32, 3);
+    }
+
     /// T242 AC-3: whatever the drawing is called, the name is one plain name.
     #[test]
     fn clean_file_name_is_always_a_plain_name() {

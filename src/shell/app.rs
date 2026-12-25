@@ -7563,6 +7563,13 @@ mod tests {
         batches: Vec<MotionBatch>,
         ime_bottom: f32,
         clipboard: Option<String>,
+        /// What the system says about the clip; `None` where it says nothing.
+        clip: Option<ClipInfo>,
+        /// How often the description and the content were asked for (T261).
+        infos: usize,
+        reads: usize,
+        /// The texts draw put on the clipboard.
+        written: Vec<String>,
         ime_calls: Vec<bool>,
         restarts: usize,
         /// Presses of Back that wait (T245).
@@ -7570,6 +7577,11 @@ mod tests {
     }
 
     impl Platform for ImePlatform {
+        fn clip_info(&mut self) -> Option<ClipInfo> {
+            self.infos += 1;
+            self.clip
+        }
+
         fn take_back(&mut self) -> bool {
             let waits = self.backs > 0;
             self.backs = self.backs.saturating_sub(1);
@@ -7589,10 +7601,21 @@ mod tests {
         }
 
         fn clipboard_text(&mut self) -> Option<String> {
+            self.reads += 1;
             self.clipboard.clone()
         }
 
-        fn set_clipboard_text(&mut self, _text: &str) {}
+        fn set_clipboard_text(&mut self, text: &str) {
+            self.written.push(text.to_owned());
+            self.clipboard = Some(text.to_owned());
+            if let Some(clip) = &mut self.clip {
+                *clip = ClipInfo {
+                    kind: ClipKind::Text,
+                    own: true,
+                    stamp: clip.stamp + 1,
+                };
+            }
+        }
 
         fn set_clipboard_png(&mut self, _png: &[u8]) {}
 
@@ -7639,6 +7662,10 @@ mod tests {
                     batches: Vec::new(),
                     ime_bottom: 0.0,
                     clipboard: None,
+                    clip: None,
+                    infos: 0,
+                    reads: 0,
+                    written: Vec::new(),
                     ime_calls: Vec::new(),
                     restarts: 0,
                     backs: 0,
@@ -9304,6 +9331,7 @@ mod tests {
     };
     use draw_sys::android::storage::{
         FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests, FileResult,
+        FileTarget,
     };
 
     /// A platform that hands files out as Android does, or not at all.
@@ -9694,6 +9722,311 @@ mod tests {
         let expected = failed_export(request, crate::shell::paths::NO_FILES_DIR);
         assert_eq!(shell.messages.message(), expected.as_ref());
         assert!(shell.export_sent.is_none());
+    }
+
+    // ---- system clipboard (T261) ---------------------------------------------
+
+    use crate::shell::insert_menu::{InsertItem, free_view};
+    use crate::shell::tablet_ui::{ActivePopover, DockControlKind};
+    use draw_sys::android::clipboard::{ClipInfo, ClipKind};
+    use draw_sys::android::images::ImageSource;
+
+    /// The ways to paste with no text open.
+    #[derive(Debug, Clone, Copy)]
+    enum PasteWay {
+        Insert,
+        SelectionBar,
+        Keys,
+    }
+
+    const PASTE_WAYS: [PasteWay; 3] = [PasteWay::Insert, PasteWay::SelectionBar, PasteWay::Keys];
+
+    /// A clip of another app.
+    const fn their_clip(kind: ClipKind, stamp: i64) -> Option<ClipInfo> {
+        let own = false;
+        Some(ClipInfo { kind, own, stamp })
+    }
+
+    /// One selected rectangle, and `text` copied in another app.
+    fn clip_rig(text: Option<&str>) -> ImeRig {
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+        rig.editor.apply(Command::SetTool(Tool::Select));
+        rig.editor.apply(Command::SelectAll);
+        rig.platform.clipboard = text.map(str::to_owned);
+        rig.platform.clip = match text {
+            Some(_) => their_clip(ClipKind::Text, 5),
+            None => their_clip(ClipKind::Empty, 0),
+        };
+        rig
+    }
+
+    /// Presses and lifts `letter` with Ctrl.
+    fn ctrl_key(rig: &mut ImeRig, letter: char) {
+        for down in [true, false] {
+            rig.platform.events.push(RawEvent::Key {
+                key: draw_sys::platform::RawKey::Letter(letter),
+                mods: draw_sys::platform::RawMods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+                down,
+                repeat: false,
+            });
+            rig.frame();
+        }
+    }
+
+    /// Taps a button of the dock or of its open popover.
+    fn tap_dock(rig: &mut ImeRig, kind: DockControlKind) {
+        let (viewport, shell) = (rig.editor.viewport(), &rig.state.tablet_shell);
+        let dock = tablet_ui::layout_dock(viewport, shell.insets, &shell.ui, &rig.editor);
+        let menu = tablet_ui::layout_popover(&dock, &shell.ui, &rig.editor);
+        let in_menu = menu.iter().flat_map(|menu| &menu.controls);
+        let control = dock.controls.iter().chain(in_menu).find(|c| c.kind == kind);
+        let spot = must(control, "dock button").rect.center();
+        tap_at(rig, spot);
+        rig.frame();
+    }
+
+    /// Taps a button of the selection bar.
+    fn tap_bar(rig: &mut ImeRig, kind: SelectionControlKind) {
+        let spot = bar_spot(rig, kind);
+        tap_at(rig, spot);
+        rig.frame();
+    }
+
+    fn paste_by(rig: &mut ImeRig, way: PasteWay) {
+        match way {
+            PasteWay::Insert => {
+                tap_dock(rig, DockControlKind::OpenPopover(ActivePopover::Insert));
+                tap_dock(rig, DockControlKind::Insert(InsertItem::Paste));
+            }
+            PasteWay::SelectionBar => {
+                tap_bar(rig, SelectionControlKind::ToggleOverflow);
+                tap_bar(rig, SelectionControlKind::Paste);
+            }
+            PasteWay::Keys => ctrl_key(rig, 'V'),
+        }
+    }
+
+    /// The text shapes of the page, from the bottom up.
+    fn texts(rig: &ImeRig) -> Vec<&str> {
+        let shapes = rig.editor.document().shapes();
+        shapes
+            .filter_map(|(_, shape)| match shape {
+                Shape::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Opens an empty text and leaves its keyboard closed.
+    fn open_text(rig: &mut ImeRig) {
+        rig.editor.apply(Command::SetTool(Tool::Text));
+        rig.click(ImeRig::TEXT_POS);
+        rig.settle();
+        assert_eq!(rig.text(), "");
+    }
+
+    /// T261 AC-1.
+    #[test]
+    fn copied_shapes_put_their_text_on_the_clipboard() {
+        // Act, Assert: no text among the shapes, so the clip stays.
+        let mut rig = clip_rig(Some("theirs"));
+        ctrl_key(&mut rig, 'C');
+        assert_eq!(rig.platform.written, [] as [&str; 0]);
+        assert_eq!(rig.platform.clip, their_clip(ClipKind::Text, 5));
+
+        // The shapes are newer than that clip, until another app copies.
+        ctrl_key(&mut rig, 'V');
+        assert_eq!((rig.editor.document().len(), rig.platform.reads), (2, 0));
+        assert_eq!(texts(&rig), [] as [&str; 0]);
+        rig.platform.clip = their_clip(ClipKind::Text, 9);
+        ctrl_key(&mut rig, 'V');
+        assert_eq!(texts(&rig), ["theirs"]);
+
+        // Act, Assert: a copy and a cut with a text shape.
+        let mut rig = clip_rig(None);
+        let at = Vec2::new(700.0, 400.0);
+        assert!(rig.editor.insert_text("ação", at).is_some());
+        rig.editor.apply(Command::SelectAll);
+        ctrl_key(&mut rig, 'C');
+        assert_eq!(rig.platform.written, ["ação"]);
+        ctrl_key(&mut rig, 'V');
+        assert_eq!((rig.editor.document().len(), rig.platform.reads), (4, 0));
+        ctrl_key(&mut rig, 'X');
+        assert_eq!(rig.editor.document().len(), 2);
+        assert_eq!(rig.platform.written, ["ação", "ação"]);
+
+        // Act, Assert: a platform that does not describe its clipboard.
+        let mut rig = clip_rig(None);
+        rig.platform.clip = None;
+        assert!(rig.editor.insert_text("ação", at).is_some());
+        rig.editor.apply(Command::SelectAll);
+        ctrl_key(&mut rig, 'C');
+        ctrl_key(&mut rig, 'V');
+        assert_eq!(rig.platform.written, [] as [&str; 0]);
+        assert_eq!((rig.editor.document().len(), rig.platform.reads), (4, 0));
+    }
+
+    /// T261 AC-1.
+    #[test]
+    fn paste_puts_text_from_another_app_on_the_page() {
+        for way in PASTE_WAYS {
+            // Arrange
+            let mut rig = clip_rig(Some("one\ntwo"));
+
+            // Act
+            paste_by(&mut rig, way);
+
+            // Assert: a selected text in the middle of the free view.
+            assert_eq!(texts(&rig), ["one\ntwo"], "{way:?}");
+            assert_eq!(rig.editor.document().len(), 2);
+            assert_eq!(rig.editor.selection().len(), 1);
+            let shell = &rig.state.tablet_shell;
+            let free = free_view(rig.editor.viewport(), shell.insets, shell.ui.dock_edge);
+            let bounds = must(rig.editor.selection_bounds(), "pasted text");
+            let found = rig.editor.camera().world_to_screen(bounds.center());
+            assert!(found.approx_eq(free.center(), 1.0), "{way:?}: {found:?}");
+        }
+
+        // Act: in an open text, also when shapes were copied after the clip.
+        let mut rig = clip_rig(Some("one\ntwo"));
+        ctrl_key(&mut rig, 'C');
+        open_text(&mut rig);
+        rig.type_char('a');
+        ctrl_key(&mut rig, 'V');
+
+        // Assert
+        assert_eq!(rig.text(), "aone\ntwo");
+        assert_eq!(texts(&rig), [] as [&str; 0]);
+    }
+
+    /// T261 AC-2.
+    #[test]
+    fn clipboard_is_read_only_on_paste() {
+        use crate::shell::tablet_ui::TexKey;
+
+        // Act, Assert: starting, copying and the two menus read nothing, and
+        // an open menu does not ask for the description in every frame.
+        let mut rig = clip_rig(Some("theirs"));
+        rig.settle();
+        ctrl_key(&mut rig, 'C');
+        tap_bar(&mut rig, SelectionControlKind::ToggleOverflow);
+        rig.settle();
+        assert_eq!(rig.platform.reads, 0);
+        let mut rig = clip_rig(Some("theirs"));
+        tap_dock(
+            &mut rig,
+            DockControlKind::OpenPopover(ActivePopover::Insert),
+        );
+        assert_eq!(rig.state.tablet_shell.ui.popover, ActivePopover::Insert);
+        let infos = rig.platform.infos;
+        assert!(infos > 0);
+        rig.settle();
+        assert_eq!((rig.platform.infos, rig.platform.reads), (infos, 0));
+
+        // Act, Assert: one read for each *Paste*.
+        for way in PASTE_WAYS {
+            let mut rig = clip_rig(Some("theirs"));
+            paste_by(&mut rig, way);
+            rig.settle();
+            assert_eq!(rig.platform.reads, 1, "{way:?}");
+        }
+        let mut rig = clip_rig(Some("theirs"));
+        open_text(&mut rig);
+        assert_eq!(rig.platform.reads, 0);
+        let paste = rig.tex_key_center(TexKey::Paste);
+        rig.tap(ToolType::Finger, paste, 1_000);
+        assert_eq!((rig.text(), rig.platform.reads), ("theirs", 1));
+        ctrl_key(&mut rig, 'V');
+        assert_eq!((rig.text(), rig.platform.reads), ("theirstheirs", 2));
+
+        // An image is asked from the image bridge, not read here.
+        for way in PASTE_WAYS {
+            let mut rig = clip_rig(None);
+            rig.platform.clip = their_clip(ClipKind::Image, 5);
+            paste_by(&mut rig, way);
+            let asked = rig.state.tablet_shell.image_asked;
+            assert_eq!(asked, Some(ImageSource::Clipboard), "{way:?}");
+            assert_eq!(rig.platform.reads, 0);
+        }
+    }
+
+    /// T261 AC-2.
+    #[test]
+    fn paste_with_nothing_usable_says_why() {
+        const NO_TEXT: &str = "There is no text to paste";
+
+        // Act, Assert: with no text open.
+        for (kind, expected) in [
+            (ClipKind::Empty, "Nothing to paste"),
+            (ClipKind::Other, "draw cannot paste this"),
+        ] {
+            for way in [PasteWay::SelectionBar, PasteWay::Keys] {
+                let mut rig = clip_rig(None);
+                rig.platform.clip = their_clip(kind, 5);
+                paste_by(&mut rig, way);
+                assert_eq!(said(&rig), Some(expected), "{way:?}");
+                assert_eq!((rig.editor.document().len(), rig.platform.reads), (1, 0));
+            }
+        }
+
+        // Act, Assert: with a text open, only text is wanted.
+        for kind in [ClipKind::Empty, ClipKind::Image, ClipKind::Other] {
+            let mut rig = clip_rig(None);
+            ctrl_key(&mut rig, 'C');
+            rig.platform.clip = their_clip(kind, 5);
+            open_text(&mut rig);
+            ctrl_key(&mut rig, 'V');
+            assert_eq!(said(&rig), Some(NO_TEXT), "{kind:?}");
+            assert_eq!((rig.text(), rig.platform.reads), ("", 0));
+            assert_eq!(rig.state.tablet_shell.image_asked, None);
+        }
+
+        // Act, Assert: text that Android described and then did not give.
+        let mut rig = clip_rig(None);
+        rig.platform.clip = their_clip(ClipKind::Text, 5);
+        ctrl_key(&mut rig, 'V');
+        assert_eq!(said(&rig), Some(NO_TEXT));
+        assert_eq!((rig.editor.document().len(), rig.platform.reads), (1, 1));
+    }
+
+    /// T261 AC-3.
+    #[test]
+    fn copy_image_of_the_selection_asks_for_a_png_of_it() {
+        // Arrange
+        let mut rig = clip_rig(None);
+        rig.state.tablet_shell.ui.export.transparent = true;
+
+        // Act
+        tap_bar(&mut rig, SelectionControlKind::ToggleOverflow);
+        tap_bar(&mut rig, SelectionControlKind::CopyImage);
+
+        // Assert
+        let asked = must(rig.state.tablet_shell.export_asked, "export");
+        let expected = ExportRequest {
+            what: ExportWhat::Selection,
+            format: ExportFormat::Png,
+            transparent: true,
+            to: ExportDestination::Clipboard,
+            page: 0,
+        };
+        assert_eq!(asked, expected);
+        assert_eq!(rig.platform.reads, 0);
+
+        // Act: the platform takes the file and copies it.
+        let mut platform = FilePlatform::new(true);
+        let shell = &mut rig.state.tablet_shell;
+        send_bytes(&mut platform, shell, asked);
+        assert_eq!(platform.files[0].target, FileTarget::Clipboard);
+        let place = String::new();
+        platform.end(FileOutcome::Done { place });
+        poll_exports(&mut platform, shell);
+
+        // Assert
+        assert_eq!(said(&rig), Some("Image copied"));
     }
 
     #[test]
