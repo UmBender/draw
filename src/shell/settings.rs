@@ -1,6 +1,180 @@
 //! The settings of the tablet interface: the panel that changes them and the
 //! file that keeps them (T260, ADR-T260-1).
 
+use std::path::{Path, PathBuf};
+
+use draw_core::machine::Effect;
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::core::smoothing::SmoothingLevel;
+use crate::shell::app::TabletShell;
+use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::{DockEdge, Handedness};
+
+/// The name of the file in the state folder.
+pub const FILE_NAME: &str = "settings";
+
+/// The values the panel shows and the file keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Settings {
+    /// Whether one finger draws instead of moving the page.
+    pub finger_draws: bool,
+    /// The edge the dock sits on.
+    pub dock_edge: DockEdge,
+    /// The writing hand.
+    pub handedness: Handedness,
+    /// The anti-tremor level of the editor.
+    pub smoothing: SmoothingLevel,
+    /// Whether the dots of the canvas are on.
+    pub dots: bool,
+}
+
+impl Settings {
+    /// The present values of `editor` and `shell`.
+    #[must_use]
+    pub fn of(editor: &Editor, shell: &TabletShell) -> Self {
+        todo!()
+    }
+
+    /// Gives the values to `editor` and `shell`. The editor changes through
+    /// `CycleSmoothing` and `ToggleGridSnap`, only where they differ.
+    pub fn apply(self, editor: &mut Editor, shell: &mut TabletShell) {
+        todo!()
+    }
+
+    /// These settings after `choice`.
+    #[must_use]
+    pub fn with(self, choice: SettingChoice) -> Self {
+        todo!()
+    }
+
+    /// The text of the file.
+    #[must_use]
+    pub fn to_text(self) -> String {
+        todo!()
+    }
+
+    /// The settings of a file. `None` when `text` is damaged.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        todo!()
+    }
+}
+
+/// One choice of the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingChoice {
+    /// What a finger does: `true` draws.
+    Finger(bool),
+    /// The edge of the dock.
+    Dock(DockEdge),
+    /// The writing hand.
+    Hand(Handedness),
+    /// The anti-tremor level.
+    Smoothing(SmoothingLevel),
+    /// The dots of the canvas, flipped.
+    Dots,
+}
+
+impl SettingChoice {
+    /// The text on the control.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        todo!()
+    }
+
+    /// Whether the control shows as chosen with `settings`.
+    #[must_use]
+    pub fn is_chosen(self, settings: Settings) -> bool {
+        todo!()
+    }
+}
+
+/// Where the parts of the panel are, in dp.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsLayout {
+    /// The panel.
+    pub frame: Aabb,
+    /// The title, in a tall window.
+    pub title: Option<Aabb>,
+    /// The four group labels.
+    pub groups: Vec<(&'static str, Aabb)>,
+    /// The twelve choices, in the order of the panel.
+    pub choices: Vec<(SettingChoice, Aabb)>,
+    /// The hint, in a tall window.
+    pub hint: Option<Aabb>,
+    /// The *Done* button.
+    pub done: Aabb,
+}
+
+/// The panel centred in the safe area of `viewport`.
+#[must_use]
+pub fn layout(viewport: Vec2, insets: SafeInsets) -> SettingsLayout {
+    todo!()
+}
+
+/// Commits an open text, closes the popover and opens the panel.
+pub fn open(editor: &mut Editor, shell: &mut TabletShell, effects: &mut Vec<Effect>) -> bool {
+    todo!()
+}
+
+/// Gives `event` to the open panel. Returns whether the view needs a redraw.
+pub fn handle(editor: &mut Editor, shell: &mut TabletShell, event: &InputEvent) -> bool {
+    todo!()
+}
+
+/// Draws the panel.
+pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &SettingsLayout, settings: Settings) {
+    todo!()
+}
+
+/// The file and the values last kept.
+#[derive(Debug)]
+pub struct SettingsFile {
+    path: Option<PathBuf>,
+    kept: Settings,
+}
+
+impl SettingsFile {
+    /// Reads the file of `state_dir`; the defaults without a readable one.
+    #[must_use]
+    pub fn load(state_dir: Option<&Path>) -> Self {
+        todo!()
+    }
+
+    /// The values last kept.
+    #[must_use]
+    pub const fn settings(&self) -> Settings {
+        self.kept
+    }
+
+    /// Keeps and writes `settings` if they differ. Returns whether a file was
+    /// written; a failure is logged once.
+    pub fn keep(&mut self, settings: Settings) -> bool {
+        todo!()
+    }
+}
+
+/// Loads the file and applies it. `None` without the tablet interface.
+pub fn start(
+    tablet_ui: bool,
+    state_dir: Option<&Path>,
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+) -> Option<SettingsFile> {
+    todo!()
+}
+
+/// Keeps the present values, once per loop turn. Nothing while the dock grip
+/// is dragged.
+pub fn turn(file: &mut Option<SettingsFile>, editor: &Editor, shell: &TabletShell) -> bool {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

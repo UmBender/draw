@@ -2637,6 +2637,8 @@ pub struct TabletShell {
     pub open_drawing: OpenDrawing,
     /// The rename field of the canvas, while it is open (T248).
     pub renaming: Option<RenameField>,
+    /// Whether the settings panel is open (T260).
+    pub settings_open: bool,
     /// The panel of pages, while it is open (T251).
     pub pages: Option<PagesPanel>,
     /// *All drawings* was asked for, until the loop does it (T248).
@@ -2798,6 +2800,7 @@ impl TabletShell {
             drawing_asked: None,
             open_drawing: OpenDrawing::default(),
             renaming: None,
+            settings_open: false,
             pages: None,
             drawings_asked: false,
             list_stale: false,

@@ -192,7 +192,7 @@ pub fn turn(file: &mut Option<SettingsFile>, editor: &Editor, shell: &TabletShel
 
 - [x] spec — `docs(T260): …`
 - [x] tests — `test(T260): …`
-- [ ] models — `feat(T260): …`
+- [x] models — `feat(T260): …`
 - [ ] behaviour — `feat(T260): …`
 - [ ] quality — `chore(T260): …`
 - [ ] docs — `docs(T260): …`
