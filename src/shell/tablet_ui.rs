@@ -4870,7 +4870,7 @@ mod tests {
     }
 
     #[test]
-    fn style_popover_routes_six_colours_width_smoothing_helpers_and_grid_steppers() {
+    fn style_popover_routes_six_colours() {
         // Arrange
         let viewport = Vec2::new(1440.0, 900.0);
         let insets = SafeInsets::default();
@@ -4914,20 +4914,12 @@ mod tests {
             .collect();
         assert_eq!(color_controls.len(), PALETTE_LEN);
 
-        // Act 2: route every Style control
+        // Act 2: route two of the colours
+        let c0 = ColorId::INK;
         let c2 = must(ColorId::new(2), "color 2");
         let cases = [
+            (DockControlKind::ColorDot(c0), Command::SetColor(c0)),
             (DockControlKind::ColorDot(c2), Command::SetColor(c2)),
-            (DockControlKind::WidthDown, Command::WidthDown),
-            (DockControlKind::WidthUp, Command::WidthUp),
-            (DockControlKind::CycleSmoothing, Command::CycleSmoothing),
-            (DockControlKind::SmartSnap, Command::ToggleSmartSnap),
-            (DockControlKind::GridSnap, Command::ToggleGridSnap),
-            (DockControlKind::Numbering, Command::ToggleNumbering),
-            (DockControlKind::GridCols(-1), Command::GridCols(-1)),
-            (DockControlKind::GridCols(1), Command::GridCols(1)),
-            (DockControlKind::GridRows(-1), Command::GridRows(-1)),
-            (DockControlKind::GridRows(1), Command::GridRows(1)),
         ];
 
         for (kind, expected_cmd) in cases {
@@ -6229,6 +6221,63 @@ mod tests {
         }
     }
 
+    /// T262: the look of the controls of the tool options.
+    #[test]
+    fn tool_option_controls_show_their_state() {
+        use crate::core::smoothing::SmoothingLevel;
+
+        // Arrange: Rectangle in use on an empty page.
+        let mut editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
+        editor.apply(Command::SetTool(Tool::Rect));
+        let mut state = TabletUiState::default();
+        let level = editor.smoothing();
+
+        // Assert: the tool, the level and the switches that are on.
+        for tool in [Tool::Line, Tool::Rect, Tool::Select] {
+            let kind = DockControlKind::ShapeOption(tool);
+            let active = dock_control_is_active(kind, &editor, state);
+            assert_eq!(active, tool == Tool::Rect, "{tool:?}");
+        }
+        for other in [
+            SmoothingLevel::Off,
+            SmoothingLevel::Low,
+            SmoothingLevel::Medium,
+            SmoothingLevel::High,
+        ] {
+            let kind = DockControlKind::Smoothing(other);
+            let active = dock_control_is_active(kind, &editor, state);
+            assert_eq!(active, other == level, "{other:?}");
+        }
+        for keep in [true, false] {
+            state.keep_proportions = keep;
+            let kind = DockControlKind::KeepProportions;
+            assert_eq!(dock_control_is_active(kind, &editor, state), keep);
+        }
+
+        // Assert: *Clear* needs something to clear.
+        let clear = DockControlKind::ClearInk;
+        assert!(dock_control_is_disabled(clear, &editor, state));
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(200.0, 320.0),
+            Vec2::new(360.0, 440.0),
+        );
+        assert!(!dock_control_is_disabled(clear, &editor, state));
+        assert!(!dock_control_is_active(clear, &editor, state));
+
+        // Assert: groups and chrome, as the other buttons of a popover.
+        for (kind, group) in [
+            (DockControlKind::ShapeOption(Tool::Line), DockGroup::Tools),
+            (clear, DockGroup::Tools),
+            (DockControlKind::Smoothing(level), DockGroup::Style),
+            (DockControlKind::KeepProportions, DockGroup::Style),
+        ] {
+            assert_eq!(dock_control_group(kind), group, "{kind:?}");
+            assert_eq!(dock_control_chrome(kind, false), ControlChrome::Borderless);
+            assert_eq!(dock_control_chrome(kind, true), ControlChrome::ActivePill);
+        }
+    }
+
     #[test]
     fn popover_controls_dispatch_icons_and_stroke_width_tiers() {
         use crate::core::editor::WIDTH_LADDER_PX;
@@ -6238,13 +6287,25 @@ mod tests {
         let expected = [
             (DockControlKind::WidthDown, Some(Icon::Minus)),
             (DockControlKind::WidthUp, Some(Icon::Plus)),
-            (DockControlKind::SmartSnap, Some(Icon::SmartSnap)),
-            (DockControlKind::GridSnap, Some(Icon::GridSnap)),
             (DockControlKind::Numbering, Some(Icon::Numbering)),
+            (DockControlKind::GridCols(-1), Some(Icon::Minus)),
+            (DockControlKind::GridCols(1), Some(Icon::Plus)),
+            (DockControlKind::GridRows(-1), Some(Icon::Minus)),
+            (DockControlKind::GridRows(1), Some(Icon::Plus)),
+            (DockControlKind::ShapeOption(Tool::Rect), Some(Icon::Rect)),
+            (
+                DockControlKind::ShapeOption(Tool::Bucket),
+                Some(Icon::Bucket),
+            ),
+            (DockControlKind::ClearInk, Some(Icon::Delete)),
+            (DockControlKind::KeepProportions, None),
             (DockControlKind::ResetView, Some(Icon::ResetView)),
             (DockControlKind::FitView, Some(Icon::FitView)),
             (DockControlKind::ToggleMinimap, Some(Icon::Minimap)),
-            (DockControlKind::CycleSmoothing, None),
+            (
+                DockControlKind::Smoothing(crate::core::smoothing::SmoothingLevel::Low),
+                None,
+            ),
         ];
         for (kind, icon) in expected {
             assert_eq!(

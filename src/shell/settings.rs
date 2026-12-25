@@ -536,7 +536,7 @@ mod tests {
     ];
 
     /// The choices with their labels, in the order of the panel.
-    const CHOICES: [(SettingChoice, &str); 12] = [
+    const CHOICES: [(SettingChoice, &str); 13] = [
         (SettingChoice::Finger(false), "Moves the page"),
         (SettingChoice::Finger(true), "Draws"),
         (SettingChoice::Dock(DockEdge::Top), "Top"),
@@ -549,6 +549,7 @@ mod tests {
         (SettingChoice::Smoothing(SmoothingLevel::Medium), "Medium"),
         (SettingChoice::Smoothing(SmoothingLevel::High), "High"),
         (SettingChoice::Dots, "Dots on the canvas"),
+        (SettingChoice::Snap, "Snap to other shapes"),
     ];
 
     /// The choices of each labelled group, as ranges of [`CHOICES`].
@@ -559,17 +560,20 @@ mod tests {
         ("Anti-tremor", 7..11),
     ];
 
-    const DEFAULT_TEXT: &str = "finger move\ndock top\nhand right\nsmoothing low\ndots off\n";
+    const DEFAULT_TEXT: &str =
+        "finger move\ndock top\nhand right\nsmoothing low\ndots off\nsnap off\n";
 
-    /// Five values that are all different from the defaults.
+    /// Six values that are all different from the defaults.
     const OTHER: Settings = Settings {
         finger_draws: true,
         dock_edge: DockEdge::Left,
         handedness: Handedness::LeftHanded,
         smoothing: SmoothingLevel::High,
         dots: true,
+        snap: true,
     };
-    const OTHER_TEXT: &str = "finger draw\ndock left\nhand left\nsmoothing high\ndots on\n";
+    const OTHER_TEXT: &str =
+        "finger draw\ndock left\nhand left\nsmoothing high\ndots on\nsnap on\n";
 
     fn every_combination() -> Vec<Settings> {
         let mut all = Vec::new();
@@ -577,20 +581,23 @@ mod tests {
             for dock_edge in EDGES {
                 for handedness in HANDS {
                     for smoothing in LEVELS {
-                        for dots in [false, true] {
+                        for (dots, snap) in
+                            [(false, false), (false, true), (true, false), (true, true)]
+                        {
                             all.push(Settings {
                                 finger_draws,
                                 dock_edge,
                                 handedness,
                                 smoothing,
                                 dots,
+                                snap,
                             });
                         }
                     }
                 }
             }
         }
-        assert_eq!(all.len(), 96);
+        assert_eq!(all.len(), 192);
         all
     }
 
@@ -712,6 +719,10 @@ mod tests {
                 assert_eq!(chosen, 1, "{label} {settings:?}");
             }
             assert_eq!(SettingChoice::Dots.is_chosen(settings), settings.dots);
+            assert_eq!(SettingChoice::Snap.is_chosen(settings), settings.snap);
+            let flipped = settings.with(SettingChoice::Snap);
+            assert_eq!(flipped.snap, !settings.snap);
+            assert_eq!(flipped.with(SettingChoice::Snap), settings);
             for choice in [
                 SettingChoice::Finger(settings.finger_draws),
                 SettingChoice::Dock(settings.dock_edge),
@@ -783,6 +794,21 @@ mod tests {
                 assert!(near(panel.done.width(), 96.0) && near(panel.done.height(), 48.0));
                 assert!(near(panel.done.max.x, frame.max.x - 16.0));
                 assert!(near(panel.done.max.y, frame.max.y - 16.0));
+
+                // Assert: the two switches share a row, or the row of *Done*.
+                let [.., (_, dots), (_, snap)] = panel.choices[..] else {
+                    panic!("no switches");
+                };
+                let end = if tall {
+                    frame.max.x - 16.0
+                } else {
+                    panel.done.min.x - 8.0
+                };
+                assert!(near(dots.min.x, frame.min.x + 16.0));
+                assert!(near(snap.min.x, dots.max.x + 8.0) && near(snap.max.x, end));
+                assert!(near(dots.width(), snap.width()));
+                assert!(near(dots.min.y, snap.min.y));
+                assert_eq!(near(dots.min.y, panel.done.min.y), !tall);
 
                 // Assert: no text is over a target or outside the frame.
                 let texts = panel.groups.iter().map(|group| group.1);
@@ -908,7 +934,7 @@ mod tests {
             settings.apply(&mut editor, &mut shell);
             assert_eq!(Settings::of(&editor, &shell), settings);
         }
-        assert!(fs::read_to_string(folder.file())?.ends_with("dots on\n"));
+        assert!(fs::read_to_string(folder.file())?.contains("\ndots on\n"));
         Ok(())
     }
 
@@ -932,6 +958,20 @@ mod tests {
         ] {
             let text = Settings::default().with(choice).to_text();
             assert!(text.lines().any(|found| found == line), "{text}");
+        }
+    }
+
+    /// T262: a file written before the setting was there.
+    #[test]
+    fn file_without_snap_gives_off() {
+        for (settings, text) in [(Settings::default(), DEFAULT_TEXT), (OTHER, OTHER_TEXT)] {
+            let old: String = text.split_inclusive('\n').take(5).collect();
+            assert!(!old.contains("snap"), "{old}");
+            let expected = Settings {
+                snap: false,
+                ..settings
+            };
+            assert_eq!(Settings::parse(&old), Some(expected));
         }
     }
 
@@ -981,6 +1021,11 @@ mod tests {
 
         editor.apply(Command::ToggleGridSnap);
         expected.dots = true;
+        assert!(turn(&mut file, &editor, &shell));
+        assert_eq!(saved(), expected);
+
+        editor.apply(Command::ToggleSmartSnap);
+        expected.snap = true;
         assert!(turn(&mut file, &editor, &shell));
         assert_eq!(saved(), expected);
 
@@ -1034,6 +1079,7 @@ mod tests {
             handedness: Handedness::LeftHanded,
             smoothing: SmoothingLevel::Off,
             dots: false,
+            snap: false,
         };
         assert_eq!(Settings::of(&editor, &shell), expected);
         assert_eq!(file.as_ref().map(SettingsFile::settings), Some(expected));

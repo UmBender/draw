@@ -150,7 +150,7 @@ pub fn keep_proportions(event: InputEvent, keep: bool, tool: Tool) -> InputEvent
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T262): …`
-- [ ] tests — `test(T262): …`
+- [x] tests — `test(T262): …`
 - [ ] models — `feat(T262): …`
 - [ ] behaviour — `feat(T262): …`
 - [ ] quality — `chore(T262): …`
@@ -167,3 +167,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-25 — UNATTENDED CHOICE: the Compact dock gets no Shapes button. Numbering and the grid size, which its Style panel had, are there only in the command list.
 - 2026-12-25 — UNATTENDED CHOICE: the width keeps its steppers instead of the chips of the prototype, and both switches show for Rectangle and Ellipse, which are the shapes that numbering numbers.
 - 2026-12-25 — Left for the tests step: check that the command list has numbering and the grid size, how to read the lock of a shape for `can_clear`, and that the names fit at the label size. Update the tests that pin the old Style panel, the Shapes popover (`tablet_ui.rs`, near `must(layout_popover(…), "Style popover")` and the icon table) and the counts in `settings.rs`, with a line here for each.
+- 2026-12-25 — Tests written; they do not compile until the types of *Types and signatures* exist. Checked: the command list has numbering and the grid size (`keymap.rs`), and the lock of a shape is `Document::is_locked`.
+- 2026-12-25 — Old tests changed: `style_popover_routes_six_colours` (was `…_width_smoothing_helpers_and_grid_steppers`) routes only colours; the icon table of `popover_controls_dispatch_icons_and_stroke_width_tiers` has the new controls; `settings.rs` has 13 choices, 192 combinations and a sixth line in the file. New in `tablet_ui.rs`: `tool_option_controls_show_their_state`.
+- 2026-12-25 — For the models step: `SmoothingLevel` is in `core::smoothing`. `KeepProportions` and `Smoothing` have no icon, `ClearInk` has `Icon::Delete`, `ShapeOption` the icon of its tool. A button with a name draws it at 13 px after an icon of 18 and a gap of 6.
