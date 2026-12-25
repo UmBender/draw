@@ -50,9 +50,7 @@ use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
 use crate::shell::backend::{self, Backend};
-use crate::shell::command_palette::{
-    self, PaletteView, QuickAction, TouchPaletteRoute, TouchPaletteState,
-};
+use crate::shell::command_palette::{self, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
 use crate::shell::diag::{self, Level, e2e};
@@ -86,11 +84,10 @@ use crate::shell::render::{
 };
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
+use crate::shell::settings;
 use crate::shell::sheet;
 use crate::shell::tablet;
-use crate::shell::tablet_ui::{
-    self, ActivePopover, Handedness, TabletRoute, TabletUiState, TouchMetrics,
-};
+use crate::shell::tablet_ui::{self, ActivePopover, TabletRoute, TabletUiState, TouchMetrics};
 use crate::shell::toolbar::{self, Route};
 use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
 use crate::shell::{ui_shapes, ui_text};
@@ -789,7 +786,9 @@ fn try_route_finger_to_tablet_ui(
     // The drawings screen covers the canvas: every tool is the interface's.
     // So is the rename field of the canvas, and a pointer the interface holds
     // stays with it until it goes up.
-    let screen = state.tablet_shell.drawings.is_some() || state.tablet_shell.renaming.is_some();
+    let screen = state.tablet_shell.drawings.is_some()
+        || state.tablet_shell.renaming.is_some()
+        || state.tablet_shell.settings_open;
     let held = state.ui_finger_id == Some(sample.pointer_id);
     if !state.tablet_shell.enabled || (sample.tool != ToolType::Finger && !screen && !held) {
         return None;
@@ -1183,11 +1182,18 @@ pub async fn run<P: Platform, G: Gpu>(
     let tablet_ui = tablet_ui_enabled(options.tablet_ui);
     let (mut save_path, mut store) =
         open_drawing(&mut editor, inputs, tablet_ui, state_dir.as_deref());
-    let mut autosaver = Autosaver::new(snapshots_dir(state_dir), &editor, Instant::now());
+    let mut autosaver = Autosaver::new(snapshots_dir(state_dir.clone()), &editor, Instant::now());
     let mut frame = init_cached_frame(options.msaa_samples, options.frame_times, options.renderer);
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
     let mut input = input_state(&options.e2e, tablet_ui);
+    // The drawing and its snapshot are restored: the settings go over them.
+    let mut kept = settings::start(
+        tablet_ui,
+        state_dir.as_deref(),
+        &mut editor,
+        &mut input.tablet_shell,
+    );
     let mut desks = Desks::new();
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
@@ -1232,6 +1238,7 @@ pub async fn run<P: Platform, G: Gpu>(
         );
         let image_wake = turn_page_images(&platform, &mut ctx, &mut frame, &input, &editor);
         gathered.dirty |= tick_store(&mut platform, &mut store, &editor, &mut input, image_wake);
+        let _ = settings::turn(&mut kept, &editor, &input.tablet_shell);
         if gathered.leave {
             back::leave(&mut platform, &mut store, &editor);
         }
@@ -2879,9 +2886,6 @@ fn dispatch_touch_palette(
             dirty |= apply_and_report(editor, shell, cmd, effects);
             dirty
         }
-        TouchPaletteRoute::QuickAction(action) => {
-            dispatch_touch_quick_action(editor, shell, action, dismiss_palette, effects)
-        }
     }
 }
 
@@ -2996,40 +3000,6 @@ pub(crate) fn apply_and_report(
         say_if_cleared(editor, shell, before);
     }
     dirty
-}
-
-/// Executes one touch palette [`QuickAction`].
-fn dispatch_touch_quick_action(
-    editor: &mut Editor,
-    shell: &mut TabletShell,
-    action: QuickAction,
-    dismiss_palette: InputEvent,
-    effects: &mut Vec<Effect>,
-) -> bool {
-    let cmd = match action {
-        QuickAction::ToggleFingerDraws => {
-            shell.finger_draws = !shell.finger_draws;
-            None
-        }
-        QuickAction::SetDockEdge(edge) => {
-            shell.ui.dock_edge = edge;
-            None
-        }
-        QuickAction::ToggleHandedness => {
-            shell.ui.handedness = match shell.ui.handedness {
-                Handedness::RightHanded => Handedness::LeftHanded,
-                Handedness::LeftHanded => Handedness::RightHanded,
-            };
-            None
-        }
-    };
-    if let Some(cmd) = cmd {
-        let mut dirty = step_editor(editor, dismiss_palette, effects);
-        dirty |= apply_and_report(editor, shell, cmd, effects);
-        dirty
-    } else {
-        true
-    }
 }
 
 /// Opens the panel of pages (T251). Returns `true`: the view needs a redraw.
@@ -3216,6 +3186,10 @@ pub fn dispatch_with_shell(
         return drawing_menu::handle_rename(shell, &event, editor.viewport());
     }
 
+    if !matches!(event, InputEvent::Resize { .. }) && shell.settings_open {
+        return settings::handle(editor, shell, &event);
+    }
+
     // The window and the view still reach the editor.
     if shell.crop.is_some()
         && !matches!(event, InputEvent::Resize { .. } | InputEvent::Scroll { .. })
@@ -3230,10 +3204,6 @@ pub fn dispatch_with_shell(
         return dispatch_pages(editor, shell, panel, &event, effects);
     }
 
-    // The chord that opens the palette shows the commands.
-    if editor.palette().is_none() {
-        shell.palette.view = PaletteView::Commands;
-    }
     let was_open = shell.ui.popover == ActivePopover::Drawing;
     let metrics = TouchMetrics::for_dpi(shell.dpi);
     let route = tablet_ui::route(
@@ -3314,15 +3284,13 @@ fn serve_route(
     }
 }
 
-/// Opens the palette panel on `view`.
+/// Opens the palette panel.
 pub(crate) fn open_palette(
     editor: &mut Editor,
     shell: &mut TabletShell,
-    view: PaletteView,
     effects: &mut Vec<Effect>,
 ) -> bool {
     shell.palette.reset();
-    shell.palette.view = view;
     let mods = Modifiers {
         shift: true,
         ctrl: true,
@@ -4151,10 +4119,12 @@ fn draw_tablet_chrome<G: Gpu>(
             viewport,
             tablet_shell.insets,
             &tablet_shell.palette,
-            tablet_shell.finger_draws,
-            tablet_shell.ui.dock_edge,
-            tablet_shell.ui.handedness,
         );
+    }
+    if tablet_shell.settings_open {
+        let panel = settings::layout(viewport, tablet_shell.insets);
+        let values = settings::Settings::of(editor, tablet_shell);
+        settings::draw(ctx, &panel, values);
     }
     if let Some(field) = &tablet_shell.renaming {
         let panel = drawings_screen::rename_layout(viewport, tablet_shell.insets);

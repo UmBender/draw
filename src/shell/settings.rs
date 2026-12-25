@@ -1,22 +1,82 @@
 //! The settings of the tablet interface: the panel that changes them and the
 //! file that keeps them (T260, ADR-T260-1).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use draw_core::machine::Effect;
-use draw_gfx::gpu::Gpu;
+use draw_gfx::gpu::{Color, Gpu};
 use draw_sys::android::lifecycle::SafeInsets;
 
+use crate::core::command::Command;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
+use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::core::smoothing::SmoothingLevel;
-use crate::shell::app::TabletShell;
+use crate::shell::app::{TabletShell, apply_editor};
+use crate::shell::diag::{self, Level};
+use crate::shell::file::write_atomic;
+use crate::shell::render::{hex_color, hex_color_alpha};
 use crate::shell::render_ctx::RenderCtx;
-use crate::shell::tablet_ui::{DockEdge, Handedness};
+use crate::shell::tablet_ui::{ActivePopover, DockEdge, Handedness, safe_rect};
+use crate::shell::{ui_shapes, ui_text};
+use crate::theme;
 
 /// The name of the file in the state folder.
 pub const FILE_NAME: &str = "settings";
+
+// The sizes of the panel, in dp.
+const MARGIN_DP: f32 = 8.0;
+const MAX_WIDTH_DP: f32 = 620.0;
+const PAD_DP: f32 = 16.0;
+const GAP_DP: f32 = 8.0;
+const COLUMN_GAP_DP: f32 = 16.0;
+const TARGET_DP: f32 = 48.0;
+const TITLE_DP: f32 = 40.0;
+const LABEL_DP: f32 = 24.0;
+/// A label, its choices and the gap under them.
+const GROUP_DP: f32 = LABEL_DP + TARGET_DP + GAP_DP;
+const DONE_WIDTH_DP: f32 = 96.0;
+/// The lowest safe area with the tall panel.
+const TALL_FROM_DP: f32 = 536.0;
+const TALL_HEIGHT_DP: f32 = 520.0;
+const SHORT_HEIGHT_DP: f32 = 240.0;
+const PANEL_RADIUS_DP: f32 = 16.0;
+const CONTROL_RADIUS_DP: f32 = 10.0;
+const TITLE_PX: u16 = 20;
+const TEXT_PX: u16 = 14;
+
+/// The labelled groups with their choices, in the order of the panel.
+const GROUPS: [(&str, &[SettingChoice]); 4] = [
+    (
+        "A finger on the canvas",
+        &[SettingChoice::Finger(false), SettingChoice::Finger(true)],
+    ),
+    (
+        "Dock position",
+        &[
+            SettingChoice::Dock(DockEdge::Top),
+            SettingChoice::Dock(DockEdge::Left),
+            SettingChoice::Dock(DockEdge::Right),
+        ],
+    ),
+    (
+        "Writing hand",
+        &[
+            SettingChoice::Hand(Handedness::RightHanded),
+            SettingChoice::Hand(Handedness::LeftHanded),
+        ],
+    ),
+    (
+        "Anti-tremor",
+        &[
+            SettingChoice::Smoothing(SmoothingLevel::Off),
+            SettingChoice::Smoothing(SmoothingLevel::Low),
+            SettingChoice::Smoothing(SmoothingLevel::Medium),
+            SettingChoice::Smoothing(SmoothingLevel::High),
+        ],
+    ),
+];
 
 /// The values the panel shows and the file keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,31 +97,96 @@ impl Settings {
     /// The present values of `editor` and `shell`.
     #[must_use]
     pub fn of(editor: &Editor, shell: &TabletShell) -> Self {
-        todo!()
+        Self {
+            finger_draws: shell.finger_draws,
+            dock_edge: shell.ui.dock_edge,
+            handedness: shell.ui.handedness,
+            smoothing: editor.smoothing(),
+            dots: editor.helpers().grid_snap,
+        }
     }
 
     /// Gives the values to `editor` and `shell`. The editor changes through
     /// `CycleSmoothing` and `ToggleGridSnap`, only where they differ.
     pub fn apply(self, editor: &mut Editor, shell: &mut TabletShell) {
-        todo!()
+        shell.finger_draws = self.finger_draws;
+        shell.ui.dock_edge = self.dock_edge;
+        shell.ui.handedness = self.handedness;
+        // The command only cycles: at most three steps reach any level.
+        for _ in 0..3 {
+            if editor.smoothing() == self.smoothing {
+                break;
+            }
+            editor.apply(Command::CycleSmoothing);
+        }
+        if editor.helpers().grid_snap != self.dots {
+            editor.apply(Command::ToggleGridSnap);
+        }
     }
 
     /// These settings after `choice`.
     #[must_use]
-    pub fn with(self, choice: SettingChoice) -> Self {
-        todo!()
+    pub fn with(mut self, choice: SettingChoice) -> Self {
+        match choice {
+            SettingChoice::Finger(draws) => self.finger_draws = draws,
+            SettingChoice::Dock(edge) => self.dock_edge = edge,
+            SettingChoice::Hand(hand) => self.handedness = hand,
+            SettingChoice::Smoothing(level) => self.smoothing = level,
+            SettingChoice::Dots => self.dots = !self.dots,
+        }
+        self
     }
 
     /// The text of the file.
     #[must_use]
     pub fn to_text(self) -> String {
-        todo!()
+        let finger = if self.finger_draws { "draw" } else { "move" };
+        let dock = match self.dock_edge {
+            DockEdge::Top => "top",
+            DockEdge::Left => "left",
+            DockEdge::Right => "right",
+        };
+        let hand = match self.handedness {
+            Handedness::RightHanded => "right",
+            Handedness::LeftHanded => "left",
+        };
+        let smoothing = self.smoothing.label();
+        let dots = if self.dots { "on" } else { "off" };
+        format!("finger {finger}\ndock {dock}\nhand {hand}\nsmoothing {smoothing}\ndots {dots}\n")
     }
 
     /// The settings of a file. `None` when `text` is damaged.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        todo!()
+        let mut settings = Self::default();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let (key, value) = line.split_once(' ')?;
+            let choice = match (key, value.trim()) {
+                ("finger", "move") => SettingChoice::Finger(false),
+                ("finger", "draw") => SettingChoice::Finger(true),
+                ("dock", "top") => SettingChoice::Dock(DockEdge::Top),
+                ("dock", "left") => SettingChoice::Dock(DockEdge::Left),
+                ("dock", "right") => SettingChoice::Dock(DockEdge::Right),
+                ("hand", "right") => SettingChoice::Hand(Handedness::RightHanded),
+                ("hand", "left") => SettingChoice::Hand(Handedness::LeftHanded),
+                ("smoothing", "off") => SettingChoice::Smoothing(SmoothingLevel::Off),
+                ("smoothing", "low") => SettingChoice::Smoothing(SmoothingLevel::Low),
+                ("smoothing", "medium") => SettingChoice::Smoothing(SmoothingLevel::Medium),
+                ("smoothing", "high") => SettingChoice::Smoothing(SmoothingLevel::High),
+                ("dots", "off") => {
+                    settings.dots = false;
+                    continue;
+                }
+                ("dots", "on") => {
+                    settings.dots = true;
+                    continue;
+                }
+                ("finger" | "dock" | "hand" | "smoothing" | "dots", _) => return None,
+                _ => continue,
+            };
+            settings = settings.with(choice);
+        }
+        Some(settings)
     }
 }
 
@@ -84,13 +209,28 @@ impl SettingChoice {
     /// The text on the control.
     #[must_use]
     pub const fn label(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Finger(false) => "Moves the page",
+            Self::Finger(true) => "Draws",
+            Self::Dock(DockEdge::Top) => "Top",
+            Self::Dock(DockEdge::Left) => "Left",
+            Self::Dock(DockEdge::Right) | Self::Hand(Handedness::RightHanded) => "Right",
+            Self::Hand(Handedness::LeftHanded) => "Left",
+            Self::Smoothing(SmoothingLevel::Off) => "Off",
+            Self::Smoothing(SmoothingLevel::Low) => "Low",
+            Self::Smoothing(SmoothingLevel::Medium) => "Medium",
+            Self::Smoothing(SmoothingLevel::High) => "High",
+            Self::Dots => "Dots on the canvas",
+        }
     }
 
     /// Whether the control shows as chosen with `settings`.
     #[must_use]
     pub fn is_chosen(self, settings: Settings) -> bool {
-        todo!()
+        match self {
+            Self::Dots => settings.dots,
+            choice => settings.with(choice) == settings,
+        }
     }
 }
 
@@ -114,22 +254,171 @@ pub struct SettingsLayout {
 /// The panel centred in the safe area of `viewport`.
 #[must_use]
 pub fn layout(viewport: Vec2, insets: SafeInsets) -> SettingsLayout {
-    todo!()
+    let safe = safe_rect(viewport, insets);
+    let tall = safe.height() >= TALL_FROM_DP;
+    let width = (safe.width() - 2.0 * MARGIN_DP).clamp(0.0, MAX_WIDTH_DP);
+    let height = if tall {
+        TALL_HEIGHT_DP
+    } else {
+        SHORT_HEIGHT_DP
+    };
+    let min = safe.center() - Vec2::new(width, height) * 0.5;
+    let frame = area(min.x, min.y, width, height);
+    let left = min.x + PAD_DP;
+    let inner = (width - 2.0 * PAD_DP).max(0.0);
+    let columns = if tall { 1 } else { 2 };
+    let column = if tall {
+        inner
+    } else {
+        (inner - COLUMN_GAP_DP).max(0.0) * 0.5
+    };
+
+    let mut y = min.y + PAD_DP;
+    let title = tall.then(|| area(left, y, inner, TITLE_DP));
+    if tall {
+        y += TITLE_DP;
+    }
+    let mut groups = Vec::new();
+    let mut choices = Vec::new();
+    for (index, (label, group)) in GROUPS.into_iter().enumerate() {
+        let x = left + (index % columns) as f32 * (column + COLUMN_GAP_DP);
+        let top = y + (index / columns) as f32 * GROUP_DP;
+        groups.push((label, area(x, top, column, LABEL_DP)));
+        let count = group.len() as f32;
+        let each = (column - GAP_DP * (count - 1.0)) / count;
+        for (place, &choice) in group.iter().enumerate() {
+            let x = x + place as f32 * (each + GAP_DP);
+            choices.push((choice, area(x, top + LABEL_DP, each, TARGET_DP)));
+        }
+    }
+    y += GROUPS.len().div_ceil(columns) as f32 * GROUP_DP;
+    let switch = if tall { inner } else { column };
+    choices.push((SettingChoice::Dots, area(left, y, switch, TARGET_DP)));
+    let hint = tall.then(|| area(left, y + TARGET_DP, inner, LABEL_DP));
+    let done = area(
+        frame.max.x - PAD_DP - DONE_WIDTH_DP,
+        frame.max.y - PAD_DP - TARGET_DP,
+        DONE_WIDTH_DP,
+        TARGET_DP,
+    );
+    SettingsLayout {
+        frame,
+        title,
+        groups,
+        choices,
+        hint,
+        done,
+    }
+}
+
+/// The rectangle of `width` by `height` at `x`, `y`.
+fn area(x: f32, y: f32, width: f32, height: f32) -> Aabb {
+    Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + width, y + height))
 }
 
 /// Commits an open text, closes the popover and opens the panel.
 pub fn open(editor: &mut Editor, shell: &mut TabletShell, effects: &mut Vec<Effect>) -> bool {
-    todo!()
+    // Commits an open text, as the panel of pages does.
+    let stay = Command::GoToPage(editor.page());
+    apply_editor(editor, stay, effects);
+    shell.ui.popover = ActivePopover::None;
+    shell.settings_open = true;
+    true
 }
 
 /// Gives `event` to the open panel. Returns whether the view needs a redraw.
 pub fn handle(editor: &mut Editor, shell: &mut TabletShell, event: &InputEvent) -> bool {
-    todo!()
+    match *event {
+        InputEvent::KeyDown {
+            key: Key::Escape | Key::Enter,
+            ..
+        } => {
+            shell.settings_open = false;
+            true
+        }
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } if pos.is_finite() => tap(editor, shell, pos),
+        _ => false,
+    }
+}
+
+/// A tap at `pos` with the panel open.
+fn tap(editor: &mut Editor, shell: &mut TabletShell, pos: Vec2) -> bool {
+    let panel = layout(editor.viewport(), shell.insets);
+    if panel.done.contains(pos) || !panel.frame.contains(pos) {
+        shell.settings_open = false;
+        return true;
+    }
+    let Some(&(choice, _)) = panel.choices.iter().find(|(_, rect)| rect.contains(pos)) else {
+        return false;
+    };
+    let now = Settings::of(editor, shell);
+    let next = now.with(choice);
+    next.apply(editor, shell);
+    next != now
 }
 
 /// Draws the panel.
 pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &SettingsLayout, settings: Settings) {
-    todo!()
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    ui_shapes::fill(
+        ctx,
+        layout.frame,
+        PANEL_RADIUS_DP,
+        hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA),
+    );
+    ui_shapes::ring(ctx, layout.frame, PANEL_RADIUS_DP, 1.5, accent);
+
+    if let Some(title) = layout.title {
+        write(ctx, "Settings", title.min.x, title, TITLE_PX, text);
+    }
+    for &(label, rect) in &layout.groups {
+        write(ctx, label, rect.min.x, rect, TEXT_PX, dim);
+    }
+    let buttons = layout
+        .choices
+        .iter()
+        .map(|&(choice, rect)| (choice.label(), rect, choice.is_chosen(settings)))
+        .chain([("Done", layout.done, false)]);
+    for (label, rect, chosen) in buttons {
+        let (fill, ring, color) = if chosen {
+            (
+                hex_color(theme::TOOLBAR_ACTIVE_FILL),
+                accent,
+                hex_color(theme::MENU_ACTIVE_BRIGHT),
+            )
+        } else {
+            (hex_color(theme::MENU_KEY_FILL), edge, text)
+        };
+        ui_shapes::fill(ctx, rect, CONTROL_RADIUS_DP, fill);
+        ui_shapes::ring(ctx, rect, CONTROL_RADIUS_DP, 1.0, ring);
+        let x = rect.center().x - ui_text::measure(label, TEXT_PX).width * 0.5;
+        write(ctx, label, x, rect, TEXT_PX, color);
+    }
+    if let Some(hint) = layout.hint {
+        let words = "draw remembers these when it closes.";
+        write(ctx, words, hint.min.x, hint, TEXT_PX, dim);
+    }
+}
+
+/// Writes `label` from `x`, centred on the height of `rect`.
+fn write<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    label: &str,
+    x: f32,
+    rect: Aabb,
+    size_px: u16,
+    color: Color,
+) {
+    let size = ui_text::measure(label, size_px);
+    let y = rect.center().y + size.offset_y * 0.5;
+    ctx.draw_menu_label(label, x, y, size_px, color);
 }
 
 /// The file and the values last kept.
@@ -143,7 +432,13 @@ impl SettingsFile {
     /// Reads the file of `state_dir`; the defaults without a readable one.
     #[must_use]
     pub fn load(state_dir: Option<&Path>) -> Self {
-        todo!()
+        let path = state_dir.map(|dir| dir.join(FILE_NAME));
+        let kept = path
+            .as_deref()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .and_then(|text| Settings::parse(&text))
+            .unwrap_or_default();
+        Self { path, kept }
     }
 
     /// The values last kept.
@@ -155,7 +450,22 @@ impl SettingsFile {
     /// Keeps and writes `settings` if they differ. Returns whether a file was
     /// written; a failure is logged once.
     pub fn keep(&mut self, settings: Settings) -> bool {
-        todo!()
+        if settings == self.kept {
+            return false;
+        }
+        self.kept = settings;
+        let Some(path) = &self.path else {
+            diag::log(Level::Error, "settings not saved: no state folder");
+            return false;
+        };
+        let written = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| write_atomic(path, &settings.to_text()));
+        if let Err(error) = &written {
+            diag::log(Level::Error, &format!("settings not saved: {error}"));
+        }
+        written.is_ok()
     }
 }
 
@@ -166,13 +476,20 @@ pub fn start(
     editor: &mut Editor,
     shell: &mut TabletShell,
 ) -> Option<SettingsFile> {
-    todo!()
+    tablet_ui.then(|| {
+        let file = SettingsFile::load(state_dir);
+        file.settings().apply(editor, shell);
+        file
+    })
 }
 
 /// Keeps the present values, once per loop turn. Nothing while the dock grip
 /// is dragged.
 pub fn turn(file: &mut Option<SettingsFile>, editor: &Editor, shell: &TabletShell) -> bool {
-    todo!()
+    !shell.ui.dragging_grip
+        && file
+            .as_mut()
+            .is_some_and(|file| file.keep(Settings::of(editor, shell)))
 }
 
 #[cfg(test)]

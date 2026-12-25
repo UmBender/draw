@@ -193,7 +193,7 @@ pub fn turn(file: &mut Option<SettingsFile>, editor: &Editor, shell: &TabletShel
 - [x] spec — `docs(T260): …`
 - [x] tests — `test(T260): …`
 - [x] models — `feat(T260): …`
-- [ ] behaviour — `feat(T260): …`
+- [x] behaviour — `feat(T260): …`
 - [ ] quality — `chore(T260): …`
 - [ ] docs — `docs(T260): …`
 
@@ -210,3 +210,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-25 — Tests step done. The types do not exist yet, so the tests do not compile. They were type-checked once against empty stubs with the signatures above and `TabletShell::settings_open`, without errors; the stubs are not in the commit. `Effect` is `draw_core::machine::Effect`. `settings::open` commits an open text as `app::open_pages` does, with `Command::GoToPage(editor.page())`. They also pin: every line of the file ends with `\n`; `handle` returns `false` for an event that does nothing; a label ends where its choices start; no key of the open panel reaches the canvas.
 - 2026-12-25 — Existing tests changed in the tests step: the two `touch_palette_…` tests lost their quick action parts and that part of their names; `settings_view_has_only_the_settings` is removed with the view, and `shell::settings::tests` covers the panel; `touch_palette_lists_the_page_commands` and `commands_view_has_no_quick_actions` no longer name the view; `each_row_asks_for_its_action`, `every_old_quick_action_has_a_place`, `settings_and_commands_open_their_panels` and `app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_pages_panel` use the panel.
 - 2026-12-25 — Tests step, existing tests that pin the old view and must be updated: `command_palette.rs` (`touch_palette_layout_fits_safe_insets_with_48dp_rows_chips_and_quick_actions`, `touch_palette_routes_category_filter_row_tap_quick_actions_and_outside_dismiss`, `settings_view_has_only_the_settings`, `touch_palette_lists_the_page_commands`, `commands_view_has_no_quick_actions`), `drawing_menu.rs` (the two tests that name `PaletteView::Settings`), `app.rs` (`settings_and_commands_open_their_panels` and the test that taps `QuickAction::ToggleFingerDraws`).
+- 2026-12-25 — Behaviour step done: `cargo test --workspace` is green and the code is formatted. Left for the quality step, from clippy: `app::run` is `too_many_lines` (move the `settings::start` call or another block into a helper); `SettingChoice::label` has `match_same_arms` (`Dock(Left)` and `Hand(LeftHanded)`); wildcard arms in `SettingChoice::is_chosen` and `settings::handle`. Then the rest of `scripts/check.sh`, which stopped at clippy.

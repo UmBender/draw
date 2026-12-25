@@ -10,11 +10,11 @@ use crate::shell::{ui_shapes, ui_text};
 use crate::core::command::{Command, PageAction};
 use crate::core::command_palette::{CommandPalette, VISIBLE_ROWS, chord_label, visible_window};
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::{InputEvent, Key, PointerButton};
+use crate::core::input::{InputEvent, PointerButton};
 use crate::core::keymap::{KeyChord, Topic, topic_of};
 use crate::shell::render::{hex_color, hex_color_alpha};
 use crate::shell::render_ctx::RenderCtx;
-use crate::shell::tablet_ui::{DockEdge, Handedness, MIN_GAP_DP, MIN_TARGET_DP, safe_rect};
+use crate::shell::tablet_ui::{MIN_GAP_DP, MIN_TARGET_DP, safe_rect};
 use crate::theme;
 use draw_gfx::gpu::{Color, Gpu};
 use draw_sys::android::lifecycle::SafeInsets;
@@ -314,36 +314,12 @@ impl PaletteCategory {
     }
 }
 
-/// Top-level quick document and tablet layout actions in the touch command
-/// palette (M3, L2, ADR-T231-1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuickAction {
-    /// Toggle finger-draws mode (`P2`).
-    ToggleFingerDraws,
-    /// Move the floating tablet dock to a chosen edge (`L2`).
-    SetDockEdge(DockEdge),
-    /// Toggle right-handed / left-handed dock mirroring (`L2`).
-    ToggleHandedness,
-}
-
-/// Which part of the touch palette panel is shown (T248).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PaletteView {
-    /// The command list.
-    #[default]
-    Commands,
-    /// The settings.
-    Settings,
-}
-
 /// Interactive scroll, drag, and filter state for the touch command palette
 /// (M3, ADR-T231-1).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TouchPaletteState {
     /// Active category filter chip.
     pub category: PaletteCategory,
-    /// Which part of the panel is shown, kept by [`Self::reset`] (T248).
-    pub view: PaletteView,
     /// Vertical scroll offset of the command list in logical dp (`0.0..=max_scroll`).
     pub scroll_px: f32,
     /// Whether an active finger gesture has crossed [`TOUCH_DRAG_THRESHOLD_DP`]
@@ -377,17 +353,6 @@ pub struct CategoryChip {
     pub rect: Aabb,
 }
 
-/// One laid-out quick action button in [`TouchPaletteLayout`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct QuickActionButton {
-    /// Quick action triggered on tap.
-    pub action: QuickAction,
-    /// Short ASCII label drawn inside the button.
-    pub label: &'static str,
-    /// Hit and visual rectangle in logical dp (`>= 48 dp`).
-    pub rect: Aabb,
-}
-
 /// One visible, tappable command row in [`TouchPaletteLayout`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TouchPaletteRow {
@@ -409,8 +374,6 @@ pub struct TouchPaletteLayout {
     pub panel: Aabb,
     /// Category filter chips (`PaletteCategory::ALL`).
     pub chips: Vec<CategoryChip>,
-    /// Quick document and tablet layout action buttons.
-    pub quick_actions: Vec<QuickActionButton>,
     /// Scrollable command list viewport inside `panel`.
     pub list_clip: Aabb,
     /// Visible rows overlapping `list_clip`.
@@ -435,8 +398,6 @@ pub enum TouchPaletteRoute {
     Dismiss,
     /// Row tap selected an editor [`Command`].
     Apply(Command),
-    /// Quick action button was tapped.
-    QuickAction(QuickAction),
 }
 
 /// Maximum width of the touch command palette modal in logical dp.
@@ -449,17 +410,8 @@ const TOUCH_PANEL_MARGIN_DP: f32 = 8.0;
 const TOUCH_PANEL_PAD_DP: f32 = 12.0;
 /// Height of the query header inside the touch command palette in dp.
 const TOUCH_HEADER_DP: f32 = 36.0;
-/// Text size for quick action and category chip labels in logical pixels.
+/// Text size for category chip labels in logical pixels.
 const TOUCH_CHIP_TEXT_PX: u16 = 14;
-
-/// The quick layout actions of the settings view, in display order.
-const TOUCH_QUICK_ACTIONS: [(QuickAction, &str); 5] = [
-    (QuickAction::ToggleFingerDraws, "Finger"),
-    (QuickAction::SetDockEdge(DockEdge::Top), "Top"),
-    (QuickAction::SetDockEdge(DockEdge::Left), "Left"),
-    (QuickAction::SetDockEdge(DockEdge::Right), "Right"),
-    (QuickAction::ToggleHandedness, "Hand"),
-];
 
 /// Lays out `count` touch cells of height `MIN_TARGET_DP` into responsive rows
 /// across `inner_x..inner_right` starting at `y`, returning the cell rects and
@@ -532,30 +484,8 @@ pub fn touch_layout(
     let inner_bottom = (panel.max.y - TOUCH_PANEL_PAD_DP).max(panel.min.y);
     let y = (panel.min.y + TOUCH_PANEL_PAD_DP + TOUCH_HEADER_DP + MIN_GAP_DP).min(inner_bottom);
 
-    let settings = state.view == PaletteView::Settings;
-    let (shown_actions, shown_chips) = if settings {
-        (TOUCH_QUICK_ACTIONS.len(), 0)
-    } else {
-        (0, PaletteCategory::ALL.len())
-    };
-    // An empty grid takes no row.
-    let (qa_rects, y) = if settings {
-        layout_touch_grid(shown_actions, 5, inner_x, inner_right, y, inner_bottom)
-    } else {
-        (Vec::new(), y)
-    };
-    let quick_actions = TOUCH_QUICK_ACTIONS
-        .iter()
-        .zip(qa_rects)
-        .map(|(&(action, label), rect)| QuickActionButton {
-            action,
-            label,
-            rect,
-        })
-        .collect();
-
     let (chip_rects, y) = layout_touch_grid(
-        shown_chips,
+        PaletteCategory::ALL.len(),
         PaletteCategory::ALL.len(),
         inner_x,
         inner_right,
@@ -578,7 +508,7 @@ pub fn touch_layout(
         .map(|&(command, description)| (None, command, description));
     let filtered: Vec<_> = keymap
         .chain(pages)
-        .filter(|(_, cmd, _)| !settings && state.category.matches(*cmd))
+        .filter(|(_, cmd, _)| state.category.matches(*cmd))
         .collect();
     let total_rows = filtered.len();
     let content_height = total_rows as f32 * TOUCH_ROW_DP;
@@ -611,7 +541,6 @@ pub fn touch_layout(
     TouchPaletteLayout {
         panel,
         chips,
-        quick_actions,
         list_clip,
         rows,
         total_rows,
@@ -645,12 +574,6 @@ fn route_touch_palette_down(
         state.pressed_command = None;
         return TouchPaletteRoute::Redraw;
     }
-    if let Some(btn) = layout.quick_actions.iter().find(|b| b.rect.contains(pos)) {
-        state.dragging = false;
-        state.pointer_down = None;
-        state.pressed_command = None;
-        return TouchPaletteRoute::QuickAction(btn.action);
-    }
     if layout.list_clip.contains(pos) {
         let hit_cmd = layout
             .rows
@@ -681,21 +604,6 @@ pub fn route_touch_palette(
     state: &mut TouchPaletteState,
     event: InputEvent,
 ) -> TouchPaletteRoute {
-    // The settings have no query to type in.
-    let typed = match event {
-        InputEvent::KeyDown { key, .. } => key != Key::Escape,
-        InputEvent::Char { .. } | InputEvent::Paste(_) | InputEvent::PasteGrid(_) => true,
-        InputEvent::PointerDown { .. }
-        | InputEvent::PointerMove { .. }
-        | InputEvent::PointerUp { .. }
-        | InputEvent::Scroll { .. }
-        | InputEvent::KeyUp { .. }
-        | InputEvent::Pressure { .. }
-        | InputEvent::Resize { .. } => false,
-    };
-    if typed && state.view == PaletteView::Settings {
-        return TouchPaletteRoute::Swallow;
-    }
     match event {
         InputEvent::PointerDown {
             pos,
@@ -773,46 +681,9 @@ fn draw_centered_label<G: Gpu>(
     ctx.draw_menu_label(label, x, y, size_px, color);
 }
 
-/// Corner radius of quick action buttons and the search pill in the touch
-/// command palette, in dp.
+/// Corner radius of command rows and the search pill in the touch command
+/// palette, in dp.
 const TOUCH_CONTROL_RADIUS_DP: f32 = 10.0;
-
-/// Draws the quick-action buttons row of the touch command palette.
-fn draw_touch_quick_actions<G: Gpu>(
-    ctx: &mut RenderCtx<G>,
-    actions: &[QuickActionButton],
-    finger_draws: bool,
-    dock_edge: DockEdge,
-    handedness: Handedness,
-) {
-    let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
-    let text = hex_color(theme::TOOLBAR_TEXT);
-    let accent = hex_color(theme::TOOLBAR_ACTIVE);
-    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
-    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
-    let key_fill = hex_color(theme::MENU_KEY_FILL);
-
-    for btn in actions {
-        let active = match btn.action {
-            QuickAction::ToggleFingerDraws => finger_draws,
-            QuickAction::SetDockEdge(e) => e == dock_edge,
-            QuickAction::ToggleHandedness => handedness == Handedness::LeftHanded,
-        };
-        let fill = if active { active_fill } else { key_fill };
-        let ring_color = if active { accent } else { edge };
-        let label_color = if active { bright } else { text };
-        ui_shapes::fill(ctx, btn.rect, TOUCH_CONTROL_RADIUS_DP, fill);
-        ui_shapes::ring(ctx, btn.rect, TOUCH_CONTROL_RADIUS_DP, 1.0, ring_color);
-        let label = match btn.action {
-            QuickAction::ToggleHandedness => match handedness {
-                Handedness::RightHanded => "R-Hand",
-                Handedness::LeftHanded => "L-Hand",
-            },
-            QuickAction::ToggleFingerDraws | QuickAction::SetDockEdge(_) => btn.label,
-        };
-        draw_centered_label(ctx, label, btn.rect, TOUCH_CHIP_TEXT_PX, label_color);
-    }
-}
 
 /// Draws the category filter chips of the touch command palette as stadium pills.
 fn draw_touch_chips<G: Gpu>(
@@ -923,16 +794,12 @@ fn draw_touch_rows<G: Gpu>(
 
 /// Draws the touch-friendly command palette and document menu over `viewport`
 /// (M3, ADR-T231-1).
-#[allow(clippy::too_many_arguments)]
 pub fn draw_touch<G: Gpu>(
     ctx: &mut RenderCtx<G>,
     palette: &CommandPalette,
     viewport: Vec2,
     insets: SafeInsets,
     state: &TouchPaletteState,
-    finger_draws: bool,
-    dock_edge: DockEdge,
-    handedness: Handedness,
 ) {
     ui_shapes::rect_xywh(
         ctx,
@@ -981,13 +848,6 @@ pub fn draw_touch<G: Gpu>(
         query_color,
     );
 
-    draw_touch_quick_actions(
-        ctx,
-        &layout.quick_actions,
-        finger_draws,
-        dock_edge,
-        handedness,
-    );
     draw_touch_chips(ctx, &layout.chips, state.category);
     let selected_command = palette
         .rows()

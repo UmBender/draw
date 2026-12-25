@@ -9,9 +9,9 @@ use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::{TabletShell, apply_and_report, open_palette};
-use crate::shell::command_palette::PaletteView;
 use crate::shell::drawing_store::{DrawingStore, LOOP_WAIT};
 use crate::shell::drawings_screen::{RenameField, ScreenRequest, rename_layout};
+use crate::shell::settings;
 use crate::shell::tablet_ui::{ActivePopover, DockControl, DockControlKind};
 use crate::shell::ui_shapes::Icon;
 
@@ -218,10 +218,10 @@ pub fn choose(
             apply_and_report(editor, shell, Command::FitView, effects);
         }
         DrawingMenuAction::Settings => {
-            open_palette(editor, shell, PaletteView::Settings, effects);
+            settings::open(editor, shell, effects);
         }
         DrawingMenuAction::AllCommands => {
-            open_palette(editor, shell, PaletteView::Commands, effects);
+            open_palette(editor, shell, effects);
         }
     }
     shell.ui.popover = ActivePopover::None;
