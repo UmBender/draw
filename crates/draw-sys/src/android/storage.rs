@@ -433,7 +433,8 @@ impl FileRequests {
         target: FileTarget,
         mime_type: SafMimeType,
     ) -> Result<FileRequestId, FileRequestError> {
-        if target == FileTarget::Gallery && mime_type != SafMimeType::PngImage {
+        let png_only = matches!(target, FileTarget::Gallery | FileTarget::Clipboard);
+        if png_only && mime_type != SafMimeType::PngImage {
             return Err(FileRequestError::GalleryNeedsPng);
         }
         if self.pending.is_some() {

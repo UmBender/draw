@@ -3,6 +3,7 @@ package io.github.umbender.draw;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -20,6 +21,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * Takes a file that Rust wrote to the app cache to the gallery, to a folder the
@@ -37,6 +39,7 @@ final class FileBridge {
     private static final int GALLERY = 0;
     private static final int FOLDER = 1;
     private static final int SHARE = 2;
+    private static final int CLIPBOARD = 3;
 
     private static final int PICK_DOCUMENT = 1;
     private static final String GALLERY_PLACE = Environment.DIRECTORY_PICTURES + "/draw";
@@ -84,7 +87,11 @@ final class FileBridge {
                 pickDocument(id, source, name, mime);
                 break;
             case SHARE:
-                worker.execute(() -> share(id, source, name, mime));
+                worker.execute(() ->
+                        share(id, source, name, uri -> openShareScreen(uri, name, mime)));
+                break;
+            case CLIPBOARD:
+                worker.execute(() -> share(id, source, name, this::copyAddress));
                 break;
             default:
                 throw new IOException("unknown target " + target);
@@ -161,8 +168,11 @@ final class FileBridge {
         return GALLERY_PLACE;
     }
 
-    /** Copies the file for the other app, then opens the share screen. Worker thread. */
-    private void share(long id, File source, String name, String mime) {
+    /**
+     * Copies the file for the other app, then hands its address to {@code next}
+     * on the UI thread. Worker thread.
+     */
+    private void share(long id, File source, String name, Consumer<Uri> next) {
         try {
             File folder = ShareProvider.folder(activity);
             deleteOldShares(folder);
@@ -177,7 +187,7 @@ final class FileBridge {
             }
             Uri uri = ShareProvider.address(activity, entry, name);
             activity.runOnUiThread(() -> finish(id, () -> {
-                openShareScreen(uri, name, mime);
+                next.accept(uri);
                 return "";
             }));
         } catch (Exception e) {
@@ -193,6 +203,12 @@ final class FileBridge {
         // The grant covers the addresses in the clip data.
         intent.setClipData(ClipData.newRawUri(name, uri));
         activity.startActivity(Intent.createChooser(intent, null));
+    }
+
+    /** Android lets the app that pastes read the address of a clip. */
+    private void copyAddress(Uri uri) {
+        ClipData clip = ClipData.newUri(activity.getContentResolver(), "draw image", uri);
+        activity.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
     }
 
     /** The receiving app may read late, so a copy stays for a day. */

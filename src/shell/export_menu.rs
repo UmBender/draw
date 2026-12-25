@@ -145,7 +145,11 @@ impl ExportMenu {
                     && self.what_now(has_selection) != ExportWhat::Screen
             }
             ExportControl::To(to) => {
-                to != ExportDestination::Gallery || self.format == ExportFormat::Png
+                let png_only = matches!(
+                    to,
+                    ExportDestination::Gallery | ExportDestination::Clipboard
+                );
+                !png_only || self.format == ExportFormat::Png
             }
         }
     }
@@ -247,7 +251,9 @@ pub fn result_message(
     name: &str,
     outcome: &FileOutcome,
 ) -> Option<Message> {
+    let copies = request.to == ExportDestination::Clipboard;
     match outcome {
+        FileOutcome::Done { .. } if copies => Some(Message::done("Image copied")),
         FileOutcome::Done { place } => {
             Some(Message::done(if request.to == ExportDestination::Share {
                 format!("Sent to the share screen: {name}")
@@ -266,8 +272,13 @@ pub fn result_message(
             } else {
                 reason
             };
+            let what = if copies {
+                "Could not copy the image"
+            } else {
+                "Could not export"
+            };
             Some(
-                Message::failed(format!("Could not export: {reason}"))
+                Message::failed(format!("{what}: {reason}"))
                     .with_action(MessageAction::ExportAgain(request)),
             )
         }

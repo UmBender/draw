@@ -25,10 +25,31 @@ pub struct ClipInfo {
 }
 
 impl ClipInfo {
+    /// No clip, or one draw may not see.
+    pub const EMPTY: Self = Self {
+        kind: ClipKind::Empty,
+        own: false,
+        stamp: 0,
+    };
+
     /// Reads `kind own stamp`, for example `text 1 1766650000000`.
     #[must_use]
-    pub fn parse(_line: &str) -> Option<Self> {
-        todo!("T261 behaviour")
+    pub fn parse(line: &str) -> Option<Self> {
+        let mut words = line.split(' ');
+        let kind = match words.next()? {
+            "empty" => ClipKind::Empty,
+            "text" => ClipKind::Text,
+            "image" => ClipKind::Image,
+            "other" => ClipKind::Other,
+            _ => return None,
+        };
+        let own = match words.next()? {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+        let stamp = words.next()?.parse().ok()?;
+        words.next().is_none().then_some(Self { kind, own, stamp })
     }
 }
 

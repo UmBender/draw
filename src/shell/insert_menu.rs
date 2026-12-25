@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use draw_core::machine::Effect;
-use draw_sys::android::clipboard::ClipInfo;
+use draw_sys::android::clipboard::{ClipInfo, ClipKind};
 use draw_sys::android::images::{ImageOutcome, ImageSource};
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::Platform;
@@ -117,8 +117,17 @@ pub enum PasteKind {
 /// The newest copy: `copied` says whether draw copied shapes, `remembered` is
 /// the stamp of the clip at that moment.
 #[must_use]
-pub fn paste_kind(_clip: Option<ClipInfo>, _copied: bool, _remembered: Option<i64>) -> PasteKind {
-    todo!("T261 behaviour")
+pub fn paste_kind(clip: Option<ClipInfo>, copied: bool, remembered: Option<i64>) -> PasteKind {
+    let clip = clip.unwrap_or(ClipInfo::EMPTY);
+    let from_draw = clip.own || remembered == Some(clip.stamp);
+    match clip.kind {
+        ClipKind::Empty if copied => PasteKind::Shapes,
+        ClipKind::Empty => PasteKind::Nothing,
+        _ if copied && from_draw => PasteKind::Shapes,
+        ClipKind::Text => PasteKind::Text,
+        ClipKind::Image => PasteKind::Image,
+        ClipKind::Other => PasteKind::Other,
+    }
 }
 
 /// Width of the popover when the window has room for it.
@@ -161,9 +170,12 @@ pub fn choose(
         InsertItem::Camera => shell.image_asked = Some(ImageSource::Camera),
         InsertItem::File => shell.image_asked = Some(ImageSource::File),
         InsertItem::Pdf => shell.pdf_asked = Some(PdfEntry::Canvas),
+        // The app reads the clipboard after the input (ADR-T261-1).
         InsertItem::Paste => {
-            apply_editor(editor, Command::SetTool(Tool::Select), effects);
-            apply_editor(editor, Command::Paste, effects);
+            if editor.text_edit().is_none() {
+                apply_editor(editor, Command::SetTool(Tool::Select), effects);
+            }
+            shell.paste_asked = true;
         }
     }
     true
@@ -227,7 +239,12 @@ const fn what(source: ImageSource) -> &'static str {
 
 /// Says why the image of `source` was not inserted.
 fn fail(shell: &mut TabletShell, source: ImageSource, reason: &str, now: Instant) {
-    let text = format!("Could not insert the {}: {reason}", what(source));
+    let verb = if source == ImageSource::Clipboard {
+        "paste"
+    } else {
+        "insert"
+    };
+    let text = format!("Could not {verb} the {}: {reason}", what(source));
     shell.say(Message::failed(text), now);
 }
 

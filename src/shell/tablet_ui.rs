@@ -2135,7 +2135,7 @@ fn layout_zoom_popover() -> (Vec2, Vec<DockControl>) {
     (Vec2::new(item_w + 2.0 * pad, y - gap + pad), controls)
 }
 
-/// Builds local controls and size for the export panel: four rows in equal
+/// Builds local controls and size for the export panel: five rows in equal
 /// columns. Every control is always there, so the panel does not jump (T244).
 fn layout_export_popover(safe: Aabb) -> (Vec2, Vec<DockControl>) {
     let pad = POPOVER_PAD_DP;
@@ -2143,7 +2143,7 @@ fn layout_export_popover(safe: Aabb) -> (Vec2, Vec<DockControl>) {
     let btn = MIN_TARGET_DP;
     let width = (safe.width() - 2.0 * FLOAT_GAP_DP).clamp(0.0, EXPORT_PANEL_DP);
     let content_w = (width - 2.0 * pad).max(0.0);
-    let rows: [&[ExportControl]; 4] = [
+    let rows: [&[ExportControl]; 5] = [
         &[
             ExportControl::What(ExportWhat::Page),
             ExportControl::What(ExportWhat::Screen),
@@ -2158,7 +2158,10 @@ fn layout_export_popover(safe: Aabb) -> (Vec2, Vec<DockControl>) {
         &[
             ExportControl::To(ExportDestination::Gallery),
             ExportControl::To(ExportDestination::Folder),
+        ],
+        &[
             ExportControl::To(ExportDestination::Share),
+            ExportControl::To(ExportDestination::Clipboard),
         ],
     ];
     let mut controls = Vec::new();
@@ -4247,7 +4250,7 @@ mod tests {
                         "{label}: {:?}",
                         panel.frame
                     );
-                    assert_eq!(panel.controls.len(), 10, "{label}");
+                    assert_eq!(panel.controls.len(), 11, "{label}");
                     for (i, control) in panel.controls.iter().enumerate() {
                         assert_inside(control.rect, panel.frame, &label);
                         assert!(

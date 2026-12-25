@@ -1573,8 +1573,19 @@ impl Editor {
             }
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
-            Command::Copy => self.run_edit(clipboard::copy),
-            Command::Cut => self.run_edit(clipboard::cut),
+            Command::Copy => {
+                let changed = self.run_edit(clipboard::copy);
+                self.report_copied(!self.view.selection.is_empty());
+                changed
+            }
+            Command::Cut => {
+                // A cut empties the selection, and drops ids already gone.
+                self.prune_selection();
+                let taken = !self.view.selection.is_empty();
+                let changed = self.run_edit(clipboard::cut);
+                self.report_copied(taken);
+                changed
+            }
             Command::Paste => self.run_edit(clipboard::paste),
             Command::Duplicate => self.run_edit(clipboard::duplicate),
             Command::SelectAll => self.run_edit(select::select_all),
@@ -1783,14 +1794,50 @@ impl Editor {
     /// `None` with no text shape among them (T261).
     #[must_use]
     pub fn copied_text(&self) -> Option<String> {
-        todo!("T261 behaviour")
+        let texts: Vec<&str> = self
+            .clipboard
+            .shapes()
+            .iter()
+            .filter_map(|shape| {
+                if let Shape::Text { text, .. } = shape {
+                    Some(text.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        (!texts.is_empty()).then(|| texts.join("\n"))
     }
 
     /// Adds `text` as one selected text shape centred at `center`, in world
     /// coordinates. `None`, and no change, for a blank text, a centre that is
     /// not finite or an open text edit (T261).
-    pub fn insert_text(&mut self, _text: &str, _center: Vec2) -> Option<ShapeId> {
-        todo!("T261 behaviour")
+    pub fn insert_text(&mut self, text: &str, center: Vec2) -> Option<ShapeId> {
+        let text = text::clean_paste(text);
+        if self.tools.text.edit.is_some() || text.trim().is_empty() || !center.is_finite() {
+            return None;
+        }
+        let new_size = self.tools.text.new_size_px(self.style.width_px);
+        let shape = Shape::Text {
+            origin: center,
+            text,
+            size: self.view.camera.world_len(new_size),
+            style: Style {
+                color: self.style.color,
+                width: self.view.camera.world_len(self.style.width_px),
+            },
+        };
+        let delta = center - shape.bounds().center();
+        self.cancel_gesture();
+        self.apply(Command::SetTool(Tool::Select));
+        let done = self.track_document(true, |ed| {
+            ed.run_edit(|ctx| clipboard::insert_copies(ctx, vec![shape], delta))
+        });
+        if done {
+            self.view.selection.first().copied()
+        } else {
+            None
+        }
     }
 
     /// Adds `image` on top as an image shape in the box `bounds`, as one undo
@@ -2489,6 +2536,13 @@ impl Editor {
         let changed = edit(&mut ctx);
         self.prune_selection();
         changed || cancelled
+    }
+
+    /// Tells the shell that shapes were copied, when `taken` (T261).
+    fn report_copied(&mut self, taken: bool) {
+        if taken {
+            self.effects.push(Effect::Copied);
+        }
     }
 
     /// Replaces the only selected text block by the grid of its text, as

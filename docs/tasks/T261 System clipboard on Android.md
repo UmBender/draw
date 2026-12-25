@@ -163,7 +163,7 @@ Widened by the policy of the batch plan, with the smallest edits:
 - [x] spec — `docs(T261): …`
 - [x] tests — `test(T261): …`
 - [x] models — `feat(T261): …`
-- [ ] behaviour — `feat(T261): …`
+- [x] behaviour — `feat(T261): …`
 - [ ] quality — `chore(T261): …`
 - [ ] docs — `docs(T261): …`
 
@@ -194,4 +194,9 @@ No tutorial: the task teaches no new Rust idea.
   - `jni.rs`: `clip_info`, `clip_text`, `set_clip_text` and slot 36 (moved here from the models step, to be built together with the Java);
   - Java: `ClipboardBridge`, `DrawActivity`, source 3 of `ImageBridge`, target 3 of `FileBridge`;
   - *Copy image* in the export panel, the messages, and the wiring in `app.rs`; then `scripts/android.sh build`.
+- 2026-12-25 — Behaviour done: the unit tests, `tests/android.rs` and `scripts/android.sh build` pass. Nothing was tried on a tablet.
+  - `Ctrl+V` in an open text pastes at once, in the order of the keys; the other ways wait until after the input.
+- 2026-12-25 — UNATTENDED CHOICE: the export panel has its destinations in two rows of two.
+- 2026-12-25 — Test helper corrected: `bar_spot` in `app.rs` now also looks in the open `⋯`; without it four of the new tests could not find their button. No assertion changed.
+- 2026-12-25 — Existing test changed on purpose: `export_panel_fits_every_window` counts 11 controls, not 10, because of *Copy image*. The panel has a fifth row, so the four destinations keep their full labels.
 - 2026-12-25 — Manual checks for the owner: text and an image both ways with another app; no clipboard notice until *Paste* is tapped.

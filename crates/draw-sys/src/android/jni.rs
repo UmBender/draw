@@ -9,9 +9,9 @@ use std::ptr::null_mut;
 
 use super::ffi::{JNIEnv, JavaVM};
 use super::ime::{
-    JNI_CALL_VOID_METHOD_A, JNI_DELETE_LOCAL_REF, JNI_EXCEPTION_CHECK, JNI_EXCEPTION_CLEAR,
-    JNI_GET_METHOD_ID, JNI_GET_OBJECT_CLASS, JNI_GET_STRING_LENGTH, JNI_GET_STRING_REGION,
-    JNI_NEW_STRING, JNI_REGISTER_NATIVES, JNI_VM_ATTACH_CURRENT_THREAD,
+    JNI_CALL_OBJECT_METHOD_A, JNI_CALL_VOID_METHOD_A, JNI_DELETE_LOCAL_REF, JNI_EXCEPTION_CHECK,
+    JNI_EXCEPTION_CLEAR, JNI_GET_METHOD_ID, JNI_GET_OBJECT_CLASS, JNI_GET_STRING_LENGTH,
+    JNI_GET_STRING_REGION, JNI_NEW_STRING, JNI_REGISTER_NATIVES, JNI_VM_ATTACH_CURRENT_THREAD,
     JNI_VM_DETACH_CURRENT_THREAD,
 };
 use super::pdf::PdfJob;
@@ -237,6 +237,9 @@ pub struct JavaActivity {
     render_pdf_page: *mut c_void,
     close_pdf: *mut c_void,
     pick_image: *mut c_void,
+    clip_info: *mut c_void,
+    clip_text: *mut c_void,
+    set_clip_text: *mut c_void,
 }
 
 impl JavaActivity {
@@ -275,6 +278,9 @@ impl JavaActivity {
             render_pdf_page: null_mut(),
             close_pdf: null_mut(),
             pick_image: null_mut(),
+            clip_info: null_mut(),
+            clip_text: null_mut(),
+            set_clip_text: null_mut(),
         };
         java.set_ime_visible = java.method(c"setImeVisible", c"(Z)V")?;
         java.restart_ime = java.method(c"restartIme", c"()V")?;
@@ -287,6 +293,9 @@ impl JavaActivity {
         java.render_pdf_page = java.method(c"renderPdfPage", c"(JIIILjava/lang/String;)V")?;
         java.close_pdf = java.method(c"closePdf", c"(J)V")?;
         java.pick_image = java.method(c"pickImage", c"(JILjava/lang/String;)V")?;
+        java.clip_info = java.method(c"clipInfo", c"()Ljava/lang/String;")?;
+        java.clip_text = java.method(c"clipText", c"()Ljava/lang/String;")?;
+        java.set_clip_text = java.method(c"setClipText", c"(Ljava/lang/String;)V")?;
         Some(java)
     }
 
@@ -328,6 +337,51 @@ impl JavaActivity {
             );
             !clear_exception(self.env)
         }
+    }
+
+    /// Calls `method`, which takes nothing and gives a string. `None` for a
+    /// null string or an exception.
+    fn call_for_string(&self, method: *mut c_void) -> Option<String> {
+        // TEST: jni_slots_match_the_jni_specification
+        type CallObject =
+            unsafe extern "C" fn(*mut JNIEnv, JObject, *mut c_void, *const JValue) -> JObject;
+        let no_args: [JValue; 0] = [];
+        // TEST: android_clipboard_labels_its_clips_and_uses_only_stock_sdk
+        // SAFETY: `method` was looked up on this activity's class with a
+        // signature that takes nothing and returns a string; the reference is
+        // used only on this thread and deleted once.
+        unsafe {
+            let text = entry::<CallObject, _>(self.env, JNI_CALL_OBJECT_METHOD_A)(
+                self.env,
+                self.activity,
+                method,
+                no_args.as_ptr(),
+            );
+            if clear_exception(self.env) || text.is_null() {
+                return None;
+            }
+            let copy = read_string(self.env, text);
+            delete_local(self.env, text);
+            Some(copy)
+        }
+    }
+
+    /// The line that describes the clip, for `ClipInfo::parse`.
+    #[must_use]
+    pub fn clip_info(&self) -> Option<String> {
+        self.call_for_string(self.clip_info)
+    }
+
+    /// The text of the clip. Android tells the person that draw read it.
+    #[must_use]
+    pub fn clip_text(&self) -> Option<String> {
+        self.call_for_string(self.clip_text)
+    }
+
+    /// Puts `text` in the clipboard. Returns whether it threw no exception.
+    #[must_use]
+    pub fn set_clip_text(&self, text: &str) -> bool {
+        self.call_with_path(self.set_clip_text, Vec::new(), text)
     }
 
     /// Asks the activity to show or hide the soft keyboard.

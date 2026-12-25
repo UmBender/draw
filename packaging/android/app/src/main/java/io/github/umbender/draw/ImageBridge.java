@@ -3,6 +3,7 @@ package io.github.umbender.draw;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -34,6 +35,7 @@ final class ImageBridge {
     private static final int PHOTOS = 0;
     private static final int FILE = 1;
     private static final int CAMERA = 2;
+    private static final int CLIPBOARD = 3;
 
     // Outcomes, as ImageOutcome::from_code and ImageFailure::from_code read them.
     private static final int DONE = 0;
@@ -62,6 +64,10 @@ final class ImageBridge {
     void pick(long id, int source, String folder) {
         activity.runOnUiThread(() -> {
             try {
+                if (source == CLIPBOARD) {
+                    paste(id, new File(folder));
+                    return;
+                }
                 activity.startActivityForResult(request(id, source), PICK_IMAGE);
                 pickerId = id;
                 pickerSource = source;
@@ -76,6 +82,16 @@ final class ImageBridge {
                 fail(id, e);
             }
         });
+    }
+
+    /** Converts the image of the clipboard. UI thread. */
+    private void paste(long id, File folder) throws IOException {
+        ClipData clip = activity.getSystemService(ClipboardManager.class).getPrimaryClip();
+        Uri uri = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getUri();
+        if (uri == null) {
+            throw new IOException("the clipboard has no image file");
+        }
+        worker.execute(() -> convert(id, uri, folder));
     }
 
     /** The other app closed: converts what it gave. UI thread. */

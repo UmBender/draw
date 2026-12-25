@@ -69,7 +69,7 @@ use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
 };
-use crate::shell::insert_menu::ImageDesk;
+use crate::shell::insert_menu::{ImageDesk, PasteKind, free_view, paste_kind};
 use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap, SaveWatch};
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
@@ -1057,7 +1057,11 @@ fn gather_input<P: Platform>(
         state.hold.observe(&event, editor.tool(), Instant::now());
         let editing = editor.text_edit().is_some();
         if wants_clipboard(&event, editing) {
-            dirty |= paste_clipboard(platform, editor, paste_event, &mut state.effects);
+            dirty |= if state.tablet_shell.enabled {
+                paste_newest(platform, editor, state)
+            } else {
+                paste_clipboard(platform, editor, paste_event, &mut state.effects)
+            };
         } else if wants_grid_clipboard(&event, editing) {
             dirty |= paste_clipboard(platform, editor, paste_grid_event, &mut state.effects);
         } else if is_dump_chord(&event) {
@@ -3240,6 +3244,15 @@ fn serve_route(
     effects: &mut Vec<Effect>,
 ) -> bool {
     match route {
+        // The app pastes the newest copy after the input (ADR-T261-1).
+        TabletRoute::Forward(InputEvent::KeyDown { key, mods })
+            if editor.text_edit().is_none()
+                && crate::core::keymap::resolve(key, mods)
+                    == Some(crate::core::command::Command::Paste) =>
+        {
+            shell.paste_asked = true;
+            true
+        }
         TabletRoute::Forward(ev) => {
             shell.canvas_pressed |= matches!(
                 ev,
@@ -3362,6 +3375,70 @@ fn ime_bottom_dp(bottom: f32) -> u16 {
     }
 }
 
+/// Puts the text of the copied shapes on a clipboard that is described, and
+/// remembers its stamp (ADR-T261-1).
+fn remember_copy<P: Platform>(platform: &mut P, editor: &Editor, shell: &mut TabletShell) {
+    if platform.clip_info().is_none() {
+        return;
+    }
+    if let Some(text) = editor.copied_text() {
+        platform.set_clipboard_text(&text);
+    }
+    shell.ui.copied_stamp = platform.clip_info().map(|clip| clip.stamp);
+}
+
+/// Pastes the newest copy, reading only what its description promises
+/// (ADR-T261-1). Returns whether the view changed.
+fn paste_newest<P: Platform>(
+    platform: &mut P,
+    editor: &mut Editor,
+    state: &mut InputState,
+) -> bool {
+    const NO_TEXT: &str = "There is no text to paste";
+    let clip = platform.clip_info();
+    let shell = &mut state.tablet_shell;
+    let refusal = if editor.text_edit().is_some() {
+        shell.ime_restart = true;
+        if clip.is_none() {
+            return paste_clipboard(platform, editor, paste_event, &mut state.effects);
+        }
+        let text_kind = draw_sys::android::clipboard::ClipKind::Text;
+        let has_text = clip.is_some_and(|clip| clip.kind == text_kind);
+        let text = has_text.then(|| platform.clipboard_text()).flatten();
+        if let Some(event) = paste_event(text) {
+            return dispatch(editor, event, &mut state.effects);
+        }
+        NO_TEXT
+    } else {
+        match paste_kind(clip, editor.has_copied(), shell.ui.copied_stamp) {
+            PasteKind::Shapes => {
+                let paste = crate::core::command::Command::Paste;
+                return apply_editor(editor, paste, &mut state.effects);
+            }
+            PasteKind::Text => {
+                let free = free_view(editor.viewport(), shell.insets, shell.ui.dock_edge);
+                let center = editor.camera().screen_to_world(free.center());
+                let text = platform.clipboard_text().unwrap_or_default();
+                if editor.insert_text(&text, center).is_some() {
+                    return true;
+                }
+                NO_TEXT
+            }
+            PasteKind::Image => {
+                let source = draw_sys::android::images::ImageSource::Clipboard;
+                shell.image_asked = Some(source);
+                return true;
+            }
+            PasteKind::Other => "draw cannot paste this",
+            PasteKind::Nothing => "Nothing to paste",
+        }
+    };
+    shell
+        .messages
+        .show(Message::failed(refusal), Instant::now());
+    true
+}
+
 /// Carries out what the frame's input asked of the soft keyboard: the bar's
 /// paste, showing or hiding, forgetting a split composition, and moving the
 /// open text above the bar (ADR-T236-1). Returns whether the view changed.
@@ -3370,10 +3447,20 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
         return false;
     }
     let mut dirty = false;
-    let paste = std::mem::take(&mut state.tablet_shell.paste_asked);
-    if paste && editor.text_edit().is_some() {
-        dirty |= paste_clipboard(platform, editor, paste_event, &mut state.effects);
-        state.tablet_shell.ime_restart = true;
+    // A copy of this frame is newer than the clip its paste looks at (T261).
+    if state.effects.contains(&Effect::Copied) {
+        state.effects.retain(|effect| *effect != Effect::Copied);
+        remember_copy(platform, editor, &mut state.tablet_shell);
+    }
+    if std::mem::take(&mut state.tablet_shell.paste_asked) {
+        dirty |= paste_newest(platform, editor, state);
+    }
+    // Asked for once, when the insert menu opens.
+    let ui = &mut state.tablet_shell.ui;
+    if ui.popover != ActivePopover::Insert {
+        ui.clip = None;
+    } else if ui.clip.is_none() {
+        ui.clip = platform.clip_info();
     }
     let tapped = std::mem::take(&mut state.tablet_shell.canvas_pressed);
     let was_editing = state.ime_sync.editing;
@@ -9140,7 +9227,8 @@ mod tests {
         let bar =
             tablet_ui::layout_selection_bar(viewport, shell.insets, &dock, &shell.ui, &rig.editor);
         let bar = must(bar, "selection bar");
-        let control = bar.controls.iter().find(|c| c.kind == kind);
+        let mut controls = bar.controls.iter().chain(&bar.sub_controls);
+        let control = controls.find(|c| c.kind == kind);
         must(control, "button").rect.center()
     }
 
