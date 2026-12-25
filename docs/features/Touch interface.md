@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -33,10 +33,12 @@ desktop UI unchanged when tablet mode is off.
 | See and manage the pages | Tap the number to open the **Pages** panel: a preview of every page, opened at the current one; tap a card to show it, or **Blank page** at the end to add one. The footer has **Dots on the canvas** and, when the page has one, **Remove the background image** |
 | Act on one page | Tap `⋯` on its card: **Blank page after**, **Duplicate**, **Move earlier**, **Move later**, **Export this page**, **Clear the page**, **Delete page**. Clear and delete offer **Undo** |
 | Reset zoom, fit view, or pin the minimap | In the wide top dock, tap the zoom pill to open the **Zoom** popover (`Reset`, `Fit`, `Minimap`); other docks have no zoom pill, so use **Fit** or **Reset view** in the command list |
-| Export the drawing | Tap **Export** on the dock, choose what (**This page**, **On screen**, **Selection**) and the format (**PNG**, with optional **Transparent background**, **SVG** or **.draw**), then **Save to gallery** (PNG only), **Save to folder…** or **Share…** |
-| Bring in a photo, an image or PDF pages | Tap **+** on the dock, just before **Export**: **Photo** (gallery), **Take a photo**, **Image file** (PNG, JPEG, WebP, HEIF), **PDF** (choose which pages; *This drawing* is ticked) or **Paste** (what `draw` copied; disabled with nothing copied) |
+| Export the drawing | Tap **Export** on the dock, choose what (**This page**, **On screen**, **Selection**) and the format (**PNG**, with optional **Transparent background**, **SVG** or **.draw**), then **Save to gallery** (PNG only), **Copy image** (PNG only), **Save to folder…** or **Share…** |
+| Bring in a photo, an image or PDF pages | Tap **+** on the dock, just before **Export**: **Photo** (gallery), **Take a photo**, **Image file** (PNG, JPEG, WebP, HEIF), **PDF** (choose which pages; *This drawing* is ticked) or **Paste** (the row says what there is: *Copied shapes*, *Text* or *Image*; disabled with nothing to paste) |
+| Paste from another app (Android) | Copy text or an image there, then tap **Paste** in **+** or in the `⋯` of the selection bar, or press `Ctrl+V`. The newest copy wins, from `draw` or from the other app. Text becomes a text shape in the middle of the view; an image arrives like one from **+**. With a text open, **Paste** puts text at the cursor |
+| Copy to another app (Android) | **Copy** or **Cut** also gives other apps the text of the selected text shapes, one per line. For a picture of the selection, tap `⋯` and then **Image**; for the page or the screen, use **Copy image** in **Export** |
 | Write on a photo | On an empty page (no shape, no background) the image fills the view, locked, with the pen ready; **Move it** in the message unlocks and selects it. On a page in use it arrives selected, a third of the view wide, or as tall as the view if it would not fit. One **Undo** removes it |
-| Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Select All, Z-order, Align, and Distribute) |
+| Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Image (copies a picture of the selection), Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode). The opposite corner stays, an image keeps its proportions, and one drag is one undo. A finger takes the corners of a selected image also when `Finger draws` is off |
 | Act on a selected image | With one image selected, the selection bar has `Duplicate`, `Copy`, **Crop**, **Dark paper**, `Lock`, `Delete` and `⋯`. **Dark paper** shows as on while the image is dark |
 | Crop an image | Tap **Crop**: the whole image shows, with what is cut dimmed. Drag the four side handles, then **Done** (`Enter`) applies it as one undo step. **Whole image** brings back everything; **Cancel**, `Escape` or **Back** leave the image as it was. Two fingers still pan and zoom |
@@ -143,7 +145,7 @@ desktop UI unchanged when tablet mode is off.
   the page) and the result message. A destination makes an `ExportRequest`; after
   the next drawn frame `app.rs` produces the bytes and hands them to
   `Platform::request_file`. A platform without file requests (desktop with
-  `--tablet-ui`) writes all three destinations to the files folder, and
+  `--tablet-ui`) writes all four destinations to the files folder, and
   `export::write_named` never replaces a file.
 - **Insert menu (`src/shell/insert_menu.rs`, `src/shell/app.rs`):** a choice
   only sets a request in `TabletShell`. `ImageDesk` asks the platform for the
@@ -151,6 +153,17 @@ desktop UI unchanged when tablet mode is off.
   crop or Drawings screen is in the way; then `Editor::insert_image` adds it,
   locked or selected, as one undo step. A failure says why in a message, and
   cancelling says nothing.
+- **System clipboard (`crates/draw-sys/src/android/clipboard.rs`,
+  `ClipboardBridge.java`, `src/shell/app.rs`):** `Platform::clip_info` gives the
+  kind, the owner and the time stamp of the clip from its description only, so
+  Android shows no notice. The content is read after **Paste** and nowhere else.
+  `Effect::Copied` makes the shell write the text of the copied shapes and
+  remember the stamp; at **Paste**, `paste_kind` compares the stamps to find the
+  newest copy. A pasted image goes through the image bridge of the insert menu,
+  and *Copy image* through the file bridge of the export menu, which puts an
+  address of `ShareProvider` in the clip. Linux and Windows have no `clip_info`
+  and paste as before
+  ([[ADR-T261-1 The clipboard is described first and read on paste]]).
 - **Soft keyboard and TeX bar (`DrawActivity.java`,
   `crates/draw-sys/src/android/ime.rs`, `src/shell/tablet_ui.rs`):** a thin
   Java activity forwards keyboard text to `ImeState`, which turns it into
@@ -190,8 +203,8 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   cropping does not make it smaller.
 - Only a locked image says that it is locked; other locked shapes stay silent
   until [[T263 Canvas menu on a long press]].
-- The export panel writes one page at a time: no all-pages or PDF export, no
-  preview and no *Copy image*.
+- The export panel writes one page at a time: no all-pages or PDF export, and no
+  preview.
 - *On screen* has no transparent background: it is the picture on the screen.
 - Android does not report whether a shared file was sent, so the message says
   *Sent to the share screen*.
@@ -199,8 +212,15 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   rejected in [[T226 Tablet interaction proposal]].
 - With the soft keyboard open, the first **Back** only closes the keyboard and
   the text stays open; the next one closes the block. Predictive back is off.
-- On Android, Paste uses the app's own clipboard: text copied in other apps is
-  not available yet.
+- Shapes are pasted only in the same `draw`; other apps get their text or a
+  picture. The **Paste** row names the kind of the clip, not its words: showing
+  them would read the clip before **Paste**.
+- After *Copy image*, **Paste** gives that image, even when shapes were copied
+  before. A clip with an image and text is pasted as an image.
+- On desktop with `--tablet-ui`, *Copy image* writes a PNG to the files folder,
+  and **Paste** outside a text takes only shapes copied in `draw`.
+- The exchange with other apps, and that Android shows no clipboard notice
+  before **Paste**, can only be verified on the tablet.
 - Live Android JNI forwarding of `View.setSystemGestureExclusionRects` and
   window `SafeInsets` into `run()` and ergonomic testing on the physical
   Lenovo Tab M11 (TB330FU) are verified on-device after merging the Android
@@ -227,8 +247,8 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   the message brings one back. A new drawing is called by the UTC day, as in
   `Drawing 22 Dec.draw`. See
   [[ADR-T246-1 A drawing is named by its file and deleted to a trash folder]].
-- A message does not offer **Share** yet, and clipboard copies show none
-  ([[T241 Result messages]]).
+- A message does not offer **Share** yet, and **Copy** and **Cut** show none;
+  *Copy image* says *Image copied* ([[T241 Result messages]]).
 - On Windows with `--tablet-ui` there is no timed wake, so a message goes away
   at the next event.
 - With `--tablet-ui` on Windows the save waits for the first input after the

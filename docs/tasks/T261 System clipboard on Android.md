@@ -1,7 +1,7 @@
 ---
 id: T261
 title: System clipboard on Android
-status: in-progress
+status: review
 wave: 131
 branch: task/T261-system-clipboard-on-android
 depends_on: [T259]
@@ -165,7 +165,7 @@ Widened by the policy of the batch plan, with the smallest edits:
 - [x] models — `feat(T261): …`
 - [x] behaviour — `feat(T261): …`
 - [x] quality — `chore(T261): …`
-- [ ] docs — `docs(T261): …`
+- [x] docs — `docs(T261): …`
 
 ## Learning path
 
@@ -203,3 +203,4 @@ No tutorial: the task teaches no new Rust idea.
   - Copy and cut share `Editor::take_copy`, which ends an open gesture before it looks at the selection.
   - The test helper `their_clip` in `app.rs` gives a `ClipInfo`, not an `Option`, for clippy. No assertion changed its meaning.
 - 2026-12-25 — Manual checks for the owner: text and an image both ways with another app; no clipboard notice until *Paste* is tapped.
+- 2026-12-25 — Docs step done; status `review`. No tutorial. For the integrator: *Limits* of [[Editing tools]] still says that there is no system clipboard, which is now true only on Linux and Windows; that note is not in *Files owned*.
