@@ -84,7 +84,7 @@ use crate::shell::render::{
 };
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
-use crate::shell::settings;
+use crate::shell::settings::{self, SettingsFile};
 use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::tablet_ui::{self, ActivePopover, TabletRoute, TabletUiState, TouchMetrics};
@@ -1164,6 +1164,26 @@ fn snapshots_dir(state_dir: Option<PathBuf>) -> Option<PathBuf> {
     state_dir.filter(|_| cfg!(not(target_os = "android")))
 }
 
+/// Restores the drawing, then applies the kept settings over it and its
+/// snapshot.
+fn start_session(
+    editor: &mut Editor,
+    options: &Options,
+    tablet_ui: bool,
+    state_dir: Option<&Path>,
+) -> (
+    Option<PathBuf>,
+    Option<DrawingStore>,
+    InputState,
+    Option<SettingsFile>,
+) {
+    let inputs = StartupInputs::of(options);
+    let (save_path, store) = open_drawing(editor, inputs, tablet_ui, state_dir);
+    let mut input = input_state(&options.e2e, tablet_ui);
+    let kept = settings::start(tablet_ui, state_dir, editor, &mut input.tablet_shell);
+    (save_path, store, input, kept)
+}
+
 /// Runs the application until the window is closed, over `platform` and
 /// `gpu`, as `options` say, on `backend` and with the pen mode of `tablet`
 /// (ADR-T94-1, ADR-T154-1). `main` picks the two interpreters.
@@ -1174,26 +1194,17 @@ pub async fn run<P: Platform, G: Gpu>(
     backend: Backend,
     tablet: tablet::Choice,
 ) {
-    let inputs = StartupInputs::of(&options);
     let mut ctx = render_ctx(gpu);
     let mut collector = input_collector(backend, &tablet);
     let mut editor = Editor::new().with_tap_slop(tablet.tap_slop_px());
     let state_dir = crate::shell::paths::state_dir();
     let tablet_ui = tablet_ui_enabled(options.tablet_ui);
-    let (mut save_path, mut store) =
-        open_drawing(&mut editor, inputs, tablet_ui, state_dir.as_deref());
+    let (mut save_path, mut store, mut input, mut kept) =
+        start_session(&mut editor, &options, tablet_ui, state_dir.as_deref());
     let mut autosaver = Autosaver::new(snapshots_dir(state_dir.clone()), &editor, Instant::now());
     let mut frame = init_cached_frame(options.msaa_samples, options.frame_times, options.renderer);
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
-    let mut input = input_state(&options.e2e, tablet_ui);
-    // The drawing and its snapshot are restored: the settings go over them.
-    let mut kept = settings::start(
-        tablet_ui,
-        state_dir.as_deref(),
-        &mut editor,
-        &mut input.tablet_shell,
-    );
     let mut desks = Desks::new();
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
@@ -8965,7 +8976,7 @@ mod tests {
         assert_eq!(*rig.editor.camera(), camera);
         assert!(rig.editor.text_edit().is_none());
         assert_eq!(rig.editor.document().len(), 0);
-        assert!(rig.platform.ime_calls.is_empty());
+        assert_eq!(rig.platform.ime_calls, [] as [bool; 0]);
     }
 
     #[test]

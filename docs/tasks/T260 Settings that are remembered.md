@@ -194,7 +194,7 @@ pub fn turn(file: &mut Option<SettingsFile>, editor: &Editor, shell: &TabletShel
 - [x] tests — `test(T260): …`
 - [x] models — `feat(T260): …`
 - [x] behaviour — `feat(T260): …`
-- [ ] quality — `chore(T260): …`
+- [x] quality — `chore(T260): …`
 - [ ] docs — `docs(T260): …`
 
 ## Learning path
@@ -211,3 +211,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-25 — Existing tests changed in the tests step: the two `touch_palette_…` tests lost their quick action parts and that part of their names; `settings_view_has_only_the_settings` is removed with the view, and `shell::settings::tests` covers the panel; `touch_palette_lists_the_page_commands` and `commands_view_has_no_quick_actions` no longer name the view; `each_row_asks_for_its_action`, `every_old_quick_action_has_a_place`, `settings_and_commands_open_their_panels` and `app_tablet_ui_end_to_end_routes_dock_selection_bar_palette_and_pages_panel` use the panel.
 - 2026-12-25 — Tests step, existing tests that pin the old view and must be updated: `command_palette.rs` (`touch_palette_layout_fits_safe_insets_with_48dp_rows_chips_and_quick_actions`, `touch_palette_routes_category_filter_row_tap_quick_actions_and_outside_dismiss`, `settings_view_has_only_the_settings`, `touch_palette_lists_the_page_commands`, `commands_view_has_no_quick_actions`), `drawing_menu.rs` (the two tests that name `PaletteView::Settings`), `app.rs` (`settings_and_commands_open_their_panels` and the test that taps `QuickAction::ToggleFingerDraws`).
 - 2026-12-25 — Behaviour step done: `cargo test --workspace` is green and the code is formatted. Left for the quality step, from clippy: `app::run` is `too_many_lines` (move the `settings::start` call or another block into a helper); `SettingChoice::label` has `match_same_arms` (`Dock(Left)` and `Hand(LeftHanded)`); wildcard arms in `SettingChoice::is_chosen` and `settings::handle`. Then the rest of `scripts/check.sh`, which stopped at clippy.
+- 2026-12-25 — Quality step done: `scripts/check.sh` is green. The clippy findings are fixed, with the new `app::start_session` for the restore and the settings at start. In test code, two lint fixes that change no assertion: `assert_eq!` for an `is_empty` check in `app.rs`, and `#[expect(clippy::unnecessary_wraps)]` on `Folder::dir` in `settings.rs`.

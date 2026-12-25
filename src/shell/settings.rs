@@ -213,9 +213,8 @@ impl SettingChoice {
             Self::Finger(false) => "Moves the page",
             Self::Finger(true) => "Draws",
             Self::Dock(DockEdge::Top) => "Top",
-            Self::Dock(DockEdge::Left) => "Left",
+            Self::Dock(DockEdge::Left) | Self::Hand(Handedness::LeftHanded) => "Left",
             Self::Dock(DockEdge::Right) | Self::Hand(Handedness::RightHanded) => "Right",
-            Self::Hand(Handedness::LeftHanded) => "Left",
             Self::Smoothing(SmoothingLevel::Off) => "Off",
             Self::Smoothing(SmoothingLevel::Low) => "Low",
             Self::Smoothing(SmoothingLevel::Medium) => "Medium",
@@ -229,7 +228,9 @@ impl SettingChoice {
     pub fn is_chosen(self, settings: Settings) -> bool {
         match self {
             Self::Dots => settings.dots,
-            choice => settings.with(choice) == settings,
+            Self::Finger(_) | Self::Dock(_) | Self::Hand(_) | Self::Smoothing(_) => {
+                settings.with(self) == settings
+            }
         }
     }
 }
@@ -341,7 +342,17 @@ pub fn handle(editor: &mut Editor, shell: &mut TabletShell, event: &InputEvent) 
             button: PointerButton::Left,
             ..
         } if pos.is_finite() => tap(editor, shell, pos),
-        _ => false,
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerMove { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyDown { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_)
+        | InputEvent::Resize { .. } => false,
     }
 }
 
@@ -603,6 +614,7 @@ mod tests {
             Ok(folder)
         }
 
+        #[expect(clippy::unnecessary_wraps, reason = "the callers take an `Option`")]
         fn dir(&self) -> Option<&Path> {
             Some(&self.0)
         }
