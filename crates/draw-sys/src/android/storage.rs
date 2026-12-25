@@ -381,7 +381,7 @@ pub enum FileRequestError {
     Unsupported,
     /// Another request is still running.
     Busy,
-    /// The gallery takes only PNG images.
+    /// The gallery and the clipboard take only PNG images.
     GalleryNeedsPng,
     /// The file could not be written to the app cache, and why.
     Write(String),
@@ -394,7 +394,9 @@ impl fmt::Display for FileRequestError {
         match self {
             Self::Unsupported => f.write_str("files cannot leave the app on this system"),
             Self::Busy => f.write_str("another file is still being saved or shared"),
-            Self::GalleryNeedsPng => f.write_str("the gallery takes only PNG images"),
+            Self::GalleryNeedsPng => {
+                f.write_str("the gallery and the clipboard take only PNG images")
+            }
             Self::Write(reason) => write!(f, "could not write the file: {reason}"),
             Self::Launch => f.write_str("Android did not accept the file"),
         }
@@ -425,9 +427,9 @@ impl FileRequests {
     /// Starts a request and returns its id.
     ///
     /// # Errors
-    /// [`FileRequestError::GalleryNeedsPng`] for another type in the gallery,
-    /// which is checked first, and [`FileRequestError::Busy`] while another
-    /// request runs.
+    /// [`FileRequestError::GalleryNeedsPng`] for another type in the gallery
+    /// or the clipboard, which is checked first, and
+    /// [`FileRequestError::Busy`] while another request runs.
     pub fn begin(
         &mut self,
         target: FileTarget,

@@ -9831,9 +9831,9 @@ mod tests {
     const PASTE_WAYS: [PasteWay; 3] = [PasteWay::Insert, PasteWay::SelectionBar, PasteWay::Keys];
 
     /// A clip of another app.
-    const fn their_clip(kind: ClipKind, stamp: i64) -> Option<ClipInfo> {
+    const fn their_clip(kind: ClipKind, stamp: i64) -> ClipInfo {
         let own = false;
-        Some(ClipInfo { kind, own, stamp })
+        ClipInfo { kind, own, stamp }
     }
 
     /// One selected rectangle, and `text` copied in another app.
@@ -9843,10 +9843,10 @@ mod tests {
         rig.editor.apply(Command::SetTool(Tool::Select));
         rig.editor.apply(Command::SelectAll);
         rig.platform.clipboard = text.map(str::to_owned);
-        rig.platform.clip = match text {
+        rig.platform.clip = Some(match text {
             Some(_) => their_clip(ClipKind::Text, 5),
             None => their_clip(ClipKind::Empty, 0),
-        };
+        });
         rig
     }
 
@@ -9925,13 +9925,13 @@ mod tests {
         let mut rig = clip_rig(Some("theirs"));
         ctrl_key(&mut rig, 'C');
         assert_eq!(rig.platform.written, [] as [&str; 0]);
-        assert_eq!(rig.platform.clip, their_clip(ClipKind::Text, 5));
+        assert_eq!(rig.platform.clip, Some(their_clip(ClipKind::Text, 5)));
 
         // The shapes are newer than that clip, until another app copies.
         ctrl_key(&mut rig, 'V');
         assert_eq!((rig.editor.document().len(), rig.platform.reads), (2, 0));
         assert_eq!(texts(&rig), [] as [&str; 0]);
-        rig.platform.clip = their_clip(ClipKind::Text, 9);
+        rig.platform.clip = Some(their_clip(ClipKind::Text, 9));
         ctrl_key(&mut rig, 'V');
         assert_eq!(texts(&rig), ["theirs"]);
 
@@ -10035,7 +10035,7 @@ mod tests {
         // An image is asked from the image bridge, not read here.
         for way in PASTE_WAYS {
             let mut rig = clip_rig(None);
-            rig.platform.clip = their_clip(ClipKind::Image, 5);
+            rig.platform.clip = Some(their_clip(ClipKind::Image, 5));
             paste_by(&mut rig, way);
             let asked = rig.state.tablet_shell.image_asked;
             assert_eq!(asked, Some(ImageSource::Clipboard), "{way:?}");
@@ -10055,7 +10055,7 @@ mod tests {
         ] {
             for way in [PasteWay::SelectionBar, PasteWay::Keys] {
                 let mut rig = clip_rig(None);
-                rig.platform.clip = their_clip(kind, 5);
+                rig.platform.clip = Some(their_clip(kind, 5));
                 paste_by(&mut rig, way);
                 assert_eq!(said(&rig), Some(expected), "{way:?}");
                 assert_eq!((rig.editor.document().len(), rig.platform.reads), (1, 0));
@@ -10066,7 +10066,7 @@ mod tests {
         for kind in [ClipKind::Empty, ClipKind::Image, ClipKind::Other] {
             let mut rig = clip_rig(None);
             ctrl_key(&mut rig, 'C');
-            rig.platform.clip = their_clip(kind, 5);
+            rig.platform.clip = Some(their_clip(kind, 5));
             open_text(&mut rig);
             ctrl_key(&mut rig, 'V');
             assert_eq!(said(&rig), Some(NO_TEXT), "{kind:?}");
@@ -10076,7 +10076,7 @@ mod tests {
 
         // Act, Assert: text that Android described and then did not give.
         let mut rig = clip_rig(None);
-        rig.platform.clip = their_clip(ClipKind::Text, 5);
+        rig.platform.clip = Some(their_clip(ClipKind::Text, 5));
         ctrl_key(&mut rig, 'V');
         assert_eq!(said(&rig), Some(NO_TEXT));
         assert_eq!((rig.editor.document().len(), rig.platform.reads), (1, 1));

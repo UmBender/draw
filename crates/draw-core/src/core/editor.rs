@@ -1573,19 +1573,8 @@ impl Editor {
             }
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
-            Command::Copy => {
-                let changed = self.run_edit(clipboard::copy);
-                self.report_copied(!self.view.selection.is_empty());
-                changed
-            }
-            Command::Cut => {
-                // A cut empties the selection, and drops ids already gone.
-                self.prune_selection();
-                let taken = !self.view.selection.is_empty();
-                let changed = self.run_edit(clipboard::cut);
-                self.report_copied(taken);
-                changed
-            }
+            Command::Copy => self.take_copy(clipboard::copy),
+            Command::Cut => self.take_copy(clipboard::cut),
             Command::Paste => self.run_edit(clipboard::paste),
             Command::Duplicate => self.run_edit(clipboard::duplicate),
             Command::SelectAll => self.run_edit(select::select_all),
@@ -2538,11 +2527,18 @@ impl Editor {
         changed || cancelled
     }
 
-    /// Tells the shell that shapes were copied, when `taken` (T261).
-    fn report_copied(&mut self, taken: bool) {
+    /// Runs a copy or a cut, and tells the shell when it took shapes (T261).
+    /// Returns whether a redraw is needed.
+    fn take_copy(&mut self, copy: fn(&mut ToolCtx<'_>) -> bool) -> bool {
+        // Looked at before the edit, since a cut empties the selection.
+        let cancelled = self.cancel_gesture();
+        self.prune_selection();
+        let taken = !self.view.selection.is_empty();
+        let changed = self.run_edit(copy);
         if taken {
             self.effects.push(Effect::Copied);
         }
+        changed || cancelled
     }
 
     /// Replaces the only selected text block by the grid of its text, as
