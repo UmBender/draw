@@ -60,6 +60,8 @@ pub enum ExportDestination {
     Folder,
     /// The share screen.
     Share,
+    /// The clipboard, as an image (T261).
+    Clipboard,
 }
 
 impl ExportDestination {
@@ -70,6 +72,7 @@ impl ExportDestination {
             Self::Gallery => FileTarget::Gallery,
             Self::Folder => FileTarget::Folder,
             Self::Share => FileTarget::Share,
+            Self::Clipboard => FileTarget::Clipboard,
         }
     }
 }
@@ -290,6 +293,7 @@ pub const fn control_label(control: ExportControl, narrow: bool) -> &'static str
         ExportControl::To(ExportDestination::Folder) if narrow => "Folder…",
         ExportControl::To(ExportDestination::Folder) => "Save to folder…",
         ExportControl::To(ExportDestination::Share) => "Share…",
+        ExportControl::To(ExportDestination::Clipboard) => "Copy image",
     }
 }
 

@@ -336,6 +336,12 @@ pub trait Platform {
     /// The window's current size and scale.
     fn window(&mut self) -> WindowMetrics;
 
+    /// Describes the clip without reading its content; `None` on a platform
+    /// that does not describe it (ADR-T261-1).
+    fn clip_info(&mut self) -> Option<crate::android::clipboard::ClipInfo> {
+        None
+    }
+
     /// The clipboard's text, `None` when empty or unavailable.
     fn clipboard_text(&mut self) -> Option<String>;
 

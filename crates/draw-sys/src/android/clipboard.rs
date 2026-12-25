@@ -1,5 +1,37 @@
 //! What the clipboard of Android holds, described without reading it (T261).
 
+/// What a clip holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipKind {
+    /// Nothing, or nothing draw may see.
+    Empty,
+    /// Plain or HTML text.
+    Text,
+    /// An image, with or without text.
+    Image,
+    /// Anything else.
+    Other,
+}
+
+/// The description of the current clip (ADR-T261-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipInfo {
+    /// What the clip holds.
+    pub kind: ClipKind,
+    /// Whether draw wrote it as the text of copied shapes.
+    pub own: bool,
+    /// When it was set; 0 for an empty clip.
+    pub stamp: i64,
+}
+
+impl ClipInfo {
+    /// Reads `kind own stamp`, for example `text 1 1766650000000`.
+    #[must_use]
+    pub fn parse(_line: &str) -> Option<Self> {
+        todo!("T261 behaviour")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

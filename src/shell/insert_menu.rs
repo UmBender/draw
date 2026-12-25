@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use draw_core::machine::Effect;
+use draw_sys::android::clipboard::ClipInfo;
 use draw_sys::android::images::{ImageOutcome, ImageSource};
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::Platform;
@@ -58,16 +59,21 @@ impl InsertItem {
         }
     }
 
-    /// The muted text under the label; `copied` says whether draw copied something.
+    /// The muted text under the label; only *Paste* depends on `paste`.
     #[must_use]
-    pub const fn note(self, copied: bool) -> &'static str {
+    pub const fn note(self, paste: PasteKind) -> &'static str {
         match self {
             Self::Photo => "From the gallery",
             Self::Camera => "",
             Self::File => "PNG, JPEG, WebP, HEIF",
             Self::Pdf => "Choose which pages",
-            Self::Paste if copied => "Copied shapes",
-            Self::Paste => "Nothing copied",
+            Self::Paste => match paste {
+                PasteKind::Shapes => "Copied shapes",
+                PasteKind::Text => "Text",
+                PasteKind::Image => "Image",
+                PasteKind::Other => "Cannot be pasted here",
+                PasteKind::Nothing => "Nothing copied",
+            },
         }
     }
 
@@ -83,11 +89,36 @@ impl InsertItem {
         }
     }
 
-    /// Whether the row can be chosen; only *Paste* depends on `copied`.
+    /// Whether the row can be chosen; only *Paste* depends on `paste`.
     #[must_use]
-    pub const fn is_enabled(self, copied: bool) -> bool {
-        copied || !matches!(self, Self::Paste)
+    pub const fn is_enabled(self, paste: PasteKind) -> bool {
+        !matches!(
+            (self, paste),
+            (Self::Paste, PasteKind::Other | PasteKind::Nothing)
+        )
     }
+}
+
+/// What *Paste* gives now (ADR-T261-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteKind {
+    /// The shapes copied in draw.
+    Shapes,
+    /// The text of the clipboard.
+    Text,
+    /// The image of the clipboard.
+    Image,
+    /// A clip draw cannot use.
+    Other,
+    /// Nothing was copied.
+    Nothing,
+}
+
+/// The newest copy: `copied` says whether draw copied shapes, `remembered` is
+/// the stamp of the clip at that moment.
+#[must_use]
+pub fn paste_kind(_clip: Option<ClipInfo>, _copied: bool, _remembered: Option<i64>) -> PasteKind {
+    todo!("T261 behaviour")
 }
 
 /// Width of the popover when the window has room for it.
@@ -190,7 +221,7 @@ pub fn is_empty_page(editor: &Editor) -> bool {
 const fn what(source: ImageSource) -> &'static str {
     match source {
         ImageSource::Photos | ImageSource::Camera => "photo",
-        ImageSource::File => "image",
+        ImageSource::File | ImageSource::Clipboard => "image",
     }
 }
 

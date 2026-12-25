@@ -17,6 +17,8 @@ pub enum ImageSource {
     File = 1,
     /// The camera app.
     Camera = 2,
+    /// The image of the clipboard (T261).
+    Clipboard = 3,
 }
 
 impl ImageSource {

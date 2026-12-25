@@ -162,7 +162,7 @@ Widened by the policy of the batch plan, with the smallest edits:
 
 - [x] spec — `docs(T261): …`
 - [x] tests — `test(T261): …`
-- [ ] models — `feat(T261): …`
+- [x] models — `feat(T261): …`
 - [ ] behaviour — `feat(T261): …`
 - [ ] quality — `chore(T261): …`
 - [ ] docs — `docs(T261): …`
@@ -184,4 +184,14 @@ No tutorial: the task teaches no new Rust idea.
   - Text that Android describes and then does not give (`text()` is `None`) says *There is no text to paste*.
   - Names the tests need: `TabletShell::paste_asked` becomes `pub`; the `⋯` *Paste* gives `TabletRoute::PasteClipboard`; `SelectionControlKind::CopyImage` gives `TabletRoute::Export`; `FileBridge` and `ImageBridge` have a constant `CLIPBOARD = 3`.
 - 2026-12-25 — Existing tests changed on purpose: `menu_lists_the_sources` (`PasteKind` for `bool`), `paste_needs_something_copied` (the row now asks the shell to paste; the pasted shape is checked in `app.rs`), `assert_selection_overflow_routes` (*Paste* route, *Copy image*) and the export panel test with the list of destinations in `tablet_ui.rs`.
+- 2026-12-25 — Models written; every test compiles on the host. 22 tests fail and all of them wait for the behaviour. The Android build was not run in this step.
+  - `todo!()` bodies: `ClipInfo::parse`, `Editor::{copied_text, insert_text}` and `paste_kind`. Until `paste_kind` has a body, opening Insert panics.
+  - `TabletUiState` has two new fields, `clip` and `copied_stamp`; the app does not set them yet.
+  - The `⋯` already gives `PasteClipboard` and the export request of *Copy image* (label *Image*, since the cell is 84 dp wide).
+- 2026-12-25 — Left for the behaviour step:
+  - the four bodies above, and `Effect::Copied` from copy and cut;
+  - `AndroidPlatform`: `clip_info`, the text and its stamp on the host, no `clipboard_png`; PNG only for `FileTarget::Clipboard`;
+  - `jni.rs`: `clip_info`, `clip_text`, `set_clip_text` and slot 36 (moved here from the models step, to be built together with the Java);
+  - Java: `ClipboardBridge`, `DrawActivity`, source 3 of `ImageBridge`, target 3 of `FileBridge`;
+  - *Copy image* in the export panel, the messages, and the wiring in `app.rs`; then `scripts/android.sh build`.
 - 2026-12-25 — Manual checks for the owner: text and an image both ways with another app; no clipboard notice until *Paste* is tapped.

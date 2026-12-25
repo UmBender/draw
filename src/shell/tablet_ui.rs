@@ -18,7 +18,7 @@ use crate::shell::export_menu::{
     control_label,
 };
 use crate::shell::image_edit;
-use crate::shell::insert_menu::InsertItem;
+use crate::shell::insert_menu::{self, InsertItem, PasteKind};
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
@@ -232,6 +232,17 @@ pub struct TabletUiState {
     pub last_shape: Option<Tool>,
     /// Whether the open drawing could not be written (T248).
     pub save_failed: bool,
+    /// The clip as it was when Insert opened (T261).
+    pub clip: Option<draw_sys::android::clipboard::ClipInfo>,
+    /// The stamp of the clip at the last copy of shapes (T261).
+    pub copied_stamp: Option<i64>,
+}
+
+impl TabletUiState {
+    /// What *Paste* of the insert menu gives, from the remembered clip (T261).
+    fn paste_kind(&self, editor: &Editor) -> PasteKind {
+        insert_menu::paste_kind(self.clip, editor.has_copied(), self.copied_stamp)
+    }
 }
 
 /// The text drawn in the name button: `None` under [`NAME_MIN_DP`], else the
@@ -570,6 +581,7 @@ pub fn selection_control_icon(kind: SelectionControlKind) -> Option<Icon> {
         SelectionControlKind::Delete => Some(Icon::Delete),
         SelectionControlKind::ToggleOverflow => Some(Icon::Overflow),
         SelectionControlKind::Paste => Some(Icon::Paste),
+        SelectionControlKind::CopyImage => Some(Icon::Photo),
         SelectionControlKind::SelectAll => Some(Icon::SelectAll),
         SelectionControlKind::Raise => Some(Icon::Raise),
         SelectionControlKind::Lower => Some(Icon::Lower),
@@ -607,6 +619,7 @@ pub fn selection_control_is_active(
         | SelectionControlKind::Delete
         | SelectionControlKind::Color(_)
         | SelectionControlKind::Paste
+        | SelectionControlKind::CopyImage
         | SelectionControlKind::SelectAll
         | SelectionControlKind::Raise
         | SelectionControlKind::Lower
@@ -688,8 +701,10 @@ pub enum SelectionControlKind {
     ToggleOverflow,
     /// Apply a colour swatch to the selection (`Command::SetColor`).
     Color(ColorId),
-    /// Paste clipboard (`Command::Paste`).
+    /// Paste the newest copy (`TabletRoute::PasteClipboard`, T261).
     Paste,
+    /// Copy the selection as an image (T261).
+    CopyImage,
     /// Select all shapes (`Command::SelectAll`).
     SelectAll,
     /// Raise selection (`Command::RaiseSelection`).
@@ -2247,6 +2262,7 @@ fn layout_selection_sub_popover(
         SelectionSubPopover::Overflow => {
             let items = [
                 SelectionControlKind::Paste,
+                SelectionControlKind::CopyImage,
                 SelectionControlKind::SelectAll,
                 SelectionControlKind::Raise,
                 SelectionControlKind::Lower,
@@ -2441,7 +2457,7 @@ fn route_dock_control(
         DockControlKind::Export(control) => route_export_control(control, state, editor),
         DockControlKind::DrawingMenu(action) => TabletRoute::DrawingMenu(action),
         DockControlKind::Insert(item) => {
-            if item.is_enabled(editor.has_copied()) {
+            if item.is_enabled(state.paste_kind(editor)) {
                 state.popover = ActivePopover::None;
                 TabletRoute::Insert(item)
             } else {
@@ -2512,7 +2528,11 @@ fn route_dock_control(
 
 /// Converts a hit [`SelectionControlKind`] into a [`TabletRoute`] and updates
 /// `state`.
-fn route_selection_control(kind: SelectionControlKind, state: &mut TabletUiState) -> TabletRoute {
+fn route_selection_control(
+    kind: SelectionControlKind,
+    state: &mut TabletUiState,
+    editor: &Editor,
+) -> TabletRoute {
     match kind {
         SelectionControlKind::Duplicate => {
             state.selection_popover = SelectionSubPopover::None;
@@ -2567,7 +2587,17 @@ fn route_selection_control(kind: SelectionControlKind, state: &mut TabletUiState
         }
         SelectionControlKind::Paste => {
             state.selection_popover = SelectionSubPopover::None;
-            TabletRoute::Apply(Command::Paste)
+            TabletRoute::PasteClipboard
+        }
+        SelectionControlKind::CopyImage => {
+            state.selection_popover = SelectionSubPopover::None;
+            TabletRoute::Export(ExportRequest {
+                what: ExportWhat::Selection,
+                format: ExportFormat::Png,
+                transparent: state.export.transparent,
+                to: ExportDestination::Clipboard,
+                page: editor.page(),
+            })
         }
         SelectionControlKind::SelectAll => {
             state.selection_popover = SelectionSubPopover::None;
@@ -2743,13 +2773,13 @@ pub fn route(
     // 3. Contextual selection bar and its sub-popovers.
     if let Some(bar) = layout_selection_bar(viewport, insets, &dock, state, editor) {
         if let Some(ctrl) = bar.sub_controls.iter().find(|c| c.rect.contains(pos)) {
-            return route_selection_control(ctrl.kind, state);
+            return route_selection_control(ctrl.kind, state, editor);
         }
         if bar.sub_frame.is_some_and(|f| f.contains(pos)) {
             return TabletRoute::Swallow;
         }
         if let Some(ctrl) = bar.controls.iter().find(|c| c.rect.contains(pos)) {
-            return route_selection_control(ctrl.kind, state);
+            return route_selection_control(ctrl.kind, state, editor);
         }
         if bar.frame.contains(pos) {
             return TabletRoute::Swallow;
@@ -2914,7 +2944,7 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
         DockControlKind::Export(control) => !state
             .export
             .is_enabled(control, editor.selection_bounds().is_some()),
-        DockControlKind::Insert(item) => !item.is_enabled(editor.has_copied()),
+        DockControlKind::Insert(item) => !item.is_enabled(state.paste_kind(editor)),
         DockControlKind::Grip
         | DockControlKind::Shape(_)
         | DockControlKind::Tool(_)
@@ -3147,8 +3177,8 @@ fn draw_dock_control<G: Gpu>(
 
 /// Draws a row of the insert menu as those of the drawing menu, with the note
 /// under the label (T259).
-fn draw_insert_row<G: Gpu>(ctx: &mut RenderCtx<G>, item: InsertItem, rect: Aabb, copied: bool) {
-    let (color, note_color) = if item.is_enabled(copied) {
+fn draw_insert_row<G: Gpu>(ctx: &mut RenderCtx<G>, item: InsertItem, rect: Aabb, paste: PasteKind) {
+    let (color, note_color) = if item.is_enabled(paste) {
         (
             hex_color(theme::TOOLBAR_TEXT),
             hex_color(theme::MENU_DIM_TEXT),
@@ -3174,7 +3204,7 @@ fn draw_insert_row<G: Gpu>(ctx: &mut RenderCtx<G>, item: InsertItem, rect: Aabb,
         ctx.draw_menu_label(&label, x, baseline, LABEL_TEXT_PX, color);
     };
     let cy = rect.center().y;
-    let note = item.note(copied);
+    let note = item.note(paste);
     if note.is_empty() {
         line(item.label(), cy, color);
     } else {
@@ -3249,6 +3279,7 @@ fn draw_stroke_width_strip<G: Gpu>(ctx: &mut RenderCtx<G>, popover: &PopoverLayo
 fn selection_overflow_label(kind: SelectionControlKind) -> &'static str {
     match kind {
         SelectionControlKind::Paste => "Paste",
+        SelectionControlKind::CopyImage => "Image",
         SelectionControlKind::SelectAll => "All",
         SelectionControlKind::Raise => "Raise",
         SelectionControlKind::Lower => "Lower",
@@ -3318,7 +3349,7 @@ fn draw_popover_overlay<G: Gpu>(
         if let DockControlKind::DrawingMenu(action) = ctrl.kind {
             draw_menu_row(ctx, action, ctrl.rect, drawing);
         } else if let DockControlKind::Insert(item) = ctrl.kind {
-            draw_insert_row(ctx, item, ctrl.rect, editor.has_copied());
+            draw_insert_row(ctx, item, ctrl.rect, state.paste_kind(editor));
         } else {
             draw_dock_control(ctx, ctrl, editor, state, dock.edge, dock.collapsed, true);
         }

@@ -303,6 +303,8 @@ pub enum FileTarget {
     Folder = 1,
     /// The share screen.
     Share = 2,
+    /// The clipboard, as the address of a PNG (T261).
+    Clipboard = 3,
 }
 
 /// A file the shell wants to hand out of the app.

@@ -1779,6 +1779,20 @@ impl Editor {
         !self.clipboard.shapes().is_empty()
     }
 
+    /// The text of the copied text shapes, from the bottom up, one per line;
+    /// `None` with no text shape among them (T261).
+    #[must_use]
+    pub fn copied_text(&self) -> Option<String> {
+        todo!("T261 behaviour")
+    }
+
+    /// Adds `text` as one selected text shape centred at `center`, in world
+    /// coordinates. `None`, and no change, for a blank text, a centre that is
+    /// not finite or an open text edit (T261).
+    pub fn insert_text(&mut self, _text: &str, _center: Vec2) -> Option<ShapeId> {
+        todo!("T261 behaviour")
+    }
+
     /// Adds `image` on top as an image shape in the box `bounds`, as one undo
     /// step, after cancelling the gesture. Unlocked: takes the Select tool and
     /// selects only it. Locked: empties the selection and keeps the tool.

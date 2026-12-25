@@ -275,6 +275,10 @@ impl<P: CloseRequest> draw_sys::platform::Platform for Closing<P> {
         self.inner.window()
     }
 
+    fn clip_info(&mut self) -> Option<draw_sys::android::clipboard::ClipInfo> {
+        self.inner.clip_info()
+    }
+
     fn clipboard_text(&mut self) -> Option<String> {
         self.inner.clipboard_text()
     }

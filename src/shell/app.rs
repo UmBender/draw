@@ -2552,6 +2552,7 @@ fn drain_machine_effects(step_effects: Vec<Effect>, out: &mut Vec<Effect>) -> bo
             | Effect::ExportSvg
             | Effect::CopyImage(_)
             | Effect::CopyView
+            | Effect::Copied
             | Effect::Clipboard(_)
             | Effect::Schedule(_)) => {
                 out.push(other);
@@ -2632,8 +2633,8 @@ pub struct TabletShell {
     pub messages: MessageBoard,
     /// A left press reached the canvas in this frame (T236).
     canvas_pressed: bool,
-    /// The TeX bar's Paste was pressed in this frame (T236).
-    paste_asked: bool,
+    /// *Paste* was asked for in this frame (T236, T261).
+    pub paste_asked: bool,
     /// The bar changed the text under the keyboard's composition (T236).
     ime_restart: bool,
     /// The export to do after the next frame (T244).
