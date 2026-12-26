@@ -148,7 +148,7 @@ fn step_text(&mut self, redo: bool) -> bool;
 - [x] tests
 - [x] models
 - [x] behaviour
-- [ ] quality
+- [x] quality
 - [ ] docs
 
 ## Log
@@ -164,3 +164,4 @@ fn step_text(&mut self, redo: bool) -> bool;
 - 2026-12-26 — UNATTENDED CHOICE: a finger tap that undoes a change of an open text shows no "Undone" message; the text itself shows it.
 - 2026-12-26 — Behaviour done; `cargo test` is green.
 - 2026-12-26 — Files owned widened to `tests/fuzz.rs` (and its `.proptest-regressions`): the three snapshot round-trip tests asked a loaded editor to stay equal to the original after `Ctrl+Z` in the open text, which contradicts AC-1 (`text_steps_are_not_written_in_a_snapshot`). The earlier line saying the file needs no change was wrong. `check_snapshot_continues_equal` now also asserts that a loaded text has no steps, and gives neither editor an undo or redo key while the text open at the snapshot stays open; every other event is compared as before. Owner: please review this test change.
+- 2026-12-26 — Quality done; `scripts/check.sh` and `scripts/android.sh check` are green. Clippy rejected the committed tests in `tools/text.rs`, so three lint-only edits were made there (a local renamed to `after_go`, a `Before` type alias, `const UNIT` moved to the top of its test); no input or assertion changed.

@@ -2179,14 +2179,14 @@ mod tests {
             let start = seen(&e);
             e.insert('x');
             go(&mut e);
-            let moved = seen(&e);
+            let after_go = seen(&e);
 
             // Act
             e.insert('y');
 
             // Assert
             assert!(e.undo(), "{name}");
-            assert_eq!(seen(&e), moved, "{name}");
+            assert_eq!(seen(&e), after_go, "{name}");
             assert!(e.undo(), "{name}");
             assert_eq!(seen(&e), start, "{name}");
             assert!(!e.can_undo(), "{name}");
@@ -2245,10 +2245,11 @@ mod tests {
     #[test]
     fn paste_removed_selection_removed_word_and_size_are_one_step_each() {
         // Arrange
+        type Before = fn(&mut TextEdit);
         type Change = fn(&mut TextEdit) -> bool;
-        let select: fn(&mut TextEdit) = |e| assert!(e.go(CaretMove::Left, true));
-        let stay: fn(&mut TextEdit) = |_| {};
-        let changes: [(fn(&mut TextEdit), Change); 8] = [
+        let select: Before = |e| assert!(e.go(CaretMove::Left, true));
+        let stay: Before = |_| {};
+        let changes: [(Before, Change); 8] = [
             (stay, |e| e.paste("p")),
             (stay, |e| e.paste("q")),
             (stay, |e| e.step_size(true, 1.0)),
@@ -2349,6 +2350,8 @@ mod tests {
 
     #[test]
     fn steps_stay_under_the_limit_and_the_oldest_go_first() {
+        const UNIT: usize = PASTE_MAX_BYTES;
+
         // One step holds its text and the struct.
         let mut e = opened("ab", 2, 2);
         e.insert('c');
@@ -2356,7 +2359,6 @@ mod tests {
 
         // Arrange: 20 pastes, each on a text one unit longer. A limit of 64
         // units holds the texts of 19, 18 and 17.
-        const UNIT: usize = PASTE_MAX_BYTES;
         let mut e = opened("", 0, 0);
         for _ in 0..20 {
             assert!(e.paste(&"x".repeat(UNIT)));
