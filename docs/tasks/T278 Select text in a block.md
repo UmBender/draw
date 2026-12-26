@@ -166,7 +166,7 @@ selected. The gesture record is `select-text <button> <fresh>`. A bad `<fixed>` 
 - [x] spec
 - [x] tests
 - [x] models
-- [ ] behaviour
+- [x] behaviour
 - [ ] quality
 - [ ] docs
 
@@ -180,3 +180,4 @@ selected. The gesture record is `select-text <button> <fresh>`. A bad `<fixed>` 
 - 2026-12-26 — UNATTENDED CHOICE: the drag of the press that opens a text does not select.
 - 2026-12-26 — Tests written; they do not compile until the models step adds the types. The tests of [editor] are in `mod tests::text_selection`. Two rules of the spec made exact: `Command::Cancel` during a drag, and the message for a bad selection end.
 - 2026-12-26 — Manual check for the owner: the look of the band on the canvas and on a filled shape.
+- 2026-12-26 — Behaviour written. `tests/fuzz.rs` contradicted the rule that `Cancel` during a selection drag keeps the text open: its two set-ups closed the text with one `Cancel`. They now send a second one if a text is still open (`close_open_text`); no assertion changed. The proptest seed that run added is kept in a stash named `batch-T278-2026-12-26`.

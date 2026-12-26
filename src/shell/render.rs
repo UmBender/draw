@@ -1231,7 +1231,18 @@ impl<G: Gpu> RenderCtx<G> {
     /// Draws the band behind the selected characters of the open text, one
     /// filled box for each of `bands`, weaker `on_fill` of a shape or cell.
     pub fn draw_text_selection(&mut self, bands: &[Aabb], camera: &Camera, on_fill: bool) {
-        todo!()
+        let alpha = if on_fill {
+            theme::TEXT_SELECTION_ON_FILL_ALPHA
+        } else {
+            theme::TEXT_SELECTION_ALPHA
+        };
+        let color = hex_color_alpha(theme::TEXT_SELECTION_FILL, alpha);
+        let mut batch = Batch::new(CtxSink::new(self));
+        for band in bands {
+            let [min, max] = [band.min, band.max].map(|p| camera.world_to_screen(p));
+            batch.rect(Aabb::from_corners(min, max), color);
+        }
+        batch.finish();
     }
 
     /// Draws the selection outline around world `bounds`,

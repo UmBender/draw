@@ -46,7 +46,7 @@ use crate::core::tools::eraser::{self, EraserArea};
 use crate::core::tools::grid::{TableError, TextTable};
 use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointList};
 use crate::core::tools::navigate::{self, Pan};
-use crate::core::tools::text::{self, TextEdit};
+use crate::core::tools::text::{self, CaretMove, TextEdit};
 use crate::core::tools::{Overlay, Phase, Pointer, ToolCtx, ToolStates, ToolView, select};
 use crate::machine::{Effect, Gesture, Modal, Pages, Stage, View};
 
@@ -449,6 +449,10 @@ impl Editor {
             }
             Some(Gesture::Minimap { button, world }) => {
                 l.word("minimap").put(&button).put(&world);
+            }
+            Some(gesture @ Gesture::SelectText(_)) => {
+                let fresh = gesture.stage() == Some(Stage::Down);
+                l.word("select-text").put(&gesture.button()).bool(fresh);
             }
             Some(gesture) => {
                 let tool = gesture.tool().unwrap_or_default();
@@ -1524,6 +1528,10 @@ impl Editor {
             if command == Command::Undo {
                 return self.cancel_text();
             }
+            // `Esc` during a drag that selects ends the drag only.
+            if command == Command::Cancel && matches!(self.gesture, Some(Gesture::SelectText(_))) {
+                return self.cancel_gesture();
+            }
             if matches!(
                 command,
                 Command::ExportView | Command::ExportSvg | Command::CopyImage
@@ -2365,7 +2373,12 @@ impl Editor {
             let tol = self.view.camera.world_len(select::HIT_TOLERANCE_PX);
             if let Some(edit) = &mut self.tools.text.edit {
                 if button == PointerButton::Left && edit.bounds().expand(tol).contains(world) {
-                    edit.set_caret_at(world);
+                    if mods.shift {
+                        edit.extend_to(world);
+                    } else {
+                        edit.set_caret_at(world);
+                    }
+                    self.gesture = Some(Gesture::select_text(button));
                     return true;
                 }
                 committed = self.finish_text();
@@ -2399,6 +2412,10 @@ impl Editor {
                 let world = *world;
                 self.minimap_drag(world, pos)
             }
+            Some(gesture @ Gesture::SelectText(_)) => {
+                *gesture = gesture.moved();
+                self.select_text_to(pos)
+            }
             Some(gesture) => {
                 *gesture = gesture.moved();
                 match gesture.tool() {
@@ -2407,6 +2424,24 @@ impl Editor {
                 }
             }
             None => false,
+        }
+    }
+
+    /// Takes the caret of the open text to screen point `pos`, keeping the
+    /// fixed end of its selection. Returns whether it moved.
+    fn select_text_to(&mut self, pos: Vec2) -> bool {
+        let world = self.view.camera.screen_to_world(pos);
+        self.tools
+            .text
+            .edit
+            .as_mut()
+            .is_some_and(|edit| edit.extend_to(world))
+    }
+
+    /// Drops a drag that selects in the open text, which is going away.
+    fn end_text_selection_drag(&mut self) {
+        if matches!(self.gesture, Some(Gesture::SelectText(_))) {
+            self.gesture = None;
         }
     }
 
@@ -2420,6 +2455,12 @@ impl Editor {
             Some(Gesture::Minimap { button: b, world }) if b == button => {
                 self.gesture = None;
                 self.minimap_drag(world, pos)
+            }
+            Some(gesture @ Gesture::SelectText(_)) if gesture.ends_on(button).is_some() => {
+                self.gesture = None;
+                self.select_text_to(pos);
+                // The outline of a selected shape comes back.
+                true
             }
             Some(gesture) if gesture.ends_on(button).is_some() => {
                 let Some(tool) = gesture.tool() else {
@@ -2700,23 +2741,28 @@ impl Editor {
         let Some(edit) = &mut self.tools.text.edit else {
             return false;
         };
-        match key {
+        let go = |to, word_or_end| if mods.ctrl { word_or_end } else { to };
+        let to = match key {
             // ADR-T29-3: grow or shrink the open block.
             Key::BracketLeft | Key::BracketRight if mods == ctrl_only => {
-                edit.step_size(key == Key::BracketRight, self.view.camera.zoom())
+                return edit.step_size(key == Key::BracketRight, self.view.camera.zoom());
             }
-            Key::Enter => edit.insert('\n'),
-            Key::Tab => edit.tab(),
-            Key::Backspace => edit.backspace(),
-            Key::Delete => edit.delete(),
-            Key::ArrowLeft => edit.left(),
-            Key::ArrowRight => edit.right(),
-            Key::ArrowUp => edit.up(),
-            Key::ArrowDown => edit.down(),
-            Key::Home => edit.home(),
-            Key::End => edit.end(),
-            _ => false,
-        }
+            Key::A if mods == ctrl_only => return edit.select_all(),
+            Key::Enter => return edit.insert('\n'),
+            Key::Tab => return edit.tab(),
+            Key::Backspace if mods.ctrl => return edit.delete_word(false),
+            Key::Delete if mods.ctrl => return edit.delete_word(true),
+            Key::Backspace => return edit.backspace(),
+            Key::Delete => return edit.delete(),
+            Key::ArrowLeft => go(CaretMove::Left, CaretMove::WordLeft),
+            Key::ArrowRight => go(CaretMove::Right, CaretMove::WordRight),
+            Key::ArrowUp => CaretMove::Up,
+            Key::ArrowDown => CaretMove::Down,
+            Key::Home => go(CaretMove::LineStart, CaretMove::TextStart),
+            Key::End => go(CaretMove::LineEnd, CaretMove::TextEnd),
+            _ => return false,
+        };
+        edit.go(to, mods.shift)
     }
 
     /// Ends the open text block, committing it as one undo step: a new
@@ -2728,6 +2774,7 @@ impl Editor {
         let Some(edit) = self.tools.text.edit.take() else {
             return false;
         };
+        self.end_text_selection_drag();
         let px = edit.size * self.view.camera.zoom();
         if edit.resized() && px.is_finite() && px > 0.0 {
             let lowest = text::text_size_px(MIN_WIDTH_PX);
@@ -2797,6 +2844,7 @@ impl Editor {
 
     /// Throws the open text block away. Returns whether there was one.
     fn cancel_text(&mut self) -> bool {
+        self.end_text_selection_drag();
         self.tools.text.edit.take().is_some()
     }
 
@@ -3275,6 +3323,14 @@ fn read_gesture(r: &mut Reader<'_>) -> Result<Option<Gesture>, SnapshotError> {
             }),
             "tool" => {
                 let gesture = Gesture::for_tool(t.get()?, t.get()?);
+                if t.bool("fresh")? {
+                    Some(gesture)
+                } else {
+                    Some(gesture.moved())
+                }
+            }
+            "select-text" => {
+                let gesture = Gesture::select_text(t.get()?);
                 if t.bool("fresh")? {
                     Some(gesture)
                 } else {

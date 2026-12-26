@@ -897,28 +897,63 @@ pub fn caret_index(text: &str, line: usize, col: usize) -> usize {
 
 /// A letter, a digit or `_`: what a word is made of.
 fn is_word(ch: char) -> bool {
-    todo!()
+    ch.is_alphanumeric() || ch == '_'
 }
 
 /// Start of the word before byte `index`, or 0 with no word there. `index`
 /// is snapped back to a `char` boundary.
 #[must_use]
 pub fn word_start_before(text: &str, index: usize) -> usize {
-    todo!()
+    text[..floor_boundary(text, index)]
+        .trim_end_matches(|ch| !is_word(ch))
+        .trim_end_matches(is_word)
+        .len()
 }
 
 /// End of the word after byte `index`, or the end of the text with no word
 /// there. `index` is snapped back to a `char` boundary.
 #[must_use]
 pub fn word_end_after(text: &str, index: usize) -> usize {
-    todo!()
+    let rest = text[floor_boundary(text, index)..]
+        .trim_start_matches(|ch| !is_word(ch))
+        .trim_start_matches(is_word);
+    text.len() - rest.len()
 }
 
 /// World boxes behind the selected bytes `range`, one for each line with
 /// something selected, top line first.
 #[must_use]
 pub fn selection_bands(origin: Vec2, text: &str, size: f32, range: Range<usize>) -> Vec<Aabb> {
-    todo!()
+    let start = floor_boundary(text, range.start);
+    let end = floor_boundary(text, range.end);
+    if start >= end {
+        return Vec::new();
+    }
+    let half_cell = Vec2::new(cell(size, 1, 0).x / 2.0, 0.0);
+    line_spans(text)
+        .enumerate()
+        .filter_map(|(row, (at, line))| {
+            let line_end = at + line.len();
+            if end <= at || start > line_end {
+                return None;
+            }
+            let column = |index: usize| {
+                let within = floor_boundary(line, index.saturating_sub(at));
+                line[..within].chars().count()
+            };
+            let (first, last) = (column(start), column(end));
+            // Past the end of a line that is not the last one is its break.
+            let broken = line_end < text.len() && end > line_end;
+            if first == last && !broken {
+                return None;
+            }
+            let extra = if broken { half_cell } else { Vec2::ZERO };
+            Some(Aabb::from_corners(
+                origin + cell(size, first, row),
+                origin + cell(size, last, row + 1) + extra,
+            ))
+        })
+        .collect()
 }
 
 /// Height of one line of text of font size `size`.

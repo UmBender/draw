@@ -4268,6 +4268,9 @@ fn draw_overlay<G: Gpu>(
         .is_some_and(|host| host.filled);
     for shape in &overlay.shapes {
         if editing.as_ref() == Some(shape) {
+            if let Some(edit) = editor.text_edit() {
+                ctx.draw_text_selection(&edit.selection_bands(), camera, on_fill);
+            }
             ctx.draw_source_preview(shape, camera, on_fill);
         } else if preview_aa == PreviewAa::Feathered {
             ctx.draw_feathered_preview(shape, camera);

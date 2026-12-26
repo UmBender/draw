@@ -273,138 +273,205 @@ impl TextEdit {
     /// and clamped to the text.
     pub fn set_caret(&mut self, index: usize) {
         self.caret = text_layout::floor_boundary(&self.text, index);
+        self.fixed = self.caret;
     }
 
     /// Moves the caret to the cell boundary nearest to world point `p`.
     pub fn set_caret_at(&mut self, p: Vec2) {
-        let (origin, size) = self.placed();
-        self.caret = text_layout::caret_from_point(origin, &self.text, size, p);
+        self.extend_to(p);
+        self.fixed = self.caret;
     }
 
     /// The selected bytes, in order; `None` when nothing is selected.
     #[must_use]
     pub fn selection(&self) -> Option<Range<usize>> {
-        todo!()
+        (self.fixed != self.caret)
+            .then(|| self.fixed.min(self.caret)..self.fixed.max(self.caret))
     }
 
     /// World boxes of the selection, placed as the glyphs are.
     #[must_use]
     pub fn selection_bands(&self) -> Vec<Aabb> {
-        todo!()
+        let (origin, size) = self.placed();
+        self.selection().map_or_else(Vec::new, |range| {
+            text_layout::selection_bands(origin, &self.text, size, range)
+        })
     }
 
     /// Moves the caret; with `extend` the fixed end stays, so the selection
     /// grows or shrinks. Returns whether either end changed.
     pub fn go(&mut self, to: CaretMove, extend: bool) -> bool {
-        todo!()
+        let before = (self.caret, self.fixed);
+        self.caret = match (to, self.selection()) {
+            // Without `extend`, `←` and `→` only collapse a selection.
+            (CaretMove::Left, Some(range)) if !extend => range.start,
+            (CaretMove::Right, Some(range)) if !extend => range.end,
+            _ => self.target_of(to),
+        };
+        if !extend {
+            self.fixed = self.caret;
+        }
+        (self.caret, self.fixed) != before
+    }
+
+    /// Where the caret lands after `to`; where it is if it cannot move.
+    fn target_of(&self, to: CaretMove) -> usize {
+        let (text, caret) = (self.text.as_str(), self.caret);
+        let (line, col) = text_layout::line_col(text, caret);
+        match to {
+            CaretMove::Left => text[..caret]
+                .chars()
+                .next_back()
+                .map_or(caret, |ch| caret - ch.len_utf8()),
+            CaretMove::Right => text[caret..]
+                .chars()
+                .next()
+                .map_or(caret, |ch| caret + ch.len_utf8()),
+            CaretMove::WordLeft => text_layout::word_start_before(text, caret),
+            CaretMove::WordRight => text_layout::word_end_after(text, caret),
+            CaretMove::Up if line == 0 => caret,
+            CaretMove::Up => text_layout::caret_index(text, line - 1, col),
+            CaretMove::Down if line + 1 >= text_layout::extent(text).1 => caret,
+            CaretMove::Down => text_layout::caret_index(text, line + 1, col),
+            CaretMove::LineStart => text_layout::caret_index(text, line, 0),
+            CaretMove::LineEnd => text_layout::caret_index(text, line, usize::MAX),
+            CaretMove::TextStart => 0,
+            CaretMove::TextEnd => text.len(),
+        }
     }
 
     /// Selects the whole text, with the caret at its end. Returns whether
     /// either end changed.
     pub fn select_all(&mut self) -> bool {
-        todo!()
+        let before = (self.caret, self.fixed);
+        (self.fixed, self.caret) = (0, self.text.len());
+        (self.caret, self.fixed) != before
     }
 
     /// Takes the caret to the cell boundary nearest to world point `p` and
     /// leaves the fixed end. Returns whether the caret moved.
     pub fn extend_to(&mut self, p: Vec2) -> bool {
-        todo!()
+        let (origin, size) = self.placed();
+        let caret = text_layout::caret_from_point(origin, &self.text, size, p);
+        let moved = caret != self.caret;
+        self.caret = caret;
+        moved
     }
 
     /// Removes the selection, or else up to the word bound after
     /// (`forward`) or before the caret. Returns whether anything was
     /// removed.
     pub fn delete_word(&mut self, forward: bool) -> bool {
-        todo!()
+        if self.remove_selection() {
+            return true;
+        }
+        let range = if forward {
+            self.caret..text_layout::word_end_after(&self.text, self.caret)
+        } else {
+            text_layout::word_start_before(&self.text, self.caret)..self.caret
+        };
+        self.remove(range)
     }
 
-    /// Inserts `ch` at the caret and moves past it. Returns `true`.
+    /// Takes the bytes `range`, on `char` boundaries, out of the text and
+    /// leaves the caret there. Returns whether there were any.
+    fn remove(&mut self, range: Range<usize>) -> bool {
+        if range.is_empty() {
+            return false;
+        }
+        self.caret = range.start;
+        self.fixed = range.start;
+        self.text.replace_range(range, "");
+        true
+    }
+
+    /// Removes what is selected. Returns whether anything was.
+    fn remove_selection(&mut self) -> bool {
+        self.selection().is_some_and(|range| self.remove(range))
+    }
+
+    /// Puts `new` in place of the selection, or at the caret, and moves past
+    /// it.
+    fn type_str(&mut self, new: &str) {
+        self.remove_selection();
+        self.text.insert_str(self.caret, new);
+        self.caret += new.len();
+        self.fixed = self.caret;
+    }
+
+    /// Inserts `ch` in place of the selection, or at the caret, and moves
+    /// past it. Returns `true`.
     pub fn insert(&mut self, ch: char) -> bool {
-        self.text.insert(self.caret, ch);
-        self.caret += ch.len_utf8();
+        self.type_str(ch.encode_utf8(&mut [0; 4]));
         true
     }
 
-    /// Inserts [`TAB_SPACES`] spaces at the caret. Returns `true`.
+    /// Inserts [`TAB_SPACES`] spaces as [`TextEdit::insert`] does. Returns
+    /// `true`.
     pub fn tab(&mut self) -> bool {
-        self.text.insert_str(self.caret, &" ".repeat(TAB_SPACES));
-        self.caret += TAB_SPACES;
+        self.type_str(&" ".repeat(TAB_SPACES));
         true
     }
 
-    /// Inserts clipboard text at the caret and moves past it: `\r\n` and
+    /// Inserts clipboard text as [`TextEdit::insert`] does: `\r\n` and
     /// `\r` become line breaks, other control characters are dropped, a
     /// tab is the `Tab` key's spaces, and at most [`PASTE_MAX_BYTES`] are
-    /// inserted. Returns whether anything was (ADR-T83-1).
+    /// inserted. Returns whether anything was; if not, the selection stays
+    /// (ADR-T83-1).
     pub fn paste(&mut self, text: &str) -> bool {
         let cleaned = clean_paste(text);
-        self.text.insert_str(self.caret, &cleaned);
-        self.caret += cleaned.len();
-        !cleaned.is_empty()
+        if cleaned.is_empty() {
+            return false;
+        }
+        self.type_str(&cleaned);
+        true
     }
 
-    /// Removes the `char` before the caret. Returns whether there was one.
+    /// Removes the selection, or else the `char` before the caret. Returns
+    /// whether anything was removed.
     pub fn backspace(&mut self) -> bool {
-        self.left() && self.delete()
+        self.remove_selection() || (self.left() && self.delete())
     }
 
-    /// Removes the `char` after the caret. Returns whether there was one.
+    /// Removes the selection, or else the `char` after the caret. Returns
+    /// whether anything was removed.
     pub fn delete(&mut self) -> bool {
-        // The caret is on a boundary, so a byte after it starts a `char`.
-        let some = self.caret < self.text.len();
-        if some {
-            self.text.remove(self.caret);
-        }
-        some
+        self.remove_selection()
+            || self.remove(self.caret..self.target_of(CaretMove::Right))
     }
 
-    /// Moves the caret one `char` back. Returns whether it moved.
+    /// Moves the caret one `char` back. Returns whether anything changed.
     pub fn left(&mut self) -> bool {
-        match self.text[..self.caret].chars().next_back() {
-            Some(ch) => {
-                self.caret -= ch.len_utf8();
-                true
-            }
-            None => false,
-        }
+        self.go(CaretMove::Left, false)
     }
 
-    /// Moves the caret one `char` forward. Returns whether it moved.
+    /// Moves the caret one `char` forward. Returns whether anything changed.
     pub fn right(&mut self) -> bool {
-        match self.text[self.caret..].chars().next() {
-            Some(ch) => {
-                self.caret += ch.len_utf8();
-                true
-            }
-            None => false,
-        }
+        self.go(CaretMove::Right, false)
     }
 
     /// Moves the caret to the previous line, same column (clamped).
-    /// Returns whether it moved.
+    /// Returns whether anything changed.
     pub fn up(&mut self) -> bool {
-        let (line, col) = text_layout::line_col(&self.text, self.caret);
-        line > 0 && self.move_to(line - 1, col)
+        self.go(CaretMove::Up, false)
     }
 
     /// Moves the caret to the next line, same column (clamped). Returns
-    /// whether it moved.
+    /// whether anything changed.
     pub fn down(&mut self) -> bool {
-        let (line, col) = text_layout::line_col(&self.text, self.caret);
-        let (_, lines) = text_layout::extent(&self.text);
-        line + 1 < lines && self.move_to(line + 1, col)
+        self.go(CaretMove::Down, false)
     }
 
-    /// Moves the caret to the start of its line. Returns whether it moved.
+    /// Moves the caret to the start of its line. Returns whether anything
+    /// changed.
     pub fn home(&mut self) -> bool {
-        let (line, _) = text_layout::line_col(&self.text, self.caret);
-        self.move_to(line, 0)
+        self.go(CaretMove::LineStart, false)
     }
 
-    /// Moves the caret to the end of its line. Returns whether it moved.
+    /// Moves the caret to the end of its line. Returns whether anything
+    /// changed.
     pub fn end(&mut self) -> bool {
-        let (line, _) = text_layout::line_col(&self.text, self.caret);
-        self.move_to(line, usize::MAX)
+        self.go(CaretMove::LineEnd, false)
     }
 
     /// Steps the font size to the next rung of the on-screen text ladder
@@ -437,14 +504,6 @@ impl TextEdit {
     #[must_use]
     pub fn resized(&self) -> bool {
         self.resized
-    }
-
-    /// Moves the caret to `(line, col)` (clamped). Returns whether it moved.
-    fn move_to(&mut self, line: usize, col: usize) -> bool {
-        let caret = text_layout::caret_index(&self.text, line, col);
-        let moved = caret != self.caret;
-        self.caret = caret;
-        moved
     }
 }
 
@@ -572,6 +631,9 @@ impl State {
                     .string(&edit.text)
                     .word(edit.caret)
                     .bool(edit.resized);
+                if edit.fixed != edit.caret {
+                    l.word(edit.fixed);
+                }
             }
         });
     }
@@ -600,6 +662,17 @@ impl State {
             let text = t.string("text")?;
             let caret: usize = t.number("caret")?;
             let resized = t.bool("resized")?;
+            let fixed: usize = if t.at_end() {
+                caret
+            } else {
+                t.number("selection end")?
+            };
+            // A bad caret without a selection is reported as the caret, below.
+            if fixed != caret && (fixed > text.len() || !text.is_char_boundary(fixed)) {
+                return Err(t.error(format!(
+                    "selection end {fixed} is not on a character boundary"
+                )));
+            }
             if !crate::core::snapshot::text_size_ok(size) {
                 return Err(t.error(format!("text size {size} out of range")));
             }
@@ -629,7 +702,7 @@ impl State {
                 anchor,
                 text,
                 caret,
-                fixed: caret,
+                fixed,
                 resized,
             })
         };
