@@ -10,8 +10,8 @@ Implements several tasks without anyone at the keyboard. Two phases:
 
 1. **Plan** (interactive, `/batch-tasks plan T75 T54 …`): settle everything
    that would need the owner, and pre-approve every command, *before* the
-   run. Writes `.batch/plan.md`, `.batch/queue`, `.batch/settings.json` and
-   `.batch/requires`.
+   run. Writes `.batch/plan.md`, `.batch/queue`, `.batch/settings.json`,
+   `.batch/requires` and, for automatic merges, `.batch/merge`.
 2. **Run** (unattended, started by the owner from a terminal):
    `.claude/skills/batch-tasks/batch.sh run`. One non-interactive session
    per task, in queue order, never two at once. Each session follows
@@ -142,7 +142,7 @@ a cheap one. `unblock` continues the current phase; `reset` starts over.
 | Two runners | `flock` on `.batch/lock`: the second one exits. |
 | Dirty tree on a foreign branch, disk below 5 GB | The batch stops (safe) instead of mixing work. |
 
-Task statuses in `.batch/state/<ID>`: `pending`, `running`, `review`,
+Task statuses in `.batch/state/<ID>`: `pending`, `running`, `review`, `done` (merged by the runner),
 `blocked`, `failed`, `skipped` (plus `phase=spec|impl` for a split task). Task notes keep the workflow statuses; a
 blocker is a *Log* line, never a new status.
 
@@ -197,6 +197,12 @@ Do this with the owner present; it is the only time questions are allowed.
      `git push` rules only if the policies allow them, and remove the
      matching deny rules;
    - `.batch/requires`: one tool per line;
+   - `.batch/merge`, only when the owner chose automatic merges: the word
+     `local`. The runner then merges each verified branch into the local
+     `main` with `--no-ff` and marks it `done`; sessions still never merge
+     and nothing is pushed. A conflict, or red gates after the merge, leaves
+     `main` as it was and blocks the task. Every base is then `main`. The
+     shared indexes and `CHANGELOG.md` are still updated in the morning;
    - `.batch/agy-extra.json`, only when an agy task needs rules the
      translation cannot express.
 10. **Show** the owner the plan, the allow additions and the deny list, and

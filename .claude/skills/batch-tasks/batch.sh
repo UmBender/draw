@@ -76,6 +76,7 @@ DEFAULT_EFFORT=${BATCH_EFFORT:-medium}
 LIMIT_WAIT=${BATCH_LIMIT_WAIT:-900}
 NET_WAIT=${BATCH_NET_WAIT:-120}
 STOP_AT=${BATCH_STOP_AT:-}
+MERGE=${BATCH_MERGE:-}
 MIN_FREE_GB=${BATCH_MIN_FREE_GB:-5}
 CARGO_MEMORY=${BATCH_CARGO_MEMORY:-1G}
 DOC_MEMORY=${BATCH_DOC_MEMORY:-1536M}
@@ -130,7 +131,7 @@ front() { # front ID key — a frontmatter value
 task_branch() { front "$1" branch; }
 
 task_deps() { # space-separated ids from `depends_on: [T73, T74]`
-    front "$1" depends_on | tr -d '[]' | tr ',' ' ' | xargs -n1 2>/dev/null | grep -E '^T[0-9]+' | xargs
+    front "$1" depends_on | tr -d '[]' | tr ',' ' ' | xargs -n1 2>/dev/null | grep -E '^[A-Z]+[0-9]+' | xargs
 }
 
 queue() { # lines "ID BASE" of .batch/queue, comments and blanks skipped
@@ -243,6 +244,10 @@ cmd_check() {
     local ok=0 id base dep tool
     say() { printf '%-6s %s\n' "$1" "$2"; [[ $1 == FAIL ]] && ok=1; return 0; }
     [[ -f $B/plan.md ]] && say ok "plan: $B/plan.md" || say FAIL "no $B/plan.md (run the plan phase first)"
+    case $(merge_policy) in
+        no | local) say ok "merge: $(merge_policy)" ;;
+        *) say FAIL "merge: unknown policy '$(merge_policy)' (no or local)" ;;
+    esac
     [[ -f $B/queue ]] && say ok "queue: $(queue | wc -l) task(s)" || { say FAIL "no $B/queue"; return 1; }
     if [[ -f $B/settings.json ]] && jq -e '.permissions.allow | length > 0' "$B/settings.json" >/dev/null 2>&1; then
         say ok "permissions: $(jq '.permissions.allow | length' "$B/settings.json") allowed, $(jq '.permissions.deny // [] | length' "$B/settings.json") denied"
@@ -521,6 +526,34 @@ verify_review() { # the session says review: the branch must exist and be green
     git switch -q "$prev"
 }
 
+merge_policy() { # `local` when .batch/merge (or BATCH_MERGE) says so, else `no`
+    local policy=$MERGE
+    [[ -z $policy && -f $B/merge ]] && policy=$(awk 'NR == 1 { print $1 }' "$B/merge")
+    printf '%s\n' "${policy:-no}"
+}
+
+merge_local() { # merge_local ID: a reviewed branch into the local main, never pushed
+    # Says why on failure, and leaves main as it was.
+    local id=$1 branch before
+    branch=$(task_branch "$id")
+    git switch -q main || { echo "cannot switch to main"; return 1; }
+    git merge-base --is-ancestor "$branch" main && return 0
+    before=$(git rev-parse main)
+    if ! git merge --no-ff -q -m "Merge branch '$branch'" "$branch" >"$B/logs/$id-merge.log" 2>&1; then
+        git merge --abort 2>/dev/null
+        echo "merging $branch into main failed (see .batch/logs/$id-merge.log)"
+        return 1
+    fi
+    # The same tree as the verified branch needs no second run of the gates.
+    git diff --quiet main "$branch" && return 0
+    if ! scripts/check.sh >"$B/logs/$id-merge.log" 2>&1; then
+        # Only the merge commit made above is undone; nothing else is on it.
+        git reset -q --keep "$before"
+        echo "scripts/check.sh red after merging $branch into main (see .batch/logs/$id-merge.log)"
+        return 1
+    fi
+}
+
 fingerprint() { # fingerprint ID: changes whenever a session leaves the repository different
     local branch tip=none
     branch=$(task_branch "$1")
@@ -604,6 +637,16 @@ run_task() { # run_task ID BASE → 0 done (any final status), 1 stop the batch
                 review)
                     if result=$(verify_review "$id"); then
                         set_state "$id" status review
+                        if [[ $(merge_policy) == local ]]; then
+                            if result=$(merge_local "$id"); then
+                                status=done
+                                set_state "$id" status done
+                            else
+                                status=blocked
+                                note="review is green, but $result"
+                                set_state "$id" status blocked
+                            fi
+                        fi
                     else
                         status=blocked
                         note="session said review, but $result"
