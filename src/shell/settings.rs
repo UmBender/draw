@@ -856,10 +856,10 @@ mod tests {
                 // Assert
                 let now = Settings::of(&editor, &shell);
                 assert_eq!(now, from.with(choice), "{choice:?}");
-                if choice == SettingChoice::Dots {
-                    assert_eq!(now.dots, !from.dots);
-                } else {
-                    assert!(choice.is_chosen(now), "{choice:?}");
+                match choice {
+                    SettingChoice::Dots => assert_eq!(now.dots, !from.dots),
+                    SettingChoice::Snap => assert_eq!(now.snap, !from.snap),
+                    _ => assert!(choice.is_chosen(now), "{choice:?}"),
                 }
                 assert!(redraw || now == from, "{choice:?}");
                 assert!(shell.settings_open, "{choice:?}");

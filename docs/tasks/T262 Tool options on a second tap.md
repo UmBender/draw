@@ -64,7 +64,7 @@ Sizes in dp: padding 12, gap 8, button 48, title 32, label or hint 24. A panel i
 |---|---|---|
 | `Pen` | 352 | title `Pen`; label `Width`, then `WidthDown`, the present width strip, `WidthUp`; label `Anti-tremor`, then `Off`, `Low`, `Medium`, `High` |
 | `Eraser` | 300 | title `Eraser`; `Clear the ink on this page`; hint `Locked shapes stay.` |
-| `Shapes` | 456 | shapes; then by tool, as below |
+| `Shapes` | 464 | shapes; then by tool, as below |
 
 - Shapes, without a title: `Line`, `Arrow`, `Rectangle`, `Ellipse`, `Grid`, `Fill` in 3 columns; with `Text` and `Select` after them, 8 in 4 columns.
 - Line, Arrow, Rectangle, Ellipse, Grid: label `Width` and its row.

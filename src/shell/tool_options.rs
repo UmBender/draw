@@ -459,7 +459,7 @@ mod tests {
         }
         let grid = panel(Tool::Grid, false);
         assert!(near(grid.size.y, 288.0));
-        for (stepper, x) in STEPPERS.into_iter().zip([12.0, 176.0, 232.0, 396.0]) {
+        for (stepper, x) in STEPPERS.into_iter().zip([12.0, 180.0, 236.0, 404.0]) {
             let rect = rect_of(&grid, stepper);
             assert!(near(rect.min.x, x) && near(rect.min.y, 148.0), "{rect:?}");
             assert!(near(rect.width(), 48.0) && near(rect.height(), 48.0));
@@ -516,7 +516,7 @@ mod tests {
         // with 4 at each side.
         let fits = |text: &str, rect: Aabb| {
             let width = ui_text::measure(text, 13).width;
-            assert!(width + 32.0 <= rect.width(), "{text} {rect:?}");
+            assert!(width + 32.0 <= rect.width(), "{text} {width} {rect:?}");
         };
 
         for (tool, name) in named {
@@ -537,8 +537,8 @@ mod tests {
                 let safe = safe_rect(LANDSCAPE, shell.insets);
                 let found = layout(ActivePopover::Shapes, safe, &editor, extra);
                 let found = must(found, "Shapes panel");
-                assert!(near(found.size.x, 456.0));
-                let width = (432.0 - 8.0 * (columns as f32 - 1.0)) / columns as f32;
+                assert!(near(found.size.x, 464.0));
+                let width = (440.0 - 8.0 * (columns as f32 - 1.0)) / columns as f32;
                 for (index, (shape, name)) in named.into_iter().take(count).enumerate() {
                     let control = found.controls[index];
                     assert_eq!(control.kind, DockControlKind::ShapeOption(shape));
@@ -657,8 +657,8 @@ mod tests {
             }
             if closed {
                 let [keep, number] = SWITCHES.map(|switch| rect_of(&found, switch));
-                assert!(near(keep.min.x, 12.0) && near(keep.width(), 212.0));
-                assert!(near(number.min.x, 232.0) && near(number.width(), 212.0));
+                assert!(near(keep.min.x, 12.0) && near(keep.width(), 216.0));
+                assert!(near(number.min.x, 236.0) && near(number.width(), 216.0));
                 assert!(near(keep.min.y, 204.0) && near(number.min.y, 204.0));
             }
         }
