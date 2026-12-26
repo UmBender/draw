@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]", "[[ADR-T262-1 Tool options in dock popovers]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -25,7 +25,8 @@ desktop UI unchanged when tablet mode is off.
 |--------|------------------|
 | Preview tablet UI on Linux or Windows | `draw --tablet-ui [file.draw]` |
 | Switch drawing tools | Tap a tool button on the floating dock ; in the wide top dock the five shapes share one button that shows the last one used (tap it to use that shape, tap it again for the **Shapes** popover), and Medium and side docks have a **Shapes** button |
-| Pick colour, width, smoothing, or helpers | Tap a colour dot or open the **Style** popover (`Width -/+`, smoothing cycle, Smart Snap, Grid Snap, Numbering, and Grid `cols`/`rows` steppers when the Grid tool is active) |
+| Pick a colour | Tap a colour dot or open the **Style** popover, which has only the colours |
+| Change the options of a tool | Tap the tool in use again; a third tap closes the panel. **Pen**: width and anti-tremor. **Eraser**: **Clear the ink on this page** (locked shapes stay; the message has **Undo**). **Shapes**: the shapes with names, **Fill**, the width, **Keep proportions** and **Number the shapes** for rectangles and ellipses, and columns and rows for the grid. Text and Select have no options |
 | Erase | Drag with the eraser tool, the pen's button or its eraser end: a circle at the tip shows what is erased, wider the faster you move ([[Editing tools]]) |
 | Erase without changing tool | With the pen tool, scribble back and forth over it and lift the pen; one **Undo** brings it back ([[Editing tools]]) |
 | Undo / redo | Tap **Undo** / **Redo** on the dock (in addition to T230 two/three-finger tap gestures) |
@@ -45,7 +46,7 @@ desktop UI unchanged when tablet mode is off.
 | Unlock an image | With the select tool, tap a locked image and then **Unlock** in the message: it unlocks that image and selects it. Drawing over a locked image just draws |
 | Read what an action did | A message at the bottom reports a failed save, a cleared or deleted page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the drawing menu | Tap the name of the drawing at the start of the dock (an icon in split screen, on a side dock and where there is no room): **Rename** (the row with the name), **New drawing**, **All drawings**, **Duplicate** (needs a file; the open drawing stays open), **Fit to screen**, **Settings** and **All commands**. Under the name it says *Saved*, or why it is not saved, with **Try again**; there is no Save button |
-| Change the settings | **Settings** in the drawing menu: **A finger on the canvas** (*Moves the page* or *Draws*), **Dock position** (*Top*, *Left*, *Right*), **Writing hand** (*Right*, *Left*), **Anti-tremor** (*Off* to *High*) and **Dots on the canvas**. A tap applies at once; **Done**, a tap outside, `Escape`, `Enter` or **Back** closes the panel. The five are remembered when `draw` closes |
+| Change the settings | **Settings** in the drawing menu: **A finger on the canvas** (*Moves the page* or *Draws*), **Dock position** (*Top*, *Left*, *Right*), **Writing hand** (*Right*, *Left*), **Anti-tremor** (*Off* to *High*), **Dots on the canvas** and **Snap to other shapes**. A tap applies at once; **Done**, a tap outside, `Escape`, `Enter` or **Back** closes the panel. The six are remembered when `draw` closes |
 | Run any command by touch | **All commands** in the drawing menu: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose **Dock position** and **Writing hand** in **Settings** |
 | Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field or crop of an image, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
@@ -91,10 +92,16 @@ desktop UI unchanged when tablet mode is off.
   `Expanded` (`>= 840 dp`), `Medium` (`600–839 dp`), and `Compact` (`< 600 dp`)
   widths, while `DockEdge::{Top, Left, Right}` and `Handedness` orient and
   mirror controls (with `snap_dock_edge` for grip drags). Mutually exclusive
-  popovers (`Style`, `Shapes`, `Zoom`, `Export`, `Drawing`, `Insert`) keep the canvas unobstructed.
+  popovers (`Style`, `Pen`, `Eraser`, `Shapes`, `Zoom`, `Export`, `Drawing`, `Insert`) keep the canvas unobstructed.
   `layout_selection_bar` floats above (or
   flips below) the selection bounds when selection is non-empty and no drag,
   text edit, or palette is active.
+- **Tool options (`src/shell/tool_options.rs`):** `panel_of` names the popover of
+  a tool and `layout` places its labels and controls; `tablet_ui.rs` anchors,
+  draws and routes it like the other popovers. *Keep proportions* is a flag of
+  the shell: `keep_proportions` sets `shift` on the pointer events of Rectangle
+  and Ellipse before the editor gets them. It is off at start and not saved
+  ([[ADR-T262-1 Tool options in dock popovers]]).
 - **Page buttons (`src/shell/tablet_ui.rs`):** `layout_page_buttons` puts
   `‹ n/m ›` in a bottom corner inside the safe area, moved inward beside the
   dock and above the minimap when they would meet. They hide while the TeX bar
@@ -118,7 +125,7 @@ desktop UI unchanged when tablet mode is off.
   shell and takes every event but resize while open. The values stay in
   `TabletShell` and `Editor`; once per loop turn `settings::turn` compares them
   with the values last kept, so a change made with the dock grip, the Pages
-  panel or the **Style** popover is saved too (during a grip drag, only at its
+  panel or the options of the pen is saved too (during a grip drag, only at its
   end). They go to the file `settings` of the state folder, one `key value` line
   each, and are read at start, after the drawing is restored. Unknown keys are
   ignored; a damaged file gives the defaults and is left as it is until a
@@ -203,6 +210,8 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   cropping does not make it smaller.
 - Only a locked image says that it is locked; other locked shapes stay silent
   until [[T263 Canvas menu on a long press]].
+- A window under 600 dp wide has no **Shapes** button: numbering and the grid
+  size are in the command list there.
 - The export panel writes one page at a time: no all-pages or PDF export, and no
   preview.
 - *On screen* has no transparent background: it is the picture on the screen.

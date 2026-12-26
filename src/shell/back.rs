@@ -471,6 +471,29 @@ mod tests {
         assert_eq!(rig.topmost(), BackLayer::Selection);
     }
 
+    /// T262 AC-4.
+    #[test]
+    fn back_closes_the_tool_options() {
+        for panel in [
+            ActivePopover::Pen,
+            ActivePopover::Shapes,
+            ActivePopover::Eraser,
+        ] {
+            // Arrange: the panel over a selection.
+            let mut rig = Rig::new();
+            rig.select_all();
+            let selected = rig.open();
+            rig.shell.ui.popover = panel;
+            assert_eq!(rig.topmost(), BackLayer::Menu, "{panel:?}");
+
+            // Act, Assert: only the panel closes.
+            assert_eq!(rig.back(), BackOutcome::Closed);
+            assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+            assert_eq!(rig.open(), selected);
+            assert_eq!(rig.topmost(), BackLayer::Selection);
+        }
+    }
+
     /// T259 AC-1.
     #[test]
     fn back_closes_the_insert_menu() {

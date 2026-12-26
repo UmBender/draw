@@ -3012,7 +3012,12 @@ pub(crate) fn apply_and_report(
 ) -> bool {
     let before = editor.document_revision();
     let dirty = apply_editor(editor, command, effects);
-    if command == crate::core::command::Command::ClearAll {
+    // The tablet interface clears only the page shown.
+    if matches!(
+        command,
+        crate::core::command::Command::ClearAll
+            | crate::core::command::Command::Page(crate::core::command::PageAction::Clear, None)
+    ) {
         say_if_cleared(editor, shell, before);
     }
     dirty
@@ -3254,6 +3259,11 @@ fn serve_route(
             true
         }
         TabletRoute::Forward(ev) => {
+            let ev = crate::shell::tool_options::keep_proportions(
+                ev,
+                shell.ui.keep_proportions,
+                editor.tool(),
+            );
             shell.canvas_pressed |= matches!(
                 ev,
                 InputEvent::PointerDown {
@@ -3291,6 +3301,12 @@ fn serve_route(
         TabletRoute::DrawingMenu(action) => drawing_menu::choose(action, editor, shell, effects),
         TabletRoute::Insert(item) => {
             crate::shell::insert_menu::choose(item, editor, shell, effects)
+        }
+        TabletRoute::Smoothing(level) => {
+            crate::shell::settings::Settings::of(editor, shell)
+                .with(crate::shell::settings::SettingChoice::Smoothing(level))
+                .apply(editor, shell);
+            true
         }
         TabletRoute::OpenPages => open_pages(editor, shell, effects),
         TabletRoute::CropImage => {

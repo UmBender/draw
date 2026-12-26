@@ -43,6 +43,7 @@ pub mod settings;
 pub mod sheet;
 pub mod tablet;
 pub mod tablet_ui;
+pub mod tool_options;
 pub mod toolbar;
 pub mod touch;
 pub mod ui_shapes;

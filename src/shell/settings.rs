@@ -91,6 +91,8 @@ pub struct Settings {
     pub smoothing: SmoothingLevel,
     /// Whether the dots of the canvas are on.
     pub dots: bool,
+    /// Whether shapes snap to other shapes (T262).
+    pub snap: bool,
 }
 
 impl Settings {
@@ -103,11 +105,13 @@ impl Settings {
             handedness: shell.ui.handedness,
             smoothing: editor.smoothing(),
             dots: editor.helpers().grid_snap,
+            snap: editor.helpers().smart_snap,
         }
     }
 
     /// Gives the values to `editor` and `shell`. The editor changes through
-    /// `CycleSmoothing` and `ToggleGridSnap`, only where they differ.
+    /// `CycleSmoothing`, `ToggleGridSnap` and `ToggleSmartSnap`, only where
+    /// they differ.
     pub fn apply(self, editor: &mut Editor, shell: &mut TabletShell) {
         shell.finger_draws = self.finger_draws;
         shell.ui.dock_edge = self.dock_edge;
@@ -122,6 +126,9 @@ impl Settings {
         if editor.helpers().grid_snap != self.dots {
             editor.apply(Command::ToggleGridSnap);
         }
+        if editor.helpers().smart_snap != self.snap {
+            editor.apply(Command::ToggleSmartSnap);
+        }
     }
 
     /// These settings after `choice`.
@@ -133,6 +140,7 @@ impl Settings {
             SettingChoice::Hand(hand) => self.handedness = hand,
             SettingChoice::Smoothing(level) => self.smoothing = level,
             SettingChoice::Dots => self.dots = !self.dots,
+            SettingChoice::Snap => self.snap = !self.snap,
         }
         self
     }
@@ -152,7 +160,11 @@ impl Settings {
         };
         let smoothing = self.smoothing.label();
         let dots = if self.dots { "on" } else { "off" };
-        format!("finger {finger}\ndock {dock}\nhand {hand}\nsmoothing {smoothing}\ndots {dots}\n")
+        let snap = if self.snap { "on" } else { "off" };
+        format!(
+            "finger {finger}\ndock {dock}\nhand {hand}\nsmoothing {smoothing}\ndots {dots}\n\
+             snap {snap}\n"
+        )
     }
 
     /// The settings of a file. `None` when `text` is damaged.
@@ -181,7 +193,15 @@ impl Settings {
                     settings.dots = true;
                     continue;
                 }
-                ("finger" | "dock" | "hand" | "smoothing" | "dots", _) => return None,
+                ("snap", "off") => {
+                    settings.snap = false;
+                    continue;
+                }
+                ("snap", "on") => {
+                    settings.snap = true;
+                    continue;
+                }
+                ("finger" | "dock" | "hand" | "smoothing" | "dots" | "snap", _) => return None,
                 _ => continue,
             };
             settings = settings.with(choice);
@@ -203,6 +223,8 @@ pub enum SettingChoice {
     Smoothing(SmoothingLevel),
     /// The dots of the canvas, flipped.
     Dots,
+    /// *Snap to other shapes*, flipped (T262).
+    Snap,
 }
 
 impl SettingChoice {
@@ -220,6 +242,7 @@ impl SettingChoice {
             Self::Smoothing(SmoothingLevel::Medium) => "Medium",
             Self::Smoothing(SmoothingLevel::High) => "High",
             Self::Dots => "Dots on the canvas",
+            Self::Snap => "Snap to other shapes",
         }
     }
 
@@ -228,6 +251,7 @@ impl SettingChoice {
     pub fn is_chosen(self, settings: Settings) -> bool {
         match self {
             Self::Dots => settings.dots,
+            Self::Snap => settings.snap,
             Self::Finger(_) | Self::Dock(_) | Self::Hand(_) | Self::Smoothing(_) => {
                 settings.with(self) == settings
             }
@@ -293,15 +317,23 @@ pub fn layout(viewport: Vec2, insets: SafeInsets) -> SettingsLayout {
         }
     }
     y += GROUPS.len().div_ceil(columns) as f32 * GROUP_DP;
-    let switch = if tall { inner } else { column };
-    choices.push((SettingChoice::Dots, area(left, y, switch, TARGET_DP)));
-    let hint = tall.then(|| area(left, y + TARGET_DP, inner, LABEL_DP));
     let done = area(
         frame.max.x - PAD_DP - DONE_WIDTH_DP,
         frame.max.y - PAD_DP - TARGET_DP,
         DONE_WIDTH_DP,
         TARGET_DP,
     );
+    // The two switches share a row: all of it, or what *Done* leaves.
+    let row = if tall {
+        inner
+    } else {
+        (done.min.x - GAP_DP - left).max(0.0)
+    };
+    let switch = (row - GAP_DP).max(0.0) * 0.5;
+    choices.push((SettingChoice::Dots, area(left, y, switch, TARGET_DP)));
+    let snap = area(left + switch + GAP_DP, y, switch, TARGET_DP);
+    choices.push((SettingChoice::Snap, snap));
+    let hint = tall.then(|| area(left, y + TARGET_DP, inner, LABEL_DP));
     SettingsLayout {
         frame,
         title,
@@ -536,7 +568,7 @@ mod tests {
     ];
 
     /// The choices with their labels, in the order of the panel.
-    const CHOICES: [(SettingChoice, &str); 12] = [
+    const CHOICES: [(SettingChoice, &str); 13] = [
         (SettingChoice::Finger(false), "Moves the page"),
         (SettingChoice::Finger(true), "Draws"),
         (SettingChoice::Dock(DockEdge::Top), "Top"),
@@ -549,6 +581,7 @@ mod tests {
         (SettingChoice::Smoothing(SmoothingLevel::Medium), "Medium"),
         (SettingChoice::Smoothing(SmoothingLevel::High), "High"),
         (SettingChoice::Dots, "Dots on the canvas"),
+        (SettingChoice::Snap, "Snap to other shapes"),
     ];
 
     /// The choices of each labelled group, as ranges of [`CHOICES`].
@@ -559,17 +592,20 @@ mod tests {
         ("Anti-tremor", 7..11),
     ];
 
-    const DEFAULT_TEXT: &str = "finger move\ndock top\nhand right\nsmoothing low\ndots off\n";
+    const DEFAULT_TEXT: &str =
+        "finger move\ndock top\nhand right\nsmoothing low\ndots off\nsnap off\n";
 
-    /// Five values that are all different from the defaults.
+    /// Six values that are all different from the defaults.
     const OTHER: Settings = Settings {
         finger_draws: true,
         dock_edge: DockEdge::Left,
         handedness: Handedness::LeftHanded,
         smoothing: SmoothingLevel::High,
         dots: true,
+        snap: true,
     };
-    const OTHER_TEXT: &str = "finger draw\ndock left\nhand left\nsmoothing high\ndots on\n";
+    const OTHER_TEXT: &str =
+        "finger draw\ndock left\nhand left\nsmoothing high\ndots on\nsnap on\n";
 
     fn every_combination() -> Vec<Settings> {
         let mut all = Vec::new();
@@ -577,20 +613,23 @@ mod tests {
             for dock_edge in EDGES {
                 for handedness in HANDS {
                     for smoothing in LEVELS {
-                        for dots in [false, true] {
+                        for (dots, snap) in
+                            [(false, false), (false, true), (true, false), (true, true)]
+                        {
                             all.push(Settings {
                                 finger_draws,
                                 dock_edge,
                                 handedness,
                                 smoothing,
                                 dots,
+                                snap,
                             });
                         }
                     }
                 }
             }
         }
-        assert_eq!(all.len(), 96);
+        assert_eq!(all.len(), 192);
         all
     }
 
@@ -712,6 +751,10 @@ mod tests {
                 assert_eq!(chosen, 1, "{label} {settings:?}");
             }
             assert_eq!(SettingChoice::Dots.is_chosen(settings), settings.dots);
+            assert_eq!(SettingChoice::Snap.is_chosen(settings), settings.snap);
+            let flipped = settings.with(SettingChoice::Snap);
+            assert_eq!(flipped.snap, !settings.snap);
+            assert_eq!(flipped.with(SettingChoice::Snap), settings);
             for choice in [
                 SettingChoice::Finger(settings.finger_draws),
                 SettingChoice::Dock(settings.dock_edge),
@@ -784,6 +827,21 @@ mod tests {
                 assert!(near(panel.done.max.x, frame.max.x - 16.0));
                 assert!(near(panel.done.max.y, frame.max.y - 16.0));
 
+                // Assert: the two switches share a row, or the row of *Done*.
+                let [.., (_, dots), (_, snap)] = panel.choices[..] else {
+                    panic!("no switches");
+                };
+                let end = if tall {
+                    frame.max.x - 16.0
+                } else {
+                    panel.done.min.x - 8.0
+                };
+                assert!(near(dots.min.x, frame.min.x + 16.0));
+                assert!(near(snap.min.x, dots.max.x + 8.0) && near(snap.max.x, end));
+                assert!(near(dots.width(), snap.width()));
+                assert!(near(dots.min.y, snap.min.y));
+                assert_eq!(near(dots.min.y, panel.done.min.y), !tall);
+
                 // Assert: no text is over a target or outside the frame.
                 let texts = panel.groups.iter().map(|group| group.1);
                 for text in texts.chain(panel.title).chain(panel.hint) {
@@ -822,10 +880,10 @@ mod tests {
                 // Assert
                 let now = Settings::of(&editor, &shell);
                 assert_eq!(now, from.with(choice), "{choice:?}");
-                if choice == SettingChoice::Dots {
-                    assert_eq!(now.dots, !from.dots);
-                } else {
-                    assert!(choice.is_chosen(now), "{choice:?}");
+                match choice {
+                    SettingChoice::Dots => assert_eq!(now.dots, !from.dots),
+                    SettingChoice::Snap => assert_eq!(now.snap, !from.snap),
+                    _ => assert!(choice.is_chosen(now), "{choice:?}"),
                 }
                 assert!(redraw || now == from, "{choice:?}");
                 assert!(shell.settings_open, "{choice:?}");
@@ -908,7 +966,7 @@ mod tests {
             settings.apply(&mut editor, &mut shell);
             assert_eq!(Settings::of(&editor, &shell), settings);
         }
-        assert!(fs::read_to_string(folder.file())?.ends_with("dots on\n"));
+        assert!(fs::read_to_string(folder.file())?.contains("\ndots on\n"));
         Ok(())
     }
 
@@ -932,6 +990,20 @@ mod tests {
         ] {
             let text = Settings::default().with(choice).to_text();
             assert!(text.lines().any(|found| found == line), "{text}");
+        }
+    }
+
+    /// T262: a file written before the setting was there.
+    #[test]
+    fn file_without_snap_gives_off() {
+        for (settings, text) in [(Settings::default(), DEFAULT_TEXT), (OTHER, OTHER_TEXT)] {
+            let old: String = text.split_inclusive('\n').take(5).collect();
+            assert!(!old.contains("snap"), "{old}");
+            let expected = Settings {
+                snap: false,
+                ..settings
+            };
+            assert_eq!(Settings::parse(&old), Some(expected));
         }
     }
 
@@ -981,6 +1053,11 @@ mod tests {
 
         editor.apply(Command::ToggleGridSnap);
         expected.dots = true;
+        assert!(turn(&mut file, &editor, &shell));
+        assert_eq!(saved(), expected);
+
+        editor.apply(Command::ToggleSmartSnap);
+        expected.snap = true;
         assert!(turn(&mut file, &editor, &shell));
         assert_eq!(saved(), expected);
 
@@ -1034,6 +1111,7 @@ mod tests {
             handedness: Handedness::LeftHanded,
             smoothing: SmoothingLevel::Off,
             dots: false,
+            snap: false,
         };
         assert_eq!(Settings::of(&editor, &shell), expected);
         assert_eq!(file.as_ref().map(SettingsFile::settings), Some(expected));

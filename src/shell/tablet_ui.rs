@@ -5,12 +5,13 @@
 use draw_gfx::gpu::{Color, Gpu};
 use draw_sys::android::lifecycle::SafeInsets;
 
-use crate::core::command::{Axis, Command, Side, Tool};
+use crate::core::command::{Axis, Command, PageAction, Side, Tool};
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
 use crate::core::shape::Shape;
+use crate::core::smoothing::SmoothingLevel;
 use crate::shell::drawing_menu::{self, DrawingMenuAction, OpenDrawing, SaveState};
 use crate::shell::drawings_screen;
 use crate::shell::export_menu::{
@@ -22,6 +23,7 @@ use crate::shell::insert_menu::{self, InsertItem, PasteKind};
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tool_options;
 use crate::shell::ui_shapes::Icon;
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
@@ -189,6 +191,10 @@ pub enum ActivePopover {
     Drawing,
     /// The insert menu (T259).
     Insert,
+    /// The options of the pen (T262).
+    Pen,
+    /// The options of the eraser (T262).
+    Eraser,
 }
 
 /// Sub-popover attached to the floating contextual selection bar (M2).
@@ -236,6 +242,8 @@ pub struct TabletUiState {
     pub clip: Option<draw_sys::android::clipboard::ClipInfo>,
     /// The stamp of the clip at the last copy of shapes (T261).
     pub copied_stamp: Option<i64>,
+    /// Whether rectangles and ellipses keep their proportions (T262).
+    pub keep_proportions: bool,
 }
 
 impl TabletUiState {
@@ -369,12 +377,6 @@ pub enum DockControlKind {
     WidthDown,
     /// Increase stroke width (`Command::WidthUp`).
     WidthUp,
-    /// Cycle stroke smoothing (`Command::CycleSmoothing`).
-    CycleSmoothing,
-    /// Toggle Smart Snap (`Command::ToggleSmartSnap`).
-    SmartSnap,
-    /// Toggle Grid Snap / dot-grid guide (`Command::ToggleGridSnap`).
-    GridSnap,
     /// Toggle auto-numbering (`Command::ToggleNumbering`).
     Numbering,
     /// Adjust Grid tool column count (`Command::GridCols`).
@@ -397,6 +399,14 @@ pub enum DockControlKind {
     DrawingMenu(DrawingMenuAction),
     /// A row of the insert menu (T259).
     Insert(InsertItem),
+    /// A shape or tool of the Shapes panel (T262).
+    ShapeOption(Tool),
+    /// An anti-tremor level of the Pen panel (T262).
+    Smoothing(SmoothingLevel),
+    /// The *Keep proportions* switch (T262).
+    KeepProportions,
+    /// *Clear the ink on this page* (T262).
+    ClearInk,
 }
 
 /// One laid-out control inside the floating dock or a popover.
@@ -453,12 +463,16 @@ pub fn dock_control_group(kind: DockControlKind) -> DockGroup {
         | DockControlKind::OpenPopover(ActivePopover::Style)
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
-        | DockControlKind::CycleSmoothing
-        | DockControlKind::SmartSnap
-        | DockControlKind::GridSnap
         | DockControlKind::Numbering
         | DockControlKind::GridCols(_)
-        | DockControlKind::GridRows(_) => DockGroup::Style,
+        | DockControlKind::GridRows(_)
+        | DockControlKind::Smoothing(_)
+        | DockControlKind::KeepProportions => DockGroup::Style,
+        DockControlKind::ShapeOption(_)
+        | DockControlKind::ClearInk
+        | DockControlKind::OpenPopover(ActivePopover::Pen | ActivePopover::Eraser) => {
+            DockGroup::Tools
+        }
         DockControlKind::Undo | DockControlKind::Redo => DockGroup::History,
         DockControlKind::OpenPopover(ActivePopover::Zoom)
         | DockControlKind::ResetView
@@ -499,15 +513,18 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
             | ActivePopover::Style
             | ActivePopover::Shapes
             | ActivePopover::Insert
-            | ActivePopover::Export,
+            | ActivePopover::Export
+            | ActivePopover::Pen
+            | ActivePopover::Eraser,
         )
+        | DockControlKind::ShapeOption(_)
+        | DockControlKind::Smoothing(_)
+        | DockControlKind::KeepProportions
+        | DockControlKind::ClearInk
         | DockControlKind::Undo
         | DockControlKind::Redo
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
-        | DockControlKind::CycleSmoothing
-        | DockControlKind::SmartSnap
-        | DockControlKind::GridSnap
         | DockControlKind::Numbering
         | DockControlKind::GridCols(_)
         | DockControlKind::GridRows(_)
@@ -532,7 +549,10 @@ pub fn dock_control_chrome(kind: DockControlKind, active: bool) -> ControlChrome
 pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool) -> Option<Icon> {
     match kind {
         DockControlKind::Grip => Some(Icon::Grip),
-        DockControlKind::Tool(tool) | DockControlKind::Shape(tool) => Some(Icon::from_tool(tool)),
+        DockControlKind::Tool(tool)
+        | DockControlKind::Shape(tool)
+        | DockControlKind::ShapeOption(tool) => Some(Icon::from_tool(tool)),
+        DockControlKind::ClearInk => Some(Icon::Delete),
         DockControlKind::OpenPopover(ActivePopover::Export) => Some(Icon::Export),
         DockControlKind::Insert(item) => Some(item.icon()),
         DockControlKind::OpenPopover(ActivePopover::Shapes) => Some(Icon::Shapes),
@@ -548,20 +568,21 @@ pub fn dock_control_icon(kind: DockControlKind, edge: DockEdge, collapsed: bool)
             (DockEdge::Left, true) | (DockEdge::Right, false) => Icon::ChevronRight,
         }),
         DockControlKind::WidthDown => Some(Icon::Minus),
-        DockControlKind::OpenPopover(ActivePopover::Insert) | DockControlKind::WidthUp => {
-            Some(Icon::Plus)
-        }
-        DockControlKind::SmartSnap => Some(Icon::SmartSnap),
-        DockControlKind::GridSnap => Some(Icon::GridSnap),
+        DockControlKind::GridCols(d) | DockControlKind::GridRows(d) if d < 0 => Some(Icon::Minus),
+        DockControlKind::OpenPopover(ActivePopover::Insert)
+        | DockControlKind::WidthUp
+        | DockControlKind::GridCols(_)
+        | DockControlKind::GridRows(_) => Some(Icon::Plus),
         DockControlKind::Numbering => Some(Icon::Numbering),
         DockControlKind::ResetView => Some(Icon::ResetView),
         DockControlKind::FitView => Some(Icon::FitView),
         DockControlKind::ToggleMinimap => Some(Icon::Minimap),
         DockControlKind::ColorDot(_)
-        | DockControlKind::OpenPopover(ActivePopover::None | ActivePopover::Zoom)
-        | DockControlKind::CycleSmoothing
-        | DockControlKind::GridCols(_)
-        | DockControlKind::GridRows(_)
+        | DockControlKind::OpenPopover(
+            ActivePopover::None | ActivePopover::Zoom | ActivePopover::Pen | ActivePopover::Eraser,
+        )
+        | DockControlKind::Smoothing(_)
+        | DockControlKind::KeepProportions
         | DockControlKind::Export(_) => None,
     }
 }
@@ -675,6 +696,8 @@ pub struct PopoverLayout {
     pub frame: Aabb,
     /// Flat list of all interactive `>= 48 dp` controls in this popover.
     pub controls: Vec<DockControl>,
+    /// Titles, labels and hints; empty outside the tool options (T262).
+    pub labels: Vec<(String, Aabb)>,
 }
 
 /// Semantic action of a button on the contextual selection bar or its
@@ -870,6 +893,8 @@ pub fn page_label(editor: &Editor) -> String {
 pub enum TabletRoute {
     /// A choice of the insert menu (T259).
     Insert(InsertItem),
+    /// An anti-tremor level of the Pen panel (T262).
+    Smoothing(SmoothingLevel),
     /// Tablet chrome did not consume the event; forward it to the editor.
     Forward(InputEvent),
     /// Apply an editor [`Command`].
@@ -1453,7 +1478,7 @@ const DIVIDER_MIN_GAP_DP: f32 = 3.0;
 const DIVIDER_INSET_DP: f32 = 8.0;
 /// Visual width reserved between `WidthDown` and `WidthUp` in the Style popover
 /// for the 4-tier stroke-thickness bar strip in dp.
-const WIDTH_STRIP_DP: f32 = 88.0;
+pub(crate) const WIDTH_STRIP_DP: f32 = 88.0;
 /// Standard icon bounding box size on dock and selection bar buttons in dp.
 const ICON_SIZE_DP: f32 = 22.0;
 /// Stroke width for standard `22 dp` vector icons in dp.
@@ -1467,7 +1492,7 @@ const SWATCH_RADIUS_DP: f32 = 11.5;
 /// Outer radius of the circular active selection ring around a colour swatch.
 const SWATCH_RING_RADIUS_DP: f32 = 15.5;
 /// Padding inside popovers in dp.
-const POPOVER_PAD_DP: f32 = 12.0;
+pub(crate) const POPOVER_PAD_DP: f32 = 12.0;
 /// Gap between a dock / selection bounds and its floating bar or popover in dp.
 const FLOAT_GAP_DP: f32 = 8.0;
 /// Widest the export panel gets.
@@ -1969,7 +1994,12 @@ fn anchor_popover_origin(dock: &DockLayout, kind: ActivePopover, size: Vec2) -> 
         .iter()
         .find(|c| {
             c.kind == DockControlKind::OpenPopover(kind)
-                || (kind == ActivePopover::Shapes && matches!(c.kind, DockControlKind::Shape(_)))
+                || matches!(
+                    (c.kind, kind),
+                    (DockControlKind::Shape(_), ActivePopover::Shapes)
+                        | (DockControlKind::Tool(Tool::Pen), ActivePopover::Pen)
+                        | (DockControlKind::Tool(Tool::Eraser), ActivePopover::Eraser)
+                )
         })
         .map_or_else(|| dock.frame.center(), |c| c.rect.center());
     let desired = match dock.edge {
@@ -1984,133 +2014,22 @@ fn anchor_popover_origin(dock: &DockLayout, kind: ActivePopover, size: Vec2) -> 
 }
 
 /// Builds local controls and size for the Style dock popover.
-fn layout_style_popover(editor: &Editor) -> (Vec2, Vec<DockControl>) {
+fn layout_style_popover() -> (Vec2, Vec<DockControl>) {
     let pad = POPOVER_PAD_DP;
     let gap = MIN_GAP_DP;
     let btn = MIN_TARGET_DP;
     let content_w = PALETTE_LEN as f32 * btn + (PALETTE_LEN - 1) as f32 * gap;
     let mut controls = Vec::new();
-    let mut y = pad;
-
     for idx in 0..PALETTE_LEN {
         if let Some(id) = ColorId::new(idx as u8) {
             let x = pad + idx as f32 * (btn + gap);
             controls.push(DockControl {
                 kind: DockControlKind::ColorDot(id),
-                rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + btn, y + btn)),
+                rect: Aabb::from_corners(Vec2::new(x, pad), Vec2::new(x + btn, pad + btn)),
             });
         }
     }
-    y += btn + gap;
-
-    controls.push(DockControl {
-        kind: DockControlKind::WidthDown,
-        rect: Aabb::from_corners(Vec2::new(pad, y), Vec2::new(pad + btn, y + btn)),
-    });
-    let w_up_x = pad + btn + gap + WIDTH_STRIP_DP + gap;
-    controls.push(DockControl {
-        kind: DockControlKind::WidthUp,
-        rect: Aabb::from_corners(Vec2::new(w_up_x, y), Vec2::new(w_up_x + btn, y + btn)),
-    });
-    let smooth_x = w_up_x + btn + gap;
-    controls.push(DockControl {
-        kind: DockControlKind::CycleSmoothing,
-        rect: Aabb::from_corners(Vec2::new(smooth_x, y), Vec2::new(pad + content_w, y + btn)),
-    });
-    y += btn + gap;
-
-    let helper_w = (content_w - 2.0 * gap) / 3.0;
-    for (i, helper_kind) in [
-        DockControlKind::SmartSnap,
-        DockControlKind::GridSnap,
-        DockControlKind::Numbering,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = pad + i as f32 * (helper_w + gap);
-        controls.push(DockControl {
-            kind: helper_kind,
-            rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + helper_w, y + btn)),
-        });
-    }
-    y += btn;
-
-    if editor.tool() == Tool::Grid {
-        y += gap;
-        let step_w = (content_w - 3.0 * gap) / 4.0;
-        for (i, step_kind) in [
-            DockControlKind::GridCols(-1),
-            DockControlKind::GridCols(1),
-            DockControlKind::GridRows(-1),
-            DockControlKind::GridRows(1),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = pad + i as f32 * (step_w + gap);
-            controls.push(DockControl {
-                kind: step_kind,
-                rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + step_w, y + btn)),
-            });
-        }
-        y += btn;
-    }
-
-    (Vec2::new(content_w + 2.0 * pad, y + pad), controls)
-}
-
-/// Builds local controls and size for the Shapes dock popover.
-fn layout_shapes_popover(editor: &Editor) -> (Vec2, Vec<DockControl>) {
-    let pad = POPOVER_PAD_DP;
-    let gap = MIN_GAP_DP;
-    let btn = MIN_TARGET_DP;
-    let tools = [
-        Tool::Line,
-        Tool::Arrow,
-        Tool::Rect,
-        Tool::Ellipse,
-        Tool::Grid,
-        Tool::Bucket,
-        Tool::Text,
-        Tool::Select,
-    ];
-    let cell_w = 56.0_f32;
-    let cols = 4_usize;
-    let content_w = cols as f32 * cell_w + (cols - 1) as f32 * gap;
-    let mut controls = Vec::new();
-    let mut y = pad;
-    for (idx, tool) in tools.into_iter().enumerate() {
-        let col = idx % cols;
-        let row = idx / cols;
-        let x = pad + col as f32 * (cell_w + gap);
-        let ry = y + row as f32 * (btn + gap);
-        controls.push(DockControl {
-            kind: DockControlKind::Tool(tool),
-            rect: Aabb::from_corners(Vec2::new(x, ry), Vec2::new(x + cell_w, ry + btn)),
-        });
-    }
-    y += 2.0 * btn + gap;
-    if editor.tool() == Tool::Grid {
-        y += gap;
-        for (i, step_kind) in [
-            DockControlKind::GridCols(-1),
-            DockControlKind::GridCols(1),
-            DockControlKind::GridRows(-1),
-            DockControlKind::GridRows(1),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = pad + i as f32 * (cell_w + gap);
-            controls.push(DockControl {
-                kind: step_kind,
-                rect: Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + cell_w, y + btn)),
-            });
-        }
-        y += btn;
-    }
-    (Vec2::new(content_w + 2.0 * pad, y + pad), controls)
+    (Vec2::new(content_w + 2.0 * pad, btn + 2.0 * pad), controls)
 }
 
 /// Builds local controls and size for the Zoom dock popover.
@@ -2195,14 +2114,22 @@ pub fn layout_popover(
         return None;
     }
     let kind = state.popover;
+    let mut local_labels = Vec::new();
     let (size, local_controls) = match kind {
         ActivePopover::None => return None,
         ActivePopover::Drawing => drawing_menu::layout(dock.safe, state.save_failed),
-        ActivePopover::Style => layout_style_popover(editor),
-        ActivePopover::Shapes => layout_shapes_popover(editor),
+        ActivePopover::Style => layout_style_popover(),
         ActivePopover::Zoom => layout_zoom_popover(),
         ActivePopover::Export => layout_export_popover(dock.safe),
         ActivePopover::Insert => crate::shell::insert_menu::layout(dock.safe),
+        ActivePopover::Pen | ActivePopover::Eraser | ActivePopover::Shapes => {
+            // Text and Select are in the panel only when the dock lacks them.
+            let text = DockControlKind::Tool(Tool::Text);
+            let extra = !dock.controls.iter().any(|control| control.kind == text);
+            let options = tool_options::layout(kind, dock.safe, editor, extra)?;
+            local_labels = options.labels;
+            (options.size, options.controls)
+        }
     };
 
     let origin = anchor_popover_origin(dock, kind, size);
@@ -2219,6 +2146,10 @@ pub fn layout_popover(
         kind,
         frame,
         controls,
+        labels: local_labels
+            .into_iter()
+            .map(|(text, rect)| (text, translate_rect(rect, origin)))
+            .collect(),
     })
 }
 
@@ -2435,6 +2366,36 @@ pub fn layout_selection_bar(
     })
 }
 
+/// A tap on `tool` while it is in use: opens or closes its options.
+fn toggle_tool_options(tool: Tool, state: &mut TabletUiState) -> TabletRoute {
+    state.selection_popover = SelectionSubPopover::None;
+    let open = state.popover;
+    state.popover = match tool_options::panel_of(tool) {
+        Some(panel) if panel != open => panel,
+        _ => ActivePopover::None,
+    };
+    if open == state.popover {
+        TabletRoute::Swallow
+    } else {
+        TabletRoute::Redraw
+    }
+}
+
+/// A tap on `tool` in the Shapes panel, which only Text and Select close.
+fn choose_shape_option(tool: Tool, state: &mut TabletUiState, editor: &Editor) -> TabletRoute {
+    let closes = matches!(tool, Tool::Text | Tool::Select);
+    if closes {
+        state.popover = ActivePopover::None;
+    }
+    if editor.tool() != tool {
+        TabletRoute::Apply(Command::SetTool(tool))
+    } else if closes {
+        TabletRoute::Redraw
+    } else {
+        TabletRoute::Swallow
+    }
+}
+
 /// Converts a hit [`DockControlKind`] into a [`TabletRoute`] and updates
 /// `state`.
 fn route_dock_control(
@@ -2473,6 +2434,7 @@ fn route_dock_control(
             state.dragging_grip = true;
             TabletRoute::Redraw
         }
+        DockControlKind::Tool(tool) if editor.tool() == tool => toggle_tool_options(tool, state),
         DockControlKind::Tool(tool) => {
             state.popover = ActivePopover::None;
             TabletRoute::Apply(Command::SetTool(tool))
@@ -2503,9 +2465,6 @@ fn route_dock_control(
         }
         DockControlKind::WidthDown => TabletRoute::Apply(Command::WidthDown),
         DockControlKind::WidthUp => TabletRoute::Apply(Command::WidthUp),
-        DockControlKind::CycleSmoothing => TabletRoute::Apply(Command::CycleSmoothing),
-        DockControlKind::SmartSnap => TabletRoute::Apply(Command::ToggleSmartSnap),
-        DockControlKind::GridSnap => TabletRoute::Apply(Command::ToggleGridSnap),
         DockControlKind::Numbering => TabletRoute::Apply(Command::ToggleNumbering),
         DockControlKind::GridCols(delta) => TabletRoute::Apply(Command::GridCols(delta)),
         DockControlKind::GridRows(delta) => TabletRoute::Apply(Command::GridRows(delta)),
@@ -2525,6 +2484,20 @@ fn route_dock_control(
             state.popover = ActivePopover::None;
             state.selection_popover = SelectionSubPopover::None;
             TabletRoute::Apply(Command::ToggleToolbar)
+        }
+        DockControlKind::ShapeOption(tool) => choose_shape_option(tool, state, editor),
+        DockControlKind::Smoothing(level) => TabletRoute::Smoothing(level),
+        DockControlKind::KeepProportions => {
+            state.keep_proportions = !state.keep_proportions;
+            TabletRoute::Redraw
+        }
+        DockControlKind::ClearInk => {
+            if tool_options::can_clear(editor) {
+                state.popover = ActivePopover::None;
+                TabletRoute::Apply(Command::Page(PageAction::Clear, None))
+            } else {
+                TabletRoute::Swallow
+            }
         }
     }
 }
@@ -2912,10 +2885,11 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
     match kind {
         DockControlKind::Tool(t) => editor.tool() == t,
         DockControlKind::OpenPopover(pop) => state.popover == pop,
-        DockControlKind::SmartSnap => helpers.smart_snap,
-        DockControlKind::GridSnap => helpers.grid_snap,
         DockControlKind::Numbering => helpers.numbering,
         DockControlKind::ToggleMinimap => state.minimap_pinned,
+        DockControlKind::ShapeOption(tool) => editor.tool() == tool,
+        DockControlKind::Smoothing(level) => editor.smoothing() == level,
+        DockControlKind::KeepProportions => state.keep_proportions,
         DockControlKind::Shape(tool) => {
             editor.tool() == tool || state.popover == ActivePopover::Shapes
         }
@@ -2928,13 +2902,13 @@ fn dock_control_is_active(kind: DockControlKind, editor: &Editor, state: TabletU
         | DockControlKind::Redo
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
-        | DockControlKind::CycleSmoothing
         | DockControlKind::GridCols(_)
         | DockControlKind::GridRows(_)
         | DockControlKind::ResetView
         | DockControlKind::FitView
         | DockControlKind::DrawingMenu(_)
         | DockControlKind::Insert(_)
+        | DockControlKind::ClearInk
         | DockControlKind::ToggleCollapse => false,
     }
 }
@@ -2948,16 +2922,17 @@ fn dock_control_is_disabled(kind: DockControlKind, editor: &Editor, state: Table
             .export
             .is_enabled(control, editor.selection_bounds().is_some()),
         DockControlKind::Insert(item) => !item.is_enabled(state.paste_kind(editor)),
-        DockControlKind::Grip
+        DockControlKind::ClearInk => !crate::shell::tool_options::can_clear(editor),
+        DockControlKind::ShapeOption(_)
+        | DockControlKind::Smoothing(_)
+        | DockControlKind::KeepProportions
+        | DockControlKind::Grip
         | DockControlKind::Shape(_)
         | DockControlKind::Tool(_)
         | DockControlKind::ColorDot(_)
         | DockControlKind::OpenPopover(_)
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
-        | DockControlKind::CycleSmoothing
-        | DockControlKind::SmartSnap
-        | DockControlKind::GridSnap
         | DockControlKind::Numbering
         | DockControlKind::GridCols(_)
         | DockControlKind::GridRows(_)
@@ -2989,7 +2964,9 @@ fn dock_control_label<'a>(
             | ActivePopover::Shapes
             | ActivePopover::Export
             | ActivePopover::Insert
-            | ActivePopover::Drawing,
+            | ActivePopover::Drawing
+            | ActivePopover::Pen
+            | ActivePopover::Eraser,
         )
         | DockControlKind::Insert(_)
         | DockControlKind::Undo
@@ -2997,23 +2974,24 @@ fn dock_control_label<'a>(
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::DrawingMenu(_)
+        | DockControlKind::GridCols(_)
+        | DockControlKind::GridRows(_)
         | DockControlKind::ToggleCollapse => "",
         DockControlKind::OpenPopover(ActivePopover::Zoom) => {
             let pct = (editor.camera().zoom() * 100.0).round() as i32;
             *owned_label = format!("{pct}%");
             owned_label.as_str()
         }
-        DockControlKind::CycleSmoothing => {
-            *owned_label = format!("Sm:{}", editor.smoothing().label());
-            owned_label.as_str()
-        }
-        DockControlKind::SmartSnap => "Snap",
-        DockControlKind::GridSnap => "Grid",
-        DockControlKind::Numbering => "Num",
-        DockControlKind::GridCols(d) if d < 0 => "C-",
-        DockControlKind::GridCols(_) => "C+",
-        DockControlKind::GridRows(d) if d < 0 => "R-",
-        DockControlKind::GridRows(_) => "R+",
+        DockControlKind::Numbering => "Number the shapes",
+        DockControlKind::ShapeOption(tool) => crate::shell::tool_options::tool_name(tool),
+        DockControlKind::Smoothing(level) => match level {
+            SmoothingLevel::Off => "Off",
+            SmoothingLevel::Low => "Low",
+            SmoothingLevel::Medium => "Medium",
+            SmoothingLevel::High => "High",
+        },
+        DockControlKind::KeepProportions => "Keep proportions",
+        DockControlKind::ClearInk => "Clear the ink on this page",
         DockControlKind::ResetView => "Reset 100%",
         DockControlKind::FitView => "Fit View",
         DockControlKind::ToggleMinimap => {
@@ -3345,8 +3323,19 @@ fn draw_popover_overlay<G: Gpu>(
 
     ui_shapes::fill(ctx, popover.frame, CARD_RADIUS_DP, panel_bg);
     ui_shapes::ring(ctx, popover.frame, CARD_RADIUS_DP, 1.0, border);
-    if popover.kind == ActivePopover::Style {
+    if matches!(popover.kind, ActivePopover::Pen | ActivePopover::Shapes) {
         draw_stroke_width_strip(ctx, popover, editor.style().width_px);
+    }
+    for (text, rect) in &popover.labels {
+        // A value of the grid, as high as its steppers, is in the middle.
+        if rect.height() >= MIN_TARGET_DP {
+            draw_centered_text(ctx, text, *rect, hex_color(theme::TOOLBAR_TEXT));
+        } else {
+            let size = ui_text::measure(text, LABEL_TEXT_PX);
+            let y = rect.center().y + size.offset_y * 0.5;
+            let color = hex_color(theme::MENU_DIM_TEXT);
+            ctx.draw_menu_label(text, rect.min.x, y, LABEL_TEXT_PX, color);
+        }
     }
     for ctrl in &popover.controls {
         if let DockControlKind::DrawingMenu(action) = ctrl.kind {
@@ -4870,7 +4859,7 @@ mod tests {
     }
 
     #[test]
-    fn style_popover_routes_six_colours_width_smoothing_helpers_and_grid_steppers() {
+    fn style_popover_routes_six_colours() {
         // Arrange
         let viewport = Vec2::new(1440.0, 900.0);
         let insets = SafeInsets::default();
@@ -4914,20 +4903,12 @@ mod tests {
             .collect();
         assert_eq!(color_controls.len(), PALETTE_LEN);
 
-        // Act 2: route every Style control
+        // Act 2: route two of the colours
+        let c0 = ColorId::INK;
         let c2 = must(ColorId::new(2), "color 2");
         let cases = [
+            (DockControlKind::ColorDot(c0), Command::SetColor(c0)),
             (DockControlKind::ColorDot(c2), Command::SetColor(c2)),
-            (DockControlKind::WidthDown, Command::WidthDown),
-            (DockControlKind::WidthUp, Command::WidthUp),
-            (DockControlKind::CycleSmoothing, Command::CycleSmoothing),
-            (DockControlKind::SmartSnap, Command::ToggleSmartSnap),
-            (DockControlKind::GridSnap, Command::ToggleGridSnap),
-            (DockControlKind::Numbering, Command::ToggleNumbering),
-            (DockControlKind::GridCols(-1), Command::GridCols(-1)),
-            (DockControlKind::GridCols(1), Command::GridCols(1)),
-            (DockControlKind::GridRows(-1), Command::GridRows(-1)),
-            (DockControlKind::GridRows(1), Command::GridRows(1)),
         ];
 
         for (kind, expected_cmd) in cases {
@@ -6229,6 +6210,63 @@ mod tests {
         }
     }
 
+    /// T262: the look of the controls of the tool options.
+    #[test]
+    fn tool_option_controls_show_their_state() {
+        use crate::core::smoothing::SmoothingLevel;
+
+        // Arrange: Rectangle in use on an empty page.
+        let mut editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
+        editor.apply(Command::SetTool(Tool::Rect));
+        let mut state = TabletUiState::default();
+        let level = editor.smoothing();
+
+        // Assert: the tool, the level and the switches that are on.
+        for tool in [Tool::Line, Tool::Rect, Tool::Select] {
+            let kind = DockControlKind::ShapeOption(tool);
+            let active = dock_control_is_active(kind, &editor, state);
+            assert_eq!(active, tool == Tool::Rect, "{tool:?}");
+        }
+        for other in [
+            SmoothingLevel::Off,
+            SmoothingLevel::Low,
+            SmoothingLevel::Medium,
+            SmoothingLevel::High,
+        ] {
+            let kind = DockControlKind::Smoothing(other);
+            let active = dock_control_is_active(kind, &editor, state);
+            assert_eq!(active, other == level, "{other:?}");
+        }
+        for keep in [true, false] {
+            state.keep_proportions = keep;
+            let kind = DockControlKind::KeepProportions;
+            assert_eq!(dock_control_is_active(kind, &editor, state), keep);
+        }
+
+        // Assert: *Clear* needs something to clear.
+        let clear = DockControlKind::ClearInk;
+        assert!(dock_control_is_disabled(clear, &editor, state));
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(200.0, 320.0),
+            Vec2::new(360.0, 440.0),
+        );
+        assert!(!dock_control_is_disabled(clear, &editor, state));
+        assert!(!dock_control_is_active(clear, &editor, state));
+
+        // Assert: groups and chrome, as the other buttons of a popover.
+        for (kind, group) in [
+            (DockControlKind::ShapeOption(Tool::Line), DockGroup::Tools),
+            (clear, DockGroup::Tools),
+            (DockControlKind::Smoothing(level), DockGroup::Style),
+            (DockControlKind::KeepProportions, DockGroup::Style),
+        ] {
+            assert_eq!(dock_control_group(kind), group, "{kind:?}");
+            assert_eq!(dock_control_chrome(kind, false), ControlChrome::Borderless);
+            assert_eq!(dock_control_chrome(kind, true), ControlChrome::ActivePill);
+        }
+    }
+
     #[test]
     fn popover_controls_dispatch_icons_and_stroke_width_tiers() {
         use crate::core::editor::WIDTH_LADDER_PX;
@@ -6238,13 +6276,25 @@ mod tests {
         let expected = [
             (DockControlKind::WidthDown, Some(Icon::Minus)),
             (DockControlKind::WidthUp, Some(Icon::Plus)),
-            (DockControlKind::SmartSnap, Some(Icon::SmartSnap)),
-            (DockControlKind::GridSnap, Some(Icon::GridSnap)),
             (DockControlKind::Numbering, Some(Icon::Numbering)),
+            (DockControlKind::GridCols(-1), Some(Icon::Minus)),
+            (DockControlKind::GridCols(1), Some(Icon::Plus)),
+            (DockControlKind::GridRows(-1), Some(Icon::Minus)),
+            (DockControlKind::GridRows(1), Some(Icon::Plus)),
+            (DockControlKind::ShapeOption(Tool::Rect), Some(Icon::Rect)),
+            (
+                DockControlKind::ShapeOption(Tool::Bucket),
+                Some(Icon::Bucket),
+            ),
+            (DockControlKind::ClearInk, Some(Icon::Delete)),
+            (DockControlKind::KeepProportions, None),
             (DockControlKind::ResetView, Some(Icon::ResetView)),
             (DockControlKind::FitView, Some(Icon::FitView)),
             (DockControlKind::ToggleMinimap, Some(Icon::Minimap)),
-            (DockControlKind::CycleSmoothing, None),
+            (
+                DockControlKind::Smoothing(crate::core::smoothing::SmoothingLevel::Low),
+                None,
+            ),
         ];
         for (kind, icon) in expected {
             assert_eq!(
