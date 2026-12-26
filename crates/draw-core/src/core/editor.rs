@@ -1521,7 +1521,8 @@ impl Editor {
     /// Executes `command`. Returns whether the view needs a redraw.
     ///
     /// An open text block is committed first, except that
-    /// [`Command::Undo`] cancels it instead (ADR-T29-2) and
+    /// [`Command::Undo`] and [`Command::Redo`] step through its changes
+    /// instead (ADR-T280-1) and
     /// [`Command::ExportView`] and [`Command::ExportSvg`] leave it alone
     /// (ADR-T92-2, ADR-T114-2). Nothing runs
     /// under the open command palette (ADR-T111-1).
@@ -1530,8 +1531,8 @@ impl Editor {
             return false;
         }
         if self.tools.text.edit.is_some() {
-            if command == Command::Undo {
-                return self.cancel_text();
+            if matches!(command, Command::Undo | Command::Redo) {
+                return self.step_text(command == Command::Redo);
             }
             // `Esc` during a drag that selects ends the drag only.
             if command == Command::Cancel && matches!(self.gesture, Some(Gesture::SelectText(_))) {
@@ -2313,13 +2314,19 @@ impl Editor {
     /// Whether there is an action to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.page_log.can_undo() || self.history.can_undo()
+        self.text_edit().map_or_else(
+            || self.page_log.can_undo() || self.history.can_undo(),
+            TextEdit::can_undo,
+        )
     }
 
     /// Whether there is an action to redo.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.page_log.can_redo() || self.history.can_redo()
+        self.text_edit().map_or_else(
+            || self.page_log.can_redo() || self.history.can_redo(),
+            TextEdit::can_redo,
+        )
     }
 
     /// Estimated heap bytes held by the undo history (ADR-T49-1) and the
@@ -2453,7 +2460,15 @@ impl Editor {
     /// Takes back (`redo` false) or brings back the last change of the open
     /// text. Returns whether the view changed.
     fn step_text(&mut self, redo: bool) -> bool {
-        todo!()
+        let Some(edit) = &mut self.tools.text.edit else {
+            return false;
+        };
+        let stepped = if redo { edit.redo() } else { edit.undo() };
+        if stepped {
+            self.end_text_selection_drag();
+            self.text_walks = self.text_walks.wrapping_add(1);
+        }
+        stepped
     }
 
     /// Drops a drag that selects in the open text, which is going away.
@@ -2736,6 +2751,10 @@ impl Editor {
             shift: true,
             ..Modifiers::NONE
         };
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..ctrl_only
+        };
         let in_cell = self
             .text_edit()
             .and_then(TextEdit::host)
@@ -2743,7 +2762,9 @@ impl Editor {
         match key {
             Key::Escape => return self.finish_text(),
             Key::Enter if mods.ctrl => return self.finish_text(),
-            Key::Z if mods == ctrl_only => return self.cancel_text(),
+            Key::Z if mods == ctrl_only => return self.step_text(false),
+            Key::Z if mods == ctrl_shift => return self.step_text(true),
+            Key::Y if mods == ctrl_only => return self.step_text(true),
             Key::C | Key::X if mods == ctrl_only => return self.copy_open_text(key == Key::X),
             // ADR-T31-1: Tab and Enter walk the cells of a grid.
             Key::Tab | Key::Enter if in_cell && (mods == Modifiers::NONE || mods == shift_only) => {

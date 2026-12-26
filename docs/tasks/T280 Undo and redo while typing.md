@@ -147,7 +147,7 @@ fn step_text(&mut self, redo: bool) -> bool;
 - [x] spec
 - [x] tests
 - [x] models
-- [ ] behaviour
+- [x] behaviour
 - [ ] quality
 - [ ] docs
 
@@ -162,3 +162,5 @@ fn step_text(&mut self, redo: bool) -> bool;
 - 2026-12-26 — Tests that pinned the old rule and were updated, beyond the spec's list: `text_ctrl_z_while_editing_cancels_edit` and `shape_text_ctrl_z_cancels_edit` (now `..._takes_back_the_typing`), `paste_event_then_ctrl_z_discards_the_new_block` (now `..._takes_back_the_paste`), the test after it, `text_closed_during_a_drag_ends_the_drag` (its `Ctrl+Z` case is `text_undo_ends_a_drag_that_selects`).
 - 2026-12-26 — Tests written. `draw-core` tests do not compile yet, only because `undo`, `redo`, `can_undo`, `can_redo`, `steps_bytes`, `STEPS_MAX_BYTES`, `Moment` and `text_walks` are missing; the four shell tests compile and fail. `tests/fuzz.rs` needs no change: it closes an open text before it undoes.
 - 2026-12-26 — UNATTENDED CHOICE: a finger tap that undoes a change of an open text shows no "Undone" message; the text itself shows it.
+- 2026-12-26 — Behaviour done; `cargo test` is green.
+- 2026-12-26 — Files owned widened to `tests/fuzz.rs` (and its `.proptest-regressions`): the three snapshot round-trip tests asked a loaded editor to stay equal to the original after `Ctrl+Z` in the open text, which contradicts AC-1 (`text_steps_are_not_written_in_a_snapshot`). The earlier line saying the file needs no change was wrong. `check_snapshot_continues_equal` now also asserts that a loaded text has no steps, and gives neither editor an undo or redo key while the text open at the snapshot stays open; every other event is compared as before. Owner: please review this test change.

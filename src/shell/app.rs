@@ -3509,7 +3509,11 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
         platform.set_ime_visible(visible);
     }
     // A tap moves the caret away from the text the keyboard composes.
-    let restart = std::mem::take(&mut state.tablet_shell.ime_restart) || (tapped && was_editing);
+    // A step of an open text changes it under the keyboard (ADR-T280-1).
+    let walks = editor.text_walks();
+    let walked = std::mem::replace(&mut state.text_walks, walks) != walks;
+    let restart =
+        std::mem::take(&mut state.tablet_shell.ime_restart) || (tapped && was_editing) || walked;
     if restart && editing {
         platform.restart_ime();
     }

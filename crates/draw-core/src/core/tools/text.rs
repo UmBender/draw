@@ -103,6 +103,13 @@ struct Moment {
     resized: bool,
 }
 
+impl Moment {
+    /// Bytes this state counts for against [`STEPS_MAX_BYTES`].
+    fn bytes(&self) -> usize {
+        self.text.len() + size_of::<Self>()
+    }
+}
+
 /// A run of changes that joins in one step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Run {
@@ -122,6 +129,18 @@ struct Steps {
     bytes: usize,
     /// The run the next change may join.
     run: Option<Run>,
+}
+
+impl Steps {
+    /// Drops the oldest states until both queues fit [`STEPS_MAX_BYTES`].
+    fn trim(&mut self) {
+        while self.bytes > STEPS_MAX_BYTES {
+            let Some(moment) = self.undo.pop_front().or_else(|| self.redo.pop_front()) else {
+                break;
+            };
+            self.bytes -= moment.bytes();
+        }
+    }
 }
 
 /// A text block being edited: its text, caret and placement.
@@ -337,14 +356,18 @@ impl TextEdit {
     /// Moves the caret to byte `index`, snapped back to a `char` boundary
     /// and clamped to the text.
     pub fn set_caret(&mut self, index: usize) {
+        let before = (self.caret, self.fixed);
         self.caret = text_layout::floor_boundary(&self.text, index);
         self.fixed = self.caret;
+        self.end_run_if_moved(before);
     }
 
     /// Moves the caret to the cell boundary nearest to world point `p`.
     pub fn set_caret_at(&mut self, p: Vec2) {
+        let before = (self.caret, self.fixed);
         self.extend_to(p);
         self.fixed = self.caret;
+        self.end_run_if_moved(before);
     }
 
     /// The selected bytes, in order; `None` when nothing is selected.
@@ -381,7 +404,7 @@ impl TextEdit {
         if !extend {
             self.fixed = self.caret;
         }
-        (self.caret, self.fixed) != before
+        self.end_run_if_moved(before)
     }
 
     /// Where the caret lands after `to`; where it is if it cannot move.
@@ -415,7 +438,7 @@ impl TextEdit {
     pub fn select_all(&mut self) -> bool {
         let before = (self.caret, self.fixed);
         (self.fixed, self.caret) = (0, self.text.len());
-        (self.caret, self.fixed) != before
+        self.end_run_if_moved(before)
     }
 
     /// Takes the caret to the cell boundary nearest to world point `p` and
@@ -423,8 +446,18 @@ impl TextEdit {
     pub fn extend_to(&mut self, p: Vec2) -> bool {
         let (origin, size) = self.placed();
         let caret = text_layout::caret_from_point(origin, &self.text, size, p);
-        let moved = caret != self.caret;
+        let before = (self.caret, self.fixed);
         self.caret = caret;
+        self.end_run_if_moved(before)
+    }
+
+    /// Ends the open run when the caret or the fixed end is not where
+    /// `before` has them. Returns whether that is so.
+    fn end_run_if_moved(&mut self, before: (usize, usize)) -> bool {
+        let moved = (self.caret, self.fixed) != before;
+        if moved {
+            self.steps.run = None;
+        }
         moved
     }
 
@@ -432,14 +465,25 @@ impl TextEdit {
     /// (`forward`) or before the caret. Returns whether anything was
     /// removed.
     pub fn delete_word(&mut self, forward: bool) -> bool {
-        if self.remove_selection() {
-            return true;
+        if self.selection().is_some() {
+            self.record(None);
+            return self.remove_selection();
         }
         let range = if forward {
             self.caret..text_layout::word_end_after(&self.text, self.caret)
         } else {
             text_layout::word_start_before(&self.text, self.caret)..self.caret
         };
+        self.remove_as(range, None)
+    }
+
+    /// [`TextEdit::remove`] as a change that can be taken back, joining
+    /// `run`.
+    fn remove_as(&mut self, range: Range<usize>, run: Option<Run>) -> bool {
+        if range.is_empty() {
+            return false;
+        }
+        self.record(run);
         self.remove(range)
     }
 
@@ -472,14 +516,20 @@ impl TextEdit {
     /// Inserts `ch` in place of the selection, or at the caret, and moves
     /// past it. Returns `true`.
     pub fn insert(&mut self, ch: char) -> bool {
+        self.record(Some(Run::Typing));
         self.type_str(ch.encode_utf8(&mut [0; 4]));
+        if ch.is_whitespace() {
+            self.steps.run = None;
+        }
         true
     }
 
     /// Inserts [`TAB_SPACES`] spaces as [`TextEdit::insert`] does. Returns
     /// `true`.
     pub fn tab(&mut self) -> bool {
+        self.record(Some(Run::Typing));
         self.type_str(&" ".repeat(TAB_SPACES));
+        self.steps.run = None;
         true
     }
 
@@ -493,6 +543,7 @@ impl TextEdit {
         if cleaned.is_empty() {
             return false;
         }
+        self.record(None);
         self.type_str(&cleaned);
         true
     }
@@ -500,13 +551,23 @@ impl TextEdit {
     /// Removes the selection, or else the `char` before the caret. Returns
     /// whether anything was removed.
     pub fn backspace(&mut self) -> bool {
-        self.remove_selection() || (self.left() && self.delete())
+        if self.selection().is_some() {
+            self.record(None);
+            return self.remove_selection();
+        }
+        let range = self.target_of(CaretMove::Left)..self.caret;
+        self.remove_as(range, Some(Run::Backspace))
     }
 
     /// Removes the selection, or else the `char` after the caret. Returns
     /// whether anything was removed.
     pub fn delete(&mut self) -> bool {
-        self.remove_selection() || self.remove(self.caret..self.target_of(CaretMove::Right))
+        if self.selection().is_some() {
+            self.record(None);
+            return self.remove_selection();
+        }
+        let range = self.caret..self.target_of(CaretMove::Right);
+        self.remove_as(range, Some(Run::Delete))
     }
 
     /// Moves the caret one `char` back. Returns whether anything changed.
@@ -563,6 +624,7 @@ impl TextEdit {
             ladder.rev().find(|&rung| rung < px - eps)
         };
         next.is_some_and(|rung| {
+            self.record(None);
             self.size = rung / zoom;
             self.resized = true;
             true
@@ -577,36 +639,92 @@ impl TextEdit {
 
     /// Takes back the last change. Returns whether there was one.
     pub fn undo(&mut self) -> bool {
-        todo!()
+        self.walk(false)
     }
 
     /// Brings back the last change taken back. Returns whether there was one.
     pub fn redo(&mut self) -> bool {
-        todo!()
+        self.walk(true)
+    }
+
+    /// Restores the newest state of one queue (`redo` picks the one to bring
+    /// back) and keeps the present one in the other. Returns whether there
+    /// was a state.
+    fn walk(&mut self, redo: bool) -> bool {
+        let from = if redo {
+            &mut self.steps.redo
+        } else {
+            &mut self.steps.undo
+        };
+        let Some(then) = from.pop_back() else {
+            return false;
+        };
+        let now = self.moment();
+        self.steps.bytes = self.steps.bytes - then.bytes() + now.bytes();
+        let to = if redo {
+            &mut self.steps.undo
+        } else {
+            &mut self.steps.redo
+        };
+        to.push_back(now);
+        let Moment {
+            text,
+            caret,
+            fixed,
+            size,
+            resized,
+        } = then;
+        self.text = text;
+        self.caret = caret;
+        self.fixed = fixed;
+        self.size = size;
+        self.resized = resized;
+        self.steps.run = None;
+        self.steps.trim();
+        true
     }
 
     /// Whether there is a change to take back.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        todo!()
+        !self.steps.undo.is_empty()
     }
 
     /// Whether there is a change to bring back.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        todo!()
+        !self.steps.redo.is_empty()
     }
 
     /// Bytes the steps hold: each text and `size_of::<Moment>()`.
     #[must_use]
     pub fn steps_bytes(&self) -> usize {
-        todo!()
+        self.steps.bytes
+    }
+
+    /// What undo and redo would give back now.
+    fn moment(&self) -> Moment {
+        Moment {
+            text: self.text.clone(),
+            caret: self.caret,
+            fixed: self.fixed,
+            size: self.size,
+            resized: self.resized,
+        }
     }
 
     /// Keeps the state before a change, unless the change joins the open
     /// run.
     fn record(&mut self, run: Option<Run>) {
-        todo!()
+        let joins = run.is_some() && run == self.steps.run && self.selection().is_none();
+        if !joins {
+            let now = self.moment();
+            let dropped: usize = self.steps.redo.drain(..).map(|moment| moment.bytes()).sum();
+            self.steps.bytes = self.steps.bytes - dropped + now.bytes();
+            self.steps.undo.push_back(now);
+            self.steps.trim();
+        }
+        self.steps.run = run;
     }
 }
 
