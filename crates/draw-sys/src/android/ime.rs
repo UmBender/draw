@@ -108,7 +108,10 @@ impl ImeState {
     /// and not the composition. Until that text comes, a deletion of any
     /// length is one Backspace.
     pub fn set_selecting(&mut self, selecting: bool) {
-        todo!("T282: selecting {} to {selecting}", self.selecting)
+        if selecting && !self.selecting {
+            self.composing.clear();
+        }
+        self.selecting = selecting;
     }
 
     /// Decodes one keyboard event into the [`RawEvent`]s that reproduce it.
@@ -121,6 +124,16 @@ impl ImeState {
         if !self.visible {
             return;
         }
+        let emitted = out.len();
+        self.decode(event, out);
+        if out.len() > emitted {
+            // It replaced the selection.
+            self.selecting = false;
+        }
+    }
+
+    /// The part of [`ImeState::apply`] for a visible keyboard.
+    fn decode(&mut self, event: ImeEvent, out: &mut Vec<RawEvent>) {
         match event {
             ImeEvent::Commit(text) => {
                 self.compose(&text, out);
@@ -128,6 +141,11 @@ impl ImeState {
             }
             ImeEvent::Compose(text) => self.compose(&text, out),
             ImeEvent::FinishComposing => self.composing.clear(),
+            ImeEvent::Delete { before, after } if self.selecting => {
+                if before > 0 || after > 0 {
+                    push_stroke(RawKey::Backspace, out);
+                }
+            }
             ImeEvent::Delete { before, after } => {
                 let before = before.min(MAX_IME_DELETE);
                 let after = after.min(MAX_IME_DELETE - before);

@@ -2264,7 +2264,20 @@ impl Editor {
     /// Returns false, and changes nothing, without a selection, with a
     /// gesture in progress, or under the palette or the sheet.
     pub fn grab_text_end(&mut self, end: TextEnd) -> bool {
-        todo!("T282: grab the {end:?} of the selection")
+        if self.gesture.is_some() || self.palette().is_some() || self.sheet().is_some() {
+            return false;
+        }
+        let held = self
+            .tools
+            .text
+            .edit
+            .as_mut()
+            .is_some_and(|edit| edit.hold_end(end));
+        if held {
+            self.clicks = 1;
+            self.gesture = Some(Gesture::select_text(PointerButton::Left, SelectBy::Char));
+        }
+        held
     }
 
     /// The text block being edited, if any (ADR-T29-2).

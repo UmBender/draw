@@ -6,10 +6,29 @@ use draw_sys::android::lifecycle::SafeInsets;
 
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
-use crate::core::tools::text::TextEnd;
+use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
+use crate::core::tools::select::HIT_TOLERANCE_PX;
+use crate::core::tools::text::{TextEdit, TextEnd};
+use crate::shell::render::hex_color;
 use crate::shell::render_ctx::RenderCtx;
-use crate::shell::tablet_ui::{DockLayout, SelectionBarLayout, TabletRoute, TabletUiState};
+use crate::shell::tablet_ui::{
+    self, ActivePopover, DOCK_PAD_DP, DockLayout, HANDLE_VISUAL_DP, MIN_GAP_DP, MIN_TARGET_DP,
+    SELECTION_CLEARANCE_DP, SelectionBarLayout, SelectionControl, SelectionControlKind,
+    TabletRoute, TabletUiState,
+};
+use crate::shell::ui_shapes;
+use crate::theme;
+
+/// The bar of a selection.
+const FULL_KINDS: [SelectionControlKind; 4] = [
+    SelectionControlKind::Cut,
+    SelectionControlKind::Copy,
+    SelectionControlKind::Paste,
+    SelectionControlKind::SelectAll,
+];
+/// The bar of the caret.
+const SHORT_KINDS: [SelectionControlKind; 2] =
+    [SelectionControlKind::Paste, SelectionControlKind::SelectAll];
 
 /// What the tablet interface remembers about the open text.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -36,8 +55,74 @@ impl TextTouch {
     /// Closes the bar that shows: the one of the selection until another
     /// selection or a touch of a handle, or the short one of the caret.
     pub fn close_bar(&mut self, editor: &Editor) {
-        todo!("T282: close the bar of {:?}", editor.text_edit())
+        match editor.text_edit().and_then(TextEdit::selection) {
+            Some(range) => self.closed = Some((range.start, range.end)),
+            None => self.shown = None,
+        }
     }
+}
+
+/// The caret and the text length of the open text with nothing selected.
+fn bare_caret(editor: &Editor) -> Option<(usize, usize)> {
+    let edit = editor.text_edit()?;
+    edit.selection()
+        .is_none()
+        .then(|| (edit.caret(), edit.text().len()))
+}
+
+/// Whether a gesture, the palette or the sheet has the pointer.
+fn is_busy(editor: &Editor) -> bool {
+    editor.active_gesture().is_some() || editor.palette().is_some() || editor.sheet().is_some()
+}
+
+/// A world line on the screen.
+fn on_screen(editor: &Editor, line: [Vec2; 2]) -> [Vec2; 2] {
+    line.map(|p| editor.camera().world_to_screen(p))
+}
+
+/// The buttons of the bar that shows, if one does.
+fn bar_kinds(state: &TabletUiState, editor: &Editor) -> Option<&'static [SelectionControlKind]> {
+    if is_busy(editor) || state.popover != ActivePopover::None {
+        return None;
+    }
+    if let Some(range) = editor.text_edit()?.selection() {
+        return (state.text.closed != Some((range.start, range.end))).then_some(&FULL_KINDS);
+    }
+    (state.text.shown.is_some() && state.text.shown == bare_caret(editor)).then_some(&SHORT_KINDS)
+}
+
+/// Whether the bar of the open text shows.
+#[must_use]
+pub fn shows_bar(state: &TabletUiState, editor: &Editor) -> bool {
+    bar_kinds(state, editor).is_some()
+}
+
+/// `pos`, or the middle of the caret for a point outside the text and near
+/// the caret, so that a finger does not miss the box of a short text.
+fn to_caret(editor: &Editor, pos: Vec2) -> Vec2 {
+    let Some(edit) = editor.text_edit() else {
+        return pos;
+    };
+    let camera = editor.camera();
+    let tol = camera.world_len(HIT_TOLERANCE_PX);
+    let inside = edit
+        .bounds()
+        .expand(tol)
+        .contains(camera.screen_to_world(pos));
+    if inside || !near_caret(editor, pos) {
+        return pos;
+    }
+    let [top, bottom] = on_screen(editor, edit.caret_line());
+    (top + bottom) * 0.5
+}
+
+/// Whether `pos` is within 24 dp of the caret.
+fn near_caret(editor: &Editor, pos: Vec2) -> bool {
+    editor.text_edit().is_some_and(|edit| {
+        let [top, bottom] = on_screen(editor, edit.caret_line());
+        let dy = (top.y - pos.y).max(pos.y - bottom.y).max(0.0);
+        (pos.x - top.x).hypot(dy) <= MIN_TARGET_DP * 0.5
+    })
 }
 
 /// The handle at one end of the selection of the open text.
@@ -62,24 +147,75 @@ pub fn free_area(
     state: &TabletUiState,
     editor: &Editor,
 ) -> Aabb {
-    todo!(
-        "T282: the free area of {viewport:?} in {insets:?} with {state:?} and {:?}",
-        editor.text_edit()
-    )
+    let mut free = tablet_ui::safe_rect(viewport, insets);
+    let mut bottom = free.max.y.min(viewport.y - f32::from(state.ime_bottom_dp));
+    if let Some(bar) = tablet_ui::layout_tex_bar(viewport, insets, state, editor) {
+        bottom = bottom.min(bar.frame.min.y);
+        if let Some((symbols, _)) = bar.popover {
+            bottom = bottom.min(symbols.min.y);
+        }
+    }
+    free.max.y = bottom.max(free.min.y);
+    free
 }
 
 /// The handles of the selection in the order of the text: two, or one at the
 /// caret while a drag has the ends together, or none.
 #[must_use]
 pub fn handles(editor: &Editor, free: Aabb) -> Vec<TextHandle> {
-    todo!("T282: the handles of {:?} in {free:?}", editor.text_edit())
+    let Some(edit) = editor.text_edit() else {
+        return Vec::new();
+    };
+    let handle = |end, line| {
+        let [top, bottom] = on_screen(editor, line);
+        let over = bottom.y + MIN_TARGET_DP > free.max.y;
+        let tip = if over { top } else { bottom };
+        let side = match end {
+            TextEnd::Start => -HANDLE_VISUAL_DP * 0.5,
+            TextEnd::End => HANDLE_VISUAL_DP * 0.5,
+        };
+        let rise = if over { MIN_TARGET_DP } else { 0.0 };
+        let min = tip + Vec2::new(side - MIN_TARGET_DP * 0.5, -rise);
+        let touch = Aabb::from_corners(min, min + Vec2::new(MIN_TARGET_DP, MIN_TARGET_DP));
+        TextHandle {
+            end,
+            tip,
+            touch,
+            over,
+        }
+    };
+    match edit.selection_ends() {
+        Some([start, end]) => vec![handle(TextEnd::Start, start), handle(TextEnd::End, end)],
+        None if editor.active_gesture().is_some() => {
+            vec![handle(TextEnd::End, edit.caret_line())]
+        }
+        None => Vec::new(),
+    }
+}
+
+/// The handle that a press at `pos` takes; none while something else has the
+/// pointer.
+#[must_use]
+pub fn handle_at(editor: &Editor, free: Aabb, pos: Vec2) -> Option<TextHandle> {
+    if is_busy(editor) {
+        return None;
+    }
+    hit_handle(&handles(editor, free), pos)
 }
 
 /// The handle whose area holds `pos`; the one with the nearest centre where
 /// two overlap.
 #[must_use]
 pub fn hit_handle(handles: &[TextHandle], pos: Vec2) -> Option<TextHandle> {
-    todo!("T282: the handle of {handles:?} at {pos:?}")
+    let distance = |handle: &TextHandle| {
+        let off = pos - handle.touch.center();
+        off.x.hypot(off.y)
+    };
+    handles
+        .iter()
+        .filter(|handle| handle.touch.contains(pos))
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .copied()
 }
 
 /// The bar of the selection, or the short one of the caret; `None` when
@@ -92,10 +228,77 @@ pub fn layout_text_bar(
     state: &TabletUiState,
     editor: &Editor,
 ) -> Option<SelectionBarLayout> {
-    todo!(
-        "T282: the bar of {:?} in {viewport:?}, {insets:?} with {state:?} beside {dock:?}",
-        editor.text_edit()
-    )
+    let kinds = bar_kinds(state, editor)?;
+    let edit = editor.text_edit()?;
+    let free = free_area(viewport, insets, state, editor);
+    let caret = edit.caret_line();
+    let [start, end] = edit.selection_ends().unwrap_or([caret, caret]);
+    let ([top, _], [_, bottom]) = (on_screen(editor, start), on_screen(editor, end));
+    if !top.is_finite() || !bottom.is_finite() {
+        return None;
+    }
+    let target = Aabb::from_corners(top, bottom);
+    let handles = handles(editor, free);
+    let gap = |over| {
+        if handles.iter().any(|handle| handle.over == over) {
+            MIN_TARGET_DP + MIN_GAP_DP
+        } else {
+            SELECTION_CLEARANCE_DP
+        }
+    };
+    let step = MIN_TARGET_DP + MIN_GAP_DP;
+    let size = Vec2::new(
+        kinds.len() as f32 * step - MIN_GAP_DP + 2.0 * DOCK_PAD_DP,
+        MIN_TARGET_DP + 2.0 * DOCK_PAD_DP,
+    );
+    let frame = tablet_ui::place_bar(target, gap(true), gap(false), size, free, dock);
+    let controls = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, &kind)| {
+            let min = frame.min + Vec2::new(DOCK_PAD_DP + i as f32 * step, DOCK_PAD_DP);
+            let rect = Aabb::from_corners(min, min + Vec2::new(MIN_TARGET_DP, MIN_TARGET_DP));
+            SelectionControl { kind, rect }
+        })
+        .collect();
+    Some(SelectionBarLayout {
+        frame,
+        controls,
+        sub_frame: None,
+        sub_controls: Vec::new(),
+    })
+}
+
+/// Routes a press at `pos` on the bar; `None` beside it.
+pub fn route_text_bar(
+    bar: &SelectionBarLayout,
+    state: &mut TabletUiState,
+    editor: &Editor,
+    pos: Vec2,
+) -> Option<TabletRoute> {
+    if !bar.frame.contains(pos) {
+        return None;
+    }
+    let Some(control) = bar.controls.iter().find(|c| c.rect.contains(pos)) else {
+        return Some(TabletRoute::Swallow);
+    };
+    let chord = |key| {
+        let mods = Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        };
+        TabletRoute::Forward(InputEvent::KeyDown { key, mods })
+    };
+    if control.kind == SelectionControlKind::Copy {
+        state.text.close_bar(editor);
+        return Some(chord(Key::C));
+    }
+    state.text.shown = None;
+    Some(match control.kind {
+        SelectionControlKind::Cut => chord(Key::X),
+        SelectionControlKind::SelectAll => chord(Key::A),
+        _ => TabletRoute::PasteClipboard,
+    })
 }
 
 /// Routes the moves and the release of a held handle, before the other
@@ -105,7 +308,28 @@ pub fn route_held(
     editor: &Editor,
     event: &InputEvent,
 ) -> Option<TabletRoute> {
-    todo!("T282: {event:?} with {touch:?} on {:?}", editor.text_edit())
+    let off = touch.held?;
+    if editor.active_gesture().is_none() {
+        touch.held = None;
+        return None;
+    }
+    Some(match *event {
+        InputEvent::PointerMove { pos, mods } => {
+            let pos = pos - off;
+            TabletRoute::Forward(InputEvent::PointerMove { pos, mods })
+        }
+        InputEvent::PointerUp {
+            pos,
+            button: button @ PointerButton::Left,
+            mods,
+        } => {
+            touch.held = None;
+            let pos = pos - off;
+            TabletRoute::Forward(InputEvent::PointerUp { pos, button, mods })
+        }
+        InputEvent::PointerDown { .. } => TabletRoute::Swallow,
+        _ => TabletRoute::Forward(event.clone()),
+    })
 }
 
 /// Routes what no other surface took: a press on a handle, a tap on the caret,
@@ -114,18 +338,76 @@ pub fn route_text(
     state: &mut TabletUiState,
     editor: &Editor,
     free: Aabb,
-    event: InputEvent,
+    mut event: InputEvent,
 ) -> TabletRoute {
-    todo!(
-        "T282: {event:?} with {state:?} on {:?} in {free:?}",
-        editor.text_edit()
-    )
+    let touch = &mut state.text;
+    match &mut event {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } => {
+            let was = touch.shown.take();
+            touch.tapped = None;
+            touch.closed = None;
+            if let Some(handle) = handle_at(editor, free, *pos)
+                && let Some([start, end]) = editor.text_edit().and_then(TextEdit::selection_ends)
+            {
+                let line = match handle.end {
+                    TextEnd::Start => start,
+                    TextEnd::End => end,
+                };
+                let [top, bottom] = on_screen(editor, line);
+                touch.held = Some(*pos - (top + bottom) * 0.5);
+                return TabletRoute::GrabText(handle.end);
+            }
+            if let Some(caret) = bare_caret(editor).filter(|_| !is_busy(editor)) {
+                touch.tapped = Some((caret, was == Some(caret)));
+                *pos = to_caret(editor, *pos);
+            }
+        }
+        // A finger that rolls a little beside the caret selects nothing.
+        InputEvent::PointerMove { pos, .. } => {
+            if touch.tapped.is_some() && bare_caret(editor).is_some() {
+                *pos = to_caret(editor, *pos);
+            }
+        }
+        InputEvent::PointerUp {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } => {
+            if let Some((caret, was)) = touch.tapped.take()
+                && bare_caret(editor) == Some(caret)
+            {
+                *pos = to_caret(editor, *pos);
+                touch.shown = (!was).then_some(caret);
+            }
+        }
+        InputEvent::KeyDown { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_) => {
+            touch.shown = None;
+            touch.tapped = None;
+        }
+        _ => {}
+    }
+    TabletRoute::Forward(event)
 }
 
 /// Draws the handles of the selection.
 pub fn draw_handles<G: Gpu>(ctx: &mut RenderCtx<G>, editor: &Editor, free: Aabb) {
-    let _ = ctx;
-    todo!("T282: draw the handles {:?}", handles(editor, free))
+    let color = hex_color(theme::TOOLBAR_ACTIVE);
+    let radius = HANDLE_VISUAL_DP * 0.5;
+    for handle in handles(editor, free) {
+        // A drop: a circle with a square corner at the tip.
+        let down = if handle.over { -radius } else { radius };
+        let center = Vec2::new(handle.touch.center().x, handle.tip.y + down);
+        let corner = Aabb::from_corners(handle.tip, center);
+        ui_shapes::draw_circle(ctx, center, radius, color);
+        ui_shapes::rect_xywh(ctx, corner.min.x, corner.min.y, radius, radius, color);
+    }
 }
 
 #[cfg(test)]

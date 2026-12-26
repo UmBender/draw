@@ -14,6 +14,7 @@ use crate::shell::message::MessageTap;
 use crate::shell::pages_panel::PagesPanel;
 use crate::shell::pdf_chooser::PdfFlow;
 use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
+use crate::shell::text_selection;
 
 /// What is on top, the thing one Back acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,8 +100,14 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
-    } else if editor.text_edit().is_some() {
-        BackLayer::Text
+    } else if let Some(edit) = editor.text_edit() {
+        if text_selection::shows_bar(&shell.ui, editor) {
+            BackLayer::TextBar
+        } else if edit.selection().is_some() {
+            BackLayer::TextSelection
+        } else {
+            BackLayer::Text
+        }
     } else if shell.ui.selection_popover != SelectionSubPopover::None {
         BackLayer::SubMenu
     } else if shell.ui.popover != ActivePopover::None {
@@ -132,7 +139,14 @@ pub fn back(
     match topmost(editor, shell, touching) {
         BackLayer::Gesture => return BackOutcome::Ignored,
         BackLayer::TextBar => shell.ui.text.close_bar(editor),
-        BackLayer::TextSelection => todo!("T282: end the selection of the open text"),
+        BackLayer::TextSelection => {
+            // It leaves the caret at the end of the selection.
+            let right = InputEvent::KeyDown {
+                key: Key::ArrowRight,
+                mods: Modifiers::NONE,
+            };
+            step_editor(editor, right, effects);
+        }
         BackLayer::Text => {
             step_editor(editor, escape, effects);
         }

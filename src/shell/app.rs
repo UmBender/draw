@@ -705,6 +705,8 @@ struct InputState {
     /// [`Editor::text_walks`] at the last frame: a step of an open text
     /// restarts the soft keyboard (ADR-T280-1).
     text_walks: u32,
+    /// Whether the open text had a selection at the last frame (T282).
+    text_selecting: bool,
     /// Pending hold-at-end shape recognition pulse positions.
     pending_pulses: Vec<Vec2>,
     /// Effects accumulated while stepping the automaton during `gather_input`.
@@ -739,6 +741,7 @@ impl Default for InputState {
             started: Instant::now(),
             command_changed: false,
             text_walks: 0,
+            text_selecting: false,
             pending_pulses: Vec::new(),
             eraser_pace: EraserPace::default(),
             effects: Vec::new(),
@@ -831,6 +834,13 @@ fn try_route_finger_to_tablet_ui(
             | TouchPhase::HoverExit => return Some(false),
         }
     }
+    // Another finger while a handle of the open text is held (T282). The
+    // router has to see it end; a pen that holds one goes through the router.
+    let holding = state.tablet_shell.ui.text.is_holding() && editor.active_gesture().is_some();
+    if holding && !held {
+        let ends = matches!(sample.phase, TouchPhase::Up | TouchPhase::Cancel);
+        return (state.ui_finger_id.is_some() && !ends).then_some(false);
+    }
     let captured = match sample.phase {
         TouchPhase::Down => {
             let on_ui = screen
@@ -909,9 +919,11 @@ fn process_android_motion_batches<P: Platform>(
     };
     state.touch_router.set_dpi(safe_dpi);
     // A finger must be able to open a text block to type in (T236).
-    state
-        .touch_router
-        .set_finger_draws(state.tablet_shell.finger_draws || editor.tool() == Tool::Text);
+    state.touch_router.set_finger_draws(
+        state.tablet_shell.finger_draws
+            || editor.tool() == Tool::Text
+            || editor.text_edit().is_some(),
+    );
 
     state.touch_samples.clear();
     for batch in &state.motion_batches {
@@ -1116,6 +1128,8 @@ fn gather_input<P: Platform>(
     }
     let (touch_dirty, touch_had_input) =
         process_android_motion_batches(platform, editor, state, dpi);
+    // A tap on the bar of an open text copies too (T282).
+    write_copied_text(platform, state);
     dirty |= touch_dirty;
     had_input |= touch_had_input;
     // After the touches: a Back gesture cancels its touch first (T245).
@@ -3542,8 +3556,14 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
     // A step of an open text changes it under the keyboard (ADR-T280-1).
     let walks = editor.text_walks();
     let walked = std::mem::replace(&mut state.text_walks, walks) != walks;
-    let restart =
-        std::mem::take(&mut state.tablet_shell.ime_restart) || (tapped && was_editing) || walked;
+    // The next text of the keyboard replaces the selection (T282).
+    let selecting = editor.text_edit().is_some_and(|e| e.selection().is_some());
+    platform.set_ime_selecting(selecting);
+    let selected = !std::mem::replace(&mut state.text_selecting, selecting) && selecting;
+    let restart = std::mem::take(&mut state.tablet_shell.ime_restart)
+        || (tapped && was_editing)
+        || walked
+        || selected;
     if restart && editing {
         platform.restart_ime();
     }

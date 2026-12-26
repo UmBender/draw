@@ -156,7 +156,7 @@ a text is open.
 - [x] tests, part 1: [text], [editor], [touch], [back], [ime]
 - [x] tests, part 2: [app] (see *Log*)
 - [x] models
-- [ ] behaviour
+- [x] behaviour
 - [ ] quality
 - [ ] docs
 
@@ -172,4 +172,5 @@ a text is open.
 - 2026-12-26 — The tests are two commits: they did not fit one session. Part 1 is formatted and read against its helpers; `draw-core` and `draw-sys` fail to compile only for the names of the spec that do not exist yet (the shell tests were not compiled). Left for part 2, before the models: the 11 [app] tests of the spec, after `taps_apart_by_time_or_place_are_single` (`ImeRig`, `tapped_hello`, `hello_col`). `ImePlatform` needs an `ImeState` that `set_ime_selecting` reaches, and `queue_touch` a second pointer. Then run `cargo fmt`.
 - 2026-12-26 — Tests, part 2: the 12 [app] tests. `ImePlatform` keeps an `ImeState`, and `ImeRig` has `queue_pointers` and `ime`. They were not compiled, because the names of the spec do not exist yet: the models step has to fix what does not compile in them, without weakening one.
 - 2026-12-26 — Models: the types and signatures of the spec, with `todo!()` bodies. Two tests did not compile, because there is no command that opens the palette or the sheet: `text_grab_end_needs_a_selection_and_no_gesture` calls the editor's own `open_palette` and `open_sheet`, and `text_bar_hides_during_a_drag_and_under_a_popover` opens them by their keys. Their checks are the same. Left for the behaviour: `place_bar`, `BackLayer::{TextBar, TextSelection}` in `topmost`, the calls in `tablet_ui::{route, hits_ui, draw}` and `app::sync_ime`, and the bodies.
+- 2026-12-26 — Behaviour: every body and call is written (core, `ime`, `text_selection`, `tablet_ui`, `back`, `app`). A finger that rolls beside the caret is kept on it until something is selected. A press clears a closed bar, so the same word selected again shows it. Text copied by a touch is written to the clipboard after the touches of the frame; only the keys were written before. All tests pass. Left for the quality: clippy (Linux and Windows), docs, `scripts/android.sh check`.
 - 2026-12-26 — UNATTENDED CHOICE: a handle hangs under its line, and stands over it when the TeX bar or the keyboard leaves no room below.

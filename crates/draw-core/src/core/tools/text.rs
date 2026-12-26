@@ -369,8 +369,13 @@ impl TextEdit {
     /// The caret as a world segment, top to bottom of its line.
     #[must_use]
     pub fn caret_line(&self) -> [Vec2; 2] {
+        self.line_at(self.caret)
+    }
+
+    /// The caret line of byte `index`.
+    fn line_at(&self, index: usize) -> [Vec2; 2] {
         let (origin, size) = self.placed();
-        let top = text_layout::caret_point(origin, &self.text, size, self.caret);
+        let top = text_layout::caret_point(origin, &self.text, size, index);
         [top, top + Vec2::new(0.0, text_layout::line_height(size))]
     }
 
@@ -401,14 +406,24 @@ impl TextEdit {
     /// top to the bottom of its line; `None` when nothing is selected.
     #[must_use]
     pub fn selection_ends(&self) -> Option<[[Vec2; 2]; 2]> {
-        todo!("T282: the lines of the ends of {:?}", self.selection())
+        self.selection()
+            .map(|range| [self.line_at(range.start), self.line_at(range.end)])
     }
 
     /// Puts the caret at `end` of the selection and the fixed end at the
     /// other, so that a drag moves that end. Returns false, and changes
     /// nothing, when nothing is selected.
     pub fn hold_end(&mut self, end: TextEnd) -> bool {
-        todo!("T282: the caret at the {end:?} of {:?}", self.selection())
+        let Some(range) = self.selection() else {
+            return false;
+        };
+        let before = (self.caret, self.fixed);
+        (self.caret, self.fixed) = match end {
+            TextEnd::Start => (range.start, range.end),
+            TextEnd::End => (range.end, range.start),
+        };
+        self.end_run_if_moved(before);
+        true
     }
 
     /// The selected part of the text, as typed; `None` when nothing is selected.
