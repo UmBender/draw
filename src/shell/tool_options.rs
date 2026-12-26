@@ -61,10 +61,23 @@ pub fn layout(
     editor: &Editor,
     extra_tools: bool,
 ) -> Option<OptionsLayout> {
-    let wanted = match panel {
-        ActivePopover::Pen => PEN_WIDTH_DP,
-        ActivePopover::Eraser => ERASER_WIDTH_DP,
-        ActivePopover::Shapes => SHAPES_WIDTH_DP,
+    let rows_of = |wanted: f32| Rows::new(wanted.min(safe.width() - 2.0 * MARGIN_DP).max(0.0));
+    let rows = match panel {
+        ActivePopover::Pen => {
+            let mut rows = rows_of(PEN_WIDTH_DP);
+            pen_rows(&mut rows);
+            rows
+        }
+        ActivePopover::Eraser => {
+            let mut rows = rows_of(ERASER_WIDTH_DP);
+            eraser_rows(&mut rows);
+            rows
+        }
+        ActivePopover::Shapes => {
+            let mut rows = rows_of(SHAPES_WIDTH_DP);
+            shape_rows(&mut rows, editor, extra_tools);
+            rows
+        }
         ActivePopover::None
         | ActivePopover::Style
         | ActivePopover::Zoom
@@ -72,13 +85,6 @@ pub fn layout(
         | ActivePopover::Insert
         | ActivePopover::Drawing => return None,
     };
-    let width = wanted.min(safe.width() - 2.0 * MARGIN_DP).max(0.0);
-    let mut rows = Rows::new(width);
-    match panel {
-        ActivePopover::Pen => pen_rows(&mut rows),
-        ActivePopover::Eraser => eraser_rows(&mut rows),
-        _ => shape_rows(&mut rows, editor, extra_tools),
-    }
     Some(rows.finish())
 }
 
@@ -211,15 +217,23 @@ fn grid_size_row(rows: &mut Rows, editor: &Editor) {
     rows.text("Grid size", LABEL_DP);
     let helpers = editor.helpers();
     let half = ((rows.content - MIN_GAP_DP) * 0.5).max(0.0);
-    let steppers: [(fn(i32) -> DockControlKind, _, &str); 2] = [
-        (DockControlKind::GridCols, helpers.grid_cols, "column"),
-        (DockControlKind::GridRows, helpers.grid_rows, "row"),
+    let steppers = [
+        (
+            [DockControlKind::GridCols(-1), DockControlKind::GridCols(1)],
+            helpers.grid_cols,
+            "column",
+        ),
+        (
+            [DockControlKind::GridRows(-1), DockControlKind::GridRows(1)],
+            helpers.grid_rows,
+            "row",
+        ),
     ];
     let mut x = POPOVER_PAD_DP;
-    for (stepper, value, unit) in steppers {
+    for ([less, more], value, unit) in steppers {
         let plus = x + half - MIN_TARGET_DP;
-        rows.control(stepper(-1), x, MIN_TARGET_DP);
-        rows.control(stepper(1), plus, MIN_TARGET_DP);
+        rows.control(less, x, MIN_TARGET_DP);
+        rows.control(more, plus, MIN_TARGET_DP);
         let left = x + MIN_TARGET_DP + MIN_GAP_DP;
         let width = (plus - MIN_GAP_DP - left).max(0.0);
         let many = if value == 1 { "" } else { "s" };
@@ -1017,7 +1031,7 @@ mod tests {
             let listed: Vec<_> = style.controls.iter().map(|control| control.kind).collect();
             assert_eq!(listed, colours, "{tool:?}");
             assert!(near(style.frame.height(), 72.0));
-            assert!(style.labels.is_empty());
+            assert_eq!(style.labels, Vec::new());
         }
 
         // Assert: the other controls, by the panel that has them now.

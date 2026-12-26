@@ -1994,12 +1994,12 @@ fn anchor_popover_origin(dock: &DockLayout, kind: ActivePopover, size: Vec2) -> 
         .iter()
         .find(|c| {
             c.kind == DockControlKind::OpenPopover(kind)
-                || match c.kind {
-                    DockControlKind::Shape(_) => kind == ActivePopover::Shapes,
-                    DockControlKind::Tool(Tool::Pen) => kind == ActivePopover::Pen,
-                    DockControlKind::Tool(Tool::Eraser) => kind == ActivePopover::Eraser,
-                    _ => false,
-                }
+                || matches!(
+                    (c.kind, kind),
+                    (DockControlKind::Shape(_), ActivePopover::Shapes)
+                        | (DockControlKind::Tool(Tool::Pen), ActivePopover::Pen)
+                        | (DockControlKind::Tool(Tool::Eraser), ActivePopover::Eraser)
+                )
         })
         .map_or_else(|| dock.frame.center(), |c| c.rect.center());
     let desired = match dock.edge {
@@ -2366,6 +2366,36 @@ pub fn layout_selection_bar(
     })
 }
 
+/// A tap on `tool` while it is in use: opens or closes its options.
+fn toggle_tool_options(tool: Tool, state: &mut TabletUiState) -> TabletRoute {
+    state.selection_popover = SelectionSubPopover::None;
+    let open = state.popover;
+    state.popover = match tool_options::panel_of(tool) {
+        Some(panel) if panel != open => panel,
+        _ => ActivePopover::None,
+    };
+    if open == state.popover {
+        TabletRoute::Swallow
+    } else {
+        TabletRoute::Redraw
+    }
+}
+
+/// A tap on `tool` in the Shapes panel, which only Text and Select close.
+fn choose_shape_option(tool: Tool, state: &mut TabletUiState, editor: &Editor) -> TabletRoute {
+    let closes = matches!(tool, Tool::Text | Tool::Select);
+    if closes {
+        state.popover = ActivePopover::None;
+    }
+    if editor.tool() != tool {
+        TabletRoute::Apply(Command::SetTool(tool))
+    } else if closes {
+        TabletRoute::Redraw
+    } else {
+        TabletRoute::Swallow
+    }
+}
+
 /// Converts a hit [`DockControlKind`] into a [`TabletRoute`] and updates
 /// `state`.
 fn route_dock_control(
@@ -2404,20 +2434,7 @@ fn route_dock_control(
             state.dragging_grip = true;
             TabletRoute::Redraw
         }
-        // The tool in use opens and closes its options.
-        DockControlKind::Tool(tool) if editor.tool() == tool => {
-            state.selection_popover = SelectionSubPopover::None;
-            let open = state.popover;
-            state.popover = match tool_options::panel_of(tool) {
-                Some(panel) if panel != open => panel,
-                _ => ActivePopover::None,
-            };
-            if open == state.popover {
-                TabletRoute::Swallow
-            } else {
-                TabletRoute::Redraw
-            }
-        }
+        DockControlKind::Tool(tool) if editor.tool() == tool => toggle_tool_options(tool, state),
         DockControlKind::Tool(tool) => {
             state.popover = ActivePopover::None;
             TabletRoute::Apply(Command::SetTool(tool))
@@ -2468,19 +2485,7 @@ fn route_dock_control(
             state.selection_popover = SelectionSubPopover::None;
             TabletRoute::Apply(Command::ToggleToolbar)
         }
-        DockControlKind::ShapeOption(tool) => {
-            let closes = matches!(tool, Tool::Text | Tool::Select);
-            if closes {
-                state.popover = ActivePopover::None;
-            }
-            if editor.tool() != tool {
-                TabletRoute::Apply(Command::SetTool(tool))
-            } else if closes {
-                TabletRoute::Redraw
-            } else {
-                TabletRoute::Swallow
-            }
-        }
+        DockControlKind::ShapeOption(tool) => choose_shape_option(tool, state, editor),
         DockControlKind::Smoothing(level) => TabletRoute::Smoothing(level),
         DockControlKind::KeepProportions => {
             state.keep_proportions = !state.keep_proportions;
@@ -2969,6 +2974,8 @@ fn dock_control_label<'a>(
         | DockControlKind::WidthDown
         | DockControlKind::WidthUp
         | DockControlKind::DrawingMenu(_)
+        | DockControlKind::GridCols(_)
+        | DockControlKind::GridRows(_)
         | DockControlKind::ToggleCollapse => "",
         DockControlKind::OpenPopover(ActivePopover::Zoom) => {
             let pct = (editor.camera().zoom() * 100.0).round() as i32;
@@ -2976,7 +2983,6 @@ fn dock_control_label<'a>(
             owned_label.as_str()
         }
         DockControlKind::Numbering => "Number the shapes",
-        DockControlKind::GridCols(_) | DockControlKind::GridRows(_) => "",
         DockControlKind::ShapeOption(tool) => crate::shell::tool_options::tool_name(tool),
         DockControlKind::Smoothing(level) => match level {
             SmoothingLevel::Off => "Off",
