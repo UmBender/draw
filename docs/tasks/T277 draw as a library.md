@@ -1,7 +1,7 @@
 ---
 id: T277
 title: draw as a library
-status: in-progress
+status: review
 wave: 142
 branch: task/T277-draw-as-a-library
 depends_on: [T262]
@@ -33,11 +33,12 @@ Another app can depend on the crates of draw and open its own window, on Linux a
 ## Subtasks (one commit each)
 
 - [x] spec
-- [ ] tests
-- [ ] behaviour
-- [ ] quality
-- [ ] docs
+- [x] tests
+- [x] behaviour
+- [x] quality (no commit of its own: nothing left to change)
+- [x] docs
 
 ## Log
 
 - 2026-12-26 — The study tool of [[Study and exam proposal]] will reuse the window, renderer, font and touch input of draw, in a repository of its own (owner decision).
+- 2026-12-26 — `scripts/check.sh` and `scripts/android.sh check --features library` pass. The other app opens its window on Linux and builds its APK on this revision.
