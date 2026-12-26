@@ -167,7 +167,7 @@ selected. The gesture record is `select-text <button> <fresh>`. A bad `<fixed>` 
 - [x] tests
 - [x] models
 - [x] behaviour
-- [ ] quality
+- [x] quality
 - [ ] docs
 
 ## Log

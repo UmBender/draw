@@ -285,8 +285,7 @@ impl TextEdit {
     /// The selected bytes, in order; `None` when nothing is selected.
     #[must_use]
     pub fn selection(&self) -> Option<Range<usize>> {
-        (self.fixed != self.caret)
-            .then(|| self.fixed.min(self.caret)..self.fixed.max(self.caret))
+        (self.fixed != self.caret).then(|| self.fixed.min(self.caret)..self.fixed.max(self.caret))
     }
 
     /// World boxes of the selection, placed as the glyphs are.
@@ -436,8 +435,7 @@ impl TextEdit {
     /// Removes the selection, or else the `char` after the caret. Returns
     /// whether anything was removed.
     pub fn delete(&mut self) -> bool {
-        self.remove_selection()
-            || self.remove(self.caret..self.target_of(CaretMove::Right))
+        self.remove_selection() || self.remove(self.caret..self.target_of(CaretMove::Right))
     }
 
     /// Moves the caret one `char` back. Returns whether anything changed.
