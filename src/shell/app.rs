@@ -693,6 +693,9 @@ struct InputState {
     hold: HoldSnap,
     /// Whether the last gesture command changed the drawing (T241).
     command_changed: bool,
+    /// [`Editor::text_walks`] at the last frame: a step of an open text
+    /// restarts the soft keyboard (ADR-T280-1).
+    text_walks: u32,
     /// Pending hold-at-end shape recognition pulse positions.
     pending_pulses: Vec<Vec2>,
     /// Effects accumulated while stepping the automaton during `gather_input`.
@@ -723,6 +726,7 @@ impl Default for InputState {
             ui_finger_id: None,
             hold: HoldSnap::default(),
             command_changed: false,
+            text_walks: 0,
             pending_pulses: Vec::new(),
             eraser_pace: EraserPace::default(),
             effects: Vec::new(),

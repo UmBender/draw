@@ -291,6 +291,9 @@ pub struct Editor {
     page_log: PageLog,
     /// The stamp of the current page's content (T251). Not saved state.
     stamp: PageStamp,
+    /// How many steps of open texts were taken back or brought back
+    /// (ADR-T280-1). Not saved state.
+    text_walks: u32,
 }
 
 impl Default for Editor {
@@ -589,6 +592,7 @@ impl Editor {
             modal: Modal::default(),
             page_log: PageLog::default(),
             stamp: PageStamp::next(),
+            text_walks: 0,
         })
     }
 
@@ -622,6 +626,7 @@ impl Editor {
             modal: Modal::default(),
             page_log: PageLog::default(),
             stamp: PageStamp::next(),
+            text_walks: 0,
         }
     }
 
@@ -2436,6 +2441,19 @@ impl Editor {
             .edit
             .as_mut()
             .is_some_and(|edit| edit.extend_to(world))
+    }
+
+    /// How many steps of open texts were taken back or brought back
+    /// (ADR-T280-1).
+    #[must_use]
+    pub fn text_walks(&self) -> u32 {
+        self.text_walks
+    }
+
+    /// Takes back (`redo` false) or brings back the last change of the open
+    /// text. Returns whether the view changed.
+    fn step_text(&mut self, redo: bool) -> bool {
+        todo!()
     }
 
     /// Drops a drag that selects in the open text, which is going away.

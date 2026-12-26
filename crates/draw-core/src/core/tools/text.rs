@@ -8,6 +8,7 @@
 //! routes typed characters and editing keys here and decides when an edit
 //! ends.
 
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use super::select::HIT_TOLERANCE_PX;
@@ -89,8 +90,42 @@ pub enum CaretMove {
     TextEnd,
 }
 
-/// A text block being edited: its text, caret and placement.
+/// Most bytes the undo steps of one open text hold (ADR-T280-1).
+pub const STEPS_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// What undo and redo give back.
 #[derive(Debug, Clone, PartialEq)]
+struct Moment {
+    text: String,
+    caret: usize,
+    fixed: usize,
+    size: f32,
+    resized: bool,
+}
+
+/// A run of changes that joins in one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Typing,
+    Backspace,
+    Delete,
+}
+
+/// The steps of an open text.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Steps {
+    /// States to take back, the oldest at the front.
+    undo: VecDeque<Moment>,
+    /// States to bring back, the oldest at the front.
+    redo: VecDeque<Moment>,
+    /// Bytes of both.
+    bytes: usize,
+    /// The run the next change may join.
+    run: Option<Run>,
+}
+
+/// A text block being edited: its text, caret and placement.
+#[derive(Debug, Clone)]
 pub struct TextEdit {
     /// Top-left corner of the block, world units.
     pub origin: Vec2,
@@ -111,6 +146,33 @@ pub struct TextEdit {
     fixed: usize,
     /// `Ctrl+[` / `Ctrl+]` changed the size during this edit (ADR-T37-1).
     resized: bool,
+    /// The undo steps of this edit; not saved and not compared (ADR-T280-1).
+    steps: Steps,
+}
+
+impl PartialEq for TextEdit {
+    /// Compares the saved state: every field but the undo steps.
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            origin,
+            size,
+            style,
+            anchor,
+            text,
+            caret,
+            fixed,
+            resized,
+            steps: _,
+        } = self;
+        *origin == other.origin
+            && *size == other.size
+            && *style == other.style
+            && *anchor == other.anchor
+            && *text == other.text
+            && *caret == other.caret
+            && *fixed == other.fixed
+            && *resized == other.resized
+    }
 }
 
 impl TextEdit {
@@ -126,6 +188,7 @@ impl TextEdit {
             caret: 0,
             fixed: 0,
             resized: false,
+            steps: Steps::default(),
         }
     }
 
@@ -160,6 +223,7 @@ impl TextEdit {
             fixed: text.len(),
             text,
             resized: false,
+            steps: Steps::default(),
         })
     }
 
@@ -185,6 +249,7 @@ impl TextEdit {
             caret: 0,
             fixed: 0,
             resized: false,
+            steps: Steps::default(),
         };
         edit.set_caret_at(at);
         Some(edit)
@@ -509,6 +574,40 @@ impl TextEdit {
     pub fn resized(&self) -> bool {
         self.resized
     }
+
+    /// Takes back the last change. Returns whether there was one.
+    pub fn undo(&mut self) -> bool {
+        todo!()
+    }
+
+    /// Brings back the last change taken back. Returns whether there was one.
+    pub fn redo(&mut self) -> bool {
+        todo!()
+    }
+
+    /// Whether there is a change to take back.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        todo!()
+    }
+
+    /// Whether there is a change to bring back.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        todo!()
+    }
+
+    /// Bytes the steps hold: each text and `size_of::<Moment>()`.
+    #[must_use]
+    pub fn steps_bytes(&self) -> usize {
+        todo!()
+    }
+
+    /// Keeps the state before a change, unless the change joins the open
+    /// run.
+    fn record(&mut self, run: Option<Run>) {
+        todo!()
+    }
 }
 
 /// State of the Text tool: the block being edited, if any, and the
@@ -708,6 +807,7 @@ impl State {
                 caret,
                 fixed,
                 resized,
+                steps: Steps::default(),
             })
         };
         t.end()?;
