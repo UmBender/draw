@@ -3357,6 +3357,7 @@ fn serve_route(
             shell.paste_asked = true;
             true
         }
+        TabletRoute::GrabText(end) => editor.grab_text_end(end),
     }
 }
 
@@ -8469,7 +8470,9 @@ mod tests {
         assert_eq!((rig.text(), rig.editor.tool()), ("abc", Tool::Select));
         let press = |rig: &mut ImeRig, key| {
             let mods = Modifiers::NONE;
-            (0..3).for_each(|_| drop(send(rig, InputEvent::KeyDown { key, mods })));
+            for _ in 0..3 {
+                send(rig, InputEvent::KeyDown { key, mods });
+            }
             rig.settle();
         };
         press(&mut rig, Key::ArrowLeft);

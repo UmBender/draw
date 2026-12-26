@@ -1,6 +1,133 @@
 //! Handles and the command bar of the open text in the tablet interface
 //! (T282, ADR-T282-1).
 
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::core::tools::text::TextEnd;
+use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::{DockLayout, SelectionBarLayout, TabletRoute, TabletUiState};
+
+/// What the tablet interface remembers about the open text.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TextTouch {
+    /// The finger minus the middle of the held end, in dp, while a handle is
+    /// held.
+    held: Option<Vec2>,
+    /// The start and end of the selection whose bar was closed.
+    closed: Option<(usize, usize)>,
+    /// The caret and the text length that show the short bar.
+    shown: Option<(usize, usize)>,
+    /// The caret and the text length at a press on the caret, and whether the
+    /// short bar was shown then.
+    tapped: Option<((usize, usize), bool)>,
+}
+
+impl TextTouch {
+    /// Whether a finger or the pen holds a handle.
+    #[must_use]
+    pub fn is_holding(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Closes the bar that shows: the one of the selection until another
+    /// selection or a touch of a handle, or the short one of the caret.
+    pub fn close_bar(&mut self, editor: &Editor) {
+        todo!("T282: close the bar of {:?}", editor.text_edit())
+    }
+}
+
+/// The handle at one end of the selection of the open text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextHandle {
+    /// The end it moves.
+    pub end: TextEnd,
+    /// Where it touches the line of its end, in logical dp.
+    pub tip: Vec2,
+    /// The area to touch, 48 dp on each side.
+    pub touch: Aabb,
+    /// Whether it stands over its line, for want of room below.
+    pub over: bool,
+}
+
+/// The view inside the safe area, over the soft keyboard, the TeX bar and its
+/// symbols.
+#[must_use]
+pub fn free_area(
+    viewport: Vec2,
+    insets: SafeInsets,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Aabb {
+    todo!(
+        "T282: the free area of {viewport:?} in {insets:?} with {state:?} and {:?}",
+        editor.text_edit()
+    )
+}
+
+/// The handles of the selection in the order of the text: two, or one at the
+/// caret while a drag has the ends together, or none.
+#[must_use]
+pub fn handles(editor: &Editor, free: Aabb) -> Vec<TextHandle> {
+    todo!("T282: the handles of {:?} in {free:?}", editor.text_edit())
+}
+
+/// The handle whose area holds `pos`; the one with the nearest centre where
+/// two overlap.
+#[must_use]
+pub fn hit_handle(handles: &[TextHandle], pos: Vec2) -> Option<TextHandle> {
+    todo!("T282: the handle of {handles:?} at {pos:?}")
+}
+
+/// The bar of the selection, or the short one of the caret; `None` when
+/// neither shows.
+#[must_use]
+pub fn layout_text_bar(
+    viewport: Vec2,
+    insets: SafeInsets,
+    dock: &DockLayout,
+    state: &TabletUiState,
+    editor: &Editor,
+) -> Option<SelectionBarLayout> {
+    todo!(
+        "T282: the bar of {:?} in {viewport:?}, {insets:?} with {state:?} beside {dock:?}",
+        editor.text_edit()
+    )
+}
+
+/// Routes the moves and the release of a held handle, before the other
+/// surfaces see them; `None` when no handle is held.
+pub fn route_held(
+    touch: &mut TextTouch,
+    editor: &Editor,
+    event: &InputEvent,
+) -> Option<TabletRoute> {
+    todo!("T282: {event:?} with {touch:?} on {:?}", editor.text_edit())
+}
+
+/// Routes what no other surface took: a press on a handle, a tap on the caret,
+/// and the input that hides the short bar.
+pub fn route_text(
+    state: &mut TabletUiState,
+    editor: &Editor,
+    free: Aabb,
+    event: InputEvent,
+) -> TabletRoute {
+    todo!(
+        "T282: {event:?} with {state:?} on {:?} in {free:?}",
+        editor.text_edit()
+    )
+}
+
+/// Draws the handles of the selection.
+pub fn draw_handles<G: Gpu>(ctx: &mut RenderCtx<G>, editor: &Editor, free: Aabb) {
+    let _ = ctx;
+    todo!("T282: draw the handles {:?}", handles(editor, free))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -343,12 +470,26 @@ mod tests {
         };
         assert_eq!(bar(&menu, &editor), None);
 
-        // The palette and the sheet.
-        for command in [Command::OpenPalette, Command::OpenSheet] {
-            let mut editor = world_at(Vec2::new(640.0, 400.0));
-            editor.apply(command);
-            assert_eq!(bar(&state, &editor), None);
-        }
+        // The palette, and the sheet, whose key is a letter in an open text.
+        let mut editor = world_at(Vec2::new(640.0, 400.0));
+        key(
+            &mut editor,
+            Key::P,
+            Modifiers {
+                ctrl: true,
+                ..SHIFT
+            },
+        );
+        assert!(editor.palette().is_some());
+        assert_eq!(bar(&state, &editor), None);
+        let mut editor = world_at(Vec2::new(640.0, 400.0));
+        key(&mut editor, Key::Escape, NONE);
+        editor.handle(InputEvent::Char {
+            ch: '?',
+            mods: NONE,
+        });
+        assert!(editor.sheet().is_some());
+        assert_eq!(bar(&state, &editor), None);
     }
 
     #[test]

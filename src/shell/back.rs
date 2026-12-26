@@ -20,6 +20,10 @@ use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
 pub enum BackLayer {
     /// A stroke, a drag or a finger on the interface is in progress.
     Gesture,
+    /// The bar of the open text (T282).
+    TextBar,
+    /// The selection of the open text (T282).
+    TextSelection,
     /// A text is being edited.
     Text,
     /// A sub-menu of the selection.
@@ -127,6 +131,8 @@ pub fn back(
     };
     match topmost(editor, shell, touching) {
         BackLayer::Gesture => return BackOutcome::Ignored,
+        BackLayer::TextBar => shell.ui.text.close_bar(editor),
+        BackLayer::TextSelection => todo!("T282: end the selection of the open text"),
         BackLayer::Text => {
             step_editor(editor, escape, effects);
         }

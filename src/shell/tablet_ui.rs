@@ -12,6 +12,7 @@ use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
 use crate::core::shape::Shape;
 use crate::core::smoothing::SmoothingLevel;
+use crate::core::tools::text::TextEnd;
 use crate::shell::drawing_menu::{self, DrawingMenuAction, OpenDrawing, SaveState};
 use crate::shell::drawings_screen;
 use crate::shell::export_menu::{
@@ -23,6 +24,7 @@ use crate::shell::insert_menu::{self, InsertItem, PasteKind};
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::text_selection::TextTouch;
 use crate::shell::tool_options;
 use crate::shell::ui_shapes::Icon;
 use crate::shell::{ui_shapes, ui_text};
@@ -210,7 +212,7 @@ pub enum SelectionSubPopover {
 }
 
 /// Persistent shell UI state for the adaptive tablet touch interface (T231).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent flags of the interface, none of them a state of another"
@@ -246,6 +248,8 @@ pub struct TabletUiState {
     pub text_stamp: Option<i64>,
     /// Whether rectangles and ellipses keep their proportions (T262).
     pub keep_proportions: bool,
+    /// The handles and the bar of the open text (T282).
+    pub text: TextTouch,
 }
 
 impl TabletUiState {
@@ -942,6 +946,8 @@ pub enum TabletRoute {
     PasteClipboard,
     /// Do a row of the drawing menu (T248).
     DrawingMenu(DrawingMenuAction),
+    /// Start a drag of one end of the selected text (T282).
+    GrabText(TextEnd),
 }
 
 /// One key of the TeX accessory bar or its `αβ` popover (T236, ADR-T236-1).

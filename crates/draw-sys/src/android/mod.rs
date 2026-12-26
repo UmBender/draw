@@ -659,6 +659,10 @@ impl Platform for AndroidPlatform {
         }
     }
 
+    fn set_ime_selecting(&mut self, selecting: bool) {
+        self.ime.set_selecting(selecting);
+    }
+
     fn restart_ime(&mut self) {
         self.ime.restart();
         #[cfg(target_os = "android")]

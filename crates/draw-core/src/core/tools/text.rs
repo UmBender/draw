@@ -155,6 +155,15 @@ pub enum SelectBy {
     Line(usize),
 }
 
+/// One end of a selection, in the order of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextEnd {
+    /// Where the selected text starts.
+    Start,
+    /// Where it ends.
+    End,
+}
+
 /// A text block being edited: its text, caret and placement.
 #[derive(Debug, Clone)]
 pub struct TextEdit {
@@ -386,6 +395,20 @@ impl TextEdit {
     #[must_use]
     pub fn selection(&self) -> Option<Range<usize>> {
         (self.fixed != self.caret).then(|| self.fixed.min(self.caret)..self.fixed.max(self.caret))
+    }
+
+    /// Where the selection starts and ends, each as a world segment from the
+    /// top to the bottom of its line; `None` when nothing is selected.
+    #[must_use]
+    pub fn selection_ends(&self) -> Option<[[Vec2; 2]; 2]> {
+        todo!("T282: the lines of the ends of {:?}", self.selection())
+    }
+
+    /// Puts the caret at `end` of the selection and the fixed end at the
+    /// other, so that a drag moves that end. Returns false, and changes
+    /// nothing, when nothing is selected.
+    pub fn hold_end(&mut self, end: TextEnd) -> bool {
+        todo!("T282: the caret at the {end:?} of {:?}", self.selection())
     }
 
     /// The selected part of the text, as typed; `None` when nothing is selected.

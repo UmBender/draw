@@ -76,6 +76,8 @@ pub struct ImeState {
     composing: String,
     /// Last reported keyboard height in physical pixels.
     inset_px: i32,
+    /// Whether the next text or deletion replaces selected text (T282).
+    selecting: bool,
 }
 
 impl ImeState {
@@ -99,6 +101,14 @@ impl ImeState {
     /// Forgets the composition, so the next event starts a new one.
     pub fn restart(&mut self) {
         self.composing.clear();
+    }
+
+    /// Records whether text is selected. When a selection appears the
+    /// composition is forgotten, because the next text replaces the selection
+    /// and not the composition. Until that text comes, a deletion of any
+    /// length is one Backspace.
+    pub fn set_selecting(&mut self, selecting: bool) {
+        todo!("T282: selecting {} to {selecting}", self.selecting)
     }
 
     /// Decodes one keyboard event into the [`RawEvent`]s that reproduce it.

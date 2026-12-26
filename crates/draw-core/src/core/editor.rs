@@ -46,7 +46,7 @@ use crate::core::tools::eraser::{self, EraserArea};
 use crate::core::tools::grid::{TableError, TextTable};
 use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointList};
 use crate::core::tools::navigate::{self, Pan};
-use crate::core::tools::text::{self, CaretMove, SelectBy, TextEdit};
+use crate::core::tools::text::{self, CaretMove, SelectBy, TextEdit, TextEnd};
 use crate::core::tools::{Overlay, Phase, Pointer, ToolCtx, ToolStates, ToolView, select};
 use crate::machine::{ClipboardOp, Effect, Gesture, Modal, Pages, Stage, View};
 
@@ -2255,6 +2255,16 @@ impl Editor {
     /// text, 2 selects a word and 3 a line (ADR-T281-1).
     pub fn set_clicks(&mut self, count: u8) {
         self.clicks = count;
+    }
+
+    /// Starts a drag that moves `end` of the selection of the open text, as
+    /// if a left press had put the caret there (ADR-T282-1). The moves and
+    /// the release that follow are those of any drag that selects.
+    ///
+    /// Returns false, and changes nothing, without a selection, with a
+    /// gesture in progress, or under the palette or the sheet.
+    pub fn grab_text_end(&mut self, end: TextEnd) -> bool {
+        todo!("T282: grab the {end:?} of the selection")
     }
 
     /// The text block being edited, if any (ADR-T29-2).
@@ -9839,9 +9849,9 @@ mod tests {
             move_col(&mut dragging, 5.0);
             assert_eq!(selected(&dragging), Some(1..5));
             let mut palette = two_to_seven();
-            palette.apply(Command::OpenPalette);
+            assert!(palette.open_palette());
             let mut sheet = two_to_seven();
-            sheet.apply(Command::OpenSheet);
+            assert!(sheet.open_sheet());
 
             for (name, mut ed) in [
                 ("no text", text_editor()),
