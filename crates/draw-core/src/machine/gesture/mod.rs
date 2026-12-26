@@ -6,6 +6,7 @@ use crate::core::editor::ActiveGesture;
 use crate::core::geom::Aabb;
 use crate::core::input::PointerButton;
 use crate::core::tools::navigate::Pan;
+use crate::core::tools::text::SelectBy;
 
 /// How far a pressed tool gesture got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +85,7 @@ pub enum Gesture {
     /// The hand tool.
     Hand(Press),
     /// A drag that selects inside the open text (ADR-T278-1).
-    SelectText(Press),
+    SelectText(Press, SelectBy),
 }
 
 impl Gesture {
@@ -107,10 +108,11 @@ impl Gesture {
         }
     }
 
-    /// A fresh press of `button` inside the open text, to select in it.
+    /// A fresh press of `button` inside the open text, to select in it by
+    /// the units of `by` (ADR-T281-1).
     #[must_use]
-    pub fn select_text(button: PointerButton) -> Self {
-        Self::SelectText(Press::new(button))
+    pub fn select_text(button: PointerButton, by: SelectBy) -> Self {
+        Self::SelectText(Press::new(button), by)
     }
 
     fn press(&self) -> Option<&Press> {
@@ -127,7 +129,7 @@ impl Gesture {
             | Self::Bucket(p)
             | Self::Select(p)
             | Self::Hand(p)
-            | Self::SelectText(p) => Some(p),
+            | Self::SelectText(p, _) => Some(p),
         }
     }
 
@@ -145,7 +147,7 @@ impl Gesture {
             | Self::Bucket(p)
             | Self::Select(p)
             | Self::Hand(p)
-            | Self::SelectText(p) => Some(p),
+            | Self::SelectText(p, _) => Some(p),
         }
     }
 
@@ -153,7 +155,7 @@ impl Gesture {
     #[must_use]
     pub fn tool(&self) -> Option<Tool> {
         Some(match self {
-            Self::Pan { .. } | Self::Minimap { .. } | Self::SelectText(_) => return None,
+            Self::Pan { .. } | Self::Minimap { .. } | Self::SelectText(..) => return None,
             Self::Pen(_) => Tool::Pen,
             Self::Line(_) => Tool::Line,
             Self::Arrow(_) => Tool::Arrow,
@@ -219,7 +221,7 @@ impl Gesture {
     #[must_use]
     pub fn active(&self) -> ActiveGesture {
         match (self, self.tool()) {
-            (Self::SelectText(_), _) => ActiveGesture::Tool(Tool::Text),
+            (Self::SelectText(..), _) => ActiveGesture::Tool(Tool::Text),
             (_, Some(tool)) => ActiveGesture::Tool(tool),
             (_, None) => ActiveGesture::Pan,
         }

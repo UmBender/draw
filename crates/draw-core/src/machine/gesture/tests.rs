@@ -7,6 +7,7 @@ use crate::core::command::{Command, Tool};
 use crate::core::editor::{ActiveGesture, Editor};
 use crate::core::geom::Vec2;
 use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
+use crate::core::tools::text::SelectBy;
 
 const CREATING: [Tool; 5] = [
     Tool::Pen,
@@ -111,11 +112,12 @@ fn gesture_yields_only_when_down_and_left() {
 #[test]
 fn select_text_gesture_has_no_tool_and_yields_like_a_press() {
     // Arrange / Act
-    let down = Gesture::select_text(PointerButton::Left);
+    let down = Gesture::select_text(PointerButton::Left, SelectBy::Word(4));
     let moved = down.moved();
 
     // Assert
-    assert!(matches!(down, Gesture::SelectText(_)));
+    assert!(matches!(down, Gesture::SelectText(_, SelectBy::Word(4))));
+    assert!(matches!(moved, Gesture::SelectText(_, SelectBy::Word(4))));
     assert_eq!(down.tool(), None);
     assert_eq!(down.button(), PointerButton::Left);
     assert_eq!(down.active(), ActiveGesture::Tool(Tool::Text));

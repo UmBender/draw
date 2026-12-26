@@ -46,7 +46,7 @@ use crate::core::tools::eraser::{self, EraserArea};
 use crate::core::tools::grid::{TableError, TextTable};
 use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointList};
 use crate::core::tools::navigate::{self, Pan};
-use crate::core::tools::text::{self, CaretMove, TextEdit};
+use crate::core::tools::text::{self, CaretMove, SelectBy, TextEdit};
 use crate::core::tools::{Overlay, Phase, Pointer, ToolCtx, ToolStates, ToolView, select};
 use crate::machine::{ClipboardOp, Effect, Gesture, Modal, Pages, Stage, View};
 
@@ -263,6 +263,9 @@ pub struct Editor {
     /// press position and block id. Released as a click, it re-opens the
     /// block (ADR-T29-2).
     reedit: Option<(Vec2, ShapeId)>,
+    /// Which press of a row the next one is, as the shell counts them
+    /// (ADR-T281-1); 1 alone. Not part of a snapshot.
+    clicks: u8,
     keymap: Keymap,
     /// Holds pen taps still before the events reach the tools (ADR-T34-1).
     tap: TapFilter,
@@ -453,9 +456,18 @@ impl Editor {
             Some(Gesture::Minimap { button, world }) => {
                 l.word("minimap").put(&button).put(&world);
             }
-            Some(gesture @ Gesture::SelectText(_)) => {
+            Some(gesture @ Gesture::SelectText(_, by)) => {
                 let fresh = gesture.stage() == Some(Stage::Down);
                 l.word("select-text").put(&gesture.button()).bool(fresh);
+                match by {
+                    SelectBy::Char => {}
+                    SelectBy::Word(at) => {
+                        l.word("word").word(at);
+                    }
+                    SelectBy::Line(at) => {
+                        l.word("line").word(at);
+                    }
+                }
             }
             Some(gesture) => {
                 let tool = gesture.tool().unwrap_or_default();
@@ -581,6 +593,7 @@ impl Editor {
             space_held,
             gesture,
             reedit,
+            clicks: 1,
             keymap: keymap::resolve,
             tap,
             pressure,
@@ -615,6 +628,7 @@ impl Editor {
             space_held: false,
             gesture: None,
             reedit: None,
+            clicks: 1,
             keymap: keymap::resolve,
             tap: TapFilter::new(0.0),
             pressure: None,
@@ -1535,7 +1549,7 @@ impl Editor {
                 return self.step_text(command == Command::Redo);
             }
             // `Esc` during a drag that selects ends the drag only.
-            if command == Command::Cancel && matches!(self.gesture, Some(Gesture::SelectText(_))) {
+            if command == Command::Cancel && matches!(self.gesture, Some(Gesture::SelectText(..))) {
                 return self.cancel_gesture();
             }
             if matches!(
@@ -2237,6 +2251,12 @@ impl Editor {
             .is_some_and(|map| self.center_view(map.world_at(pos)))
     }
 
+    /// Says that the next press is the `count`-th of a row: in an open
+    /// text, 2 selects a word and 3 a line (ADR-T281-1).
+    pub fn set_clicks(&mut self, count: u8) {
+        self.clicks = count;
+    }
+
     /// The text block being edited, if any (ADR-T29-2).
     #[must_use]
     pub fn text_edit(&self) -> Option<&TextEdit> {
@@ -2354,6 +2374,8 @@ impl Editor {
     /// the caret and any other press that does not pan commits it first
     /// (ADR-T29-2).
     fn pointer_down(&mut self, pos: Vec2, button: PointerButton, mods: Modifiers) -> bool {
+        // The count is for this press, whatever it does.
+        let clicks = std::mem::replace(&mut self.clicks, 1);
         let mut cancelled = false;
         if let Some(gesture) = self.gesture {
             if !gesture.yields_to(button) {
@@ -2384,13 +2406,18 @@ impl Editor {
             let world = self.view.camera.screen_to_world(pos);
             let tol = self.view.camera.world_len(select::HIT_TOLERANCE_PX);
             if let Some(edit) = &mut self.tools.text.edit {
-                if button == PointerButton::Left && edit.bounds().expand(tol).contains(world) {
-                    if mods.shift {
+                // A second click stays in the text even outside its box:
+                // the source can be smaller than what was clicked.
+                if button == PointerButton::Left
+                    && (clicks >= 2 || edit.bounds().expand(tol).contains(world))
+                {
+                    let by = if mods.shift {
                         edit.extend_to(world);
+                        SelectBy::Char
                     } else {
-                        edit.set_caret_at(world);
-                    }
-                    self.gesture = Some(Gesture::select_text(button));
+                        edit.press_at(world, clicks)
+                    };
+                    self.gesture = Some(Gesture::select_text(button, by));
                     return true;
                 }
                 committed = self.finish_text();
@@ -2424,9 +2451,12 @@ impl Editor {
                 let world = *world;
                 self.minimap_drag(world, pos)
             }
-            Some(gesture @ Gesture::SelectText(_)) => {
+            Some(gesture @ Gesture::SelectText(..)) => {
                 *gesture = gesture.moved();
-                self.select_text_to(pos)
+                let Gesture::SelectText(_, by) = *gesture else {
+                    return false;
+                };
+                self.select_text_to(pos, by)
             }
             Some(gesture) => {
                 *gesture = gesture.moved();
@@ -2439,15 +2469,15 @@ impl Editor {
         }
     }
 
-    /// Takes the caret of the open text to screen point `pos`, keeping the
-    /// fixed end of its selection. Returns whether it moved.
-    fn select_text_to(&mut self, pos: Vec2) -> bool {
+    /// Extends the selection of the open text to screen point `pos` by the
+    /// units of `by`. Returns whether it changed.
+    fn select_text_to(&mut self, pos: Vec2, by: SelectBy) -> bool {
         let world = self.view.camera.screen_to_world(pos);
         self.tools
             .text
             .edit
             .as_mut()
-            .is_some_and(|edit| edit.extend_to(world))
+            .is_some_and(|edit| edit.drag_to(world, by))
     }
 
     /// How many steps of open texts were taken back or brought back
@@ -2473,7 +2503,7 @@ impl Editor {
 
     /// Drops a drag that selects in the open text, which is going away.
     fn end_text_selection_drag(&mut self) {
-        if matches!(self.gesture, Some(Gesture::SelectText(_))) {
+        if matches!(self.gesture, Some(Gesture::SelectText(..))) {
             self.gesture = None;
         }
     }
@@ -2489,9 +2519,9 @@ impl Editor {
                 self.gesture = None;
                 self.minimap_drag(world, pos)
             }
-            Some(gesture @ Gesture::SelectText(_)) if gesture.ends_on(button).is_some() => {
+            Some(gesture @ Gesture::SelectText(_, by)) if gesture.ends_on(button).is_some() => {
                 self.gesture = None;
-                self.select_text_to(pos);
+                self.select_text_to(pos, by);
                 // The outline of a selected shape comes back.
                 true
             }
@@ -3384,8 +3414,23 @@ fn read_gesture(r: &mut Reader<'_>) -> Result<Option<Gesture>, SnapshotError> {
                 }
             }
             "select-text" => {
-                let gesture = Gesture::select_text(t.get()?);
-                if t.bool("fresh")? {
+                let button = t.get()?;
+                let fresh = t.bool("fresh")?;
+                // By characters nothing follows. An index past the text is
+                // snapped when it is used.
+                let by = if t.at_end() {
+                    SelectBy::Char
+                } else {
+                    match t.word("selection unit")? {
+                        "word" => SelectBy::Word(t.number("selection index")?),
+                        "line" => SelectBy::Line(t.number("selection index")?),
+                        other => {
+                            return Err(t.error(format!("unknown selection unit `{other}`")));
+                        }
+                    }
+                };
+                let gesture = Gesture::select_text(button, by);
+                if fresh {
                     Some(gesture)
                 } else {
                     Some(gesture.moved())
@@ -9674,6 +9719,255 @@ mod tests {
                 let err = result.err().unwrap_or_else(|| panic!("{bad} accepted"));
                 assert!(err.message.contains("character boundary"), "{err}");
             }
+        }
+
+        // ---- T281 select words and lines by clicks -------------------------
+
+        /// Presses as the `count`-th click of a row at column `col`, first line.
+        fn press_nth(ed: &mut Editor, count: u8, col: f32) -> bool {
+            ed.set_clicks(count);
+            press_col(ed, col)
+        }
+
+        fn click_nth(ed: &mut Editor, count: u8, col: f32) {
+            press_nth(ed, count, col);
+            release_col(ed, col);
+        }
+
+        /// The line of the `select-text` gesture of a snapshot.
+        fn gesture_record(ed: &Editor) -> String {
+            let text = ed.snapshot().to_text();
+            match text.lines().find(|line| line.contains("select-text ")) {
+                Some(line) => line.to_owned(),
+                None => panic!("no drag that selects\n{text}"),
+            }
+        }
+
+        #[test]
+        fn text_clicks_select_a_word_then_a_line() {
+            let mut ed = hello();
+            for (count, want, at) in [
+                (1, None, 3),
+                (2, Some(0..5), 5),
+                (3, Some(0..11), 11),
+                (1, None, 3),
+            ] {
+                assert!(press_nth(&mut ed, count, 2.75), "{count}");
+                assert_eq!((selected(&ed), caret(&ed)), (want, Some(at)), "{count}");
+                release_col(&mut ed, 2.75);
+            }
+
+            // Only the line under the pointer.
+            let mut ed = two_lines();
+            click_nth(&mut ed, 3, 2.75);
+            assert_eq!(selected(&ed), Some(0..7));
+            ed.set_clicks(3);
+            click(&mut ed, column_x(100.0, 0.75), 82.0);
+            assert_eq!(selected(&ed), Some(8..11));
+        }
+
+        #[test]
+        fn text_click_count_is_for_one_press() {
+            let mut ed = hello();
+            click_nth(&mut ed, 2, 2.75);
+            press_col(&mut ed, 2.75);
+            release_col(&mut ed, 2.75);
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(3)));
+
+            // A press of another button takes it too.
+            ed.set_clicks(2);
+            down(&mut ed, PointerButton::Middle, 300.0, 300.0);
+            up(&mut ed, PointerButton::Middle, 300.0, 300.0);
+            press_col(&mut ed, 2.75);
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(3)));
+        }
+
+        #[test]
+        fn text_shift_click_ignores_the_count() {
+            for count in [2, 3] {
+                // Arrange: the caret is at the end, 11.
+                let mut ed = hello();
+                ed.set_clicks(count);
+
+                // Act
+                ed.handle(InputEvent::PointerDown {
+                    pos: Vec2::new(column_x(100.0, 5.0), 60.0),
+                    button: PointerButton::Left,
+                    mods: SHIFT,
+                });
+
+                // Assert: the drag goes on by characters.
+                assert_eq!(selected(&ed), Some(5..11), "{count}");
+                move_col(&mut ed, 7.0);
+                assert_eq!(selected(&ed), Some(7..11), "{count}");
+            }
+        }
+
+        #[test]
+        fn text_double_click_drag_extends_by_words() {
+            // Arrange: "world" is selected.
+            let mut ed = hello();
+            press_nth(&mut ed, 2, 7.5);
+
+            // Act / Assert
+            for (col, want, at) in [(5.5, 5..11, 5), (1.5, 0..11, 0), (8.5, 6..11, 11)] {
+                assert!(move_col(&mut ed, col), "{col}");
+                assert_eq!((selected(&ed), caret(&ed)), (Some(want), Some(at)));
+            }
+            assert!(!move_col(&mut ed, 9.5), "the same word");
+            assert!(move_to(&mut ed, 5.0, 5.0), "out of the block");
+            assert_eq!(selected(&ed), Some(0..11));
+
+            // By lines after a triple click.
+            let mut ed = two_lines();
+            press_nth(&mut ed, 3, 1.5);
+            assert!(move_to(&mut ed, column_x(100.0, 0.5), 82.0));
+            assert_eq!(selected(&ed), Some(0..11));
+        }
+
+        #[test]
+        fn text_release_of_a_double_click_keeps_the_word() {
+            let mut ed = hello();
+            press_nth(&mut ed, 2, 1.75);
+
+            // A hand that trembles.
+            assert!(release_col(&mut ed, 2.25));
+
+            assert_eq!((selected(&ed), caret(&ed)), (Some(0..5), Some(5)));
+            assert_eq!(ed.active_gesture(), None);
+        }
+
+        #[test]
+        fn text_double_click_opens_a_closed_text_and_selects() {
+            // Arrange
+            let mut ed = hello();
+            key(&mut ed, Key::Escape);
+            ed.apply(Command::SetTool(Tool::Text));
+            assert_eq!(editing(&ed), None);
+
+            // Act / Assert
+            for (count, want) in [(1, None), (2, Some(6..11)), (3, Some(0..11))] {
+                click_nth(&mut ed, count, 7.5);
+                assert_eq!(editing(&ed).as_deref(), Some("hello world"), "{count}");
+                assert_eq!(selected(&ed), want, "{count}");
+            }
+            assert_eq!(texts(&ed).len(), 1);
+        }
+
+        #[test]
+        fn text_second_click_outside_the_open_box_stays_in_the_text() {
+            let mut ed = hello();
+            ed.set_clicks(2);
+
+            click(&mut ed, column_x(100.0, 7.5), 300.0);
+
+            assert_eq!(editing(&ed).as_deref(), Some("hello world"));
+            assert_eq!(selected(&ed), Some(6..11));
+            assert!(ed.document().is_empty(), "nothing was committed");
+        }
+
+        #[test]
+        fn text_double_click_selects_in_a_shape_and_a_cell() {
+            for shape in [
+                rect(0.0, 0.0, 200.0, 100.0),
+                grid(0.0, 0.0, 400.0, 200.0, 2, 2),
+            ] {
+                // Arrange: "ab cdef" in the shape, closed; "d" is column 4.
+                let mut ed = shape_text_editor(vec![shape], Tool::Text);
+                place(&mut ed, 100.0, 50.0, "ab cdef");
+                let Some(b) = ed.text_edit().map(TextEdit::bounds) else {
+                    panic!("a text is open");
+                };
+                let x = b.min.x + 4.5 * (b.max.x - b.min.x) / 7.0;
+                key(&mut ed, Key::Escape);
+                ed.apply(Command::SetTool(Tool::Text));
+
+                // Act
+                for count in [1, 2] {
+                    ed.set_clicks(count);
+                    click(&mut ed, x, b.center().y);
+                }
+
+                // Assert
+                assert!(editing_host(&ed).is_some());
+                assert_eq!(selected(&ed), Some(3..7));
+            }
+        }
+
+        #[test]
+        fn text_double_click_on_the_empty_canvas_opens_one_block() {
+            // Arrange
+            let mut ed = text_editor();
+            let corner = |ed: &Editor| ed.text_edit().map(|edit| edit.bounds().min);
+            click(&mut ed, 300.0, 200.0);
+            let first = corner(&ed);
+            assert!(first.is_some());
+
+            // Act
+            ed.set_clicks(2);
+            click(&mut ed, 307.0, 197.0);
+
+            // Assert
+            assert_eq!(corner(&ed), first);
+            assert_eq!(selected(&ed), None);
+        }
+
+        #[test]
+        fn snapshot_round_trips_a_drag_by_words_and_lines() {
+            // By characters it is written as before.
+            let mut plain = hello();
+            press_col(&mut plain, 7.5);
+            let plain = gesture_record(&plain);
+
+            for (count, unit, want) in [(2, " word 7", 0..11), (3, " line 7", 0..11)] {
+                // Arrange
+                let mut ed = hello();
+                press_nth(&mut ed, count, 7.5);
+                assert_eq!(gesture_record(&ed), format!("{plain}{unit}"));
+                assert_eq!(reload(&ed), ed);
+                move_col(&mut ed, 5.5);
+
+                // Act
+                let mut loaded = reload(&ed);
+
+                // Assert: equal now, and after the drag ends the same way.
+                assert_eq!(loaded, ed);
+                for editor in [&mut ed, &mut loaded] {
+                    move_col(editor, 8.5);
+                    release_col(editor, 1.5);
+                }
+                assert_eq!(loaded, ed);
+                assert_eq!(selected(&loaded), Some(want));
+            }
+        }
+
+        #[test]
+        fn snapshot_with_a_bad_select_unit_is_refused() {
+            // Arrange
+            let mut ed = hello();
+            press_nth(&mut ed, 2, 7.5);
+            let text = ed.snapshot().to_text();
+            let line = gesture_record(&ed);
+            let with = |unit: &str| {
+                let changed = line.replace(" word 7", unit);
+                Snapshot::parse(&text.replace(&line, &changed))
+            };
+
+            // Act / Assert
+            let Some(err) = with(" glyph 7").err() else {
+                panic!("an unknown unit was accepted");
+            };
+            assert!(err.message.contains("unknown selection unit"), "{err}");
+            assert!(with(" word").is_err());
+            assert!(with(" word x").is_err());
+
+            // An index past the text is its end.
+            let Ok(snapshot) = with(" word 99") else {
+                panic!("an index past the text was refused");
+            };
+            let mut loaded = Editor::from_snapshot(snapshot);
+            move_col(&mut loaded, 7.5);
+            assert_eq!(selected(&loaded), Some(6..11));
         }
     }
 

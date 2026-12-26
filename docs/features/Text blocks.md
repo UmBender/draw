@@ -1,7 +1,7 @@
 ---
 title: Text blocks
 task: "[[T29 Text blocks]]"
-adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]", "[[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]", "[[ADR-T280-1 An open text has its own undo steps]]"]
+adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]", "[[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]", "[[ADR-T280-1 An open text has its own undo steps]]", "[[ADR-T281-1 The shell counts clicks and the gesture keeps what they select]]"]
 tutorial: "[[29 Typing on a canvas without losing the shortcuts]]"
 shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V", "Ctrl+A", "Ctrl+C", "Ctrl+X"]
 tags: [feature]
@@ -31,6 +31,7 @@ back.
 | Move by word / to the ends of the text | `Ctrl+←` `Ctrl+→` / `Ctrl+Home` `Ctrl+End` |
 | Select | `Shift` with any of those moves, drag inside the block, or `Shift` + click |
 | Select all the text | `Ctrl+A` |
+| Select a word / a line | double / triple click; keep the last one held and drag to take more |
 | Delete | `Backspace`, `Delete` |
 | Delete a word | `Ctrl+Backspace`, `Ctrl+Delete` |
 | Copy / cut the selected text | `Ctrl+C` / `Ctrl+X` |
@@ -93,6 +94,18 @@ goes on when it leaves the block; the drag of the click that opens a text does
 not select. The selection is a band behind the glyphs, with half a cell for a
 selected line break.
 
+A double click selects the word under the pointer, a triple click its line
+without the line break, and a fourth click starts again. On spaces or symbols a
+double click takes that run of them. Holding the last click and dragging takes
+whole words or lines, in both directions, and keeps the first one selected.
+`Shift` + click extends to the click, whatever the count. A double click with
+the Text tool on a closed block, shape or cell opens it and selects the word of
+the source, which can differ from the typeset word seen before. Clicks count
+together within 400 ms and 8 px; a pen or a finger has 12 dp, as its taps do.
+The shell counts the clicks with its clock (`src/shell/clicks.rs`) and tells the
+core with `Editor::set_clicks`
+([[ADR-T281-1 The shell counts clicks and the gesture keeps what they select]]).
+
 `Ctrl+C` and `Ctrl+X` put the selected source on the system clipboard, as
 typed; with nothing selected they do nothing. The core has no clipboard, so
 `Editor` queues the text as `Effect::Clipboard` and the shell writes it right
@@ -127,7 +140,8 @@ one `Decoration::CodeBand` over all its content lines
 ## Limits
 
 - The remembered size lasts for the session only.
-- There is no selection by double click or by touch handles.
+- There are no touch selection handles.
+- A double click selects only in a text, with the Text tool or in an open one.
 - The undo steps of an open text end when it is finished, and hold at most
   4 MiB; the oldest go first.
 - After a restart of the Android app, *Paste* with no text open may give the

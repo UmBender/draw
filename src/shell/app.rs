@@ -50,6 +50,7 @@ use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
 use crate::shell::backend::{self, Backend};
+use crate::shell::clicks::{ClickRow, ROW_SLOP_PX};
 use crate::shell::command_palette::{self, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
@@ -89,7 +90,9 @@ use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::tablet_ui::{self, ActivePopover, TabletRoute, TabletUiState, TouchMetrics};
 use crate::shell::toolbar::{self, Route};
-use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
+use crate::shell::touch::{
+    DEFAULT_TAP_SLOP_DP, GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter,
+};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 use draw_sys::android::pdf::PdfId;
@@ -691,6 +694,12 @@ struct InputState {
     ui_finger_id: Option<i32>,
     /// Times a mouse or pen that rests at the end of a stroke (T275).
     hold: HoldSnap,
+    /// Counts the clicks of a mouse or of a desktop pen (T281).
+    clicks: ClickRow,
+    /// Counts the taps of a pen or a finger on the tablet (T281).
+    touch_clicks: ClickRow,
+    /// The origin of the milliseconds of `clicks`.
+    started: Instant,
     /// Whether the last gesture command changed the drawing (T241).
     command_changed: bool,
     /// [`Editor::text_walks`] at the last frame: a step of an open text
@@ -725,6 +734,9 @@ impl Default for InputState {
             touch_router: TouchRouter::new(TouchConfig::default()),
             ui_finger_id: None,
             hold: HoldSnap::default(),
+            clicks: ClickRow::default(),
+            touch_clicks: ClickRow::default(),
+            started: Instant::now(),
             command_changed: false,
             text_walks: 0,
             pending_pulses: Vec::new(),
@@ -923,6 +935,12 @@ fn process_android_motion_batches<P: Platform>(
             .handle_sample(sample, editor.tool(), &mut state.touch_actions);
         let actions = std::mem::take(&mut state.touch_actions);
         for action in actions {
+            if let TouchAction::Input(event) = &action {
+                let slop = DEFAULT_TAP_SLOP_DP * safe_dpi;
+                if let Some(count) = state.touch_clicks.observe(event, sample.time_ms, slop) {
+                    editor.set_clicks(count);
+                }
+            }
             dirty |= apply_touch_action(editor, state, action);
         }
     }
@@ -996,6 +1014,17 @@ fn sync_insets<P: Platform>(platform: &mut P, shell: &mut TabletShell) -> bool {
     changed
 }
 
+/// What watches each event of the mouse before the editor gets it: the hold
+/// that snaps a stroke, and the row of clicks (T281).
+fn observe_pointer(editor: &mut Editor, state: &mut InputState, event: &InputEvent, now: Instant) {
+    state.hold.observe(event, editor.tool(), now);
+    let since_start = now.saturating_duration_since(state.started).as_millis();
+    let at_ms = u64::try_from(since_start).unwrap_or(u64::MAX);
+    if let Some(count) = state.clicks.observe(event, at_ms, ROW_SLOP_PX) {
+        editor.set_clicks(count);
+    }
+}
+
 /// The input phase of a frame: the window metrics, the events of
 /// `platform` through the collector and the editor (ADR-T12-1,
 /// ADR-T162-1).
@@ -1058,7 +1087,7 @@ fn gather_input<P: Platform>(
             continue;
         }
         had_input = true;
-        state.hold.observe(&event, editor.tool(), Instant::now());
+        observe_pointer(editor, state, &event, Instant::now());
         let editing = editor.text_edit().is_some();
         if wants_clipboard(&event, editing) {
             dirty |= if state.tablet_shell.enabled {
@@ -8004,6 +8033,92 @@ mod tests {
             rig.settle();
             assert!(rig.editor.text_edit().is_none(), "{tool:?}");
             assert_eq!(rig.platform.ime_calls, [true, true, false], "{tool:?}");
+        }
+    }
+
+    // ---- T281 select words and lines by clicks -----------------------------
+
+    /// The screen point in the middle of column `col` of the open one-line
+    /// text "hello world".
+    fn hello_col(rig: &ImeRig, col: f32) -> Vec2 {
+        let b = must(rig.editor.text_edit(), "open text").bounds();
+        let x = b.min.x + (col + 0.5) * (b.max.x - b.min.x) / 11.0;
+        rig.editor
+            .camera()
+            .world_to_screen(Vec2::new(x, b.center().y))
+    }
+
+    fn selected_text(rig: &ImeRig) -> Option<&str> {
+        must(rig.editor.text_edit(), "open text").selected_text()
+    }
+
+    #[test]
+    fn double_click_in_an_open_text_selects_the_word() {
+        // Arrange
+        let mut rig = ImeRig::new(false);
+        rig.click(ImeRig::TEXT_POS);
+        "hello world".chars().for_each(|ch| rig.type_char(ch));
+        let pos = hello_col(&rig, 7.0);
+
+        // Act / Assert: the frames of a test take far less than 400 ms.
+        for want in [None, Some("world"), Some("hello world"), None] {
+            rig.click(pos);
+            assert_eq!(selected_text(&rig), want);
+        }
+
+        // One second later the row starts again.
+        let started = rig.state.started.checked_sub(Duration::from_secs(1));
+        rig.state.started = must(started, "an earlier instant");
+        rig.click(pos);
+        assert_eq!(selected_text(&rig), None);
+        rig.click(pos);
+        assert_eq!(selected_text(&rig), Some("world"));
+    }
+
+    /// A rig with "hello world" open, typed after a tap of `tool` at 1 s.
+    fn tapped_hello(tool: ToolType) -> ImeRig {
+        let mut rig = ImeRig::new(true);
+        rig.tap(tool, ImeRig::TEXT_POS, 1_000);
+        "hello world".chars().for_each(|ch| rig.type_char(ch));
+        rig.settle();
+        rig
+    }
+
+    #[test]
+    fn pen_and_finger_double_tap_select_the_word() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            let mut rig = tapped_hello(tool);
+            let pos = hello_col(&rig, 7.0);
+
+            for (time_ms, want) in [
+                (3_000, None),
+                (3_200, Some("world")),
+                (3_400, Some("hello world")),
+            ] {
+                rig.tap(tool, pos, time_ms);
+                assert_eq!(selected_text(&rig), want, "{tool:?} at {time_ms}");
+            }
+
+            // 11 dp apart is still one place for a tap.
+            rig.tap(tool, pos, 5_000);
+            rig.tap(tool, pos + Vec2::new(11.0, 0.0), 5_200);
+            assert_eq!(selected_text(&rig), Some("world"), "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn taps_apart_by_time_or_place_are_single() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            for (dx, after_ms) in [(0.0, 401), (14.0, 200)] {
+                let mut rig = tapped_hello(tool);
+                let pos = hello_col(&rig, 7.0);
+
+                rig.tap(tool, pos, 3_000);
+                rig.tap(tool, pos + Vec2::new(dx, 0.0), 3_000 + after_ms);
+
+                assert_eq!(selected_text(&rig), None, "{tool:?}: {dx}, {after_ms}");
+                assert_eq!(rig.text(), "hello world");
+            }
         }
     }
 
