@@ -10226,6 +10226,116 @@ mod tests {
         assert_eq!(rig.platform.restarts, before + 1);
     }
 
+    /// An open text with "one two" typed in it, which is two steps.
+    fn typed_text_rig() -> ImeRig {
+        let mut rig = ImeRig::new(true);
+        open_text(&mut rig);
+        for ch in "one two".chars() {
+            rig.type_char(ch);
+        }
+        assert_eq!(rig.text(), "one two");
+        rig
+    }
+
+    /// Two fingers tap for undo, three for redo, and one frame passes.
+    /// Returns whether the view changed.
+    fn finger_tap(rig: &mut ImeRig, command: Command, notice: GestureNotice) -> bool {
+        let action = TouchAction::Command(command);
+        let changed = apply_touch_action(&mut rig.editor, &mut rig.state, action);
+        let action = TouchAction::Notice(notice);
+        apply_touch_action(&mut rig.editor, &mut rig.state, action);
+        rig.frame();
+        changed
+    }
+
+    /// T280 AC-6.
+    #[test]
+    fn dock_undo_and_redo_step_the_open_text() {
+        // Arrange: a shape in the document, which must stay.
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+        open_text(&mut rig);
+        for ch in "one two".chars() {
+            rig.type_char(ch);
+        }
+
+        // Act, Assert
+        for (kind, text) in [
+            (DockControlKind::Undo, "one "),
+            (DockControlKind::Undo, ""),
+            (DockControlKind::Undo, ""),
+            (DockControlKind::Redo, "one "),
+            (DockControlKind::Redo, "one two"),
+            (DockControlKind::Redo, "one two"),
+        ] {
+            tap_dock(&mut rig, kind);
+            assert_eq!(rig.text(), text, "{kind:?}");
+            assert_eq!(rig.editor.document().len(), 1, "{kind:?}");
+        }
+    }
+
+    /// T280 AC-6.
+    #[test]
+    fn finger_taps_undo_and_redo_the_open_text_without_a_message() {
+        // Arrange
+        let mut rig = typed_text_rig();
+
+        // Act, Assert: the text itself shows the change.
+        for (command, notice, changed, text) in [
+            (Command::Undo, GestureNotice::Undo, true, "one "),
+            (Command::Undo, GestureNotice::Undo, true, ""),
+            (Command::Undo, GestureNotice::Undo, false, ""),
+            (Command::Redo, GestureNotice::Redo, true, "one "),
+            (Command::Redo, GestureNotice::Redo, true, "one two"),
+            (Command::Redo, GestureNotice::Redo, false, "one two"),
+        ] {
+            assert_eq!(finger_tap(&mut rig, command, notice), changed, "{text:?}");
+            assert_eq!((rig.text(), said(&rig)), (text, None));
+        }
+    }
+
+    /// T280 AC-6.
+    #[test]
+    fn text_undo_restarts_the_soft_keyboard() {
+        type Step = fn(&mut ImeRig);
+        let ways: [(&str, Step, Step); 3] = [
+            ("keys", |rig| ctrl_key(rig, 'Z'), |rig| ctrl_key(rig, 'Y')),
+            (
+                "dock",
+                |rig| tap_dock(rig, DockControlKind::Undo),
+                |rig| tap_dock(rig, DockControlKind::Redo),
+            ),
+            (
+                "fingers",
+                |rig| {
+                    finger_tap(rig, Command::Undo, GestureNotice::Undo);
+                },
+                |rig| {
+                    finger_tap(rig, Command::Redo, GestureNotice::Redo);
+                },
+            ),
+        ];
+        for (way, undo, redo) in ways {
+            // Arrange
+            let mut rig = typed_text_rig();
+            let before = rig.platform.restarts;
+
+            // Act, Assert: once for each step, and not without one.
+            for (step, text, restarts) in [
+                (undo, "one ", 1),
+                (undo, "", 2),
+                (undo, "", 2),
+                (redo, "one ", 3),
+                (redo, "one two", 4),
+                (redo, "one two", 4),
+            ] {
+                step(&mut rig);
+                let seen = (rig.text(), rig.platform.restarts - before);
+                assert_eq!(seen, (text, restarts), "{way}");
+            }
+        }
+    }
+
     /// T279 AC-2.
     #[test]
     fn text_paste_replaces_the_selection_with_and_without_the_tablet_ui() {

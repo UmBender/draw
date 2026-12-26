@@ -6563,6 +6563,39 @@ mod tests {
         editor
     }
 
+    /// T280 AC-6.
+    #[test]
+    fn dock_undo_and_redo_are_enabled_by_the_open_text() {
+        // Arrange: a document with a step to undo and none to redo.
+        let state = TabletUiState::default();
+        let enabled = |editor: &Editor| {
+            [DockControlKind::Undo, DockControlKind::Redo]
+                .map(|kind| !dock_control_is_disabled(kind, editor, state))
+        };
+        let mut editor = editor_with_viewport(Vec2::new(1280.0, 800.0));
+        draw_selected_rect(
+            &mut editor,
+            Vec2::new(200.0, 320.0),
+            Vec2::new(360.0, 440.0),
+        );
+        assert_eq!(enabled(&editor), [true, false]);
+
+        // Act, Assert: only the steps of the open text count.
+        editor.apply(Command::SetTool(Tool::Text));
+        let pos = Vec2::new(700.0, 600.0);
+        editor.handle(left_down(pos));
+        editor.handle(left_up(pos));
+        assert!(editor.text_edit().is_some());
+        assert_eq!(enabled(&editor), [false, false], "nothing typed");
+        editor.handle(InputEvent::Char {
+            ch: 'a',
+            mods: Modifiers::NONE,
+        });
+        assert_eq!(enabled(&editor), [true, false], "typed");
+        editor.apply(Command::Undo);
+        assert_eq!(enabled(&editor), [false, true], "taken back");
+    }
+
     fn tex_state(ime_bottom_dp: u16, tex_symbols_open: bool) -> TabletUiState {
         TabletUiState {
             ime_bottom_dp,

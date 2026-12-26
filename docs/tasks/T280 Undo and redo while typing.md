@@ -35,7 +35,7 @@ A test marked *exists* is there today and must stay green; one marked *update* p
 changes in the `test` step.
 
 - **AC-1** — **Undo and redo.** With a text open, `Ctrl+Z` takes back the last change and `Ctrl+Shift+Z` or `Ctrl+Y` brings it back, with the caret and the selection of that moment. It replaces the rule that `Ctrl+Z` throws the edit away; an ADR amends [[ADR-T29-2 Text edit mode]].
-  - [text] `undo_restores_text_caret_and_selection`, `undo_then_redo_gives_back_the_state_before_undo` (the caret moved before the undo included), `edit_random_changes_undo_and_redo_as_a_list_of_states` (proptest: undo to the start and redo to the end visit the same states)
+  - [text] `undo_restores_text_caret_and_selection`, `undo_then_redo_gives_back_the_state_before_undo` (the caret moved before the undo included), `steps_are_not_part_of_equality`, `edit_random_changes_undo_and_redo_as_a_list_of_states` (proptest: undo to the start and redo to the end visit the same states)
   - [editor] `text_ctrl_z_takes_back_and_ctrl_shift_z_or_y_brings_back` (in a block, a shape and a cell), `text_undo_needs_the_exact_chord` (`Ctrl+Alt+Z`, `Ctrl+Shift+Y` and `Z` alone change nothing), `text_undo_ends_a_drag_that_selects`, `text_steps_are_not_written_in_a_snapshot`
   - [editor] *update*: `text_edit_mode_every_binding_types_instead_of_acting` (its `Command::Undo` arm), the test of toolbar commands whose last part says "Undo from the toolbar while editing cancels the edit instead", `text_size_memory_cancelled_edit_is_not_remembered` (see AC-4)
 - **AC-2** — **Steps.** Characters typed in a row are one step, which ends at a space, a line break, a move of the caret or another kind of change. A paste, a cut, a removed selection and a size change are one step each.
@@ -74,7 +74,8 @@ enum Run { Typing, Backspace, Delete }
 struct Steps { undo: VecDeque<Moment>, redo: VecDeque<Moment>, bytes: usize, run: Option<Run> }
 
 // TextEdit: new private field `steps: Steps`, empty in every constructor and
-// in `read_snapshot`; `write_snapshot` does not change.
+// in `read_snapshot`; `write_snapshot` does not change. `PartialEq` is written
+// by hand instead of derived: it compares every field but `steps`.
 /// Takes back the last change. Returns whether there was one.
 pub fn undo(&mut self) -> bool;
 /// Brings back the last change taken back. Returns whether there was one.
@@ -106,7 +107,8 @@ fn record(&mut self, run: Option<Run>);
 `crates/draw-core/src/core/editor.rs`
 
 ```rust
-// Editor: new private field `text_walks: u32`, 0 in both constructors, not in snapshots.
+// Editor: new private field `text_walks: u32`, 0 in both constructors, not in
+// snapshots and not compared by `PartialEq for Editor`.
 /// How many steps of open texts were taken back or brought back (ADR-T280-1).
 pub fn text_walks(&self) -> u32;
 /// Takes back (`redo` false) or brings back the last change of the open text.
@@ -143,7 +145,7 @@ fn step_text(&mut self, redo: bool) -> bool;
 ## Subtasks (one commit each)
 
 - [x] spec
-- [ ] tests
+- [x] tests
 - [ ] models
 - [ ] behaviour
 - [ ] quality
@@ -156,4 +158,7 @@ fn step_text(&mut self, redo: bool) -> bool;
 - 2026-12-26 — UNATTENDED CHOICE: the defaults of the plan are used: each step keeps the text, caret and selection before it; throwing everything away means taking back all the steps and `Esc`; steps are not in snapshots; `Ctrl+Y` also brings back, as for shapes.
 - 2026-12-26 — UNATTENDED CHOICE: `Backspace` in a row is one step, and `Delete` in a row too. AC-2 does not say it; one step for each character would make `Ctrl+Z` slow after a held key.
 - 2026-12-26 — UNATTENDED CHOICE: redo gives back the state seen when `Ctrl+Z` was pressed, so its caret is where it was then, not always after the change.
+- 2026-12-26 — Spec correction: `TextEdit` equality ignores `steps` (manual `PartialEq` over the saved fields, as `Editor` does), because the snapshot round-trip tests compare editors with an open text. Test: [text] `steps_are_not_part_of_equality`.
+- 2026-12-26 — Tests that pinned the old rule and were updated, beyond the spec's list: `text_ctrl_z_while_editing_cancels_edit` and `shape_text_ctrl_z_cancels_edit` (now `..._takes_back_the_typing`), `paste_event_then_ctrl_z_discards_the_new_block` (now `..._takes_back_the_paste`), the test after it, `text_closed_during_a_drag_ends_the_drag` (its `Ctrl+Z` case is `text_undo_ends_a_drag_that_selects`).
+- 2026-12-26 — Tests written. `draw-core` tests do not compile yet, only because `undo`, `redo`, `can_undo`, `can_redo`, `steps_bytes`, `STEPS_MAX_BYTES`, `Moment` and `text_walks` are missing; the four shell tests compile and fail. `tests/fuzz.rs` needs no change: it closes an open text before it undoes.
 - 2026-12-26 — UNATTENDED CHOICE: a finger tap that undoes a change of an open text shows no "Undone" message; the text itself shows it.
