@@ -7716,6 +7716,7 @@ mod tests {
 
     // T236: soft keyboard and TeX accessory bar.
 
+    use draw_sys::android::ime::{ImeEvent, ImeState};
     use draw_sys::platform::RawButton;
 
     /// A platform with a soft keyboard, a clipboard and queued input.
@@ -7735,9 +7736,15 @@ mod tests {
         restarts: usize,
         /// Presses of Back that wait (T245).
         backs: u32,
+        /// The keyboard state that Android keeps (T282).
+        ime: ImeState,
     }
 
     impl Platform for ImePlatform {
+        fn set_ime_selecting(&mut self, selecting: bool) {
+            self.ime.set_selecting(selecting);
+        }
+
         fn clip_info(&mut self) -> Option<ClipInfo> {
             self.infos += 1;
             self.clip
@@ -7792,10 +7799,12 @@ mod tests {
 
         fn set_ime_visible(&mut self, visible: bool) {
             self.ime_calls.push(visible);
+            self.ime.set_visible(visible);
         }
 
         fn restart_ime(&mut self) {
             self.restarts += 1;
+            self.ime.restart();
         }
 
         fn ime_inset_bottom_dp(&self) -> f32 {
@@ -7830,6 +7839,7 @@ mod tests {
                     ime_calls: Vec::new(),
                     restarts: 0,
                     backs: 0,
+                    ime: ImeState::default(),
                 },
                 collector: Collector::new(),
                 editor: Editor::new(),
@@ -7886,17 +7896,24 @@ mod tests {
             pos: Vec2,
             time_ms: u64,
         ) {
+            self.queue_pointers(action, 0, &[(tool, pos)], time_ms);
+        }
+
+        /// Queues one touch-screen event of several pointers, whose ids are
+        /// their places in `pointers`; `action_index` is the one it is about.
+        fn queue_pointers(
+            &mut self,
+            action: draw_sys::android::input::MotionAction,
+            action_index: usize,
+            pointers: &[(ToolType, Vec2)],
+            time_ms: u64,
+        ) {
             use draw_sys::android::input::PointerSample;
 
-            self.platform.batches.push(MotionBatch {
-                action,
-                action_index: 0,
-                flags: 0,
-                button_state: 0,
-                time_ms,
-                history: Vec::new(),
-                current: vec![PointerSample {
-                    pointer_id: 0,
+            let current = (0..)
+                .zip(pointers)
+                .map(|(pointer_id, &(tool, pos))| PointerSample {
+                    pointer_id,
                     tool,
                     x: pos.x,
                     y: pos.y,
@@ -7906,8 +7923,22 @@ mod tests {
                     touch_minor: 8.0,
                     tilt: 0.0,
                     orientation: 0.0,
-                }],
+                });
+            self.platform.batches.push(MotionBatch {
+                action,
+                action_index,
+                flags: 0,
+                button_state: 0,
+                time_ms,
+                history: Vec::new(),
+                current: current.collect(),
             });
+        }
+
+        /// One event of the soft keyboard, through its state, and a frame.
+        fn ime(&mut self, event: ImeEvent) {
+            self.platform.ime.apply(event, &mut self.platform.events);
+            self.frame();
         }
 
         fn click(&mut self, pos: Vec2) {
@@ -8119,6 +8150,450 @@ mod tests {
                 assert_eq!(selected_text(&rig), None, "{tool:?}: {dx}, {after_ms}");
                 assert_eq!(rig.text(), "hello world");
             }
+        }
+    }
+
+    // ---- T282 select text by touch -----------------------------------------
+
+    use crate::core::tools::text::TextEnd;
+    use crate::shell::text_selection::{self, TextHandle, TextTouch};
+    use draw_sys::android::input::MotionAction;
+
+    const FULL_TEXT_BAR: [SelectionControlKind; 4] = [
+        SelectionControlKind::Cut,
+        SelectionControlKind::Copy,
+        SelectionControlKind::Paste,
+        SelectionControlKind::SelectAll,
+    ];
+    const SHORT_TEXT_BAR: [SelectionControlKind; 2] =
+        [SelectionControlKind::Paste, SelectionControlKind::SelectAll];
+
+    /// [`tapped_hello`] with "world" selected by a double tap at 3 s.
+    fn tapped_world(tool: ToolType) -> ImeRig {
+        let mut rig = tapped_hello(tool);
+        let pos = hello_col(&rig, 7.0);
+        rig.tap(tool, pos, 3_000);
+        rig.tap(tool, pos, 3_200);
+        assert_eq!(selected_text(&rig), Some("world"), "{tool:?}");
+        rig
+    }
+
+    fn text_handles(rig: &ImeRig) -> Vec<TextHandle> {
+        let (view, shell) = (rig.editor.viewport(), &rig.state.tablet_shell);
+        let free = text_selection::free_area(view, shell.insets, &shell.ui, &rig.editor);
+        text_selection::handles(&rig.editor, free)
+    }
+
+    /// The middle of the area to touch of the handle at `end`.
+    fn handle_spot(rig: &ImeRig, end: TextEnd) -> Vec2 {
+        let handles = text_handles(rig);
+        must(handles.iter().find(|h| h.end == end), "handle")
+            .touch
+            .center()
+    }
+
+    /// The buttons of the bar of the open text, with their middles.
+    fn text_bar(rig: &ImeRig) -> Vec<(SelectionControlKind, Vec2)> {
+        let (view, shell) = (rig.editor.viewport(), &rig.state.tablet_shell);
+        let dock = tablet_ui::layout_dock(view, shell.insets, &shell.ui, &rig.editor);
+        let bar =
+            text_selection::layout_text_bar(view, shell.insets, &dock, &shell.ui, &rig.editor);
+        let controls = bar.map_or_else(Vec::new, |bar| bar.controls);
+        controls.iter().map(|c| (c.kind, c.rect.center())).collect()
+    }
+
+    fn text_bar_kinds(rig: &ImeRig) -> Vec<SelectionControlKind> {
+        text_bar(rig).into_iter().map(|(kind, _)| kind).collect()
+    }
+
+    fn tap_text_bar(rig: &mut ImeRig, kind: SelectionControlKind, time_ms: u64) {
+        let bar = text_bar(rig);
+        let (_, spot) = *must(bar.iter().find(|(k, _)| *k == kind), "text bar button");
+        rig.tap(ToolType::Finger, spot, time_ms);
+        rig.frame();
+    }
+
+    /// The middle of the caret on the screen.
+    fn caret_spot(rig: &ImeRig) -> Vec2 {
+        let [top, bottom] = must(rig.editor.text_caret(), "caret");
+        rig.editor.camera().world_to_screen((top + bottom) * 0.5)
+    }
+
+    /// The width of one column of "hello world" on the screen.
+    fn hello_step(rig: &ImeRig) -> Vec2 {
+        hello_col(rig, 1.0) - hello_col(rig, 0.0)
+    }
+
+    fn touch_drag(rig: &mut ImeRig, tool: ToolType, from: Vec2, to: Vec2, time_ms: u64) {
+        for (action, pos, after_ms) in [
+            (MotionAction::Down, from, 0),
+            (MotionAction::Move, from + (to - from) * 0.5, 20),
+            (MotionAction::Move, to, 40),
+            (MotionAction::Up, to, 60),
+        ] {
+            rig.queue_touch(action, tool, pos, time_ms + after_ms);
+            rig.frame();
+        }
+    }
+
+    /// T282 AC-1.
+    #[test]
+    fn finger_and_pen_drag_the_text_handles() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            // Arrange
+            let mut rig = tapped_world(tool);
+            let step = hello_step(&rig);
+
+            // Act / Assert: the start, the end, and the start past the end.
+            for (end, columns, want, time_ms) in [
+                (TextEnd::Start, -3.0, 3..11, 5_000),
+                (TextEnd::End, -2.0, 3..9, 7_000),
+                (TextEnd::Start, 8.0, 9..11, 9_000),
+            ] {
+                let from = handle_spot(&rig, end);
+                touch_drag(&mut rig, tool, from, from + step * columns, time_ms);
+                let selection = must(rig.editor.text_edit(), "open text").selection();
+                assert_eq!(selection, Some(want), "{tool:?} {end:?}");
+            }
+            assert_eq!(rig.text(), "hello world");
+            assert_eq!(text_handles(&rig).len(), 2);
+        }
+    }
+
+    /// T282 AC-1.
+    #[test]
+    fn tap_on_a_text_handle_keeps_the_selection() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            let mut rig = tapped_world(tool);
+
+            // Off the middle too, and twice in a row.
+            for (end, dy, time_ms) in [
+                (TextEnd::Start, 0.0, 5_000),
+                (TextEnd::Start, 0.0, 5_200),
+                (TextEnd::End, 20.0, 7_000),
+                (TextEnd::End, -20.0, 9_000),
+            ] {
+                let pos = handle_spot(&rig, end) + Vec2::new(0.0, dy);
+                rig.tap(tool, pos, time_ms);
+                assert_eq!(selected_text(&rig), Some("world"), "{tool:?} at {time_ms}");
+            }
+            assert_eq!(rig.text(), "hello world");
+        }
+    }
+
+    /// T282 AC-1.
+    #[test]
+    fn other_finger_does_not_move_a_held_handle() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            // Arrange: the start is held three columns to the left.
+            let mut rig = tapped_world(tool);
+            let step = hello_step(&rig);
+            let from = handle_spot(&rig, TextEnd::Start);
+            let held = from - step * 3.0;
+            let corner = rig.editor.camera().world_to_screen(Vec2::ZERO);
+            rig.queue_touch(MotionAction::Down, tool, from, 5_000);
+            rig.frame();
+            rig.queue_touch(MotionAction::Move, tool, held, 5_020);
+            rig.frame();
+            assert_eq!(selected_text(&rig), Some("lo world"), "{tool:?}");
+
+            // Act: another finger lands on the canvas, moves and lifts.
+            let other = Vec2::new(640.0, 300.0);
+            for (action, index, pos, time_ms) in [
+                (MotionAction::PointerDown, 1, other, 5_100),
+                (MotionAction::Move, 0, other + Vec2::new(90.0, 40.0), 5_120),
+                (MotionAction::PointerUp, 1, other, 5_140),
+            ] {
+                let pointers = [(tool, held), (ToolType::Finger, pos)];
+                rig.queue_pointers(action, index, &pointers, time_ms);
+                rig.frame();
+
+                // Assert
+                assert_eq!(selected_text(&rig), Some("lo world"), "{tool:?}");
+                let now = rig.editor.camera().world_to_screen(Vec2::ZERO);
+                assert_eq!(now, corner, "{tool:?}");
+            }
+
+            // The first one still holds it, and a later tap is a tap.
+            rig.queue_touch(MotionAction::Move, tool, held - step, 5_160);
+            rig.frame();
+            rig.queue_touch(MotionAction::Up, tool, held - step, 5_180);
+            rig.frame();
+            assert_eq!(selected_text(&rig), Some("llo world"), "{tool:?}");
+            let inside = hello_col(&rig, 5.0);
+            rig.tap(tool, inside, 7_000);
+            assert_eq!(selected_text(&rig), None, "{tool:?}");
+            assert_eq!(rig.text(), "hello world");
+        }
+    }
+
+    /// T282 AC-1.
+    #[test]
+    fn triple_tap_still_selects_the_line() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            // The columns next to the handles that the second tap brings.
+            for col in [6.0, 8.0, 10.0] {
+                let mut rig = tapped_hello(tool);
+                let pos = hello_col(&rig, col);
+
+                rig.tap(tool, pos, 3_000);
+                rig.tap(tool, pos, 3_200);
+                assert_eq!(text_handles(&rig).len(), 2);
+                rig.tap(tool, pos, 3_400);
+
+                assert_eq!(selected_text(&rig), Some("hello world"), "{tool:?} {col}");
+            }
+        }
+    }
+
+    /// T282 AC-2.
+    #[test]
+    fn text_bar_cuts_copies_pastes_and_selects_all() {
+        let mut rig = tapped_world(ToolType::Finger);
+        assert_eq!(text_bar_kinds(&rig), FULL_TEXT_BAR);
+
+        // Copy keeps the selection and closes the bar.
+        tap_text_bar(&mut rig, SelectionControlKind::Copy, 5_000);
+        assert_eq!(rig.platform.written, ["world"]);
+        assert_eq!(selected_text(&rig), Some("world"));
+        assert_eq!(text_bar_kinds(&rig), []);
+
+        // A touch of a handle brings it back for the cut.
+        let handle = handle_spot(&rig, TextEnd::End);
+        rig.tap(ToolType::Finger, handle, 7_000);
+        tap_text_bar(&mut rig, SelectionControlKind::Cut, 9_000);
+        assert_eq!(rig.platform.written, ["world", "world"]);
+        assert_eq!((rig.text(), selected_text(&rig)), ("hello ", None));
+
+        // Paste from the short bar, which it closes.
+        let caret = caret_spot(&rig);
+        rig.tap(ToolType::Finger, caret, 11_000);
+        tap_text_bar(&mut rig, SelectionControlKind::Paste, 13_000);
+        assert_eq!(rig.text(), "hello world");
+        assert_eq!(text_bar_kinds(&rig), []);
+
+        // Select all from the short bar, and paste over the selection.
+        let caret = caret_spot(&rig);
+        rig.tap(ToolType::Finger, caret, 15_000);
+        tap_text_bar(&mut rig, SelectionControlKind::SelectAll, 17_000);
+        assert_eq!(selected_text(&rig), Some("hello world"));
+        assert_eq!(text_bar_kinds(&rig), FULL_TEXT_BAR);
+        tap_text_bar(&mut rig, SelectionControlKind::Paste, 19_000);
+        assert_eq!((rig.text(), selected_text(&rig)), ("world", None));
+    }
+
+    /// T282 AC-2.
+    #[test]
+    fn text_bar_reads_the_clipboard_only_on_paste() {
+        // Arrange: text of another app waits.
+        let mut rig = tapped_hello(ToolType::Finger);
+        rig.platform.clipboard = Some("theirs".to_owned());
+        rig.platform.clip = Some(their_clip(ClipKind::Text, 5));
+
+        // Act / Assert: both bars show without a look at the clipboard.
+        let caret = caret_spot(&rig);
+        rig.tap(ToolType::Finger, caret, 3_000);
+        assert_eq!(text_bar_kinds(&rig), SHORT_TEXT_BAR);
+        tap_text_bar(&mut rig, SelectionControlKind::SelectAll, 5_000);
+        assert_eq!(text_bar_kinds(&rig), FULL_TEXT_BAR);
+        rig.settle();
+        assert_eq!((rig.platform.infos, rig.platform.reads), (0, 0));
+
+        tap_text_bar(&mut rig, SelectionControlKind::Paste, 7_000);
+        assert_eq!((rig.text(), rig.platform.reads), ("theirs", 1));
+    }
+
+    /// T282 AC-2.
+    #[test]
+    fn tap_on_the_caret_shows_and_hides_the_short_bar() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            // The tap that opened the text shows nothing.
+            let mut rig = tapped_hello(tool);
+            assert_eq!(text_bar_kinds(&rig), [], "{tool:?}");
+
+            // Act / Assert: on the caret it shows, hides and shows.
+            for (time_ms, shown) in [(3_000, true), (5_000, false), (7_000, true)] {
+                let caret = caret_spot(&rig);
+                rig.tap(tool, caret, time_ms);
+                let want: &[_] = if shown { &SHORT_TEXT_BAR } else { &[] };
+                assert_eq!(text_bar_kinds(&rig), want, "{tool:?} at {time_ms}");
+            }
+
+            // A tap that moves the caret hides it, and so does a letter.
+            let away = hello_col(&rig, 2.0);
+            rig.tap(tool, away, 9_000);
+            assert_eq!(text_bar_kinds(&rig), [], "{tool:?}");
+            let caret = caret_spot(&rig);
+            rig.tap(tool, caret, 11_000);
+            assert_eq!(text_bar_kinds(&rig), SHORT_TEXT_BAR, "{tool:?}");
+            rig.type_char('x');
+            assert_eq!(text_bar_kinds(&rig), [], "{tool:?}");
+        }
+    }
+
+    /// T282 AC-2.
+    #[test]
+    fn tap_beside_the_caret_of_an_empty_text_keeps_it_open() {
+        for tool in [ToolType::Stylus, ToolType::Finger] {
+            // Arrange
+            let mut rig = ImeRig::new(true);
+            rig.tap(tool, ImeRig::TEXT_POS, 1_000);
+            rig.settle();
+            let (line, caret) = (rig.editor.text_caret(), caret_spot(&rig));
+
+            // Act / Assert: 20 dp to a side or under it is the caret.
+            for (dx, dy, time_ms) in [(20.0, 0.0, 3_000), (-20.0, 0.0, 5_000), (0.0, 20.0, 7_000)] {
+                rig.tap(tool, caret + Vec2::new(dx, dy), time_ms);
+                assert_eq!(rig.text(), "", "{tool:?}: {dx}, {dy}");
+                assert_eq!(rig.editor.text_caret(), line, "{tool:?}: {dx}, {dy}");
+            }
+            assert_eq!(text_bar_kinds(&rig), SHORT_TEXT_BAR, "{tool:?}");
+
+            // 100 dp away is outside the text.
+            rig.tap(tool, caret + Vec2::new(-100.0, 0.0), 9_000);
+            assert_ne!(rig.editor.text_caret(), line, "{tool:?}");
+        }
+    }
+
+    /// T282 AC-2.
+    #[test]
+    fn finger_places_the_caret_with_the_select_tool() {
+        // Arrange: "abc" open in a rectangle, reached with the Select tool.
+        let mut rig = ImeRig::new(true);
+        draw_rect(&mut rig.editor);
+        rig.editor.apply(Command::SetTool(Tool::Select));
+        rig.click(Vec2::new(320.0, 390.0));
+        rig.click(Vec2::new(410.0, 390.0));
+        "abc".chars().for_each(|ch| rig.type_char(ch));
+        rig.settle();
+        assert_eq!((rig.text(), rig.editor.tool()), ("abc", Tool::Select));
+        let press = |rig: &mut ImeRig, key| {
+            let mods = Modifiers::NONE;
+            (0..3).for_each(|_| drop(send(rig, InputEvent::KeyDown { key, mods })));
+            rig.settle();
+        };
+        press(&mut rig, Key::ArrowLeft);
+        let start = caret_spot(&rig);
+        press(&mut rig, Key::ArrowRight);
+        assert_eq!(must(rig.editor.text_edit(), "open text").caret(), 3);
+
+        // Act
+        rig.tap(ToolType::Finger, start, 3_000);
+
+        // Assert
+        assert_eq!(must(rig.editor.text_edit(), "open text").caret(), 0);
+        assert_eq!(rig.text(), "abc");
+    }
+
+    /// T282 AC-3.
+    #[test]
+    fn selecting_restarts_the_keyboard_once() {
+        // Arrange
+        let mut rig = tapped_hello(ToolType::Finger);
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
+        let before = rig.platform.restarts;
+
+        // Act / Assert: once when a selection appears, not when it changes.
+        ctrl_key(&mut rig, 'A');
+        rig.settle();
+        assert_eq!(rig.platform.restarts, before + 1);
+        let from = handle_spot(&rig, TextEnd::Start);
+        let to = from + hello_step(&rig) * 3.0;
+        touch_drag(&mut rig, ToolType::Finger, from, to, 5_000);
+        assert_eq!(selected_text(&rig), Some("lo world"));
+        assert_eq!(rig.platform.restarts, before + 1);
+
+        // Gone, and then another one that grows.
+        for (key, mods, restarts) in [
+            (Key::ArrowRight, Modifiers::NONE, before + 1),
+            (Key::ArrowLeft, shift, before + 2),
+            (Key::ArrowLeft, shift, before + 2),
+        ] {
+            send(&mut rig, InputEvent::KeyDown { key, mods });
+            rig.frame();
+            assert_eq!(rig.platform.restarts, restarts, "{key:?}");
+        }
+        assert_eq!(selected_text(&rig), Some("ld"));
+    }
+
+    /// T282 AC-3.
+    #[test]
+    fn keyboard_input_replaces_the_selection() {
+        let compose = |text: &str| ImeEvent::Compose(text.to_owned());
+        let commit = |text: &str| ImeEvent::Commit(text.to_owned());
+        let delete = |before, after| ImeEvent::Delete { before, after };
+
+        // "world" by a double tap, or the whole text by the keys, while the
+        // keyboard composes "world".
+        for (by_tap, kept) in [(true, "hello "), (false, "")] {
+            for (events, typed) in [
+                (vec![compose("W"), compose("Wo")], "Wo"),
+                (vec![commit("worlds ")], "worlds "),
+                (vec![compose("worl"), commit("world")], "world"),
+                (vec![delete(1, 0)], ""),
+                (vec![delete(3, 0), commit("x")], "x"),
+                (vec![delete(0, 2)], ""),
+            ] {
+                // Arrange
+                let mut rig = ImeRig::new(true);
+                rig.tap(ToolType::Finger, ImeRig::TEXT_POS, 1_000);
+                rig.ime(commit("hello "));
+                rig.ime(compose("world"));
+                rig.settle();
+                assert_eq!(rig.text(), "hello world");
+                if by_tap {
+                    let pos = hello_col(&rig, 7.0);
+                    rig.tap(ToolType::Finger, pos, 3_000);
+                    rig.tap(ToolType::Finger, pos, 3_200);
+                    assert_eq!(selected_text(&rig), Some("world"));
+                } else {
+                    ctrl_key(&mut rig, 'A');
+                    assert_eq!(selected_text(&rig), Some("hello world"));
+                }
+
+                // Act
+                let label = format!("{by_tap} {events:?}");
+                events.into_iter().for_each(|event| rig.ime(event));
+
+                // Assert
+                assert_eq!(rig.text(), format!("{kept}{typed}"), "{label}");
+                assert_eq!(selected_text(&rig), None, "{label}");
+            }
+        }
+    }
+
+    /// T282 AC-5.
+    #[test]
+    fn desktop_selection_has_no_handles_and_no_bar() {
+        // Where the tablet interface has a handle, and where it has *Cut*.
+        for on_bar in [false, true] {
+            // Arrange
+            let mut rig = ImeRig::new(false);
+            rig.click(ImeRig::TEXT_POS);
+            "hello world".chars().for_each(|ch| rig.type_char(ch));
+            let word = hello_col(&rig, 7.0);
+            rig.click(word);
+            rig.click(word);
+            assert_eq!(selected_text(&rig), Some("world"));
+            let spot = if on_bar {
+                let bar = text_bar(&rig);
+                must(bar.first(), "the place of Cut").1
+            } else {
+                handle_spot(&rig, TextEnd::Start)
+            };
+
+            // Act
+            rig.click(spot);
+
+            // Assert: a press outside the text, which closes it.
+            let selection = rig.editor.text_edit().and_then(|edit| edit.selection());
+            assert_eq!(selection, None, "bar {on_bar}");
+            assert_eq!(texts(&rig), ["hello world"], "bar {on_bar}");
+            assert!(rig.platform.written.is_empty());
+            assert_eq!(rig.state.tablet_shell.ui.text, TextTouch::default());
         }
     }
 

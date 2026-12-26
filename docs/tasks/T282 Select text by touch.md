@@ -154,7 +154,7 @@ a text is open.
 
 - [x] spec
 - [x] tests, part 1: [text], [editor], [touch], [back], [ime]
-- [ ] tests, part 2: [app] (see *Log*)
+- [x] tests, part 2: [app] (see *Log*)
 - [ ] models
 - [ ] behaviour
 - [ ] quality
@@ -170,4 +170,5 @@ a text is open.
 - 2026-12-26 — UNATTENDED CHOICE: *Copy* keeps the selection and closes the bar, which shows that the tap worked.
 - 2026-12-26 — UNATTENDED CHOICE: while a text is open a finger reaches it with every tool, not only with the Text tool. One finger outside the text then closes it instead of moving the view.
 - 2026-12-26 — The tests are two commits: they did not fit one session. Part 1 is formatted and read against its helpers; `draw-core` and `draw-sys` fail to compile only for the names of the spec that do not exist yet (the shell tests were not compiled). Left for part 2, before the models: the 11 [app] tests of the spec, after `taps_apart_by_time_or_place_are_single` (`ImeRig`, `tapped_hello`, `hello_col`). `ImePlatform` needs an `ImeState` that `set_ime_selecting` reaches, and `queue_touch` a second pointer. Then run `cargo fmt`.
+- 2026-12-26 — Tests, part 2: the 12 [app] tests. `ImePlatform` keeps an `ImeState`, and `ImeRig` has `queue_pointers` and `ime`. They were not compiled, because the names of the spec do not exist yet: the models step has to fix what does not compile in them, without weakening one.
 - 2026-12-26 — UNATTENDED CHOICE: a handle hangs under its line, and stands over it when the TeX bar or the keyboard leaves no room below.
