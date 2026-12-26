@@ -242,6 +242,8 @@ pub struct TabletUiState {
     pub clip: Option<draw_sys::android::clipboard::ClipInfo>,
     /// The stamp of the clip at the last copy of shapes (T261).
     pub copied_stamp: Option<i64>,
+    /// The stamp of the last clip that draw wrote from an open text (T279).
+    pub text_stamp: Option<i64>,
     /// Whether rectangles and ellipses keep their proportions (T262).
     pub keep_proportions: bool,
 }
@@ -249,7 +251,23 @@ pub struct TabletUiState {
 impl TabletUiState {
     /// What *Paste* of the insert menu gives, from the remembered clip (T261).
     fn paste_kind(&self, editor: &Editor) -> PasteKind {
-        insert_menu::paste_kind(self.clip, editor.has_copied(), self.copied_stamp)
+        self.paste_kind_of(self.clip, editor)
+    }
+
+    /// What *Paste* gives when the clipboard holds `clip`.
+    #[must_use]
+    pub fn paste_kind_of(
+        &self,
+        clip: Option<draw_sys::android::clipboard::ClipInfo>,
+        editor: &Editor,
+    ) -> PasteKind {
+        // Android labels every text of draw as its own, so the clip written
+        // from an open text must not count as the copied shapes (ADR-T279-1).
+        let clip = clip.map(|mut clip| {
+            clip.own &= Some(clip.stamp) != self.text_stamp;
+            clip
+        });
+        insert_menu::paste_kind(clip, editor.has_copied(), self.copied_stamp)
     }
 }
 

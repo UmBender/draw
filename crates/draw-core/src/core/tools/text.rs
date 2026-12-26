@@ -288,6 +288,12 @@ impl TextEdit {
         (self.fixed != self.caret).then(|| self.fixed.min(self.caret)..self.fixed.max(self.caret))
     }
 
+    /// The selected part of the text, as typed; `None` when nothing is selected.
+    #[must_use]
+    pub fn selected_text(&self) -> Option<&str> {
+        self.selection().and_then(|range| self.text.get(range))
+    }
+
     /// World boxes of the selection, placed as the glyphs are.
     #[must_use]
     pub fn selection_bands(&self) -> Vec<Aabb> {
@@ -1442,6 +1448,30 @@ mod tests {
                 assert_eq!((e.caret(), e.selection()), (caret, None), "{want:?}");
             }
         }
+    }
+
+    /// T279 AC-1.
+    #[test]
+    fn selected_text_is_the_source_between_the_ends() {
+        // "ação" is bytes 0 to 6, the formula 7 to 20.
+        const SOURCE: &str = "ação\n$\\frac{1}{2}$ b";
+        for (from, to, want) in [
+            (0, 6, "ação"),
+            (1, 3, "ç"),
+            (3, 8, "ão\n$"),
+            (7, 20, "$\\frac{1}{2}$"),
+            (20, 22, " b"),
+            (0, 22, SOURCE),
+        ] {
+            for (fixed, caret) in [(from, to), (to, from)] {
+                let e = selecting(SOURCE, fixed, caret);
+                assert_eq!(e.selected_text(), Some(want), "{fixed} to {caret}");
+            }
+        }
+
+        // Nothing is selected.
+        assert_eq!(edit(SOURCE, 3).selected_text(), None);
+        assert_eq!(edit("", 0).selected_text(), None);
     }
 
     #[test]

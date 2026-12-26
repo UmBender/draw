@@ -107,6 +107,9 @@ resize ([[ADR-T12-1 Blocking event loop with cached frame]]). Per woken frame:
    ([[ADR-T29-2 Text edit mode]]). `Ctrl+V` there is the one key the shell
    answers itself: it reads the system clipboard and sends
    `InputEvent::Paste` instead ([[ADR-T83-1 Paste text through an input event]]).
+   `Ctrl+C` and `Ctrl+X` there queue the selected text as
+   `Effect::Clipboard`, which the shell writes right after the event
+   ([[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]).
 3. The shell builds the document layer's key — `Editor::document_revision`,
    shape count, camera, framebuffer size, `overlay.hidden`, grid snap — and
    `shell::app::plan_redraw` compares it with the cached one

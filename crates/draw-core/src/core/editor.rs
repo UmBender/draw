@@ -48,7 +48,7 @@ use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointLis
 use crate::core::tools::navigate::{self, Pan};
 use crate::core::tools::text::{self, CaretMove, TextEdit};
 use crate::core::tools::{Overlay, Phase, Pointer, ToolCtx, ToolStates, ToolView, select};
-use crate::machine::{Effect, Gesture, Modal, Pages, Stage, View};
+use crate::machine::{ClipboardOp, Effect, Gesture, Modal, Pages, Stage, View};
 
 /// Stroke widths offered by `[` / `]`, in screen pixels, ascending.
 pub const WIDTH_LADDER_PX: [f32; 10] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0];
@@ -2726,6 +2726,7 @@ impl Editor {
             Key::Escape => return self.finish_text(),
             Key::Enter if mods.ctrl => return self.finish_text(),
             Key::Z if mods == ctrl_only => return self.cancel_text(),
+            Key::C | Key::X if mods == ctrl_only => return self.copy_open_text(key == Key::X),
             // ADR-T31-1: Tab and Enter walk the cells of a grid.
             Key::Tab | Key::Enter if in_cell && (mods == Modifiers::NONE || mods == shift_only) => {
                 let step = match (key, mods.shift) {
@@ -2763,6 +2764,20 @@ impl Editor {
             _ => return false,
         };
         edit.go(to, mods.shift)
+    }
+
+    /// Asks for the selected text on the clipboard, and with `cut` removes it.
+    /// Returns whether the view changed.
+    fn copy_open_text(&mut self, cut: bool) -> bool {
+        let Some(edit) = &mut self.tools.text.edit else {
+            return false;
+        };
+        let Some(text) = edit.selected_text().map(str::to_owned) else {
+            return false;
+        };
+        self.effects
+            .push(Effect::Clipboard(ClipboardOp::Write(text)));
+        cut && edit.delete()
     }
 
     /// Ends the open text block, committing it as one undo step: a new
@@ -8726,6 +8741,7 @@ mod tests {
         use proptest::prelude::*;
 
         use super::*;
+        use crate::machine::ClipboardOp;
 
         const CTRL_SHIFT: Modifiers = Modifiers {
             shift: true,
@@ -9098,6 +9114,115 @@ mod tests {
             assert!(key_with(&mut ed, Key::A, CTRL));
             assert!(!key_with(&mut ed, Key::A, CTRL), "all selected already");
             assert!(!key_with(&mut ed, Key::ArrowRight, SHIFT), "at the end");
+        }
+
+        // T279 AC-1
+
+        /// The effect that puts `text` on the system clipboard.
+        fn write(text: &str) -> Effect {
+            Effect::Clipboard(ClipboardOp::Write(text.to_owned()))
+        }
+
+        #[test]
+        fn text_ctrl_c_and_x_write_the_selection_to_the_clipboard() {
+            for (name, shapes) in [
+                ("block", vec![]),
+                ("shape", vec![rect(0.0, 0.0, 200.0, 100.0)]),
+                ("cell", vec![grid(0.0, 0.0, 400.0, 200.0, 2, 2)]),
+            ] {
+                // Arrange: " é" is selected.
+                let hosted = !shapes.is_empty();
+                let mut ed = shape_text_editor(shapes, Tool::Text);
+                place(&mut ed, 100.0, 50.0, "açb é");
+                assert_eq!(editing_host(&ed).is_some(), hosted, "{name}");
+                key_with(&mut ed, Key::ArrowLeft, SHIFT);
+                key_with(&mut ed, Key::ArrowLeft, SHIFT);
+                ed.take_effects();
+
+                // Act / Assert: a copy changes nothing on the screen.
+                assert!(!key_with(&mut ed, Key::C, CTRL), "{name}");
+                assert_eq!(ed.take_effects(), [write(" é")], "{name}");
+                assert_eq!(editing(&ed).as_deref(), Some("açb é"), "{name}");
+                assert_eq!((selected(&ed), caret(&ed)), (Some(4..7), Some(4)));
+
+                // Act / Assert: a cut removes the text.
+                assert!(key_with(&mut ed, Key::X, CTRL), "{name}");
+                assert_eq!(ed.take_effects(), [write(" é")], "{name}");
+                assert_eq!(editing(&ed).as_deref(), Some("açb"), "{name}");
+                assert_eq!((selected(&ed), caret(&ed)), (None, Some(4)), "{name}");
+            }
+
+            // A line break is part of the text.
+            let mut ed = two_lines();
+            key_with(&mut ed, Key::A, CTRL);
+            assert!(key_with(&mut ed, Key::X, CTRL));
+            assert_eq!(ed.take_effects(), [write("one two\nsix")]);
+            assert_eq!(editing(&ed).as_deref(), Some(""));
+        }
+
+        #[test]
+        fn text_ctrl_c_and_x_without_a_selection_do_nothing() {
+            // Arrange: the open text belongs to a selected shape.
+            let mut ed = shape_text_editor(vec![rect(0.0, 0.0, 200.0, 100.0)], Tool::Select);
+            click(&mut ed, 0.0, 50.0);
+            click(&mut ed, 100.0, 50.0);
+            typed(&mut ed, "abc");
+            assert_eq!(ed.selection().len(), 1);
+            ed.take_effects();
+
+            for pressed in [Key::C, Key::X] {
+                // Act / Assert
+                assert!(!key_with(&mut ed, pressed, CTRL), "{pressed:?}");
+                assert_eq!(ed.take_effects(), [], "{pressed:?}");
+                assert_eq!(editing(&ed).as_deref(), Some("abc"), "{pressed:?}");
+                assert_eq!(caret(&ed), Some(3), "{pressed:?}");
+                assert!(!ed.has_copied(), "{pressed:?}");
+                assert_eq!(ed.document().len(), 1, "{pressed:?}");
+            }
+        }
+
+        #[test]
+        fn text_ctrl_c_and_x_leave_the_shapes_and_their_copy() {
+            // Arrange: a copied rectangle, and an open block beside it.
+            let mut ed = shape_text_editor(vec![rect(500.0, 400.0, 50.0, 50.0)], Tool::Select);
+            ed.apply(Command::SelectAll);
+            ed.apply(Command::Copy);
+            ed.apply(Command::SetTool(Tool::Text));
+            place(&mut ed, 100.0, 50.0, "abc");
+            key_with(&mut ed, Key::A, CTRL);
+            ed.take_effects();
+
+            // Act
+            key_with(&mut ed, Key::C, CTRL);
+            key_with(&mut ed, Key::X, CTRL);
+
+            // Assert: two texts, and no `Effect::Copied`.
+            assert_eq!(ed.take_effects(), [write("abc"), write("abc")]);
+            assert_eq!(ed.document().len(), 1);
+            key(&mut ed, Key::Escape);
+            assert_eq!(ed.document().len(), 1, "the blank block is dropped");
+            ed.apply(Command::Paste);
+            assert_eq!(ed.document().len(), 2, "the rectangle is still copied");
+            assert_eq!(texts(&ed), Vec::<String>::new());
+        }
+
+        #[test]
+        fn text_copy_needs_exactly_ctrl() {
+            let ctrl_alt = Modifiers { alt: true, ..CTRL };
+            for pressed in [Key::C, Key::X] {
+                for mods in [NONE, SHIFT, CTRL_SHIFT, ctrl_alt] {
+                    // Arrange
+                    let mut ed = hello();
+                    key_with(&mut ed, Key::A, CTRL);
+                    ed.take_effects();
+
+                    // Act / Assert
+                    assert!(!key_with(&mut ed, pressed, mods), "{pressed:?} {mods:?}");
+                    assert_eq!(ed.take_effects(), [], "{pressed:?} {mods:?}");
+                    assert_eq!(editing(&ed).as_deref(), Some("hello world"));
+                    assert_eq!(selected(&ed), Some(0..11), "{pressed:?} {mods:?}");
+                }
+            }
         }
 
         // AC-6

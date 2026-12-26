@@ -13,7 +13,8 @@ While a block is open every key types; only these act:
 | `Shift` + a move, drag, `Shift` + click | Select | `Ctrl+A` | Select all the text |
 | `Backspace` / `Delete` | Delete a character or the selection | `Ctrl+Backspace` / `Ctrl+Delete` | Delete a word |
 | Click outside | Finish | Typing over a selection | Replaces it |
-| `Ctrl+]` / `Ctrl+[` | Bigger / smaller text | `Ctrl+V` | Paste text from the system clipboard |
+| `Ctrl+C` / `Ctrl+X` | Copy / cut the selected text | `Ctrl+V` | Paste text from the system clipboard |
+| `Ctrl+]` / `Ctrl+[` | Bigger / smaller text | | |
 
 Edit a block again with the Text tool (click it) or Select (double-click
 it). Its size starts from `[` / `]` and its colour from `1`–`6` when you
