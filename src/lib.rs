@@ -16,8 +16,9 @@ pub use draw_core::theme;
 pub mod shell;
 
 /// Android `NativeActivity` entry point invoked by `draw-sys` once the first
-/// `ANativeWindow` EGL surface is active.
-#[cfg(target_os = "android")]
+/// `ANativeWindow` EGL surface is active. The feature `library` leaves it to
+/// the app that depends on this crate (ADR-T277-1).
+#[cfg(all(target_os = "android", not(feature = "library")))]
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "Rust" fn __draw_android_main(platform: draw_sys::android::AndroidPlatform) {
