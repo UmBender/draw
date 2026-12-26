@@ -1790,3 +1790,30 @@ fn android_manifest_requests_no_permissions() {
         }
     }
 }
+
+/// T277 AC-1: another app that depends on draw defines the entry itself.
+#[test]
+fn android_entry_is_left_to_the_app_with_the_library_feature() {
+    // Arrange
+    let manifest = read("Cargo.toml");
+    let source = read("src/lib.rs");
+
+    // Act
+    let features = toml_section(&manifest, "features");
+    let before_entry = source
+        .split("pub extern \"Rust\" fn __draw_android_main")
+        .next()
+        .unwrap_or_default();
+    let gate = before_entry
+        .lines()
+        .rev()
+        .find(|line| line.starts_with("#[cfg("));
+
+    // Assert
+    assert!(features.contains(&"library = []"), "{features:?}");
+    assert!(features.contains(&"default = []"), "{features:?}");
+    assert_eq!(
+        gate,
+        Some("#[cfg(all(target_os = \"android\", not(feature = \"library\")))]")
+    );
+}
