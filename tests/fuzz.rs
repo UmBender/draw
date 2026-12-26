@@ -2350,8 +2350,26 @@ fn snapshot_round_trip(editor: &Editor) -> Result<Editor, TestCaseError> {
     Ok(loaded)
 }
 
+/// Which block, shape or cell the open text belongs to.
+fn open_text_of(editor: &Editor) -> Option<String> {
+    editor
+        .text_edit()
+        .map(|edit| format!("{:?} {:?} {:?}", edit.origin, edit.target(), edit.host()))
+}
+
+/// Whether `event` takes back or brings back a change in an open text.
+fn steps_a_text(event: &InputEvent) -> bool {
+    let InputEvent::KeyDown { key, mods } = event else {
+        return false;
+    };
+    mods.ctrl && !mods.alt && (*key == Key::Z || (*key == Key::Y && !mods.shift))
+}
+
 /// T74 AC-1: runs `session[..cut]`, round-trips the state, then feeds
-/// the rest to both editors and compares them after every event.
+/// the rest to both editors and compares them after every event. The undo
+/// steps of an open text are not saved (ADR-T280-1), so the loaded editor
+/// has none, and neither editor gets an undo or redo key while the text
+/// that was open at the cut stays open.
 fn check_snapshot_continues_equal(
     session: &[InputEvent],
     cut: prop::sample::Index,
@@ -2362,7 +2380,18 @@ fn check_snapshot_continues_equal(
     let mut editor = run_session_on(start, head)?;
     let mut loaded = snapshot_round_trip(&editor)?;
     prop_assert!(loaded == editor, "loaded state differs at {}", cut);
+    let mut open_at_cut = open_text_of(&loaded);
+    if let Some(edit) = loaded.text_edit() {
+        prop_assert!(!edit.can_undo() && !edit.can_redo(), "steps were loaded");
+    }
     for (i, event) in tail.iter().enumerate() {
+        if open_at_cut.is_some() {
+            if open_text_of(&loaded) != open_at_cut {
+                open_at_cut = None;
+            } else if steps_a_text(event) {
+                continue;
+            }
+        }
         editor.handle(event.clone());
         loaded.handle(event.clone());
         prop_assert!(

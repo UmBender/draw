@@ -82,7 +82,7 @@ const EXTRA_ROWS: &[(Topic, &str, &str)] = &[
         "Temporary eraser, from any tool",
     ),
     (Topic::TypingText, "Esc, Ctrl+Enter", "Finish the block"),
-    (Topic::TypingText, "Ctrl+Z", "Cancel the block"),
+    (Topic::TypingText, "Ctrl+Z, Ctrl+Y", "Undo / redo typing"),
     (Topic::TypingText, "Enter", "New line"),
     (Topic::TypingText, "Tab", "Four spaces"),
     (Topic::TypingText, "Arrows, Home, End", "Move the cursor"),

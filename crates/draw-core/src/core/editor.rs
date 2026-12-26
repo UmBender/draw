@@ -291,6 +291,9 @@ pub struct Editor {
     page_log: PageLog,
     /// The stamp of the current page's content (T251). Not saved state.
     stamp: PageStamp,
+    /// How many steps of open texts were taken back or brought back
+    /// (ADR-T280-1). Not saved state.
+    text_walks: u32,
 }
 
 impl Default for Editor {
@@ -589,6 +592,7 @@ impl Editor {
             modal: Modal::default(),
             page_log: PageLog::default(),
             stamp: PageStamp::next(),
+            text_walks: 0,
         })
     }
 
@@ -622,6 +626,7 @@ impl Editor {
             modal: Modal::default(),
             page_log: PageLog::default(),
             stamp: PageStamp::next(),
+            text_walks: 0,
         }
     }
 
@@ -1516,7 +1521,8 @@ impl Editor {
     /// Executes `command`. Returns whether the view needs a redraw.
     ///
     /// An open text block is committed first, except that
-    /// [`Command::Undo`] cancels it instead (ADR-T29-2) and
+    /// [`Command::Undo`] and [`Command::Redo`] step through its changes
+    /// instead (ADR-T280-1) and
     /// [`Command::ExportView`] and [`Command::ExportSvg`] leave it alone
     /// (ADR-T92-2, ADR-T114-2). Nothing runs
     /// under the open command palette (ADR-T111-1).
@@ -1525,8 +1531,8 @@ impl Editor {
             return false;
         }
         if self.tools.text.edit.is_some() {
-            if command == Command::Undo {
-                return self.cancel_text();
+            if matches!(command, Command::Undo | Command::Redo) {
+                return self.step_text(command == Command::Redo);
             }
             // `Esc` during a drag that selects ends the drag only.
             if command == Command::Cancel && matches!(self.gesture, Some(Gesture::SelectText(_))) {
@@ -2308,13 +2314,19 @@ impl Editor {
     /// Whether there is an action to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.page_log.can_undo() || self.history.can_undo()
+        self.text_edit().map_or_else(
+            || self.page_log.can_undo() || self.history.can_undo(),
+            TextEdit::can_undo,
+        )
     }
 
     /// Whether there is an action to redo.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.page_log.can_redo() || self.history.can_redo()
+        self.text_edit().map_or_else(
+            || self.page_log.can_redo() || self.history.can_redo(),
+            TextEdit::can_redo,
+        )
     }
 
     /// Estimated heap bytes held by the undo history (ADR-T49-1) and the
@@ -2436,6 +2448,27 @@ impl Editor {
             .edit
             .as_mut()
             .is_some_and(|edit| edit.extend_to(world))
+    }
+
+    /// How many steps of open texts were taken back or brought back
+    /// (ADR-T280-1).
+    #[must_use]
+    pub fn text_walks(&self) -> u32 {
+        self.text_walks
+    }
+
+    /// Takes back (`redo` false) or brings back the last change of the open
+    /// text. Returns whether the view changed.
+    fn step_text(&mut self, redo: bool) -> bool {
+        let Some(edit) = &mut self.tools.text.edit else {
+            return false;
+        };
+        let stepped = if redo { edit.redo() } else { edit.undo() };
+        if stepped {
+            self.end_text_selection_drag();
+            self.text_walks = self.text_walks.wrapping_add(1);
+        }
+        stepped
     }
 
     /// Drops a drag that selects in the open text, which is going away.
@@ -2718,6 +2751,10 @@ impl Editor {
             shift: true,
             ..Modifiers::NONE
         };
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..ctrl_only
+        };
         let in_cell = self
             .text_edit()
             .and_then(TextEdit::host)
@@ -2725,7 +2762,9 @@ impl Editor {
         match key {
             Key::Escape => return self.finish_text(),
             Key::Enter if mods.ctrl => return self.finish_text(),
-            Key::Z if mods == ctrl_only => return self.cancel_text(),
+            Key::Z if mods == ctrl_only => return self.step_text(false),
+            Key::Z if mods == ctrl_shift => return self.step_text(true),
+            Key::Y if mods == ctrl_only => return self.step_text(true),
             Key::C | Key::X if mods == ctrl_only => return self.copy_open_text(key == Key::X),
             // ADR-T31-1: Tab and Enter walk the cells of a grid.
             Key::Tab | Key::Enter if in_cell && (mods == Modifiers::NONE || mods == shift_only) => {
@@ -5431,9 +5470,7 @@ mod tests {
                     continue;
                 }
                 Command::Undo => {
-                    assert!(ed.document().is_empty(), "{label}: Ctrl+Z cancels");
-                    assert!(ed.text_edit().is_none(), "{label}");
-                    continue;
+                    assert_eq!(editing(&ed).as_deref(), Some(""), "{label}: one step");
                 }
                 _ => {}
             }
@@ -5784,7 +5821,7 @@ mod tests {
     }
 
     #[test]
-    fn text_ctrl_z_while_editing_cancels_edit() {
+    fn text_ctrl_z_while_editing_takes_back_the_typing() {
         // Arrange
         let mut ed = text_editor();
         place(&mut ed, 100.0, 100.0, "abc");
@@ -5795,17 +5832,16 @@ mod tests {
         // Act
         assert!(key_with(&mut ed, Key::Z, CTRL));
 
-        // Assert: the old text is back and the next undo removes the block.
-        assert!(ed.text_edit().is_none());
+        // Assert: the old text is back, still open, and stays there.
+        assert_eq!(editing(&ed).as_deref(), Some("abc"));
+        assert!(!key_with(&mut ed, Key::Z, CTRL));
+        assert_eq!(editing(&ed).as_deref(), Some("abc"));
+
+        // Closed, the next undo removes the block.
+        key(&mut ed, Key::Escape);
         assert_eq!(texts(&ed), ["abc"]);
         key_with(&mut ed, Key::Z, CTRL);
         assert!(ed.document().is_empty());
-
-        // A new block vanishes.
-        place(&mut ed, 300.0, 100.0, "q");
-        key_with(&mut ed, Key::Z, CTRL);
-        assert!(ed.document().is_empty());
-        assert!(ed.text_edit().is_none());
     }
 
     #[test]
@@ -5853,10 +5889,12 @@ mod tests {
         assert!(ed.text_edit().is_none());
         assert_eq!(texts(&ed), ["abc"]);
 
-        // Undo from the toolbar while editing cancels the edit instead.
+        // Undo and redo from the toolbar act on the open text instead.
         place(&mut ed, 300.0, 100.0, "zz");
         assert!(ed.apply(Command::Undo));
-        assert!(ed.text_edit().is_none());
+        assert_eq!(editing(&ed).as_deref(), Some(""));
+        assert!(ed.apply(Command::Redo));
+        assert_eq!(editing(&ed).as_deref(), Some("zz"));
         assert_eq!(texts(&ed), ["abc"]);
     }
 
@@ -6215,7 +6253,7 @@ mod tests {
     }
 
     #[test]
-    fn shape_text_ctrl_z_cancels_edit() {
+    fn shape_text_ctrl_z_takes_back_the_typing() {
         // Arrange
         let mut ed = shape_text_editor(vec![rect(0.0, 0.0, 200.0, 100.0)], Tool::Text);
         place(&mut ed, 100.0, 50.0, "x");
@@ -6226,7 +6264,8 @@ mod tests {
         assert!(key_with(&mut ed, Key::Z, CTRL));
 
         // Assert
-        assert!(ed.text_edit().is_none());
+        assert_eq!(editing(&ed).as_deref(), Some("x"));
+        key(&mut ed, Key::Escape);
         assert_eq!(slot_text(&ed, 0, TextSlot::Shape).as_deref(), Some("x"));
     }
 
@@ -7234,12 +7273,13 @@ mod tests {
 
     #[test]
     fn text_size_memory_cancelled_edit_is_not_remembered() {
-        // Arrange: grow a block, then throw the edit away.
+        // Arrange: grow a block, take the size back and finish it.
         let mut ed = text_editor();
         place(&mut ed, 100.0, 50.0, "a");
         key_with(&mut ed, Key::BracketRight, CTRL);
         key_with(&mut ed, Key::Z, CTRL);
-        assert!(ed.text_edit().is_none());
+        assert!(approx_eq(open_size(&ed), 18.0, 1e-4));
+        key(&mut ed, Key::Escape);
 
         // Act
         place(&mut ed, 100.0, 300.0, "b");
@@ -7247,8 +7287,9 @@ mod tests {
 
         // Assert: the width rule, 18 px.
         let sizes = block_sizes(&ed);
-        assert_eq!(sizes.len(), 1);
+        assert_eq!(sizes.len(), 2);
         assert!(approx_eq(sizes[0], 18.0, 1e-4), "{sizes:?}");
+        assert!(approx_eq(sizes[1], 18.0, 1e-4), "{sizes:?}");
     }
 
     #[test]
@@ -7726,18 +7767,18 @@ mod tests {
     }
 
     #[test]
-    fn paste_event_then_ctrl_z_discards_the_new_block() {
+    fn paste_event_then_ctrl_z_takes_back_the_paste() {
         // Arrange
         let mut ed = text_editor();
         place(&mut ed, 100.0, 100.0, "ab");
         paste_text(&mut ed, "cd");
 
         // Act
-        let cancelled = key_with(&mut ed, Key::Z, CTRL);
+        let undone = key_with(&mut ed, Key::Z, CTRL);
 
         // Assert
-        assert!(cancelled);
-        assert!(ed.text_edit().is_none());
+        assert!(undone);
+        assert_eq!(editing(&ed).as_deref(), Some("ab"));
         assert!(ed.document().is_empty());
         assert_eq!(ed.history.undo_len(), 0);
     }
@@ -7756,7 +7797,8 @@ mod tests {
         key_with(&mut ed, Key::Z, CTRL);
 
         // Assert
-        assert!(ed.text_edit().is_none());
+        assert_eq!(editing(&ed).as_deref(), Some("ab"));
+        key(&mut ed, Key::Escape);
         assert_eq!(texts(&ed), ["ab"]);
     }
 
@@ -8733,6 +8775,285 @@ mod tests {
         assert_eq!(filled_cells(&loaded, id), [(0, 0), (1, 0), (2, 0)]);
     }
 
+    // ---- T280 undo and redo while typing ------------------------------------
+
+    mod text_undo {
+        use super::*;
+
+        const CTRL_SHIFT: Modifiers = Modifiers {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        };
+
+        fn undo(ed: &mut Editor) -> bool {
+            key_with(ed, Key::Z, CTRL)
+        }
+
+        /// The open text, its fixed end and its caret.
+        fn seen(ed: &Editor) -> (&str, usize, usize) {
+            let Some(edit) = ed.text_edit() else {
+                panic!("a text is open");
+            };
+            let caret = edit.caret();
+            let fixed = edit.selection().map_or(caret, |range| {
+                if range.start == caret {
+                    range.end
+                } else {
+                    range.start
+                }
+            });
+            (edit.text(), fixed, caret)
+        }
+
+        /// A block "abc" in the document, one step to undo and one to redo.
+        fn with_history() -> Editor {
+            let mut ed = text_editor();
+            for (y, text) in [(50.0, "abc"), (400.0, "def")] {
+                place(&mut ed, 100.0, y, text);
+                key(&mut ed, Key::Escape);
+            }
+            assert!(ed.apply(Command::Undo));
+            assert!(ed.can_undo() && ed.can_redo());
+            ed
+        }
+
+        // AC-1
+
+        #[test]
+        fn text_ctrl_z_takes_back_and_ctrl_shift_z_or_y_brings_back() {
+            for (name, shapes) in [
+                ("block", vec![]),
+                ("shape", vec![rect(0.0, 0.0, 200.0, 100.0)]),
+                ("cell", vec![grid(0.0, 0.0, 400.0, 200.0, 2, 2)]),
+            ] {
+                // Arrange: "o" is replaced by "x".
+                let hosted = !shapes.is_empty();
+                let mut ed = shape_text_editor(shapes, Tool::Text);
+                place(&mut ed, 100.0, 50.0, "one two");
+                assert_eq!(editing_host(&ed).is_some(), hosted, "{name}");
+                key_with(&mut ed, Key::ArrowLeft, SHIFT);
+                typed(&mut ed, "x");
+                let revision = ed.document_revision();
+
+                // Act / Assert: by each key and by the commands.
+                for (key, mods) in [(Key::Z, CTRL_SHIFT), (Key::Y, CTRL)] {
+                    assert!(undo(&mut ed), "{name}");
+                    assert_eq!(seen(&ed), ("one two", 7, 6), "{name}");
+                    assert!(key_with(&mut ed, key, mods), "{name} {key:?}");
+                    assert_eq!(seen(&ed), ("one twx", 7, 7), "{name} {key:?}");
+                }
+                assert!(ed.apply(Command::Undo), "{name}");
+                assert_eq!(seen(&ed), ("one two", 7, 6), "{name}");
+                assert!(ed.apply(Command::Redo), "{name}");
+                assert_eq!(seen(&ed), ("one twx", 7, 7), "{name}");
+                assert_eq!(ed.text_walks(), 6, "{name}");
+
+                // Assert: further back, and the document never moved.
+                assert!(undo(&mut ed) && undo(&mut ed), "{name}");
+                assert_eq!(seen(&ed), ("one ", 4, 4), "{name}");
+                assert_eq!(ed.document_revision(), revision, "{name}");
+            }
+        }
+
+        #[test]
+        fn text_undo_needs_the_exact_chord() {
+            let alt = |mods| Modifiers { alt: true, ..mods };
+            for (pressed, mods) in [
+                (Key::Z, NONE),
+                (Key::Z, SHIFT),
+                (Key::Z, alt(CTRL)),
+                (Key::Z, alt(CTRL_SHIFT)),
+                (Key::Y, NONE),
+                (Key::Y, SHIFT),
+                (Key::Y, CTRL_SHIFT),
+                (Key::Y, alt(CTRL)),
+            ] {
+                // Arrange: a step on both sides.
+                let mut ed = text_editor();
+                place(&mut ed, 100.0, 50.0, "one two");
+                undo(&mut ed);
+
+                // Act / Assert
+                assert!(!key_with(&mut ed, pressed, mods), "{pressed:?} {mods:?}");
+                assert_eq!(seen(&ed), ("one ", 4, 4), "{pressed:?} {mods:?}");
+                assert_eq!(ed.text_walks(), 1, "{pressed:?} {mods:?}");
+            }
+        }
+
+        #[test]
+        fn text_undo_ends_a_drag_that_selects() {
+            // Arrange
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "hello world");
+            down(&mut ed, PointerButton::Left, column_x(100.0, 2.0), 60.0);
+            move_to(&mut ed, column_x(100.0, 7.0), 60.0);
+
+            // Act
+            assert!(undo(&mut ed));
+
+            // Assert: the rest of the drag does nothing.
+            assert_eq!(ed.active_gesture(), None);
+            assert!(!move_to(&mut ed, column_x(100.0, 1.0), 60.0));
+            up(&mut ed, PointerButton::Left, column_x(100.0, 1.0), 60.0);
+            assert_eq!(seen(&ed), ("hello ", 6, 6));
+
+            // Arrange: the same drag with no step to take back.
+            key(&mut ed, Key::Escape);
+            click(&mut ed, column_x(100.0, 1.0), 60.0);
+            down(&mut ed, PointerButton::Left, column_x(100.0, 2.0), 60.0);
+            move_to(&mut ed, column_x(100.0, 4.0), 60.0);
+
+            // Act / Assert: the drag goes on.
+            assert!(!undo(&mut ed));
+            assert!(ed.active_gesture().is_some());
+            assert!(move_to(&mut ed, column_x(100.0, 5.0), 60.0));
+            assert_eq!((seen(&ed).1, seen(&ed).2), (2, 5));
+        }
+
+        #[test]
+        fn text_steps_are_not_written_in_a_snapshot() {
+            // Arrange: a step on both sides.
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "one two");
+            undo(&mut ed);
+            assert!(ed.can_undo() && ed.can_redo());
+            let text = ed.snapshot().to_text();
+
+            // Act
+            let mut loaded = match Snapshot::parse(&text) {
+                Ok(snapshot) => Editor::from_snapshot(snapshot),
+                Err(err) => panic!("{err}\n{text}"),
+            };
+
+            // Assert
+            assert_eq!(loaded, ed);
+            assert_eq!(loaded.snapshot().to_text(), text);
+            assert!(!loaded.can_undo() && !loaded.can_redo());
+            assert!(!undo(&mut loaded));
+            assert_eq!(seen(&loaded), ("one ", 4, 4));
+        }
+
+        // AC-2
+
+        #[test]
+        fn text_cut_is_one_step() {
+            // Arrange
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "one two");
+            key_with(&mut ed, Key::ArrowLeft, CTRL_SHIFT);
+            assert!(key_with(&mut ed, Key::X, CTRL));
+            assert_eq!(seen(&ed), ("one ", 4, 4));
+            ed.take_effects();
+
+            // Act / Assert: the clipboard is left alone.
+            assert!(undo(&mut ed));
+            assert_eq!(seen(&ed), ("one two", 7, 4));
+            assert_eq!(ed.take_effects(), []);
+        }
+
+        // AC-3
+
+        #[test]
+        fn text_undo_without_a_step_keeps_the_text_open() {
+            // Arrange: an empty block over a document with a history.
+            let mut ed = with_history();
+            click(&mut ed, 400.0, 300.0);
+            let revision = ed.document_revision();
+
+            // Act
+            for (key, mods) in [(Key::Z, CTRL), (Key::Z, CTRL_SHIFT), (Key::Y, CTRL)] {
+                assert!(!key_with(&mut ed, key, mods), "{key:?} {mods:?}");
+            }
+            for command in [Command::Undo, Command::Redo] {
+                assert!(!ed.apply(command), "{command:?}");
+            }
+
+            // Assert
+            assert_eq!(seen(&ed), ("", 0, 0));
+            assert_eq!(ed.text_walks(), 0);
+            assert_eq!(texts(&ed), ["abc"]);
+            assert_eq!(ed.document_revision(), revision);
+            assert_eq!(ed.history.undo_len(), 1);
+        }
+
+        #[test]
+        fn can_undo_and_can_redo_answer_for_the_open_text() {
+            let can = |ed: &Editor| (ed.can_undo(), ed.can_redo());
+            let mut ed = with_history();
+
+            click(&mut ed, 400.0, 300.0);
+            assert_eq!(can(&ed), (false, false), "nothing typed");
+            typed(&mut ed, "a");
+            assert_eq!(can(&ed), (true, false), "typed");
+            undo(&mut ed);
+            assert_eq!(can(&ed), (false, true), "taken back");
+            key(&mut ed, Key::Escape);
+            assert_eq!(can(&ed), (true, true), "the document again");
+        }
+
+        #[test]
+        fn text_steps_start_empty_in_the_next_cell() {
+            // Arrange
+            let grid = grid(0.0, 0.0, 400.0, 200.0, 2, 2);
+            let mut ed = shape_text_editor(vec![grid], Tool::Text);
+            place(&mut ed, 100.0, 50.0, "ab");
+
+            // Act / Assert: the next cell, then the first one again.
+            key(&mut ed, Key::Tab);
+            assert!(!ed.can_undo() && !undo(&mut ed));
+            assert_eq!(seen(&ed), ("", 0, 0));
+            key_with(&mut ed, Key::Tab, SHIFT);
+            assert!(!ed.can_undo() && !undo(&mut ed));
+            assert_eq!(seen(&ed).0, "ab");
+        }
+
+        // AC-4
+
+        #[test]
+        fn text_finished_after_undo_is_one_document_step() {
+            // Arrange
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "ab");
+            paste_text(&mut ed, "cd");
+            undo(&mut ed);
+
+            // Act
+            key(&mut ed, Key::Escape);
+
+            // Assert
+            assert_eq!(texts(&ed), ["ab"]);
+            assert_eq!(ed.history.undo_len(), 1);
+            assert!(undo(&mut ed) && ed.document().is_empty());
+            assert!(ed.apply(Command::Redo));
+            assert_eq!(texts(&ed), ["ab"]);
+        }
+
+        #[test]
+        fn text_taken_back_to_its_start_leaves_no_document_step() {
+            // A new block.
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "abc");
+            assert!(undo(&mut ed));
+            key(&mut ed, Key::Escape);
+            assert!(ed.document().is_empty());
+            assert_eq!(ed.history.undo_len(), 0);
+
+            // A block opened again, typed in and resized.
+            place(&mut ed, 100.0, 50.0, "abc");
+            key(&mut ed, Key::Escape);
+            let revision = ed.document_revision();
+            click(&mut ed, 105.0, 60.0);
+            typed(&mut ed, "XYZ");
+            assert!(key_with(&mut ed, Key::BracketRight, CTRL));
+            assert!(undo(&mut ed) && undo(&mut ed));
+            key(&mut ed, Key::Escape);
+            assert_eq!(texts(&ed), ["abc"]);
+            assert_eq!(ed.document_revision(), revision);
+            assert_eq!(ed.history.undo_len(), 1);
+        }
+    }
+
     // ---- T278 select text in a block ----------------------------------------
 
     mod text_selection {
@@ -8964,22 +9285,20 @@ mod tests {
 
         #[test]
         fn text_closed_during_a_drag_ends_the_drag() {
-            for (pressed, mods, left) in [(Key::Escape, NONE, 1), (Key::Z, CTRL, 0)] {
-                // Arrange
-                let mut ed = hello();
-                press_col(&mut ed, 2.0);
-                move_col(&mut ed, 7.0);
+            // Arrange
+            let mut ed = hello();
+            press_col(&mut ed, 2.0);
+            move_col(&mut ed, 7.0);
 
-                // Act
-                key_with(&mut ed, pressed, mods);
+            // Act
+            key(&mut ed, Key::Escape);
 
-                // Assert: the rest of the drag does nothing.
-                assert_eq!(ed.active_gesture(), None, "{pressed:?}");
-                assert!(!move_to(&mut ed, 300.0, 300.0), "{pressed:?}");
-                up(&mut ed, PointerButton::Left, 300.0, 300.0);
-                assert_eq!(editing(&ed), None, "{pressed:?}");
-                assert_eq!(texts(&ed).len(), left, "{pressed:?}");
-            }
+            // Assert: the rest of the drag does nothing.
+            assert_eq!(ed.active_gesture(), None);
+            assert!(!move_to(&mut ed, 300.0, 300.0));
+            up(&mut ed, PointerButton::Left, 300.0, 300.0);
+            assert_eq!(editing(&ed), None);
+            assert_eq!(texts(&ed).len(), 1);
         }
 
         #[test]
@@ -9248,6 +9567,8 @@ mod tests {
                 Key::Enter,
                 Key::Tab,
                 Key::A,
+                Key::Y,
+                Key::Z,
             ]);
             let chars = prop::sample::select(vec!['a', ' ', 'β', '∑', '𝔸']);
             let pos = || (60.0f32..400.0, 30.0f32..200.0).prop_map(|(x, y)| Vec2::new(x, y));

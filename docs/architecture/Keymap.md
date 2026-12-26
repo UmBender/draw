@@ -94,7 +94,8 @@ block is open **no binding above fires**: every key types its character
 | Key | Action |
 |-----|--------|
 | `Esc`, `Ctrl+Enter` | Commit the block (one undo step) and leave |
-| `Ctrl+Z` | Cancel the edit (new block vanishes, old text stays) |
+| `Ctrl+Z` | Take back the last change of the text ([[ADR-T280-1 An open text has its own undo steps]]) |
+| `Ctrl+Shift+Z`, `Ctrl+Y` | Bring it back |
 | `Enter` | New line |
 | `Tab` | Four spaces |
 | `←` / `→` | Previous / next character |

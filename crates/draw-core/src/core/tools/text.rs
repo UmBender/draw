@@ -8,6 +8,7 @@
 //! routes typed characters and editing keys here and decides when an edit
 //! ends.
 
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use super::select::HIT_TOLERANCE_PX;
@@ -89,8 +90,61 @@ pub enum CaretMove {
     TextEnd,
 }
 
-/// A text block being edited: its text, caret and placement.
+/// Most bytes the undo steps of one open text hold (ADR-T280-1).
+pub const STEPS_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// What undo and redo give back.
 #[derive(Debug, Clone, PartialEq)]
+struct Moment {
+    text: String,
+    caret: usize,
+    fixed: usize,
+    size: f32,
+    resized: bool,
+}
+
+impl Moment {
+    /// Bytes this state counts for against [`STEPS_MAX_BYTES`].
+    fn bytes(&self) -> usize {
+        self.text.len() + size_of::<Self>()
+    }
+}
+
+/// A run of changes that joins in one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Typing,
+    Backspace,
+    Delete,
+}
+
+/// The steps of an open text.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Steps {
+    /// States to take back, the oldest at the front.
+    undo: VecDeque<Moment>,
+    /// States to bring back, the oldest at the front.
+    redo: VecDeque<Moment>,
+    /// Bytes of both.
+    bytes: usize,
+    /// The run the next change may join.
+    run: Option<Run>,
+}
+
+impl Steps {
+    /// Drops the oldest states until both queues fit [`STEPS_MAX_BYTES`].
+    fn trim(&mut self) {
+        while self.bytes > STEPS_MAX_BYTES {
+            let Some(moment) = self.undo.pop_front().or_else(|| self.redo.pop_front()) else {
+                break;
+            };
+            self.bytes -= moment.bytes();
+        }
+    }
+}
+
+/// A text block being edited: its text, caret and placement.
+#[derive(Debug, Clone)]
 pub struct TextEdit {
     /// Top-left corner of the block, world units.
     pub origin: Vec2,
@@ -111,6 +165,33 @@ pub struct TextEdit {
     fixed: usize,
     /// `Ctrl+[` / `Ctrl+]` changed the size during this edit (ADR-T37-1).
     resized: bool,
+    /// The undo steps of this edit; not saved and not compared (ADR-T280-1).
+    steps: Steps,
+}
+
+impl PartialEq for TextEdit {
+    /// Compares the saved state: every field but the undo steps.
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            origin,
+            size,
+            style,
+            anchor,
+            text,
+            caret,
+            fixed,
+            resized,
+            steps: _,
+        } = self;
+        *origin == other.origin
+            && *size == other.size
+            && *style == other.style
+            && *anchor == other.anchor
+            && *text == other.text
+            && *caret == other.caret
+            && *fixed == other.fixed
+            && *resized == other.resized
+    }
 }
 
 impl TextEdit {
@@ -126,6 +207,7 @@ impl TextEdit {
             caret: 0,
             fixed: 0,
             resized: false,
+            steps: Steps::default(),
         }
     }
 
@@ -160,6 +242,7 @@ impl TextEdit {
             fixed: text.len(),
             text,
             resized: false,
+            steps: Steps::default(),
         })
     }
 
@@ -185,6 +268,7 @@ impl TextEdit {
             caret: 0,
             fixed: 0,
             resized: false,
+            steps: Steps::default(),
         };
         edit.set_caret_at(at);
         Some(edit)
@@ -272,14 +356,18 @@ impl TextEdit {
     /// Moves the caret to byte `index`, snapped back to a `char` boundary
     /// and clamped to the text.
     pub fn set_caret(&mut self, index: usize) {
+        let before = (self.caret, self.fixed);
         self.caret = text_layout::floor_boundary(&self.text, index);
         self.fixed = self.caret;
+        self.end_run_if_moved(before);
     }
 
     /// Moves the caret to the cell boundary nearest to world point `p`.
     pub fn set_caret_at(&mut self, p: Vec2) {
+        let before = (self.caret, self.fixed);
         self.extend_to(p);
         self.fixed = self.caret;
+        self.end_run_if_moved(before);
     }
 
     /// The selected bytes, in order; `None` when nothing is selected.
@@ -316,7 +404,7 @@ impl TextEdit {
         if !extend {
             self.fixed = self.caret;
         }
-        (self.caret, self.fixed) != before
+        self.end_run_if_moved(before)
     }
 
     /// Where the caret lands after `to`; where it is if it cannot move.
@@ -350,7 +438,7 @@ impl TextEdit {
     pub fn select_all(&mut self) -> bool {
         let before = (self.caret, self.fixed);
         (self.fixed, self.caret) = (0, self.text.len());
-        (self.caret, self.fixed) != before
+        self.end_run_if_moved(before)
     }
 
     /// Takes the caret to the cell boundary nearest to world point `p` and
@@ -358,8 +446,18 @@ impl TextEdit {
     pub fn extend_to(&mut self, p: Vec2) -> bool {
         let (origin, size) = self.placed();
         let caret = text_layout::caret_from_point(origin, &self.text, size, p);
-        let moved = caret != self.caret;
+        let before = (self.caret, self.fixed);
         self.caret = caret;
+        self.end_run_if_moved(before)
+    }
+
+    /// Ends the open run when the caret or the fixed end is not where
+    /// `before` has them. Returns whether that is so.
+    fn end_run_if_moved(&mut self, before: (usize, usize)) -> bool {
+        let moved = (self.caret, self.fixed) != before;
+        if moved {
+            self.steps.run = None;
+        }
         moved
     }
 
@@ -367,14 +465,25 @@ impl TextEdit {
     /// (`forward`) or before the caret. Returns whether anything was
     /// removed.
     pub fn delete_word(&mut self, forward: bool) -> bool {
-        if self.remove_selection() {
-            return true;
+        if self.selection().is_some() {
+            self.record(None);
+            return self.remove_selection();
         }
         let range = if forward {
             self.caret..text_layout::word_end_after(&self.text, self.caret)
         } else {
             text_layout::word_start_before(&self.text, self.caret)..self.caret
         };
+        self.remove_as(range, None)
+    }
+
+    /// [`TextEdit::remove`] as a change that can be taken back, joining
+    /// `run`.
+    fn remove_as(&mut self, range: Range<usize>, run: Option<Run>) -> bool {
+        if range.is_empty() {
+            return false;
+        }
+        self.record(run);
         self.remove(range)
     }
 
@@ -407,14 +516,20 @@ impl TextEdit {
     /// Inserts `ch` in place of the selection, or at the caret, and moves
     /// past it. Returns `true`.
     pub fn insert(&mut self, ch: char) -> bool {
+        self.record(Some(Run::Typing));
         self.type_str(ch.encode_utf8(&mut [0; 4]));
+        if ch.is_whitespace() {
+            self.steps.run = None;
+        }
         true
     }
 
     /// Inserts [`TAB_SPACES`] spaces as [`TextEdit::insert`] does. Returns
     /// `true`.
     pub fn tab(&mut self) -> bool {
+        self.record(Some(Run::Typing));
         self.type_str(&" ".repeat(TAB_SPACES));
+        self.steps.run = None;
         true
     }
 
@@ -428,6 +543,7 @@ impl TextEdit {
         if cleaned.is_empty() {
             return false;
         }
+        self.record(None);
         self.type_str(&cleaned);
         true
     }
@@ -435,13 +551,23 @@ impl TextEdit {
     /// Removes the selection, or else the `char` before the caret. Returns
     /// whether anything was removed.
     pub fn backspace(&mut self) -> bool {
-        self.remove_selection() || (self.left() && self.delete())
+        if self.selection().is_some() {
+            self.record(None);
+            return self.remove_selection();
+        }
+        let range = self.target_of(CaretMove::Left)..self.caret;
+        self.remove_as(range, Some(Run::Backspace))
     }
 
     /// Removes the selection, or else the `char` after the caret. Returns
     /// whether anything was removed.
     pub fn delete(&mut self) -> bool {
-        self.remove_selection() || self.remove(self.caret..self.target_of(CaretMove::Right))
+        if self.selection().is_some() {
+            self.record(None);
+            return self.remove_selection();
+        }
+        let range = self.caret..self.target_of(CaretMove::Right);
+        self.remove_as(range, Some(Run::Delete))
     }
 
     /// Moves the caret one `char` back. Returns whether anything changed.
@@ -498,6 +624,7 @@ impl TextEdit {
             ladder.rev().find(|&rung| rung < px - eps)
         };
         next.is_some_and(|rung| {
+            self.record(None);
             self.size = rung / zoom;
             self.resized = true;
             true
@@ -508,6 +635,96 @@ impl TextEdit {
     #[must_use]
     pub fn resized(&self) -> bool {
         self.resized
+    }
+
+    /// Takes back the last change. Returns whether there was one.
+    pub fn undo(&mut self) -> bool {
+        self.walk(false)
+    }
+
+    /// Brings back the last change taken back. Returns whether there was one.
+    pub fn redo(&mut self) -> bool {
+        self.walk(true)
+    }
+
+    /// Restores the newest state of one queue (`redo` picks the one to bring
+    /// back) and keeps the present one in the other. Returns whether there
+    /// was a state.
+    fn walk(&mut self, redo: bool) -> bool {
+        let from = if redo {
+            &mut self.steps.redo
+        } else {
+            &mut self.steps.undo
+        };
+        let Some(then) = from.pop_back() else {
+            return false;
+        };
+        let now = self.moment();
+        self.steps.bytes = self.steps.bytes - then.bytes() + now.bytes();
+        let to = if redo {
+            &mut self.steps.undo
+        } else {
+            &mut self.steps.redo
+        };
+        to.push_back(now);
+        let Moment {
+            text,
+            caret,
+            fixed,
+            size,
+            resized,
+        } = then;
+        self.text = text;
+        self.caret = caret;
+        self.fixed = fixed;
+        self.size = size;
+        self.resized = resized;
+        self.steps.run = None;
+        self.steps.trim();
+        true
+    }
+
+    /// Whether there is a change to take back.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.steps.undo.is_empty()
+    }
+
+    /// Whether there is a change to bring back.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.steps.redo.is_empty()
+    }
+
+    /// Bytes the steps hold: each text and `size_of::<Moment>()`.
+    #[must_use]
+    pub fn steps_bytes(&self) -> usize {
+        self.steps.bytes
+    }
+
+    /// What undo and redo would give back now.
+    fn moment(&self) -> Moment {
+        Moment {
+            text: self.text.clone(),
+            caret: self.caret,
+            fixed: self.fixed,
+            size: self.size,
+            resized: self.resized,
+        }
+    }
+
+    /// Keeps the state before a change, unless the change joins the open
+    /// run.
+    fn record(&mut self, run: Option<Run>) {
+        let joins = run.is_some() && run == self.steps.run && self.selection().is_none();
+        if !joins {
+            let now = self.moment();
+            let dropped: usize = self.steps.redo.drain(..).map(|moment| moment.bytes()).sum();
+            self.steps.bytes = self.steps.bytes - dropped + now.bytes();
+            self.steps.undo.push_back(now);
+            self.steps.trim();
+        }
+        self.steps.run = run;
     }
 }
 
@@ -708,6 +925,7 @@ impl State {
                 caret,
                 fixed,
                 resized,
+                steps: Steps::default(),
             })
         };
         t.end()?;
@@ -1763,6 +1981,431 @@ mod tests {
                 prop_assert_eq!(changed, types || before != after, "{:?}", op);
             }
         }
+    }
+
+    // ---- T280 undo and redo while typing -----------------------------------
+
+    /// `text` opened with the selection from `fixed` to `caret`, no steps.
+    fn opened(text: &str, fixed: usize, caret: usize) -> TextEdit {
+        let shape = Shape::Text {
+            origin: Vec2::ZERO,
+            text: text.to_owned(),
+            size: 10.0,
+            style: STYLE,
+        };
+        let Some(mut e) = TextEdit::open(ShapeId(1), &shape, Vec2::ZERO) else {
+            panic!("a text shape opens");
+        };
+        e.set_caret(caret);
+        e.fixed = fixed;
+        e
+    }
+
+    fn type_in(e: &mut TextEdit, text: &str) {
+        for ch in text.chars() {
+            e.insert(ch);
+        }
+    }
+
+    /// All that a step gives back.
+    fn seen(e: &TextEdit) -> (String, usize, usize, f32, bool) {
+        (e.text.clone(), e.caret, e.fixed, e.size, e.resized)
+    }
+
+    /// Takes back every step and checks the text after each.
+    fn assert_undo_texts(e: &mut TextEdit, texts: &[&str]) {
+        for want in texts {
+            assert!(e.undo(), "a step back to {want:?}");
+            assert_eq!(e.text(), *want);
+        }
+        assert!(!e.can_undo() && !e.undo(), "steps left after {texts:?}");
+    }
+
+    // AC-1
+
+    #[test]
+    fn undo_restores_text_caret_and_selection() {
+        // Arrange
+        let mut e = opened("one two", 4, 7);
+        let before = seen(&e);
+
+        // Act / Assert: a paste over the selection.
+        assert!(e.paste("x") && e.can_undo());
+        assert_eq!(e.text(), "one x");
+        assert!(e.undo());
+        assert_eq!(seen(&e), before);
+
+        // Act / Assert: a size, and whether it was changed.
+        assert!(e.step_size(true, 1.0) && e.resized());
+        assert!(e.undo());
+        assert_eq!(seen(&e), before);
+    }
+
+    #[test]
+    fn undo_then_redo_gives_back_the_state_before_undo() {
+        // Arrange: the caret moved after the change.
+        let mut e = opened("ab", 2, 2);
+        e.insert('c');
+        e.go(CaretMove::Left, true);
+        let last = seen(&e);
+
+        // Act / Assert
+        assert!(e.undo() && e.can_redo());
+        assert_eq!(e.text(), "ab");
+        assert!(e.redo() && !e.can_redo() && e.can_undo());
+        assert_eq!(seen(&e), last);
+    }
+
+    #[test]
+    fn steps_are_not_part_of_equality() {
+        // A loaded snapshot has no steps and equals the saved editor.
+        let mut e = opened("ab", 2, 2);
+        e.insert('c');
+
+        assert_eq!(e, opened("abc", 3, 3));
+        assert_ne!(e, opened("abc", 2, 3));
+    }
+
+    proptest! {
+        #[test]
+        fn edit_random_changes_undo_and_redo_as_a_list_of_states(
+            ops in prop::collection::vec((arb_select_op(), 0u8..12), 0..60),
+        ) {
+            // Arrange
+            let mut e = TextEdit::new(Vec2::ZERO, 10.0, STYLE);
+            let start = seen(&e);
+            for (op, other) in ops {
+                match (other, op) {
+                    (0, _) => { e.undo(); }
+                    (1, _) => { e.redo(); }
+                    (2, _) => { e.step_size(true, 1.0); }
+                    (_, SelectOp::Insert(ch)) => { e.insert(ch); }
+                    (_, SelectOp::Tab) => { e.tab(); }
+                    (_, SelectOp::Paste(text)) => { e.paste(&text); }
+                    (_, SelectOp::Backspace) => { e.backspace(); }
+                    (_, SelectOp::Delete) => { e.delete(); }
+                    (_, SelectOp::DeleteWord(forward)) => { e.delete_word(forward); }
+                    (_, SelectOp::Go(to, extend)) => { e.go(to, extend); }
+                    (_, SelectOp::All) => { e.select_all(); }
+                    (_, SelectOp::Point(line, col, drag)) => {
+                        let p = Vec2::new(f32::from(col) * 6.0, f32::from(line) * 12.5 + 6.0);
+                        if drag { e.extend_to(p); } else { e.set_caret_at(p); }
+                    }
+                }
+            }
+            while e.redo() {}
+
+            // Act
+            let mut back = vec![seen(&e)];
+            while e.undo() {
+                back.push(seen(&e));
+            }
+            let mut forth = vec![seen(&e)];
+            while e.redo() {
+                forth.push(seen(&e));
+            }
+
+            // Assert
+            prop_assert_eq!(back.last(), Some(&start));
+            forth.reverse();
+            prop_assert_eq!(forth, back);
+        }
+    }
+
+    // AC-2
+
+    #[test]
+    fn typed_characters_are_one_step_up_to_a_space() {
+        let mut e = opened("", 0, 0);
+        type_in(&mut e, "one two");
+        assert_undo_texts(&mut e, &["one ", ""]);
+
+        // A second space is a step.
+        let mut e = opened("", 0, 0);
+        type_in(&mut e, "a  b");
+        assert_undo_texts(&mut e, &["a  ", "a ", ""]);
+    }
+
+    #[test]
+    fn line_break_and_tab_end_the_step() {
+        let mut e = opened("", 0, 0);
+        type_in(&mut e, "a\nb");
+        e.tab();
+        e.insert('c');
+        assert_undo_texts(&mut e, &["a\nb    ", "a\n", ""]);
+    }
+
+    #[test]
+    fn caret_move_ends_the_step() {
+        type Move = fn(&mut TextEdit);
+        let moves: [(&str, Move); 21] = [
+            ("left", |e| assert!(e.left())),
+            ("right", |e| assert!(e.right())),
+            ("up", |e| assert!(e.up())),
+            ("down", |e| assert!(e.down())),
+            ("home", |e| assert!(e.home())),
+            ("end", |e| assert!(e.end())),
+            ("word left", |e| assert!(e.go(CaretMove::WordLeft, false))),
+            ("word right", |e| assert!(e.go(CaretMove::WordRight, false))),
+            ("start", |e| assert!(e.go(CaretMove::TextStart, false))),
+            ("text end", |e| assert!(e.go(CaretMove::TextEnd, false))),
+            ("extend", |e| assert!(e.go(CaretMove::Left, true))),
+            ("all", |e| assert!(e.select_all())),
+            ("caret", |e| e.set_caret(0)),
+            ("point", |e| e.set_caret_at(Vec2::ZERO)),
+            ("extend to", |e| assert!(e.extend_to(Vec2::ZERO))),
+            // There and back: the caret is where it was.
+            ("left right", |e| assert!(e.left() && e.right())),
+            ("up down", |e| assert!(e.up() && e.down())),
+            ("extend back", |e| {
+                assert!(e.go(CaretMove::Left, true) && e.go(CaretMove::Right, true));
+            }),
+            ("caret back", |e| {
+                e.set_caret(0);
+                e.set_caret(5);
+            }),
+            ("point back", |e| {
+                e.set_caret_at(Vec2::ZERO);
+                e.set_caret(5);
+            }),
+            ("extend to back", |e| {
+                e.extend_to(Vec2::ZERO);
+                e.set_caret(5);
+            }),
+        ];
+        for (name, go) in moves {
+            // Arrange: "x" typed between "c" and "d", the caret at 5.
+            let mut e = opened("ab\ncd\nef", 4, 4);
+            let start = seen(&e);
+            e.insert('x');
+            go(&mut e);
+            let after_go = seen(&e);
+
+            // Act
+            e.insert('y');
+
+            // Assert
+            assert!(e.undo(), "{name}");
+            assert_eq!(seen(&e), after_go, "{name}");
+            assert!(e.undo(), "{name}");
+            assert_eq!(seen(&e), start, "{name}");
+            assert!(!e.can_undo(), "{name}");
+        }
+    }
+
+    #[test]
+    fn caret_move_that_goes_nowhere_keeps_the_step() {
+        // Arrange
+        let mut e = opened("", 0, 0);
+        let end = Vec2::new(1000.0, 0.0);
+        e.insert('a');
+
+        // Act: the caret is at the end already.
+        assert!(!e.right() && !e.end() && !e.down() && !e.extend_to(end));
+        e.set_caret(1);
+        e.set_caret_at(end);
+        e.insert('b');
+
+        // Assert
+        assert_undo_texts(&mut e, &[""]);
+    }
+
+    #[test]
+    fn typing_over_a_selection_is_one_step_with_the_next_characters() {
+        // Arrange
+        let mut e = opened("one two", 0, 3);
+        let start = seen(&e);
+
+        // Act
+        type_in(&mut e, "xy");
+
+        // Assert
+        assert_eq!(e.text(), "xy two");
+        assert_undo_texts(&mut e, &["one two"]);
+        assert_eq!(seen(&e), start);
+    }
+
+    #[test]
+    fn backspaces_in_a_row_are_one_step() {
+        // Backspaces, then deletes.
+        let mut e = opened("abcd", 2, 2);
+        assert!(e.backspace() && e.backspace() && e.delete() && e.delete());
+        assert_eq!(e.text(), "");
+        assert_undo_texts(&mut e, &["cd", "abcd"]);
+        assert_eq!((e.caret, e.fixed), (2, 2));
+
+        // Typing is another kind of change.
+        let mut e = opened("", 0, 0);
+        type_in(&mut e, "ab");
+        e.backspace();
+        e.insert('c');
+        assert_undo_texts(&mut e, &["a", "ab", ""]);
+    }
+
+    #[test]
+    fn paste_removed_selection_removed_word_and_size_are_one_step_each() {
+        // Arrange
+        type Before = fn(&mut TextEdit);
+        type Change = fn(&mut TextEdit) -> bool;
+        let select: Before = |e| assert!(e.go(CaretMove::Left, true));
+        let stay: Before = |_| {};
+        let changes: [(Before, Change); 8] = [
+            (stay, |e| e.paste("p")),
+            (stay, |e| e.paste("q")),
+            (stay, |e| e.step_size(true, 1.0)),
+            (stay, |e| e.step_size(true, 1.0)),
+            (stay, |e| e.delete_word(false)),
+            (stay, |e| e.delete_word(false)),
+            (select, TextEdit::backspace),
+            (select, TextEdit::delete),
+        ];
+        let mut e = opened("aa bb cc dd", 11, 11);
+        let mut states = Vec::new();
+
+        // Act
+        for (before, change) in changes {
+            before(&mut e);
+            states.push(seen(&e));
+            assert!(change(&mut e));
+        }
+        states.push(seen(&e));
+
+        // Assert
+        for state in states.iter().rev().skip(1) {
+            assert!(e.undo());
+            assert_eq!(&seen(&e), state);
+        }
+        assert!(!e.can_undo());
+        for state in states.iter().skip(1) {
+            assert!(e.redo());
+            assert_eq!(&seen(&e), state);
+        }
+        assert!(!e.can_redo());
+
+        // Typing does not join a paste, before or after it.
+        let mut e = opened("", 0, 0);
+        e.insert('a');
+        e.paste("b");
+        e.insert('c');
+        assert_undo_texts(&mut e, &["ab", "a", ""]);
+    }
+
+    // AC-3
+
+    #[test]
+    fn undo_and_redo_without_a_step_change_nothing() {
+        let mut e = opened("ab", 0, 1);
+        let before = seen(&e);
+
+        assert!(!e.can_undo() && !e.can_redo());
+        assert!(!e.undo() && !e.redo());
+        assert_eq!((seen(&e), e.steps_bytes()), (before, 0));
+    }
+
+    #[test]
+    fn new_change_drops_the_steps_to_bring_back() {
+        // Arrange
+        let mut e = opened("", 0, 0);
+        type_in(&mut e, "a b");
+        assert!(e.undo());
+
+        // Act / Assert: a move of the caret keeps them.
+        assert!(e.left() && e.can_redo() && e.redo());
+        assert_eq!(e.text(), "a b");
+
+        // Act / Assert: a change does not. The caret is where it was moved.
+        assert!(e.undo() && e.can_redo());
+        e.insert('c');
+        assert_eq!(e.text(), "ac ");
+        assert!(!e.can_redo() && !e.redo());
+        assert_undo_texts(&mut e, &["a ", ""]);
+    }
+
+    #[test]
+    fn change_that_does_nothing_is_no_step() {
+        // Arrange: a step to bring back, the caret at the start.
+        let mut e = opened("ab", 0, 0);
+        e.insert('x');
+        assert!(e.undo());
+
+        // Act / Assert
+        assert!(!e.backspace() && !e.delete_word(false));
+        assert!(!e.paste("") && !e.paste("\u{7}"));
+        assert!(!e.step_size(true, f32::NAN));
+        e.set_caret(2);
+        assert!(!e.delete() && !e.delete_word(true));
+        e.size = 76.0;
+        assert!(!e.step_size(true, 1.0));
+        assert!(!e.can_undo() && e.can_redo());
+
+        // Nor does it end the step being typed.
+        let mut e = opened("", 0, 0);
+        e.insert('a');
+        assert!(!e.delete() && !e.paste(""));
+        e.insert('b');
+        assert_undo_texts(&mut e, &[""]);
+    }
+
+    // AC-5
+
+    #[test]
+    fn steps_stay_under_the_limit_and_the_oldest_go_first() {
+        const UNIT: usize = PASTE_MAX_BYTES;
+
+        // One step holds its text and the struct.
+        let mut e = opened("ab", 2, 2);
+        e.insert('c');
+        assert_eq!(e.steps_bytes(), 2 + size_of::<Moment>());
+
+        // Arrange: 20 pastes, each on a text one unit longer. A limit of 64
+        // units holds the texts of 19, 18 and 17.
+        let mut e = opened("", 0, 0);
+        for _ in 0..20 {
+            assert!(e.paste(&"x".repeat(UNIT)));
+            assert!(e.steps_bytes() <= STEPS_MAX_BYTES);
+        }
+
+        // Act / Assert
+        for units in [19, 18, 17] {
+            assert!(e.undo() && e.steps_bytes() <= STEPS_MAX_BYTES);
+            assert_eq!(e.text().len(), units * UNIT);
+        }
+        assert!(!e.can_undo());
+        for units in [18, 19, 20] {
+            assert!(e.redo() && e.steps_bytes() <= STEPS_MAX_BYTES);
+            assert_eq!(e.text().len(), units * UNIT);
+        }
+
+        // Arrange: a step of 30 units, a small one, and 40 units on screen.
+        let mut e = opened(&"a".repeat(30 * UNIT), 0, 30 * UNIT);
+        assert!(e.delete());
+        e.insert('b');
+        e.text = "c".repeat(40 * UNIT);
+
+        // Act / Assert: the step back needs room, so the oldest goes.
+        assert!(e.undo());
+        assert!(e.text().is_empty() && !e.can_undo());
+        assert!(e.steps_bytes() <= STEPS_MAX_BYTES);
+        assert!(e.redo());
+        assert_eq!(e.text().len(), 40 * UNIT);
+    }
+
+    #[test]
+    fn text_over_the_limit_keeps_no_step() {
+        // A change of a text that is too long is done, but not kept.
+        let mut e = opened(&"a".repeat(STEPS_MAX_BYTES), 0, 0);
+        e.insert('b');
+        assert_eq!(e.text().len(), STEPS_MAX_BYTES + 1);
+        assert!(!e.can_undo());
+        assert_eq!(e.steps_bytes(), 0);
+
+        // Nor is one that was taken back.
+        let mut e = opened("", 0, 0);
+        e.insert('b');
+        e.text = "c".repeat(STEPS_MAX_BYTES);
+        assert!(e.undo());
+        assert!(e.text().is_empty() && !e.can_redo());
+        assert_eq!(e.steps_bytes(), 0);
     }
 
     // ---- T153 the anchor of an edit ----------------------------------------

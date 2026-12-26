@@ -87,7 +87,7 @@ One page to print and keep next to the keyboard. Source of truth:
 ## Typing in a text block
 
 Every key types; only these act: `Esc` / `Ctrl+Enter` finish · `Ctrl+Z`
-cancel · `Enter` new line · `Tab` 4 spaces · arrows, `Home`, `End` move
+undo, `Ctrl+Shift+Z` / `Ctrl+Y` redo, in the text · `Enter` new line · `Tab` 4 spaces · arrows, `Home`, `End` move
 (`Ctrl`: by word, to the ends) · `Shift` + move, drag or `Shift`+click select ·
 `Ctrl+A` all · `Backspace`, `Delete` delete (`Ctrl`: a word) ·
 `Ctrl+]` / `Ctrl+[` bigger / smaller ·
