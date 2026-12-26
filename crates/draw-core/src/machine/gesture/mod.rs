@@ -83,6 +83,8 @@ pub enum Gesture {
     Select(Press),
     /// The hand tool.
     Hand(Press),
+    /// A drag that selects inside the open text (ADR-T278-1).
+    SelectText(Press),
 }
 
 impl Gesture {
@@ -105,6 +107,12 @@ impl Gesture {
         }
     }
 
+    /// A fresh press of `button` inside the open text, to select in it.
+    #[must_use]
+    pub fn select_text(button: PointerButton) -> Self {
+        Self::SelectText(Press::new(button))
+    }
+
     fn press(&self) -> Option<&Press> {
         match self {
             Self::Pan { .. } | Self::Minimap { .. } => None,
@@ -118,7 +126,8 @@ impl Gesture {
             | Self::Eraser(p)
             | Self::Bucket(p)
             | Self::Select(p)
-            | Self::Hand(p) => Some(p),
+            | Self::Hand(p)
+            | Self::SelectText(p) => Some(p),
         }
     }
 
@@ -135,7 +144,8 @@ impl Gesture {
             | Self::Eraser(p)
             | Self::Bucket(p)
             | Self::Select(p)
-            | Self::Hand(p) => Some(p),
+            | Self::Hand(p)
+            | Self::SelectText(p) => Some(p),
         }
     }
 
@@ -143,7 +153,7 @@ impl Gesture {
     #[must_use]
     pub fn tool(&self) -> Option<Tool> {
         Some(match self {
-            Self::Pan { .. } | Self::Minimap { .. } => return None,
+            Self::Pan { .. } | Self::Minimap { .. } | Self::SelectText(_) => return None,
             Self::Pen(_) => Tool::Pen,
             Self::Line(_) => Tool::Line,
             Self::Arrow(_) => Tool::Arrow,
@@ -208,9 +218,10 @@ impl Gesture {
     /// The gesture as seen from outside.
     #[must_use]
     pub fn active(&self) -> ActiveGesture {
-        match self.tool() {
-            Some(tool) => ActiveGesture::Tool(tool),
-            None => ActiveGesture::Pan,
+        match (self, self.tool()) {
+            (Self::SelectText(_), _) => ActiveGesture::Tool(Tool::Text),
+            (_, Some(tool)) => ActiveGesture::Tool(tool),
+            (_, None) => ActiveGesture::Pan,
         }
     }
 }

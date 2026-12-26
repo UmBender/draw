@@ -4268,6 +4268,9 @@ fn draw_overlay<G: Gpu>(
         .is_some_and(|host| host.filled);
     for shape in &overlay.shapes {
         if editing.as_ref() == Some(shape) {
+            if let Some(edit) = editor.text_edit() {
+                ctx.draw_text_selection(&edit.selection_bands(), camera, on_fill);
+            }
             ctx.draw_source_preview(shape, camera, on_fill);
         } else if preview_aa == PreviewAa::Feathered {
             ctx.draw_feathered_preview(shape, camera);
@@ -8582,6 +8585,20 @@ mod tests {
         for gone in ["pending_notices", "set_notice"] {
             assert!(!code.contains(gone), "app.rs still has {gone}");
         }
+    }
+
+    // ---- Select text in a block (T278) ----------------------------------------
+
+    #[test]
+    fn open_text_selection_is_drawn_before_the_glyphs() {
+        // Arrange: the source above the tests.
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let at = |call: &str| must(code.find(call), call);
+
+        // Act, Assert
+        assert!(at(".draw_text_selection(") < at(".draw_source_preview("));
+        assert_eq!(code.matches(".draw_text_selection(").count(), 1);
     }
 
     // ---- Hold and scribble on the desktop (T275) ------------------------------

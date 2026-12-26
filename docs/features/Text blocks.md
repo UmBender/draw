@@ -1,9 +1,9 @@
 ---
 title: Text blocks
 task: "[[T29 Text blocks]]"
-adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]"]
+adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]"]
 tutorial: "[[29 Typing on a canvas without losing the shortcuts]]"
-shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V"]
+shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V", "Ctrl+A"]
 tags: [feature]
 ---
 
@@ -28,7 +28,11 @@ back.
 | New line | `Enter` |
 | Indent | `Tab` (four spaces) |
 | Move the caret | `←` `→` `↑` `↓`, `Home`, `End`, or click inside the block |
+| Move by word / to the ends of the text | `Ctrl+←` `Ctrl+→` / `Ctrl+Home` `Ctrl+End` |
+| Select | `Shift` with any of those moves, drag inside the block, or `Shift` + click |
+| Select all the text | `Ctrl+A` |
 | Delete | `Backspace`, `Delete` |
+| Delete a word | `Ctrl+Backspace`, `Ctrl+Delete` |
 | Paste text from another app | `Ctrl+V` while the block or shape text is open |
 | Throw the edit away | `Ctrl+Z` while typing |
 | Edit a block again | Text tool: click it |
@@ -74,6 +78,20 @@ is part of the edit, so `Ctrl+Z` during it throws it away. Outside an edit
 While typing, only the overlay is redrawn and the caret does not blink, so
 the app stays idle between keys.
 
+## Selecting
+
+A selection is what lies between the caret and a second, fixed end; when they
+meet there is none
+([[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]).
+Typing, `Enter`, `Tab` and `Ctrl+V` replace it; `Backspace` and `Delete` remove
+it. `←` / `→` without `Shift` go to its start / end, and a click without
+`Shift` clears it. A word is a run of letters, digits and `_`, accented and
+Greek letters included. In a grid cell `Tab` and `Enter` still change cell.
+The drag works with the Text tool and with the Select tool on an open text, and
+goes on when it leaves the block; the drag of the click that opens a text does
+not select. The selection is a band behind the glyphs, with half a cell for a
+selected line break.
+
 ## Markup
 
 The text is stored as written. The finished block shows Markdown inline
@@ -87,6 +105,8 @@ one `Decoration::CodeBand` over all its content lines
 ## Limits
 
 - The remembered size lasts for the session only.
+- The selection cannot be cut or copied, and there is no selection by double
+  click or by touch handles.
 - One monospaced font family; no word wrap, alignment or font choice.
 - Code blocks have no syntax highlighting and no indented form.
 - No IME composition (dead keys work through the keyboard layout).

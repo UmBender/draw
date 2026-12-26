@@ -895,6 +895,67 @@ pub fn caret_index(text: &str, line: usize, col: usize) -> usize {
             .map_or(chars.len(), |(i, _)| i)
 }
 
+/// A letter, a digit or `_`: what a word is made of.
+fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// Start of the word before byte `index`, or 0 with no word there. `index`
+/// is snapped back to a `char` boundary.
+#[must_use]
+pub fn word_start_before(text: &str, index: usize) -> usize {
+    text[..floor_boundary(text, index)]
+        .trim_end_matches(|ch| !is_word(ch))
+        .trim_end_matches(is_word)
+        .len()
+}
+
+/// End of the word after byte `index`, or the end of the text with no word
+/// there. `index` is snapped back to a `char` boundary.
+#[must_use]
+pub fn word_end_after(text: &str, index: usize) -> usize {
+    let rest = text[floor_boundary(text, index)..]
+        .trim_start_matches(|ch| !is_word(ch))
+        .trim_start_matches(is_word);
+    text.len() - rest.len()
+}
+
+/// World boxes behind the selected bytes `range`, one for each line with
+/// something selected, top line first.
+#[must_use]
+pub fn selection_bands(origin: Vec2, text: &str, size: f32, range: Range<usize>) -> Vec<Aabb> {
+    let start = floor_boundary(text, range.start);
+    let end = floor_boundary(text, range.end);
+    if start >= end {
+        return Vec::new();
+    }
+    let half_cell = Vec2::new(cell(size, 1, 0).x / 2.0, 0.0);
+    line_spans(text)
+        .enumerate()
+        .filter_map(|(row, (at, line))| {
+            let line_end = at + line.len();
+            if end <= at || start > line_end {
+                return None;
+            }
+            let column = |index: usize| {
+                let within = floor_boundary(line, index.saturating_sub(at));
+                line[..within].chars().count()
+            };
+            let (first, last) = (column(start), column(end));
+            // Past the end of a line that is not the last one is its break.
+            let broken = line_end < text.len() && end > line_end;
+            if first == last && !broken {
+                return None;
+            }
+            let extra = if broken { half_cell } else { Vec2::ZERO };
+            Some(Aabb::from_corners(
+                origin + cell(size, first, row),
+                origin + cell(size, last, row + 1) + extra,
+            ))
+        })
+        .collect()
+}
+
 /// Height of one line of text of font size `size`.
 #[must_use]
 pub fn line_height(size: f32) -> f32 {
@@ -1056,6 +1117,92 @@ mod tests {
         // Assert
         assert!(p.approx_eq(v(5.0, 17.5), EPS), "{p:?}");
         assert!(caret_point(v(5.0, 5.0), "ab\ncd", 10.0, 2).approx_eq(v(17.0, 5.0), EPS));
+    }
+
+    // ---- T278 select text in a block ---------------------------------------
+
+    #[test]
+    fn word_start_before_skips_to_the_start_of_a_word() {
+        // `two_2` is bytes 4..9, `x` is 12..13.
+        let text = "one two_2, (x)";
+        for (index, want) in [(14, 12), (12, 4), (10, 4), (8, 4), (4, 0), (3, 0), (0, 0)] {
+            assert_eq!(word_start_before(text, index), want, "from {index}");
+        }
+        assert_eq!(word_start_before("  a", 2), 0, "no word before");
+        assert_eq!(word_start_before("ab\ncd", 5), 3);
+        assert_eq!(word_start_before("ab\ncd", 3), 0, "over a line break");
+    }
+
+    #[test]
+    fn word_end_after_skips_to_the_end_of_a_word() {
+        let text = "one two_2, (x)";
+        for (index, want) in [(0, 3), (3, 9), (5, 9), (9, 13), (13, 14), (14, 14)] {
+            assert_eq!(word_end_after(text, index), want, "from {index}");
+        }
+        assert_eq!(word_end_after("ab\ncd", 2), 5, "over a line break");
+    }
+
+    #[test]
+    fn word_moves_count_accented_and_greek_letters() {
+        // `ação` is bytes 0..6, `βeta` 7..12, `∑` 13..16, `x` 16..17.
+        let text = "ação βeta ∑x";
+        for (index, want) in [(0, 6), (6, 12), (12, 17)] {
+            assert_eq!(word_end_after(text, index), want, "from {index}");
+        }
+        for (index, want) in [(17, 16), (16, 7), (7, 0)] {
+            assert_eq!(word_start_before(text, index), want, "from {index}");
+        }
+        // Inside a character: from its start.
+        assert_eq!((word_start_before("β", 1), word_end_after("β", 1)), (0, 2));
+    }
+
+    /// Checks the bands of `range` in `text` at (5, 5), size 10: cells of
+    /// 6 by 12.5. `want` has `[left, top, right, bottom]` of each.
+    fn assert_selection(text: &str, (start, end): (usize, usize), want: &[[f32; 4]]) {
+        let bands = selection_bands(v(5.0, 5.0), text, 10.0, Range { start, end });
+        assert_eq!(
+            bands.len(),
+            want.len(),
+            "{text:?} {start}..{end}: {bands:?}"
+        );
+        for (band, &[left, top, right, bottom]) in bands.iter().zip(want) {
+            assert!(band.min.approx_eq(v(left, top), EPS), "{text:?}: {band:?}");
+            assert!(
+                band.max.approx_eq(v(right, bottom), EPS),
+                "{text:?}: {band:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_bands_cover_the_selected_cells() {
+        // Characters, not bytes: `β` and `∑`.
+        assert_selection("aβ∑d", (1, 6), &[[11.0, 5.0, 23.0, 17.5]]);
+        assert_selection("ab\ncd", (4, 5), &[[11.0, 17.5, 17.0, 30.0]]);
+    }
+
+    #[test]
+    fn selection_bands_show_half_a_cell_for_a_line_break() {
+        // Three lines, the middle one empty.
+        assert_selection(
+            "abc\n\ndefg",
+            (1, 7),
+            &[
+                [11.0, 5.0, 26.0, 17.5],
+                [5.0, 17.5, 8.0, 30.0],
+                [5.0, 30.0, 17.0, 42.5],
+            ],
+        );
+        // Only the break; the next line is reached at column 0.
+        assert_selection("ab\ncd", (2, 3), &[[17.0, 5.0, 20.0, 17.5]]);
+    }
+
+    #[test]
+    fn selection_bands_of_an_empty_range_are_none() {
+        for range in [(0, 0), (2, 2), (4, 1)] {
+            assert_selection("ab\ncd", range, &[]);
+        }
+        assert_selection("", (0, 0), &[]);
     }
 
     #[test]

@@ -109,6 +109,25 @@ fn gesture_yields_only_when_down_and_left() {
 }
 
 #[test]
+fn select_text_gesture_has_no_tool_and_yields_like_a_press() {
+    // Arrange / Act
+    let down = Gesture::select_text(PointerButton::Left);
+    let moved = down.moved();
+
+    // Assert
+    assert!(matches!(down, Gesture::SelectText(_)));
+    assert_eq!(down.tool(), None);
+    assert_eq!(down.button(), PointerButton::Left);
+    assert_eq!(down.active(), ActiveGesture::Tool(Tool::Text));
+    assert_eq!(down.stage(), Some(Stage::Down));
+    assert_eq!(moved.stage(), Some(Stage::Active));
+    assert!(down.yields_to(PointerButton::Right));
+    assert!(!moved.yields_to(PointerButton::Right));
+    assert_eq!(moved.ends_on(PointerButton::Left), Some(End::Commit));
+    assert_eq!(moved.ends_on(PointerButton::Right), None);
+}
+
+#[test]
 fn gesture_release_commits_only_for_its_button() {
     // Arrange
     let gesture = Gesture::for_tool(PointerButton::Left, Tool::Rect);

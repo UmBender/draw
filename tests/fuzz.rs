@@ -2035,7 +2035,7 @@ proptest! {
         // Arrange: any reachable state, then a visit that ends with Esc.
         let mut editor = run_session_on(Editor::new(), &session)?;
         // Close whatever a session left open first, so the visit starts clean.
-        editor.apply(Command::Cancel);
+        close_open_text(&mut editor);
         let before = editor.clone();
 
         // Act
@@ -2210,6 +2210,15 @@ fn check_undo_redo_symmetric(session: &[InputEvent], editor: Editor) -> Result<(
     check_undo_redo_from(editor, session.len())
 }
 
+/// Commits an open text. During a drag that selects in it, the first
+/// `Cancel` ends the drag only (ADR-T278-1).
+fn close_open_text(editor: &mut Editor) {
+    editor.apply(Command::Cancel);
+    if editor.text_edit().is_some() {
+        editor.apply(Command::Cancel);
+    }
+}
+
 /// The undo/redo half of [`check_undo_redo_symmetric`], on an editor that
 /// already ran `steps` events.
 fn check_undo_redo_from(mut editor: Editor, steps: usize) -> Result<(), TestCaseError> {
@@ -2221,7 +2230,7 @@ fn check_undo_redo_from(mut editor: Editor, steps: usize) -> Result<(), TestCase
             mods: Modifiers::NONE,
         });
     }
-    editor.apply(Command::Cancel);
+    close_open_text(&mut editor);
     // Leftover redo entries would make "redo all" overshoot the snapshot.
     while editor.can_redo() {
         prop_assert!(editor.apply(Command::Redo), "redo reported no change");

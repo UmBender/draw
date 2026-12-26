@@ -9,7 +9,10 @@ While a block is open every key types; only these act:
 | `Esc`, `Ctrl+Enter` | Finish (one undo step) | `Ctrl+Z` | Throw the edit away |
 | `Enter` | New line | `Tab` | Four spaces |
 | `←` `→` `↑` `↓` | Move the caret | `Home` / `End` | Line start / end |
-| `Backspace` / `Delete` | Delete a character | Click outside | Finish |
+| `Ctrl+←` / `Ctrl+→` | Move by word | `Ctrl+Home` / `Ctrl+End` | Start / end of the text |
+| `Shift` + a move, drag, `Shift` + click | Select | `Ctrl+A` | Select all the text |
+| `Backspace` / `Delete` | Delete a character or the selection | `Ctrl+Backspace` / `Ctrl+Delete` | Delete a word |
+| Click outside | Finish | Typing over a selection | Replaces it |
 | `Ctrl+]` / `Ctrl+[` | Bigger / smaller text | `Ctrl+V` | Paste text from the system clipboard |
 
 Edit a block again with the Text tool (click it) or Select (double-click

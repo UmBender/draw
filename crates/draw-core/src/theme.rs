@@ -54,6 +54,16 @@ pub const MARQUEE_FILL: u32 = 0x2d4f67;
 /// Opacity of the marquee fill.
 pub const MARQUEE_FILL_ALPHA: u8 = 63;
 
+/// Band behind the selected characters of an open text (`0xRRGGBB`).
+pub const TEXT_SELECTION_FILL: u32 = 0x2d4f67;
+
+/// Opacity of the text selection band on the canvas.
+pub const TEXT_SELECTION_ALPHA: u8 = 160;
+
+/// Opacity of the text selection band on a filled shape or cell, weaker
+/// because the text there is dark.
+pub const TEXT_SELECTION_ON_FILL_ALPHA: u8 = 63;
+
 // ---- Snapping ---------------------------------------------------------------
 
 /// Alignment guides shown while smart snap lines shapes up.
@@ -212,6 +222,48 @@ mod tests {
             ratio >= MIN_CONTRAST,
             "SELECTION_OUTLINE on CANVAS has contrast {ratio:.2}:1, below {MIN_CONTRAST}:1"
         );
+    }
+
+    /// `hex` at opacity `alpha` over the opaque `under`.
+    fn over(hex: u32, alpha: u8, under: u32) -> Rgba {
+        let (top, under) = (Rgba::from_hex(hex), Rgba::from_hex(under));
+        let mix = |a: u8, b: u8| {
+            let (a, b, alpha) = (u32::from(a), u32::from(b), u32::from(alpha));
+            u8::try_from((a * alpha + b * (255 - alpha)) / 255).unwrap_or(u8::MAX)
+        };
+        Rgba {
+            r: mix(top.r, under.r),
+            g: mix(top.g, under.g),
+            b: mix(top.b, under.b),
+            a: u8::MAX,
+        }
+    }
+
+    #[test]
+    fn text_selection_keeps_text_readable() {
+        // Lowest contrast of the band against what is under it.
+        const MIN_BAND: f32 = 1.2;
+        assert_eq!(TEXT_SELECTION_FILL, 0x2d4f67);
+        assert_eq!(
+            (TEXT_SELECTION_ALPHA, TEXT_SELECTION_ON_FILL_ALPHA),
+            (160, 63)
+        );
+
+        for colour in [INK, RED, GREEN, BLUE, YELLOW, MAGENTA] {
+            for (text, alpha, under) in [
+                (colour, TEXT_SELECTION_ALPHA, CANVAS),
+                (TEXT_ON_FILL, TEXT_SELECTION_ON_FILL_ALPHA, colour),
+            ] {
+                // Act
+                let band = over(TEXT_SELECTION_FILL, alpha, under);
+                let glyphs = contrast_ratio(Rgba::from_hex(text), band);
+                let seen = contrast_ratio(band, Rgba::from_hex(under));
+
+                // Assert
+                assert!(glyphs >= MIN_CONTRAST, "{text:06x} has {glyphs:.2}:1");
+                assert!(seen >= MIN_BAND, "band on {under:06x} has {seen:.2}:1");
+            }
+        }
     }
 
     // ---- AC-1 guard: no colour outside this file ---------------------------
