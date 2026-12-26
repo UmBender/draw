@@ -157,7 +157,7 @@ a text is open.
 - [x] tests, part 2: [app] (see *Log*)
 - [x] models
 - [x] behaviour
-- [ ] quality
+- [x] quality
 - [ ] docs
 
 ## Log
@@ -173,4 +173,5 @@ a text is open.
 - 2026-12-26 — Tests, part 2: the 12 [app] tests. `ImePlatform` keeps an `ImeState`, and `ImeRig` has `queue_pointers` and `ime`. They were not compiled, because the names of the spec do not exist yet: the models step has to fix what does not compile in them, without weakening one.
 - 2026-12-26 — Models: the types and signatures of the spec, with `todo!()` bodies. Two tests did not compile, because there is no command that opens the palette or the sheet: `text_grab_end_needs_a_selection_and_no_gesture` calls the editor's own `open_palette` and `open_sheet`, and `text_bar_hides_during_a_drag_and_under_a_popover` opens them by their keys. Their checks are the same. Left for the behaviour: `place_bar`, `BackLayer::{TextBar, TextSelection}` in `topmost`, the calls in `tablet_ui::{route, hits_ui, draw}` and `app::sync_ime`, and the bodies.
 - 2026-12-26 — Behaviour: every body and call is written (core, `ime`, `text_selection`, `tablet_ui`, `back`, `app`). A finger that rolls beside the caret is kept on it until something is selected. A press clears a closed bar, so the same word selected again shows it. Text copied by a touch is written to the clipboard after the touches of the frame; only the keys were written before. All tests pass. Left for the quality: clippy (Linux and Windows), docs, `scripts/android.sh check`.
+- 2026-12-26 — Quality: the matches on input events name every variant, and `app::sync_viewport` was taken out of `gather_input`, which was too long. In the tests only the form of some checks changed (`assert_eq!` with an empty list, method paths). `scripts/check.sh` and `scripts/android.sh check` pass. No Java changed. Left for the docs: `Text blocks.md`, `Touch interface.md`, the keys if any changed, and the status.
 - 2026-12-26 — UNATTENDED CHOICE: a handle hangs under its line, and stands over it when the TeX bar or the keyboard leaves no room below.

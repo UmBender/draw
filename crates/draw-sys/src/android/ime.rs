@@ -517,7 +517,7 @@ mod tests {
         ] {
             let mut state = shown();
             state.set_selecting(true);
-            assert!(!feed(&mut state, first).is_empty());
+            assert_ne!(feed(&mut state, first), []);
             let out = feed(&mut state, delete_two());
             assert_eq!(presses(&out, RawKey::Backspace), 2);
         }

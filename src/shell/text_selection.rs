@@ -294,10 +294,12 @@ pub fn route_text_bar(
         return Some(chord(Key::C));
     }
     state.text.shown = None;
-    Some(match control.kind {
-        SelectionControlKind::Cut => chord(Key::X),
-        SelectionControlKind::SelectAll => chord(Key::A),
-        _ => TabletRoute::PasteClipboard,
+    Some(if control.kind == SelectionControlKind::Cut {
+        chord(Key::X)
+    } else if control.kind == SelectionControlKind::SelectAll {
+        chord(Key::A)
+    } else {
+        TabletRoute::PasteClipboard
     })
 }
 
@@ -328,7 +330,15 @@ pub fn route_held(
             TabletRoute::Forward(InputEvent::PointerUp { pos, button, mods })
         }
         InputEvent::PointerDown { .. } => TabletRoute::Swallow,
-        _ => TabletRoute::Forward(event.clone()),
+        InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyDown { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_)
+        | InputEvent::Resize { .. } => TabletRoute::Forward(event.clone()),
     })
 }
 
@@ -391,7 +401,12 @@ pub fn route_text(
             touch.shown = None;
             touch.tapped = None;
         }
-        _ => {}
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Resize { .. } => {}
     }
     TabletRoute::Forward(event)
 }
@@ -420,7 +435,7 @@ mod tests {
     use crate::core::editor::Editor;
     use crate::core::geom::{Aabb, Vec2};
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
-    use crate::core::tools::text::TextEnd;
+    use crate::core::tools::text::{TextEdit, TextEnd};
     use crate::shell::tablet_ui::{
         self, ActivePopover, DockEdge, SelectionBarLayout, SelectionControlKind, TabletRoute,
         TabletUiState,
@@ -499,7 +514,7 @@ mod tests {
 
     /// The lines of the two ends of the selection on the screen.
     fn end_lines(editor: &Editor) -> [[Vec2; 2]; 2] {
-        let Some(ends) = editor.text_edit().and_then(|edit| edit.selection_ends()) else {
+        let Some(ends) = editor.text_edit().and_then(TextEdit::selection_ends) else {
             panic!("a text is selected");
         };
         ends.map(|line| line.map(|p| editor.camera().world_to_screen(p)))
@@ -563,9 +578,9 @@ mod tests {
 
         // Nothing selected, and no text at all.
         let mut editor = open(VIEW, Vec2::new(640.0, 400.0), "abc");
-        assert!(handles(&editor, free(&state, &editor)).is_empty());
+        assert_eq!(handles(&editor, free(&state, &editor)), []);
         key(&mut editor, Key::Escape, NONE);
-        assert!(handles(&editor, free(&state, &editor)).is_empty());
+        assert_eq!(handles(&editor, free(&state, &editor)), []);
     }
 
     #[test]
@@ -839,7 +854,7 @@ mod tests {
         // Closed, and then a touch of a handle that moves nothing.
         state.text.close_bar(&editor);
         assert_eq!(bar(&state, &editor), None);
-        let selection = editor.text_edit().and_then(|edit| edit.selection());
+        let selection = editor.text_edit().and_then(TextEdit::selection);
         let pos = both(&state, &editor)[0].touch.center();
         let area = free(&state, &editor);
         let route = route_text(&mut state, &editor, area, down(pos));
@@ -851,7 +866,7 @@ mod tests {
             panic!("the release goes on to the text");
         };
         editor.handle(release);
-        assert_eq!(editor.text_edit().and_then(|e| e.selection()), selection);
+        assert_eq!(editor.text_edit().and_then(TextEdit::selection), selection);
         assert_eq!(kinds(bar(&state, &editor)), FULL_BAR);
 
         // The next event is nobody's: the handle is free.

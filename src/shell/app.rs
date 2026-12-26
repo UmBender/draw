@@ -1037,6 +1037,13 @@ fn observe_pointer(editor: &mut Editor, state: &mut InputState, event: &InputEve
     }
 }
 
+/// Tells the editor the size of the window when it changed. Returns whether
+/// the frame is stale.
+fn sync_viewport(editor: &mut Editor, size: Vec2, effects: &mut Vec<Effect>) -> bool {
+    !size.approx_eq(editor.viewport(), RESIZE_EPS_PX)
+        && step_editor(editor, InputEvent::Resize { size }, effects)
+}
+
 /// The input phase of a frame: the window metrics, the events of
 /// `platform` through the collector and the editor (ADR-T12-1,
 /// ADR-T162-1).
@@ -1065,13 +1072,7 @@ fn gather_input<P: Platform>(
     collector.set_dpi(dpi);
     state.tablet_shell.dpi = dpi;
     dirty |= sync_insets(platform, &mut state.tablet_shell);
-    if !viewport.approx_eq(editor.viewport(), RESIZE_EPS_PX) {
-        dirty |= step_editor(
-            editor,
-            InputEvent::Resize { size: viewport },
-            &mut state.effects,
-        );
-    }
+    dirty |= sync_viewport(editor, viewport, &mut state.effects);
     collector.set_now(Instant::now());
     for event in state.raw.drain(..) {
         collector.handle(event);
@@ -8579,7 +8580,9 @@ mod tests {
 
                 // Act
                 let label = format!("{by_tap} {events:?}");
-                events.into_iter().for_each(|event| rig.ime(event));
+                for event in events {
+                    rig.ime(event);
+                }
 
                 // Assert
                 assert_eq!(rig.text(), format!("{kept}{typed}"), "{label}");
@@ -8612,10 +8615,10 @@ mod tests {
             rig.click(spot);
 
             // Assert: a press outside the text, which closes it.
-            let selection = rig.editor.text_edit().and_then(|edit| edit.selection());
+            let selection = rig.editor.text_edit().and_then(TextEdit::selection);
             assert_eq!(selection, None, "bar {on_bar}");
             assert_eq!(texts(&rig), ["hello world"], "bar {on_bar}");
-            assert!(rig.platform.written.is_empty());
+            assert_eq!(rig.platform.written, [""; 0]);
             assert_eq!(rig.state.tablet_shell.ui.text, TextTouch::default());
         }
     }
