@@ -440,6 +440,12 @@ flowchart TD
   T254 --> T274[T274 Books of many pages]
   T268 --> T275[T275 Hold to shape on the desktop]
   T230 --> T276[T276 Small pen dots]
+  T262 --> T277[T277 draw as a library]
+  T277 --> T278[T278 Select text in a block]
+  T278 --> T279[T279 Cut and copy text in a block]
+  T279 --> T280[T280 Undo and redo while typing]
+  T280 --> T281[T281 Select words and lines by clicks]
+  T281 --> T282[T282 Select text by touch]
   T254 --> T269[T269 Study and exam interview]
   T269 --> T270[T270 Proposal pipeline]
   T270 --> T271[T271 Study and exam proposal]
@@ -595,6 +601,12 @@ flowchart TD
 | 139 | [[T274 Books of many pages]] |
 | 140 | [[T275 Hold to shape on the desktop]] |
 | 141 | [[T276 Small pen dots]] |
+| 142 | [[T277 draw as a library]] |
+| 143 | [[T278 Select text in a block]] |
+| 144 | [[T279 Cut and copy text in a block]] |
+| 145 | [[T280 Undo and redo while typing]] |
+| 146 | [[T281 Select words and lines by clicks]] |
+| 147 | [[T282 Select text by touch]] |
 | 139 | [[T269 Study and exam interview]] |
 | 140 | [[T270 Proposal pipeline]] |
 | 141 | [[T271 Study and exam proposal]] |
@@ -879,3 +891,9 @@ flowchart TD
 | [[T274 Books of many pages]] | done | T254 | `task/T274-books-of-many-pages` |
 | [[T275 Hold to shape on the desktop]] | done | T230, T268 | `task/T275-hold-to-shape-on-the-desktop` |
 | [[T276 Small pen dots]] | done | T34, T35, T230 | `fix/T276-small-pen-dots` |
+| [[T277 draw as a library]] | done | T262 | `task/T277-draw-as-a-library` |
+| [[T278 Select text in a block]] | ready | T277 | `task/T278-select-text-in-a-block` |
+| [[T279 Cut and copy text in a block]] | todo | T278 | `task/T279-cut-and-copy-text-in-a-block` |
+| [[T280 Undo and redo while typing]] | todo | T279 | `task/T280-undo-and-redo-while-typing` |
+| [[T281 Select words and lines by clicks]] | todo | T280 | `task/T281-select-words-and-lines-by-clicks` |
+| [[T282 Select text by touch]] | todo | T281 | `task/T282-select-text-by-touch` |

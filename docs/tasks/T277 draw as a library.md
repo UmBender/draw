@@ -1,7 +1,7 @@
 ---
 id: T277
 title: draw as a library
-status: review
+status: done
 wave: 142
 branch: task/T277-draw-as-a-library
 depends_on: [T262]

@@ -246,3 +246,4 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 235 | [[ADR-T260-1 Settings file and panel]] | accepted | decision | 0014, T231-1 | — |
 | 236 | [[ADR-T261-1 The clipboard is described first and read on paste]] | accepted | decision | 0014, T242-1, T258-1 | — |
 | 237 | [[ADR-T262-1 Tool options in dock popovers]] | accepted | decision | T231-1, T260-1 | — |
+| 238 | [[ADR-T277-1 Another app can bring its own Android entry]] | accepted | decision | T132-1, T229-1 | — |
