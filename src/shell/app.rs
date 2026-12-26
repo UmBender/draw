@@ -10151,6 +10151,211 @@ mod tests {
         assert_eq!(said(&rig), Some("Image copied"));
     }
 
+    // ---- cut and copy in an open text (T279) ---------------------------------
+
+    /// An open block `text`, all of it selected.
+    fn selected_text_rig(tablet_ui: bool, text: &str) -> ImeRig {
+        let mut rig = ImeRig::new(tablet_ui);
+        rig.click(ImeRig::TEXT_POS);
+        rig.settle();
+        for ch in text.chars() {
+            rig.type_char(ch);
+        }
+        ctrl_key(&mut rig, 'A');
+        assert_eq!(rig.text(), text);
+        assert_eq!(selected_bytes(&rig), Some(0..text.len()));
+        rig
+    }
+
+    fn selected_bytes(rig: &ImeRig) -> Option<std::ops::Range<usize>> {
+        must(rig.editor.text_edit(), "open text").selection()
+    }
+
+    /// T279 AC-1.
+    #[test]
+    fn text_keys_write_the_clipboard_with_and_without_the_tablet_ui() {
+        for tablet_ui in [false, true] {
+            // Arrange
+            let mut rig = selected_text_rig(tablet_ui, "ação b");
+
+            // Act, Assert: each key writes once, and reads nothing.
+            ctrl_key(&mut rig, 'C');
+            assert_eq!(rig.platform.written, ["ação b"], "tablet {tablet_ui}");
+            assert_eq!(rig.text(), "ação b");
+            ctrl_key(&mut rig, 'X');
+            assert_eq!(rig.platform.written, ["ação b", "ação b"]);
+            assert_eq!((rig.text(), rig.platform.reads), ("", 0));
+
+            // Act, Assert: with nothing selected the clipboard stays.
+            ctrl_key(&mut rig, 'C');
+            ctrl_key(&mut rig, 'X');
+            assert_eq!(rig.platform.written.len(), 2, "tablet {tablet_ui}");
+        }
+    }
+
+    /// T279 AC-1.
+    #[test]
+    fn text_cut_restarts_the_soft_keyboard() {
+        // Arrange
+        let mut rig = selected_text_rig(true, "word");
+        let before = rig.platform.restarts;
+
+        // Act, Assert: the keyboard forgets the word it was composing.
+        ctrl_key(&mut rig, 'X');
+        assert_eq!((rig.text(), rig.platform.restarts), ("", before + 1));
+
+        // Act, Assert: a cut of nothing does not disturb it.
+        ctrl_key(&mut rig, 'X');
+        assert_eq!(rig.platform.restarts, before + 1);
+    }
+
+    /// T279 AC-2.
+    #[test]
+    fn text_paste_replaces_the_selection_with_and_without_the_tablet_ui() {
+        for (tablet_ui, described) in [(false, false), (true, false), (true, true)] {
+            // Arrange
+            let mut rig = selected_text_rig(tablet_ui, "old");
+            rig.platform.clipboard = Some("a\r\nb".to_owned());
+            rig.platform.clip = described.then(|| their_clip(ClipKind::Text, 5));
+
+            // Act
+            ctrl_key(&mut rig, 'V');
+
+            // Assert: the paste is cleaned as before (ADR-T83-1).
+            assert_eq!(rig.text(), "a\nb", "{tablet_ui} {described}");
+            assert_eq!((selected_bytes(&rig), rig.platform.reads), (None, 1));
+        }
+    }
+
+    /// T279 AC-2.
+    #[test]
+    fn text_cut_and_paste_in_one_frame_use_the_new_text() {
+        for (tablet_ui, described) in [(false, false), (true, false), (true, true)] {
+            // Arrange: another text is on the clipboard.
+            let mut rig = selected_text_rig(tablet_ui, "new");
+            rig.platform.clipboard = Some("old".to_owned());
+            rig.platform.clip = described.then(|| their_clip(ClipKind::Text, 5));
+
+            // Act: cut, paste, paste, all before the next frame.
+            for letter in ['X', 'V', 'V'] {
+                for down in [true, false] {
+                    rig.platform.events.push(RawEvent::Key {
+                        key: draw_sys::platform::RawKey::Letter(letter),
+                        mods: draw_sys::platform::RawMods {
+                            ctrl: true,
+                            ..Default::default()
+                        },
+                        down,
+                        repeat: false,
+                    });
+                }
+            }
+            rig.frame();
+
+            // Assert
+            assert_eq!(rig.platform.written, ["new"], "{tablet_ui} {described}");
+            assert_eq!(rig.text(), "newnew", "{tablet_ui} {described}");
+        }
+    }
+
+    /// T279 AC-2.
+    #[test]
+    fn text_paste_of_nothing_keeps_the_selection() {
+        for (tablet_ui, clip) in [
+            (false, None),
+            (true, None),
+            (true, Some(their_clip(ClipKind::Empty, 0))),
+            (true, Some(their_clip(ClipKind::Image, 5))),
+        ] {
+            // Arrange
+            let mut rig = selected_text_rig(tablet_ui, "keep");
+            rig.platform.clip = clip;
+
+            // Act
+            ctrl_key(&mut rig, 'V');
+
+            // Assert
+            assert_eq!(rig.text(), "keep", "{tablet_ui} {clip:?}");
+            assert_eq!(selected_bytes(&rig), Some(0..4), "{tablet_ui} {clip:?}");
+        }
+    }
+
+    /// Writes "mine" in a new block, copies it there and closes the block.
+    fn copy_from_a_block(rig: &mut ImeRig) {
+        open_text(rig);
+        for ch in "mine".chars() {
+            rig.type_char(ch);
+        }
+        ctrl_key(rig, 'A');
+        ctrl_key(rig, 'C');
+        rig.editor.apply(Command::SetTool(Tool::Select));
+        rig.editor.apply(Command::SelectAll);
+        rig.settle();
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(texts(rig), ["mine"]);
+    }
+
+    /// T279 AC-3.
+    #[test]
+    fn newest_of_copied_text_and_copied_shapes_is_pasted() {
+        for way in PASTE_WAYS {
+            // Arrange: a copied rectangle, then a copied text.
+            let mut rig = clip_rig(Some("theirs"));
+            ctrl_key(&mut rig, 'C');
+            copy_from_a_block(&mut rig);
+            assert_eq!(rig.platform.written, ["mine"], "{way:?}");
+            assert!(rig.editor.has_copied(), "{way:?}");
+
+            // Act, Assert: the text is newer than the rectangle.
+            paste_by(&mut rig, way);
+            assert_eq!(texts(&rig), ["mine", "mine"], "{way:?}");
+            assert_eq!((rig.editor.document().len(), rig.platform.reads), (3, 1));
+
+            // Act, Assert: shapes copied after the text win again.
+            rig.editor.apply(Command::SelectAll);
+            ctrl_key(&mut rig, 'C');
+            paste_by(&mut rig, way);
+            assert_eq!((rig.editor.document().len(), rig.platform.reads), (6, 1));
+        }
+
+        // Act, Assert: also shapes without a text, which leave the clip as the
+        // copied text wrote it.
+        let mut rig = clip_rig(None);
+        copy_from_a_block(&mut rig);
+        let rect = must(rig.editor.document().shapes().next(), "rectangle").0;
+        rig.editor.apply(Command::Undo);
+        rig.editor.apply(Command::SelectAll);
+        assert_eq!(rig.editor.selection(), [rect]);
+        ctrl_key(&mut rig, 'C');
+        assert_eq!(rig.platform.written, ["mine"]);
+        ctrl_key(&mut rig, 'V');
+        assert_eq!((rig.editor.document().len(), rig.platform.reads), (2, 0));
+        assert_eq!(texts(&rig), [] as [&str; 0]);
+    }
+
+    /// T279 AC-3.
+    #[test]
+    fn copied_text_leaves_the_copied_shapes_without_a_described_clipboard() {
+        for tablet_ui in [false, true] {
+            // Arrange: a copied rectangle, then a copied text.
+            let mut rig = ImeRig::new(tablet_ui);
+            draw_rect(&mut rig.editor);
+            rig.editor.apply(Command::SetTool(Tool::Select));
+            rig.editor.apply(Command::SelectAll);
+            ctrl_key(&mut rig, 'C');
+            copy_from_a_block(&mut rig);
+            assert_eq!(rig.platform.written, ["mine"], "tablet {tablet_ui}");
+
+            // Act
+            ctrl_key(&mut rig, 'V');
+
+            // Assert: a second rectangle, as before T279.
+            assert_eq!(rig.editor.document().len(), 3, "tablet {tablet_ui}");
+            assert_eq!(texts(&rig), ["mine"], "tablet {tablet_ui}");
+            assert_eq!(rig.platform.reads, 0, "tablet {tablet_ui}");
+        }
+    }
+
     #[test]
     fn app_desktop_mode_shows_no_tex_bar_and_never_lifts() {
         use crate::shell::tablet_ui::{TabletUiState, TexKey};

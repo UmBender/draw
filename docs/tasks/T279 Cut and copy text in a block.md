@@ -114,7 +114,7 @@ fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState);
 ## Subtasks (one commit each)
 
 - [x] spec
-- [ ] tests
+- [x] tests
 - [ ] models
 - [ ] behaviour
 - [ ] quality
@@ -127,4 +127,5 @@ fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState);
 - 2026-12-26 — UNATTENDED CHOICE: the default of the plan is used: the core returns the text in an effect and the shell writes it. It is the existing `Effect::Clipboard`, not a new one (ADR-T279-1).
 - 2026-12-26 — UNATTENDED CHOICE: *Files owned* is widened by `src/shell/tablet_ui.rs`. Android labels every text of draw as its own, so without a remembered stamp older copied shapes would win over a newer copied text (AC-3).
 - 2026-12-26 — UNATTENDED CHOICE: that stamp is not kept over a restart of the Android app; the case is described in ADR-T279-1.
+- 2026-12-26 — Tests written. Those of `draw-core` do not compile until the models step adds `TextEdit::selected_text`. In `app.rs` the five tests that need a written clipboard fail; `text_paste_replaces_the_selection_with_and_without_the_tablet_ui` and `text_paste_of_nothing_keeps_the_selection` pass already, as planned.
 - 2026-12-26 — Manual check for the owner: copy, cut and paste between a block and another app on Windows and on the tablet.
