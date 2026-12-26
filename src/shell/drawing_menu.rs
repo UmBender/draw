@@ -9,9 +9,9 @@ use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::{TabletShell, apply_and_report, open_palette};
-use crate::shell::command_palette::PaletteView;
 use crate::shell::drawing_store::{DrawingStore, LOOP_WAIT};
 use crate::shell::drawings_screen::{RenameField, ScreenRequest, rename_layout};
+use crate::shell::settings;
 use crate::shell::tablet_ui::{ActivePopover, DockControl, DockControlKind};
 use crate::shell::ui_shapes::Icon;
 
@@ -218,10 +218,10 @@ pub fn choose(
             apply_and_report(editor, shell, Command::FitView, effects);
         }
         DrawingMenuAction::Settings => {
-            open_palette(editor, shell, PaletteView::Settings, effects);
+            settings::open(editor, shell, effects);
         }
         DrawingMenuAction::AllCommands => {
-            open_palette(editor, shell, PaletteView::Commands, effects);
+            open_palette(editor, shell, effects);
         }
     }
     shell.ui.popover = ActivePopover::None;
@@ -318,15 +318,13 @@ mod tests {
     use crate::core::geom::{Aabb, Vec2};
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::shell::app::{TabletShell, dispatch_with_shell};
-    use crate::shell::command_palette::{
-        PaletteView, QuickAction, TouchPaletteState, touch_layout,
-    };
     use crate::shell::drawing_store::DrawingStore;
     use crate::shell::drawings::{self, DrawingError};
     use crate::shell::drawings_screen::{RenameField, ScreenRequest, rename_layout, serve};
+    use crate::shell::settings::{self, SettingChoice};
     use crate::shell::tablet_ui::{
-        ActivePopover, DockControlKind, DockEdge, TabletUiState, layout_dock, layout_popover,
-        safe_rect,
+        ActivePopover, DockControlKind, DockEdge, Handedness, TabletUiState, layout_dock,
+        layout_popover, safe_rect,
     };
     use crate::shell::ui_shapes::Icon;
     use draw_sys::android::lifecycle::SafeInsets;
@@ -645,18 +643,13 @@ mod tests {
         assert_eq!(rig.shell.ui.popover, ActivePopover::None);
         assert_eq!(rig.editor.camera(), expected.camera());
 
-        // Act, Assert: the two panels.
-        for (action, view) in [
-            (DrawingMenuAction::Settings, PaletteView::Settings),
-            (DrawingMenuAction::AllCommands, PaletteView::Commands),
-        ] {
-            rig.choose(action);
-            assert_eq!(rig.shell.ui.popover, ActivePopover::None);
-            assert!(rig.editor.palette().is_some(), "{action:?}");
-            assert_eq!(rig.shell.palette.view, view);
-            rig.key(Key::Escape);
-            assert!(rig.editor.palette().is_none(), "{action:?}");
-        }
+        // Act, Assert: the list of commands; the settings have their own test.
+        rig.choose(DrawingMenuAction::AllCommands);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+        assert!(rig.editor.palette().is_some());
+        assert!(!rig.shell.settings_open);
+        rig.key(Key::Escape);
+        assert!(rig.editor.palette().is_none());
 
         // Act, Assert: a new drawing.
         rig.choose(DrawingMenuAction::New);
@@ -664,6 +657,36 @@ mod tests {
         rig.serve(ScreenRequest::New);
         assert_eq!(rig.store.path(), None);
         assert!(rig.editor.document().is_empty());
+        rig.end()
+    }
+
+    /// T260 AC-1.
+    #[test]
+    fn settings_row_opens_the_panel() -> io::Result<()> {
+        // Arrange: an open text.
+        let mut rig = Rig::new("settings")?;
+        let shapes = rig.editor.document().len();
+        rig.editor.apply(Command::SetTool(Tool::Text));
+        rig.tap_at(Vec2::new(700.0, 600.0));
+        rig.type_text("abc");
+        assert!(rig.editor.text_edit().is_some());
+
+        // Act
+        rig.choose(DrawingMenuAction::Settings);
+
+        // Assert: the panel, not the palette, and the text is a shape.
+        assert!(rig.shell.settings_open);
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+        assert!(rig.editor.palette().is_none());
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(rig.editor.document().len(), shapes + 1);
+
+        // Act, Assert: a key does not reach the canvas, Escape closes it.
+        rig.type_text("r");
+        assert_eq!(rig.editor.tool(), Tool::Text);
+        rig.key(Key::Escape);
+        assert!(!rig.shell.settings_open);
+        assert_eq!(rig.editor.tool(), Tool::Text);
         rig.end()
     }
 
@@ -882,20 +905,16 @@ mod tests {
         }
 
         // Assert: the other five are settings.
-        let state = TouchPaletteState {
-            view: PaletteView::Settings,
-            ..TouchPaletteState::default()
-        };
-        let panel = touch_layout(VIEW, SafeInsets::default(), &palette, &state);
-        for action in [
-            QuickAction::ToggleFingerDraws,
-            QuickAction::SetDockEdge(DockEdge::Top),
-            QuickAction::SetDockEdge(DockEdge::Left),
-            QuickAction::SetDockEdge(DockEdge::Right),
-            QuickAction::ToggleHandedness,
+        let panel = settings::layout(VIEW, SafeInsets::default());
+        for choice in [
+            SettingChoice::Finger(true),
+            SettingChoice::Dock(DockEdge::Top),
+            SettingChoice::Dock(DockEdge::Left),
+            SettingChoice::Dock(DockEdge::Right),
+            SettingChoice::Hand(Handedness::LeftHanded),
         ] {
-            let found = panel.quick_actions.iter().any(|b| b.action == action);
-            assert!(found, "{action:?}");
+            let found = panel.choices.iter().any(|c| c.0 == choice);
+            assert!(found, "{choice:?}");
         }
 
         // Assert: the dock still leads to the exports.

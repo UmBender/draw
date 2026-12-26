@@ -82,9 +82,9 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
         } else {
             BackLayer::Drawings
         }
-    } else if shell.renaming.is_some() || shell.crop.is_some() {
-        // The field of the canvas, and then the crop, take every event, above
-        // the rest.
+    } else if shell.renaming.is_some() || shell.settings_open || shell.crop.is_some() {
+        // The field of the canvas, the settings and the crop take every event,
+        // above the rest.
         BackLayer::Menu
     } else if let Some(panel) = &shell.pages {
         if panel.menu.is_some() {
@@ -145,6 +145,7 @@ pub fn back(
             }
         }
         BackLayer::Menu if shell.renaming.is_some() => shell.renaming = None,
+        BackLayer::Menu if shell.settings_open => shell.settings_open = false,
         BackLayer::Menu if shell.crop.is_some() => shell.crop = None,
         BackLayer::Menu if editor.palette().is_some() || editor.sheet().is_some() => {
             step_editor(editor, escape, effects);
@@ -451,6 +452,23 @@ mod tests {
         assert_eq!(rig.back(), BackOutcome::Closed);
         assert_eq!(rig.shell.renaming, None);
         assert_eq!(rig.open(), selected);
+    }
+
+    /// T260 AC-1.
+    #[test]
+    fn back_closes_the_settings() {
+        // Arrange: the panel over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        let selected = rig.open();
+        rig.shell.settings_open = true;
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+
+        // Act, Assert: only the panel closes.
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert!(!rig.shell.settings_open);
+        assert_eq!(rig.open(), selected);
+        assert_eq!(rig.topmost(), BackLayer::Selection);
     }
 
     /// T259 AC-1.
