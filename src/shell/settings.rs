@@ -110,7 +110,8 @@ impl Settings {
     }
 
     /// Gives the values to `editor` and `shell`. The editor changes through
-    /// `CycleSmoothing` and `ToggleGridSnap`, only where they differ.
+    /// `CycleSmoothing`, `ToggleGridSnap` and `ToggleSmartSnap`, only where
+    /// they differ.
     pub fn apply(self, editor: &mut Editor, shell: &mut TabletShell) {
         shell.finger_draws = self.finger_draws;
         shell.ui.dock_edge = self.dock_edge;
@@ -124,6 +125,9 @@ impl Settings {
         }
         if editor.helpers().grid_snap != self.dots {
             editor.apply(Command::ToggleGridSnap);
+        }
+        if editor.helpers().smart_snap != self.snap {
+            editor.apply(Command::ToggleSmartSnap);
         }
     }
 
@@ -156,7 +160,11 @@ impl Settings {
         };
         let smoothing = self.smoothing.label();
         let dots = if self.dots { "on" } else { "off" };
-        format!("finger {finger}\ndock {dock}\nhand {hand}\nsmoothing {smoothing}\ndots {dots}\n")
+        let snap = if self.snap { "on" } else { "off" };
+        format!(
+            "finger {finger}\ndock {dock}\nhand {hand}\nsmoothing {smoothing}\ndots {dots}\n\
+             snap {snap}\n"
+        )
     }
 
     /// The settings of a file. `None` when `text` is damaged.
@@ -185,7 +193,15 @@ impl Settings {
                     settings.dots = true;
                     continue;
                 }
-                ("finger" | "dock" | "hand" | "smoothing" | "dots", _) => return None,
+                ("snap", "off") => {
+                    settings.snap = false;
+                    continue;
+                }
+                ("snap", "on") => {
+                    settings.snap = true;
+                    continue;
+                }
+                ("finger" | "dock" | "hand" | "smoothing" | "dots" | "snap", _) => return None,
                 _ => continue,
             };
             settings = settings.with(choice);
@@ -301,15 +317,23 @@ pub fn layout(viewport: Vec2, insets: SafeInsets) -> SettingsLayout {
         }
     }
     y += GROUPS.len().div_ceil(columns) as f32 * GROUP_DP;
-    let switch = if tall { inner } else { column };
-    choices.push((SettingChoice::Dots, area(left, y, switch, TARGET_DP)));
-    let hint = tall.then(|| area(left, y + TARGET_DP, inner, LABEL_DP));
     let done = area(
         frame.max.x - PAD_DP - DONE_WIDTH_DP,
         frame.max.y - PAD_DP - TARGET_DP,
         DONE_WIDTH_DP,
         TARGET_DP,
     );
+    // The two switches share a row: all of it, or what *Done* leaves.
+    let row = if tall {
+        inner
+    } else {
+        (done.min.x - GAP_DP - left).max(0.0)
+    };
+    let switch = (row - GAP_DP).max(0.0) * 0.5;
+    choices.push((SettingChoice::Dots, area(left, y, switch, TARGET_DP)));
+    let snap = area(left + switch + GAP_DP, y, switch, TARGET_DP);
+    choices.push((SettingChoice::Snap, snap));
+    let hint = tall.then(|| area(left, y + TARGET_DP, inner, LABEL_DP));
     SettingsLayout {
         frame,
         title,

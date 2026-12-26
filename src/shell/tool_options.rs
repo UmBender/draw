@@ -4,7 +4,29 @@ use crate::core::command::Tool;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::input::InputEvent;
-use crate::shell::tablet_ui::{ActivePopover, DockControl};
+use crate::core::smoothing::SmoothingLevel;
+use crate::shell::tablet_ui::{
+    ActivePopover, DockControl, DockControlKind, MIN_GAP_DP, MIN_TARGET_DP, POPOVER_PAD_DP,
+    WIDTH_STRIP_DP,
+};
+
+const PEN_WIDTH_DP: f32 = 352.0;
+const ERASER_WIDTH_DP: f32 = 300.0;
+const SHAPES_WIDTH_DP: f32 = 464.0;
+const MARGIN_DP: f32 = 8.0;
+const TITLE_DP: f32 = 32.0;
+const LABEL_DP: f32 = 24.0;
+/// The shapes, then Text and Select.
+const SHAPES: [Tool; 8] = [
+    Tool::Line,
+    Tool::Arrow,
+    Tool::Rect,
+    Tool::Ellipse,
+    Tool::Grid,
+    Tool::Bucket,
+    Tool::Text,
+    Tool::Select,
+];
 
 /// The parts of a panel, from its own corner.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +61,174 @@ pub fn layout(
     editor: &Editor,
     extra_tools: bool,
 ) -> Option<OptionsLayout> {
-    todo!()
+    let wanted = match panel {
+        ActivePopover::Pen => PEN_WIDTH_DP,
+        ActivePopover::Eraser => ERASER_WIDTH_DP,
+        ActivePopover::Shapes => SHAPES_WIDTH_DP,
+        ActivePopover::None
+        | ActivePopover::Style
+        | ActivePopover::Zoom
+        | ActivePopover::Export
+        | ActivePopover::Insert
+        | ActivePopover::Drawing => return None,
+    };
+    let width = wanted.min(safe.width() - 2.0 * MARGIN_DP).max(0.0);
+    let mut rows = Rows::new(width);
+    match panel {
+        ActivePopover::Pen => pen_rows(&mut rows),
+        ActivePopover::Eraser => eraser_rows(&mut rows),
+        _ => shape_rows(&mut rows, editor, extra_tools),
+    }
+    Some(rows.finish())
+}
+
+/// A panel filled from the top down.
+struct Rows {
+    width: f32,
+    content: f32,
+    y: f32,
+    labels: Vec<(String, Aabb)>,
+    controls: Vec<DockControl>,
+}
+
+impl Rows {
+    fn new(width: f32) -> Self {
+        Self {
+            width,
+            content: (width - 2.0 * POPOVER_PAD_DP).max(0.0),
+            y: POPOVER_PAD_DP,
+            labels: Vec::new(),
+            controls: Vec::new(),
+        }
+    }
+
+    /// A title, label or hint of `height`, with no gap after it.
+    fn text(&mut self, text: &str, height: f32) {
+        let rect = area(POPOVER_PAD_DP, self.y, self.content, height);
+        self.labels.push((text.to_owned(), rect));
+        self.y += height;
+    }
+
+    fn control(&mut self, kind: DockControlKind, x: f32, width: f32) {
+        let rect = area(x, self.y, width, MIN_TARGET_DP);
+        self.controls.push(DockControl { kind, rect });
+    }
+
+    /// Buttons in `columns` equal columns, and the gap after the last row.
+    fn grid(&mut self, kinds: &[DockControlKind], columns: usize) {
+        let count = columns as f32;
+        let each = ((self.content - (count - 1.0) * MIN_GAP_DP) / count).max(0.0);
+        for row in kinds.chunks(columns) {
+            let mut x = POPOVER_PAD_DP;
+            for &kind in row {
+                self.control(kind, x, each);
+                x += each + MIN_GAP_DP;
+            }
+            self.y += MIN_TARGET_DP + MIN_GAP_DP;
+        }
+    }
+
+    /// The steppers of the width, with room for the strip between them.
+    fn width_row(&mut self) {
+        self.text("Width", LABEL_DP);
+        self.control(DockControlKind::WidthDown, POPOVER_PAD_DP, MIN_TARGET_DP);
+        let up = POPOVER_PAD_DP + MIN_TARGET_DP + WIDTH_STRIP_DP + 2.0 * MIN_GAP_DP;
+        self.control(DockControlKind::WidthUp, up, MIN_TARGET_DP);
+        self.y += MIN_TARGET_DP + MIN_GAP_DP;
+    }
+
+    /// The panel, padded below its lowest part.
+    fn finish(self) -> OptionsLayout {
+        let below = self
+            .controls
+            .iter()
+            .map(|control| control.rect.max.y)
+            .chain(self.labels.iter().map(|(_, rect)| rect.max.y))
+            .fold(POPOVER_PAD_DP, f32::max);
+        OptionsLayout {
+            size: Vec2::new(self.width, below + POPOVER_PAD_DP),
+            labels: self.labels,
+            controls: self.controls,
+        }
+    }
+}
+
+/// The rectangle of `width` by `height` at `x`, `y`.
+fn area(x: f32, y: f32, width: f32, height: f32) -> Aabb {
+    Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + width, y + height))
+}
+
+fn pen_rows(rows: &mut Rows) {
+    rows.text("Pen", TITLE_DP);
+    rows.width_row();
+    rows.text("Anti-tremor", LABEL_DP);
+    let levels = [
+        SmoothingLevel::Off,
+        SmoothingLevel::Low,
+        SmoothingLevel::Medium,
+        SmoothingLevel::High,
+    ]
+    .map(DockControlKind::Smoothing);
+    rows.grid(&levels, levels.len());
+}
+
+fn eraser_rows(rows: &mut Rows) {
+    rows.text("Eraser", TITLE_DP);
+    rows.grid(&[DockControlKind::ClearInk], 1);
+    rows.text("Locked shapes stay.", LABEL_DP);
+}
+
+fn shape_rows(rows: &mut Rows, editor: &Editor, extra_tools: bool) {
+    let (count, columns) = if extra_tools {
+        (SHAPES.len(), 4)
+    } else {
+        (SHAPES.len() - 2, 3)
+    };
+    let shapes: Vec<_> = SHAPES
+        .into_iter()
+        .take(count)
+        .map(DockControlKind::ShapeOption)
+        .collect();
+    rows.grid(&shapes, columns);
+    match editor.tool() {
+        Tool::Line | Tool::Arrow => rows.width_row(),
+        Tool::Rect | Tool::Ellipse => {
+            rows.width_row();
+            let switches = [DockControlKind::KeepProportions, DockControlKind::Numbering];
+            rows.grid(&switches, switches.len());
+        }
+        Tool::Grid => {
+            grid_size_row(rows, editor);
+            rows.width_row();
+        }
+        Tool::Bucket => rows.text("Tap a shape to fill it with the current colour.", LABEL_DP),
+        Tool::Pen | Tool::Eraser | Tool::Text | Tool::Select | Tool::Hand => {}
+    }
+}
+
+/// The steppers of the columns and of the rows, each pair around its value.
+fn grid_size_row(rows: &mut Rows, editor: &Editor) {
+    rows.text("Grid size", LABEL_DP);
+    let helpers = editor.helpers();
+    let half = ((rows.content - MIN_GAP_DP) * 0.5).max(0.0);
+    let steppers: [(fn(i32) -> DockControlKind, _, &str); 2] = [
+        (DockControlKind::GridCols, helpers.grid_cols, "column"),
+        (DockControlKind::GridRows, helpers.grid_rows, "row"),
+    ];
+    let mut x = POPOVER_PAD_DP;
+    for (stepper, value, unit) in steppers {
+        let plus = x + half - MIN_TARGET_DP;
+        rows.control(stepper(-1), x, MIN_TARGET_DP);
+        rows.control(stepper(1), plus, MIN_TARGET_DP);
+        let left = x + MIN_TARGET_DP + MIN_GAP_DP;
+        let width = (plus - MIN_GAP_DP - left).max(0.0);
+        let many = if value == 1 { "" } else { "s" };
+        let text = format!("{value} {unit}{many}");
+        rows.labels
+            .push((text, area(left, rows.y, width, MIN_TARGET_DP)));
+        x += half + MIN_GAP_DP;
+    }
+    rows.y += MIN_TARGET_DP + MIN_GAP_DP;
 }
 
 /// The name on a shape or tool button.
@@ -63,14 +252,23 @@ pub const fn tool_name(tool: Tool) -> &'static str {
 /// Whether the current page has an unlocked shape.
 #[must_use]
 pub fn can_clear(editor: &Editor) -> bool {
-    todo!()
+    let document = editor.document();
+    document.shapes().any(|(id, _)| !document.is_locked(id))
 }
 
 /// `event` with `shift` on a pointer event, while `keep` is on and the tool
 /// is Rectangle or Ellipse; else `event` as it is.
 #[must_use]
-pub fn keep_proportions(event: InputEvent, keep: bool, tool: Tool) -> InputEvent {
-    todo!()
+pub fn keep_proportions(mut event: InputEvent, keep: bool, tool: Tool) -> InputEvent {
+    if keep
+        && matches!(tool, Tool::Rect | Tool::Ellipse)
+        && let InputEvent::PointerDown { mods, .. }
+        | InputEvent::PointerMove { mods, .. }
+        | InputEvent::PointerUp { mods, .. } = &mut event
+    {
+        mods.shift = true;
+    }
+    event
 }
 
 #[cfg(test)]
