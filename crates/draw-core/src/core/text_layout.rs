@@ -1205,6 +1205,107 @@ mod tests {
         assert_selection("", (0, 0), &[]);
     }
 
+    // ---- T281 select words and lines by clicks -----------------------------
+
+    #[test]
+    fn char_from_point_is_the_cell_under_the_point() {
+        // Cells of 6 by 12.5 from (5, 5).
+        let at = |text: &str, x: f32, y: f32| char_from_point(v(5.0, 5.0), text, 10.0, v(x, y));
+
+        // Any part of the cell, and bytes, not columns.
+        for (x, want) in [(5.5, 0), (10.5, 0), (11.5, 1), (16.5, 1), (17.5, 3), (23.5, 6)] {
+            assert_eq!(at("aβ∑d", x, 10.0), want, "x {x}");
+        }
+        assert_eq!(at("abcd\nef", 6.0, 19.0), 5, "second line");
+
+        // Outside: the nearest line, and its first or its last character.
+        assert_eq!(at("abcd\nef", -50.0, -50.0), 0);
+        assert_eq!(at("abcd\nef", 500.0, 7.0), 3);
+        assert_eq!(at("abcd\nef", -50.0, 500.0), 5);
+        assert_eq!(at("abcd\nef", 500.0, 500.0), 6);
+        assert_eq!(at("aβ", 500.0, 7.0), 1);
+
+        // A line without characters gives its start.
+        assert_eq!(at("a\n\nb", 40.0, 24.0), 2);
+        assert_eq!(at("", 40.0, 24.0), 0);
+
+        // No number, no size.
+        let text = "abcd\nef";
+        for (size, p) in [
+            (10.0, v(f32::NAN, 7.0)),
+            (f32::NAN, v(20.0, 19.0)),
+            (0.0, v(20.0, 19.0)),
+        ] {
+            assert_eq!(char_from_point(v(0.0, 0.0), text, size, p), 0, "{size}");
+        }
+    }
+
+    /// Checks `(index, start, end)` of the unit that `unit` finds in `text`.
+    fn assert_units(
+        unit: fn(&str, usize) -> Range<usize>,
+        text: &str,
+        want: &[(usize, usize, usize)],
+    ) {
+        for &(index, start, end) in want {
+            let found = unit(text, index);
+            assert_eq!((found.start, found.end), (start, end), "{text:?} at {index}");
+        }
+    }
+
+    #[test]
+    fn word_at_is_a_run_of_one_kind() {
+        assert_units(
+            word_at,
+            "one two_2,  (x)",
+            &[
+                (0, 0, 3),
+                (2, 0, 3),
+                (3, 3, 4),
+                (4, 4, 9),
+                (8, 4, 9),
+                (9, 9, 10),
+                (10, 10, 12),
+                (11, 10, 12),
+                (12, 12, 13),
+                (13, 13, 14),
+                (14, 14, 15),
+            ],
+        );
+        assert_units(word_at, "a->=b", &[(1, 1, 4), (3, 1, 4), (4, 4, 5)]);
+        // Accents and Greek; 1 and 7 are inside a character.
+        assert_units(word_at, "βeta é", &[(0, 0, 5), (1, 0, 5), (6, 6, 8), (7, 6, 8)]);
+        // Spaces on both sides of a line break are two runs.
+        assert_units(word_at, "a \n b", &[(1, 1, 2), (3, 3, 4)]);
+        assert_units(word_at, "ab\ncd", &[(1, 0, 2), (3, 3, 5)]);
+    }
+
+    #[test]
+    fn word_at_a_line_break_or_the_end_is_empty() {
+        assert_units(word_at, "ab\ncd", &[(2, 2, 2), (5, 5, 5), (99, 5, 5)]);
+        assert_units(word_at, "a\n\nb", &[(1, 1, 1), (2, 2, 2)]);
+        assert_units(word_at, "", &[(0, 0, 0), (3, 0, 0)]);
+    }
+
+    #[test]
+    fn line_at_leaves_out_the_line_break() {
+        // `ab`, an empty line, `βc`.
+        assert_units(
+            line_at,
+            "ab\n\nβc",
+            &[
+                (0, 0, 2),
+                (2, 0, 2),
+                (3, 3, 3),
+                (4, 4, 7),
+                (5, 4, 7),
+                (7, 4, 7),
+                (99, 4, 7),
+            ],
+        );
+        assert_units(line_at, "a\n", &[(1, 0, 1), (2, 2, 2)]);
+        assert_units(line_at, "", &[(0, 0, 0)]);
+    }
+
     #[test]
     fn layout_caret_from_point_rounds_to_nearest_column() {
         let text = "abcd\nef";

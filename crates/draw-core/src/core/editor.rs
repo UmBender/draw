@@ -9675,6 +9675,255 @@ mod tests {
                 assert!(err.message.contains("character boundary"), "{err}");
             }
         }
+
+        // ---- T281 select words and lines by clicks -------------------------
+
+        /// Presses as the `count`-th click of a row at column `col`, first line.
+        fn press_nth(ed: &mut Editor, count: u8, col: f32) -> bool {
+            ed.set_clicks(count);
+            press_col(ed, col)
+        }
+
+        fn click_nth(ed: &mut Editor, count: u8, col: f32) {
+            press_nth(ed, count, col);
+            release_col(ed, col);
+        }
+
+        /// The line of the `select-text` gesture of a snapshot.
+        fn gesture_record(ed: &Editor) -> String {
+            let text = ed.snapshot().to_text();
+            match text.lines().find(|line| line.contains("select-text ")) {
+                Some(line) => line.to_owned(),
+                None => panic!("no drag that selects\n{text}"),
+            }
+        }
+
+        #[test]
+        fn text_clicks_select_a_word_then_a_line() {
+            let mut ed = hello();
+            for (count, want, at) in [
+                (1, None, 3),
+                (2, Some(0..5), 5),
+                (3, Some(0..11), 11),
+                (1, None, 3),
+            ] {
+                assert!(press_nth(&mut ed, count, 2.75), "{count}");
+                assert_eq!((selected(&ed), caret(&ed)), (want, Some(at)), "{count}");
+                release_col(&mut ed, 2.75);
+            }
+
+            // Only the line under the pointer.
+            let mut ed = two_lines();
+            click_nth(&mut ed, 3, 2.75);
+            assert_eq!(selected(&ed), Some(0..7));
+            ed.set_clicks(3);
+            click(&mut ed, column_x(100.0, 0.75), 82.0);
+            assert_eq!(selected(&ed), Some(8..11));
+        }
+
+        #[test]
+        fn text_click_count_is_for_one_press() {
+            let mut ed = hello();
+            click_nth(&mut ed, 2, 2.75);
+            press_col(&mut ed, 2.75);
+            release_col(&mut ed, 2.75);
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(3)));
+
+            // A press of another button takes it too.
+            ed.set_clicks(2);
+            down(&mut ed, PointerButton::Middle, 300.0, 300.0);
+            up(&mut ed, PointerButton::Middle, 300.0, 300.0);
+            press_col(&mut ed, 2.75);
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(3)));
+        }
+
+        #[test]
+        fn text_shift_click_ignores_the_count() {
+            for count in [2, 3] {
+                // Arrange: the caret is at the end, 11.
+                let mut ed = hello();
+                ed.set_clicks(count);
+
+                // Act
+                ed.handle(InputEvent::PointerDown {
+                    pos: Vec2::new(column_x(100.0, 5.0), 60.0),
+                    button: PointerButton::Left,
+                    mods: SHIFT,
+                });
+
+                // Assert: the drag goes on by characters.
+                assert_eq!(selected(&ed), Some(5..11), "{count}");
+                move_col(&mut ed, 7.0);
+                assert_eq!(selected(&ed), Some(7..11), "{count}");
+            }
+        }
+
+        #[test]
+        fn text_double_click_drag_extends_by_words() {
+            // Arrange: "world" is selected.
+            let mut ed = hello();
+            press_nth(&mut ed, 2, 7.5);
+
+            // Act / Assert
+            for (col, want, at) in [(5.5, 5..11, 5), (1.5, 0..11, 0), (8.5, 6..11, 11)] {
+                assert!(move_col(&mut ed, col), "{col}");
+                assert_eq!((selected(&ed), caret(&ed)), (Some(want), Some(at)));
+            }
+            assert!(!move_col(&mut ed, 9.5), "the same word");
+            assert!(move_to(&mut ed, 5.0, 5.0), "out of the block");
+            assert_eq!(selected(&ed), Some(0..11));
+
+            // By lines after a triple click.
+            let mut ed = two_lines();
+            press_nth(&mut ed, 3, 1.5);
+            assert!(move_to(&mut ed, column_x(100.0, 0.5), 82.0));
+            assert_eq!(selected(&ed), Some(0..11));
+        }
+
+        #[test]
+        fn text_release_of_a_double_click_keeps_the_word() {
+            let mut ed = hello();
+            press_nth(&mut ed, 2, 1.75);
+
+            // A hand that trembles.
+            assert!(release_col(&mut ed, 2.25));
+
+            assert_eq!((selected(&ed), caret(&ed)), (Some(0..5), Some(5)));
+            assert_eq!(ed.active_gesture(), None);
+        }
+
+        #[test]
+        fn text_double_click_opens_a_closed_text_and_selects() {
+            // Arrange
+            let mut ed = hello();
+            key(&mut ed, Key::Escape);
+            ed.apply(Command::SetTool(Tool::Text));
+            assert_eq!(editing(&ed), None);
+
+            // Act / Assert
+            for (count, want) in [(1, None), (2, Some(6..11)), (3, Some(0..11))] {
+                click_nth(&mut ed, count, 7.5);
+                assert_eq!(editing(&ed).as_deref(), Some("hello world"), "{count}");
+                assert_eq!(selected(&ed), want, "{count}");
+            }
+            assert_eq!(texts(&ed).len(), 1);
+        }
+
+        #[test]
+        fn text_second_click_outside_the_open_box_stays_in_the_text() {
+            let mut ed = hello();
+            ed.set_clicks(2);
+
+            click(&mut ed, column_x(100.0, 7.5), 300.0);
+
+            assert_eq!(editing(&ed).as_deref(), Some("hello world"));
+            assert_eq!(selected(&ed), Some(6..11));
+            assert!(ed.document().is_empty(), "nothing was committed");
+        }
+
+        #[test]
+        fn text_double_click_selects_in_a_shape_and_a_cell() {
+            for shape in [
+                rect(0.0, 0.0, 200.0, 100.0),
+                grid(0.0, 0.0, 400.0, 200.0, 2, 2),
+            ] {
+                // Arrange: "ab cdef" in the shape, closed; "d" is column 4.
+                let mut ed = shape_text_editor(vec![shape], Tool::Text);
+                place(&mut ed, 100.0, 50.0, "ab cdef");
+                let Some(b) = ed.text_edit().map(TextEdit::bounds) else {
+                    panic!("a text is open");
+                };
+                let x = b.min.x + 4.5 * (b.max.x - b.min.x) / 7.0;
+                key(&mut ed, Key::Escape);
+                ed.apply(Command::SetTool(Tool::Text));
+
+                // Act
+                for count in [1, 2] {
+                    ed.set_clicks(count);
+                    click(&mut ed, x, b.center().y);
+                }
+
+                // Assert
+                assert!(editing_host(&ed).is_some());
+                assert_eq!(selected(&ed), Some(3..7));
+            }
+        }
+
+        #[test]
+        fn text_double_click_on_the_empty_canvas_opens_one_block() {
+            // Arrange
+            let mut ed = text_editor();
+            let corner = |ed: &Editor| ed.text_edit().map(|edit| edit.bounds().min);
+            click(&mut ed, 300.0, 200.0);
+            let first = corner(&ed);
+            assert!(first.is_some());
+
+            // Act
+            ed.set_clicks(2);
+            click(&mut ed, 307.0, 197.0);
+
+            // Assert
+            assert_eq!(corner(&ed), first);
+            assert_eq!(selected(&ed), None);
+        }
+
+        #[test]
+        fn snapshot_round_trips_a_drag_by_words_and_lines() {
+            // By characters it is written as before.
+            let mut plain = hello();
+            press_col(&mut plain, 7.5);
+            let plain = gesture_record(&plain);
+
+            for (count, unit, want) in [(2, " word 7", 0..11), (3, " line 7", 0..11)] {
+                // Arrange
+                let mut ed = hello();
+                press_nth(&mut ed, count, 7.5);
+                assert_eq!(gesture_record(&ed), format!("{plain}{unit}"));
+                assert_eq!(reload(&ed), ed);
+                move_col(&mut ed, 5.5);
+
+                // Act
+                let mut loaded = reload(&ed);
+
+                // Assert: equal now, and after the drag ends the same way.
+                assert_eq!(loaded, ed);
+                for editor in [&mut ed, &mut loaded] {
+                    move_col(editor, 8.5);
+                    release_col(editor, 1.5);
+                }
+                assert_eq!(loaded, ed);
+                assert_eq!(selected(&loaded), Some(want));
+            }
+        }
+
+        #[test]
+        fn snapshot_with_a_bad_select_unit_is_refused() {
+            // Arrange
+            let mut ed = hello();
+            press_nth(&mut ed, 2, 7.5);
+            let text = ed.snapshot().to_text();
+            let line = gesture_record(&ed);
+            let with = |unit: &str| {
+                let changed = line.replace(" word 7", unit);
+                Snapshot::parse(&text.replace(&line, &changed))
+            };
+
+            // Act / Assert
+            let Some(err) = with(" glyph 7").err() else {
+                panic!("an unknown unit was accepted");
+            };
+            assert!(err.message.contains("unknown selection unit"), "{err}");
+            assert!(with(" word").is_err());
+            assert!(with(" word x").is_err());
+
+            // An index past the text is its end.
+            let Ok(snapshot) = with(" word 99") else {
+                panic!("an index past the text was refused");
+            };
+            let mut loaded = Editor::from_snapshot(snapshot);
+            move_col(&mut loaded, 7.5);
+            assert_eq!(selected(&loaded), Some(6..11));
+        }
     }
 
     // ---- T91 resize handles -----------------------------------------------

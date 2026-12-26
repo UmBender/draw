@@ -159,7 +159,7 @@ impl ClickRow {
 ## Subtasks (one commit each)
 
 - [x] spec
-- [ ] tests
+- [x] tests
 - [ ] models
 - [ ] behaviour
 - [ ] quality
@@ -175,3 +175,4 @@ impl ClickRow {
 - 2026-12-26 — UNATTENDED CHOICE: a pen or a finger on the tablet has the 12 dp of its taps between two presses instead of 8 px, and the same 400 ms.
 - 2026-12-26 — UNATTENDED CHOICE: a second or third click stays in the open text even when it is outside its box. On the empty canvas a double click with the Text tool then opens one block, not two in a row.
 - 2026-12-26 — A closed text shows typeset and an open one shows its source, so the second click selects the word of the source under the pointer. It can differ from the word seen before opening, as the caret does today.
+- 2026-12-26 — Tests written before the types, so they do not compile yet and were not run. `src/shell/clicks.rs` has only its tests; `mod.rs` declares it. The [app] test moves `InputState::started` back to let time pass.

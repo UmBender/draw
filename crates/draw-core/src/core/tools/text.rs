@@ -2408,6 +2408,179 @@ mod tests {
         assert_eq!(e.steps_bytes(), 0);
     }
 
+    // ---- T281 select words and lines by clicks -----------------------------
+
+    /// A point in the right half of the cell at `(line, col)` of a text at the
+    /// origin, size 10: the character is `col`, the nearest caret `col + 1`.
+    fn in_cell(line: u8, col: u8) -> Vec2 {
+        Vec2::new(
+            (f32::from(col) + 0.75) * 6.0,
+            (f32::from(line) + 0.5) * 12.5,
+        )
+    }
+
+    /// The fixed end and the caret.
+    fn ends(e: &TextEdit) -> (usize, usize) {
+        (e.fixed, e.caret)
+    }
+
+    /// Drags on to each `(line, col)` and checks whether an end changed and
+    /// where the ends are.
+    fn assert_drags(e: &mut TextEdit, by: SelectBy, drags: &[((u8, u8), bool, (usize, usize))]) {
+        for &((line, col), changed, want) in drags {
+            let moved = e.drag_to(in_cell(line, col), by);
+            assert_eq!((moved, ends(e)), (changed, want), "to {line}, {col}");
+        }
+    }
+
+    #[test]
+    fn press_at_selects_by_the_count() {
+        for (clicks, (line, col), by, want) in [
+            // Inside "three", 8..13.
+            (1, (1, 2), SelectBy::Char, (11, 11)),
+            (2, (1, 2), SelectBy::Word(10), (8, 13)),
+            (3, (1, 2), SelectBy::Line(10), (8, 18)),
+            (0, (1, 2), SelectBy::Char, (11, 11)),
+            (4, (1, 2), SelectBy::Char, (11, 11)),
+            // A space, and right of the last line.
+            (2, (0, 3), SelectBy::Word(3), (3, 4)),
+            (2, (2, 40), SelectBy::Word(21), (19, 22)),
+        ] {
+            // Arrange: the selection there was goes away.
+            let mut e = selecting(LINES, 1, 5);
+
+            // Act / Assert
+            assert_eq!(e.press_at(in_cell(line, col), clicks), by, "{clicks}");
+            assert_eq!(ends(&e), want, "{clicks} at {line}, {col}");
+            assert_eq!(e.text(), LINES);
+        }
+
+        // An empty line has nothing to select.
+        for (clicks, by) in [(2, SelectBy::Word(2)), (3, SelectBy::Line(2))] {
+            let mut e = edit("a\n\nb", 0);
+            assert_eq!(e.press_at(in_cell(1, 5), clicks), by);
+            assert_eq!((e.caret(), e.selection()), (2, None));
+        }
+        assert_eq!(SelectBy::default(), SelectBy::Char);
+    }
+
+    #[test]
+    fn drag_to_extends_by_words_both_ways() {
+        // Arrange: "three" is selected.
+        let mut e = edit(LINES, 0);
+        let by = e.press_at(in_cell(1, 2), 2);
+
+        // Act / Assert: right, then left of the word of the press, and back.
+        assert_drags(
+            &mut e,
+            by,
+            &[
+                ((1, 3), false, (8, 13)),
+                ((1, 7), true, (8, 18)),
+                ((1, 5), true, (8, 14)),
+                ((2, 0), true, (8, 22)),
+                ((0, 5), true, (13, 4)),
+                ((0, 30), false, (13, 4)),
+                ((0, 3), true, (13, 3)),
+                ((0, 0), true, (13, 0)),
+                ((1, 0), true, (8, 13)),
+                ((1, 4), false, (8, 13)),
+            ],
+        );
+
+        // Over an empty line, and from one.
+        let mut e = edit("ab cd\n\nef", 0);
+        let by = e.press_at(in_cell(2, 0), 2);
+        assert_drags(&mut e, by, &[((1, 3), true, (9, 6))]);
+        let by = e.press_at(in_cell(1, 0), 2);
+        assert_drags(
+            &mut e,
+            by,
+            &[((2, 0), true, (6, 9)), ((0, 0), true, (6, 0))],
+        );
+
+        // An index past the text, as a snapshot may have, is its end.
+        let mut e = edit(LINES, 0);
+        assert_drags(&mut e, SelectBy::Word(99), &[((0, 0), true, (22, 0))]);
+    }
+
+    #[test]
+    fn drag_to_extends_by_lines_both_ways() {
+        // Arrange: "three four" is selected.
+        let mut e = edit(LINES, 0);
+        let by = e.press_at(in_cell(1, 2), 3);
+
+        // Act / Assert
+        assert_drags(
+            &mut e,
+            by,
+            &[
+                ((1, 9), false, (8, 18)),
+                ((2, 0), true, (8, 22)),
+                ((0, 6), true, (18, 0)),
+                ((0, 1), false, (18, 0)),
+                ((1, 0), true, (8, 18)),
+            ],
+        );
+    }
+
+    #[test]
+    fn drag_to_by_characters_is_extend_to() {
+        let mut dragged = edit(LINES, 10);
+        let mut extended = edit(LINES, 10);
+
+        for (line, col) in [(1, 6), (1, 6), (0, 2), (2, 40), (1, 1)] {
+            let p = in_cell(line, col);
+            assert_eq!(dragged.drag_to(p, SelectBy::Char), extended.extend_to(p));
+            assert_eq!(ends(&dragged), ends(&extended), "to {line}, {col}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn random_drags_select_whole_words_and_lines(
+            chars in prop::collection::vec(
+                prop::sample::select(vec!['a', '_', ' ', '+', 'β', '𝔸', '\n']),
+                0..24,
+            ),
+            clicks in 2u8..=3,
+            press in (0u8..5, 0u8..12),
+            drags in prop::collection::vec((0u8..5, 0u8..12), 0..8),
+        ) {
+            // Arrange
+            let text: String = chars.into_iter().collect();
+            let unit = if clicks == 2 { text_layout::word_at } else { text_layout::line_at };
+            let under = |(line, col)| {
+                let p = in_cell(line, col);
+                unit(&text, text_layout::char_from_point(Vec2::ZERO, &text, 10.0, p))
+            };
+            let mut e = opened(&text, 0, 0);
+            let from = under(press);
+
+            // Act
+            let by = e.press_at(in_cell(press.0, press.1), clicks);
+
+            // Assert
+            prop_assert_eq!(ends(&e), (from.start, from.end));
+            for drag in drags {
+                let before = ends(&e);
+                let changed = e.drag_to(in_cell(drag.0, drag.1), by);
+                prop_assert_eq!(changed, ends(&e) != before);
+
+                // The units of the press and of the pointer are inside.
+                let (start, end) = (e.fixed.min(e.caret), e.fixed.max(e.caret));
+                let to = under(drag);
+                prop_assert!(start <= from.start && from.end <= end);
+                prop_assert!(start <= to.start && to.end <= end);
+                // Neither end cuts a unit.
+                prop_assert_eq!(unit(&text, start).start, start);
+                let at_end = unit(&text, end);
+                prop_assert!(at_end.start == end || at_end.end == end);
+                prop_assert_eq!(e.text(), text.as_str());
+            }
+        }
+    }
+
     // ---- T153 the anchor of an edit ----------------------------------------
 
     #[test]
