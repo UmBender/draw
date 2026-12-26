@@ -15,6 +15,9 @@ crate-type = ["rlib", "cdylib"]
 default = []
 # Dormant feature gate for PDF background pages (T233, ADR-T227-1).
 pdf = []
+# For another app that depends on this crate: leaves the Android entry point
+# to it (ADR-T277-1).
+library = []
 
 [workspace]
 members = [
