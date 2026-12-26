@@ -54,6 +54,16 @@ pub const MARQUEE_FILL: u32 = 0x2d4f67;
 /// Opacity of the marquee fill.
 pub const MARQUEE_FILL_ALPHA: u8 = 63;
 
+/// Band behind the selected characters of an open text (`0xRRGGBB`).
+pub const TEXT_SELECTION_FILL: u32 = 0x2d4f67;
+
+/// Opacity of the text selection band on the canvas.
+pub const TEXT_SELECTION_ALPHA: u8 = 160;
+
+/// Opacity of the text selection band on a filled shape or cell, weaker
+/// because the text there is dark.
+pub const TEXT_SELECTION_ON_FILL_ALPHA: u8 = 63;
+
 // ---- Snapping ---------------------------------------------------------------
 
 /// Alignment guides shown while smart snap lines shapes up.

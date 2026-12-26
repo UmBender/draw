@@ -8,6 +8,8 @@
 //! routes typed characters and editing keys here and decides when an edit
 //! ends.
 
+use std::ops::Range;
+
 use super::select::HIT_TOLERANCE_PX;
 use super::{Overlay, Phase, Pointer, ToolCtx, ToolView};
 use crate::core::document::{Document, ShapeId};
@@ -62,6 +64,31 @@ pub fn text_size_px(width_px: f32) -> f32 {
     TEXT_BASE_PX + TEXT_PX_PER_WIDTH * width_px
 }
 
+/// Where [`TextEdit::go`] takes the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretMove {
+    /// One `char` back.
+    Left,
+    /// One `char` forward.
+    Right,
+    /// To the start of the word before.
+    WordLeft,
+    /// To the end of the word after.
+    WordRight,
+    /// To the previous line, same column.
+    Up,
+    /// To the next line, same column.
+    Down,
+    /// To the start of the line.
+    LineStart,
+    /// To the end of the line.
+    LineEnd,
+    /// To the start of the text.
+    TextStart,
+    /// To the end of the text.
+    TextEnd,
+}
+
 /// A text block being edited: its text, caret and placement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextEdit {
@@ -79,6 +106,9 @@ pub struct TextEdit {
     text: String,
     /// Byte index of the caret, always on a `char` boundary.
     caret: usize,
+    /// The end of the selection that does not move, on a `char` boundary;
+    /// equal to `caret` when nothing is selected (ADR-T278-1).
+    fixed: usize,
     /// `Ctrl+[` / `Ctrl+]` changed the size during this edit (ADR-T37-1).
     resized: bool,
 }
@@ -94,6 +124,7 @@ impl TextEdit {
             anchor: Anchor::New,
             text: String::new(),
             caret: 0,
+            fixed: 0,
             resized: false,
         }
     }
@@ -126,6 +157,7 @@ impl TextEdit {
                 filled,
             }),
             caret: text.len(),
+            fixed: text.len(),
             text,
             resized: false,
         })
@@ -151,6 +183,7 @@ impl TextEdit {
             anchor: Anchor::Block(id),
             text: text.clone(),
             caret: 0,
+            fixed: 0,
             resized: false,
         };
         edit.set_caret_at(at);
@@ -246,6 +279,43 @@ impl TextEdit {
     pub fn set_caret_at(&mut self, p: Vec2) {
         let (origin, size) = self.placed();
         self.caret = text_layout::caret_from_point(origin, &self.text, size, p);
+    }
+
+    /// The selected bytes, in order; `None` when nothing is selected.
+    #[must_use]
+    pub fn selection(&self) -> Option<Range<usize>> {
+        todo!()
+    }
+
+    /// World boxes of the selection, placed as the glyphs are.
+    #[must_use]
+    pub fn selection_bands(&self) -> Vec<Aabb> {
+        todo!()
+    }
+
+    /// Moves the caret; with `extend` the fixed end stays, so the selection
+    /// grows or shrinks. Returns whether either end changed.
+    pub fn go(&mut self, to: CaretMove, extend: bool) -> bool {
+        todo!()
+    }
+
+    /// Selects the whole text, with the caret at its end. Returns whether
+    /// either end changed.
+    pub fn select_all(&mut self) -> bool {
+        todo!()
+    }
+
+    /// Takes the caret to the cell boundary nearest to world point `p` and
+    /// leaves the fixed end. Returns whether the caret moved.
+    pub fn extend_to(&mut self, p: Vec2) -> bool {
+        todo!()
+    }
+
+    /// Removes the selection, or else up to the word bound after
+    /// (`forward`) or before the caret. Returns whether anything was
+    /// removed.
+    pub fn delete_word(&mut self, forward: bool) -> bool {
+        todo!()
     }
 
     /// Inserts `ch` at the caret and moves past it. Returns `true`.
@@ -559,6 +629,7 @@ impl State {
                 anchor,
                 text,
                 caret,
+                fixed: caret,
                 resized,
             })
         };

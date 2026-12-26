@@ -895,6 +895,32 @@ pub fn caret_index(text: &str, line: usize, col: usize) -> usize {
             .map_or(chars.len(), |(i, _)| i)
 }
 
+/// A letter, a digit or `_`: what a word is made of.
+fn is_word(ch: char) -> bool {
+    todo!()
+}
+
+/// Start of the word before byte `index`, or 0 with no word there. `index`
+/// is snapped back to a `char` boundary.
+#[must_use]
+pub fn word_start_before(text: &str, index: usize) -> usize {
+    todo!()
+}
+
+/// End of the word after byte `index`, or the end of the text with no word
+/// there. `index` is snapped back to a `char` boundary.
+#[must_use]
+pub fn word_end_after(text: &str, index: usize) -> usize {
+    todo!()
+}
+
+/// World boxes behind the selected bytes `range`, one for each line with
+/// something selected, top line first.
+#[must_use]
+pub fn selection_bands(origin: Vec2, text: &str, size: f32, range: Range<usize>) -> Vec<Aabb> {
+    todo!()
+}
+
 /// Height of one line of text of font size `size`.
 #[must_use]
 pub fn line_height(size: f32) -> f32 {

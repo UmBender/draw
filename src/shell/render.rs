@@ -1228,6 +1228,12 @@ impl<G: Gpu> RenderCtx<G> {
         batch.finish();
     }
 
+    /// Draws the band behind the selected characters of the open text, one
+    /// filled box for each of `bands`, weaker `on_fill` of a shape or cell.
+    pub fn draw_text_selection(&mut self, bands: &[Aabb], camera: &Camera, on_fill: bool) {
+        todo!()
+    }
+
     /// Draws the selection outline around world `bounds`,
     /// [`SELECTION_WIDTH_PX`] wide in `theme::SELECTION_OUTLINE`.
     pub fn draw_selection(&mut self, bounds: Aabb, camera: &Camera) {
