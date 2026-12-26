@@ -1,6 +1,48 @@
 //! Counts the left presses that follow each other in one place, so that a
 //! double click selects a word and a triple click a line (T281, ADR-T281-1).
 
+use crate::core::geom::Vec2;
+use crate::core::input::InputEvent;
+
+/// The longest time from one press of a row to the next, in milliseconds.
+pub const ROW_MAX_MS: u64 = 400;
+
+/// How far, in screen pixels, a mouse may be from the last press and still be
+/// at the same place.
+pub const ROW_SLOP_PX: f32 = 8.0;
+
+/// The left presses that follow each other in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ClickRow {
+    /// The last left press of the open row.
+    last: Option<Press>,
+}
+
+/// One press of a row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Press {
+    /// Screen position.
+    pos: Vec2,
+    /// When it came, on the caller's clock.
+    at_ms: u64,
+    /// Which one of its row it is, 1 to 3.
+    count: u8,
+}
+
+impl ClickRow {
+    /// The count of a left press, 1 to 3; `None` for every other event.
+    ///
+    /// `at_ms` is when the event came and `slop` how far apart two presses of
+    /// a row may be. A move further than that, a press of another button, a
+    /// key or a scroll ends the row.
+    pub fn observe(&mut self, event: &InputEvent, at_ms: u64, slop: f32) -> Option<u8> {
+        todo!(
+            "T281: {event:?} at {at_ms} ms within {slop} after {:?}",
+            self.last
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ClickRow, ROW_MAX_MS, ROW_SLOP_PX};

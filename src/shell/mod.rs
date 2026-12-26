@@ -5,6 +5,7 @@ pub mod app;
 pub mod autosave;
 pub mod back;
 pub mod backend;
+pub mod clicks;
 pub mod command_palette;
 pub mod crash;
 pub mod diag;
@@ -19,7 +20,6 @@ pub mod file;
 pub mod glyphs;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod gpu_native;
-pub mod clicks;
 pub mod hold;
 pub mod image_edit;
 pub mod image_source;

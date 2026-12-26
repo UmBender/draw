@@ -50,6 +50,7 @@ use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
 use crate::shell::backend::{self, Backend};
+use crate::shell::clicks::ClickRow;
 use crate::shell::command_palette::{self, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
@@ -691,6 +692,12 @@ struct InputState {
     ui_finger_id: Option<i32>,
     /// Times a mouse or pen that rests at the end of a stroke (T275).
     hold: HoldSnap,
+    /// Counts the clicks of a mouse or of a desktop pen (T281).
+    clicks: ClickRow,
+    /// Counts the taps of a pen or a finger on the tablet (T281).
+    touch_clicks: ClickRow,
+    /// The origin of the milliseconds of `clicks`.
+    started: Instant,
     /// Whether the last gesture command changed the drawing (T241).
     command_changed: bool,
     /// [`Editor::text_walks`] at the last frame: a step of an open text
@@ -725,6 +732,9 @@ impl Default for InputState {
             touch_router: TouchRouter::new(TouchConfig::default()),
             ui_finger_id: None,
             hold: HoldSnap::default(),
+            clicks: ClickRow::default(),
+            touch_clicks: ClickRow::default(),
+            started: Instant::now(),
             command_changed: false,
             text_walks: 0,
             pending_pulses: Vec::new(),

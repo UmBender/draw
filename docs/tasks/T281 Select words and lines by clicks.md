@@ -160,7 +160,7 @@ impl ClickRow {
 
 - [x] spec
 - [x] tests
-- [ ] models
+- [x] models
 - [ ] behaviour
 - [ ] quality
 - [ ] docs

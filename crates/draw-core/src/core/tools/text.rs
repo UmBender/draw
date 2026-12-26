@@ -143,6 +143,18 @@ impl Steps {
     }
 }
 
+/// What a press in an open text selects, and its drag extends by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectBy {
+    /// Characters: the press puts the caret.
+    #[default]
+    Char,
+    /// Words, from the one with the character at this byte index.
+    Word(usize),
+    /// Lines, from the one with the character at this byte index.
+    Line(usize),
+}
+
 /// A text block being edited: its text, caret and placement.
 #[derive(Debug, Clone)]
 pub struct TextEdit {
@@ -449,6 +461,20 @@ impl TextEdit {
         let before = (self.caret, self.fixed);
         self.caret = caret;
         self.end_run_if_moved(before)
+    }
+
+    /// The press at world point `p` that is the `clicks`-th of a row: 2
+    /// selects the word under `p`, 3 its line, and any other count puts the
+    /// caret there. Returns what a drag from here selects by.
+    pub fn press_at(&mut self, p: Vec2, clicks: u8) -> SelectBy {
+        todo!("T281: press {clicks} at {p:?}")
+    }
+
+    /// Extends the selection to world point `p` by the units of `by`, and
+    /// keeps the word or line of the press selected. Returns whether an end
+    /// changed.
+    pub fn drag_to(&mut self, p: Vec2, by: SelectBy) -> bool {
+        todo!("T281: drag to {p:?} by {by:?}")
     }
 
     /// Ends the open run when the caret or the fixed end is not where

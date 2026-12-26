@@ -985,6 +985,32 @@ pub fn caret_from_point(origin: Vec2, text: &str, size: f32, p: Vec2) -> usize {
     caret_index(text, line, col)
 }
 
+/// Byte index of the character whose cell holds world point `p`: the line as
+/// [`caret_from_point`] takes it, then the column under `p`. Left of the line
+/// gives its first character, right of it its last, and an empty line its
+/// start. A non-finite `p` or size gives 0.
+#[must_use]
+pub fn char_from_point(origin: Vec2, text: &str, size: f32, p: Vec2) -> usize {
+    todo!("T281: the character under {p:?} in {text:?} at {origin:?}, size {size}")
+}
+
+/// The longest run around the character at byte `index` with characters of
+/// one kind (word characters, white space, any other), inside its line. At a
+/// line break or at the end of the text it is empty. `index` is snapped back
+/// to a `char` boundary.
+#[must_use]
+pub fn word_at(text: &str, index: usize) -> Range<usize> {
+    todo!("T281: the word of {text:?} at {index}")
+}
+
+/// The line that holds byte `index`, without its line break; an index at the
+/// break belongs to the line before it. `index` is snapped back to a `char`
+/// boundary.
+#[must_use]
+pub fn line_at(text: &str, index: usize) -> Range<usize> {
+    todo!("T281: the line of {text:?} at {index}")
+}
+
 /// Every character to draw except line breaks, in text order, at its cell.
 pub fn glyphs(origin: Vec2, text: &str, size: f32) -> impl Iterator<Item = Glyph> + '_ {
     let baseline = Vec2::new(0.0, BASELINE * em(size));
@@ -1213,7 +1239,14 @@ mod tests {
         let at = |text: &str, x: f32, y: f32| char_from_point(v(5.0, 5.0), text, 10.0, v(x, y));
 
         // Any part of the cell, and bytes, not columns.
-        for (x, want) in [(5.5, 0), (10.5, 0), (11.5, 1), (16.5, 1), (17.5, 3), (23.5, 6)] {
+        for (x, want) in [
+            (5.5, 0),
+            (10.5, 0),
+            (11.5, 1),
+            (16.5, 1),
+            (17.5, 3),
+            (23.5, 6),
+        ] {
             assert_eq!(at("aβ∑d", x, 10.0), want, "x {x}");
         }
         assert_eq!(at("abcd\nef", 6.0, 19.0), 5, "second line");
@@ -1248,7 +1281,11 @@ mod tests {
     ) {
         for &(index, start, end) in want {
             let found = unit(text, index);
-            assert_eq!((found.start, found.end), (start, end), "{text:?} at {index}");
+            assert_eq!(
+                (found.start, found.end),
+                (start, end),
+                "{text:?} at {index}"
+            );
         }
     }
 
@@ -1273,7 +1310,11 @@ mod tests {
         );
         assert_units(word_at, "a->=b", &[(1, 1, 4), (3, 1, 4), (4, 4, 5)]);
         // Accents and Greek; 1 and 7 are inside a character.
-        assert_units(word_at, "βeta é", &[(0, 0, 5), (1, 0, 5), (6, 6, 8), (7, 6, 8)]);
+        assert_units(
+            word_at,
+            "βeta é",
+            &[(0, 0, 5), (1, 0, 5), (6, 6, 8), (7, 6, 8)],
+        );
         // Spaces on both sides of a line break are two runs.
         assert_units(word_at, "a \n b", &[(1, 1, 2), (3, 3, 4)]);
         assert_units(word_at, "ab\ncd", &[(1, 0, 2), (3, 3, 5)]);

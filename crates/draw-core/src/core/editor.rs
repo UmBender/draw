@@ -46,7 +46,7 @@ use crate::core::tools::eraser::{self, EraserArea};
 use crate::core::tools::grid::{TableError, TextTable};
 use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointList};
 use crate::core::tools::navigate::{self, Pan};
-use crate::core::tools::text::{self, CaretMove, TextEdit};
+use crate::core::tools::text::{self, CaretMove, SelectBy, TextEdit};
 use crate::core::tools::{Overlay, Phase, Pointer, ToolCtx, ToolStates, ToolView, select};
 use crate::machine::{ClipboardOp, Effect, Gesture, Modal, Pages, Stage, View};
 
@@ -263,6 +263,9 @@ pub struct Editor {
     /// press position and block id. Released as a click, it re-opens the
     /// block (ADR-T29-2).
     reedit: Option<(Vec2, ShapeId)>,
+    /// Which press of a row the next one is, as the shell counts them
+    /// (ADR-T281-1); 1 alone. Not part of a snapshot.
+    clicks: u8,
     keymap: Keymap,
     /// Holds pen taps still before the events reach the tools (ADR-T34-1).
     tap: TapFilter,
@@ -453,7 +456,7 @@ impl Editor {
             Some(Gesture::Minimap { button, world }) => {
                 l.word("minimap").put(&button).put(&world);
             }
-            Some(gesture @ Gesture::SelectText(_)) => {
+            Some(gesture @ Gesture::SelectText(..)) => {
                 let fresh = gesture.stage() == Some(Stage::Down);
                 l.word("select-text").put(&gesture.button()).bool(fresh);
             }
@@ -581,6 +584,7 @@ impl Editor {
             space_held,
             gesture,
             reedit,
+            clicks: 1,
             keymap: keymap::resolve,
             tap,
             pressure,
@@ -615,6 +619,7 @@ impl Editor {
             space_held: false,
             gesture: None,
             reedit: None,
+            clicks: 1,
             keymap: keymap::resolve,
             tap: TapFilter::new(0.0),
             pressure: None,
@@ -1535,7 +1540,7 @@ impl Editor {
                 return self.step_text(command == Command::Redo);
             }
             // `Esc` during a drag that selects ends the drag only.
-            if command == Command::Cancel && matches!(self.gesture, Some(Gesture::SelectText(_))) {
+            if command == Command::Cancel && matches!(self.gesture, Some(Gesture::SelectText(..))) {
                 return self.cancel_gesture();
             }
             if matches!(
@@ -2237,6 +2242,12 @@ impl Editor {
             .is_some_and(|map| self.center_view(map.world_at(pos)))
     }
 
+    /// Says that the next press is the `count`-th of a row: in an open
+    /// text, 2 selects a word and 3 a line (ADR-T281-1).
+    pub fn set_clicks(&mut self, count: u8) {
+        todo!("T281: the next press is number {count}")
+    }
+
     /// The text block being edited, if any (ADR-T29-2).
     #[must_use]
     pub fn text_edit(&self) -> Option<&TextEdit> {
@@ -2390,7 +2401,7 @@ impl Editor {
                     } else {
                         edit.set_caret_at(world);
                     }
-                    self.gesture = Some(Gesture::select_text(button));
+                    self.gesture = Some(Gesture::select_text(button, SelectBy::Char));
                     return true;
                 }
                 committed = self.finish_text();
@@ -2424,7 +2435,7 @@ impl Editor {
                 let world = *world;
                 self.minimap_drag(world, pos)
             }
-            Some(gesture @ Gesture::SelectText(_)) => {
+            Some(gesture @ Gesture::SelectText(..)) => {
                 *gesture = gesture.moved();
                 self.select_text_to(pos)
             }
@@ -2473,7 +2484,7 @@ impl Editor {
 
     /// Drops a drag that selects in the open text, which is going away.
     fn end_text_selection_drag(&mut self) {
-        if matches!(self.gesture, Some(Gesture::SelectText(_))) {
+        if matches!(self.gesture, Some(Gesture::SelectText(..))) {
             self.gesture = None;
         }
     }
@@ -2489,7 +2500,7 @@ impl Editor {
                 self.gesture = None;
                 self.minimap_drag(world, pos)
             }
-            Some(gesture @ Gesture::SelectText(_)) if gesture.ends_on(button).is_some() => {
+            Some(gesture @ Gesture::SelectText(..)) if gesture.ends_on(button).is_some() => {
                 self.gesture = None;
                 self.select_text_to(pos);
                 // The outline of a selected shape comes back.
@@ -3384,7 +3395,7 @@ fn read_gesture(r: &mut Reader<'_>) -> Result<Option<Gesture>, SnapshotError> {
                 }
             }
             "select-text" => {
-                let gesture = Gesture::select_text(t.get()?);
+                let gesture = Gesture::select_text(t.get()?, SelectBy::Char);
                 if t.bool("fresh")? {
                     Some(gesture)
                 } else {
