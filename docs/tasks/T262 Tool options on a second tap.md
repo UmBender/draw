@@ -1,7 +1,7 @@
 ---
 id: T262
 title: Tool options on a second tap
-status: in-progress
+status: review
 wave: 132
 branch: task/T262-tool-options-on-a-second-tap
 depends_on: [T259]
@@ -152,9 +152,9 @@ pub fn keep_proportions(event: InputEvent, keep: bool, tool: Tool) -> InputEvent
 - [x] spec — `docs(T262): …`
 - [x] tests — `test(T262): …`
 - [x] models — `feat(T262): …`
-- [ ] behaviour — `feat(T262): …`
-- [ ] quality — `chore(T262): …`
-- [ ] docs — `docs(T262): …`
+- [x] behaviour — `feat(T262): …`
+- [x] quality — `chore(T262): …`
+- [x] docs — `docs(T262): …`
 
 ## Learning path
 
@@ -172,3 +172,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-25 — For the models step: `SmoothingLevel` is in `core::smoothing`. `KeepProportions` and `Smoothing` have no icon, `ClearInk` has `Icon::Delete`, `ShapeOption` the icon of its tool. A button with a name draws it at 13 px after an icon of 18 and a gap of 6.
 - 2026-12-25 — Models committed (`cargo build` passes). Behaviour left: `todo!()` in `tool_options.rs` (`layout`, `can_clear`, `keep_proportions`) and in `tablet_ui.rs` (`layout_popover` for Pen and Eraser, the four new arms of `route_dock_control`, the second tap on `Tool(t)`); Shapes popover through `tool_options::layout`, labels drawn; `anchor_popover_origin`; `serve_route` passes `Forward` through `keep_proportions`; remove `CycleSmoothing`, `SmartSnap`, `GridSnap` and `layout_shapes_popover`, one colour row in Style; `snap` in `Settings::apply`, `to_text`, `parse`, panel layout and `SettingsFile` changes; `back.rs` if needed.
 - 2026-12-25 — BLOCKED (batch): two committed tests cannot pass with code that follows the spec. (1) `shell::settings::tests::tap_applies_the_choice_at_once` flips only `Dots` as a switch; for `Snap` from `OTHER` (`snap: true`) the tap turns it off, and the test then asserts `is_chosen`, which is false. Recommended fix: `if matches!(choice, SettingChoice::Dots | SettingChoice::Snap)`, asserting `now.snap == !from.snap` for `Snap`. (2) `shell::tool_options::tests::shapes_have_names_that_fit`: with *Text* and *Select* the four columns of the 456 dp panel are 102 dp wide, which leaves 70 dp for a name, and `Rectangle` at 13 px in the menu font is wider. Recommended fix: a panel of 464 dp for *Shapes* in *Panels* and in the tests that pin 456 (columns of 104 dp), after checking that 72 dp is enough; or a margin of 3 dp at each side in the helper `fits`. The behaviour is written and stashed as `batch-T262-2026-12-25`: with it, the other 1056 library tests pass and only these two fail (clippy, fmt and `scripts/check.sh` not run). Run `git stash pop` on this branch after the fix.
+- 2026-12-25 — Unblocked. The test of the settings treats *Snap to other shapes* as a switch, like *Dots*. The *Shapes* panel is 464 dp wide, so `Rectangle` fits in a column of 104 dp; the positions that the tests pin for the grid steppers and the two switches moved with it.
+- 2026-12-25 — To check on the tablet: the panel beside each tool, with the dock on top, left and right.
