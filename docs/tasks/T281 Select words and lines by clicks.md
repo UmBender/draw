@@ -1,7 +1,7 @@
 ---
 id: T281
 title: Select words and lines by clicks
-status: in-progress
+status: review
 wave: 146
 branch: task/T281-select-words-and-lines-by-clicks
 depends_on: [T280]
@@ -163,7 +163,7 @@ impl ClickRow {
 - [x] models
 - [x] behaviour
 - [x] quality
-- [ ] docs
+- [x] docs
 
 ## Log
 
@@ -178,3 +178,4 @@ impl ClickRow {
 - 2026-12-26 — Tests written before the types, so they do not compile yet and were not run. `src/shell/clicks.rs` has only its tests; `mod.rs` declares it. The [app] test moves `InputState::started` back to let time pass.
 - 2026-12-26 — *Files owned* widened by `tests/fuzz.rs` and `tests/fuzz.proptest-regressions`: `sheet_sessions_never_panic_and_change_nothing` failed on a session that ends with the button held inside an open text, where one `Cancel` ends the drag only (ADR-T278-1) and the text stays open. This predates the task. Its setup now uses `close_open_text`, as the palette test does; the assertions are unchanged and the failing seed is kept.
 - 2026-12-26 — Quality. The hold and the click row moved from `gather_input` into `observe_pointer`, and `ClickRow::observe` names every event it ignores. The test helper `assert_drags` got an `expect(clippy::type_complexity)`; what it checks is unchanged.
+- 2026-12-26 — Docs: `Text blocks`, the cheat sheet and the site page. No tutorial. `scripts/check.sh` and `scripts/android.sh check` pass. Manual checks left: a double and triple click on the desktop, and a double tap with the pen and a finger on the tablet.

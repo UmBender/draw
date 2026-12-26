@@ -14,7 +14,7 @@ While a block is open every key types; only these act:
 | `Backspace` / `Delete` | Delete a character or the selection | `Ctrl+Backspace` / `Ctrl+Delete` | Delete a word |
 | Click outside | Finish | Typing over a selection | Replaces it |
 | `Ctrl+C` / `Ctrl+X` | Copy / cut the selected text | `Ctrl+V` | Paste text from the system clipboard |
-| `Ctrl+]` / `Ctrl+[` | Bigger / smaller text | | |
+| `Ctrl+]` / `Ctrl+[` | Bigger / smaller text | Double / triple click | Select a word / a line; drag to take more |
 
 While you type, `Ctrl+Z` takes back the last change, not the whole text:
 characters typed in a row go together, up to a space or a line break. To
