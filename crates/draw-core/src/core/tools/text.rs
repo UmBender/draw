@@ -291,7 +291,7 @@ impl TextEdit {
     /// The selected part of the text, as typed; `None` when nothing is selected.
     #[must_use]
     pub fn selected_text(&self) -> Option<&str> {
-        todo!()
+        self.selection().and_then(|range| self.text.get(range))
     }
 
     /// World boxes of the selection, placed as the glyphs are.

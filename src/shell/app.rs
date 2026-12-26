@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use draw_core::machine::{self, Effect, Input, Machine};
+use draw_core::machine::{self, ClipboardOp, Effect, Input, Machine};
 
 use crate::core::camera::Camera;
 use crate::core::command::Tool;
@@ -69,7 +69,7 @@ use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
 };
-use crate::shell::insert_menu::{ImageDesk, PasteKind, free_view, paste_kind};
+use crate::shell::insert_menu::{ImageDesk, PasteKind, free_view};
 use crate::shell::message::{Message, MessageAction, MessageBoard, MessageTap, SaveWatch};
 use crate::shell::minimap::{self, OverviewKey};
 use crate::shell::options::{Options, Renderer};
@@ -1074,6 +1074,8 @@ fn gather_input<P: Platform>(
             dirty |=
                 dispatch_with_shell(editor, &mut state.tablet_shell, event, &mut state.effects);
         }
+        // Before the next event, so that a paste of this frame reads it (T279).
+        write_copied_text(platform, state);
     }
     if snap_held_stroke(editor, state, Instant::now()) {
         dirty = true;
@@ -3406,7 +3408,16 @@ fn remember_copy<P: Platform>(platform: &mut P, editor: &Editor, shell: &mut Tab
 /// Puts the text copied from an open text on the clipboard and remembers its
 /// stamp (ADR-T279-1).
 fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState) {
-    todo!()
+    let shell = &mut state.tablet_shell;
+    state.effects.retain(|effect| {
+        let Effect::Clipboard(ClipboardOp::Write(text)) = effect else {
+            return true;
+        };
+        platform.set_clipboard_text(text);
+        shell.ui.text_stamp = platform.clip_info().map(|clip| clip.stamp);
+        shell.ime_restart = true;
+        false
+    });
 }
 
 /// Pastes the newest copy, reading only what its description promises
@@ -3432,7 +3443,7 @@ fn paste_newest<P: Platform>(
         }
         NO_TEXT
     } else {
-        match paste_kind(clip, editor.has_copied(), shell.ui.copied_stamp) {
+        match shell.ui.paste_kind_of(clip, editor) {
             PasteKind::Shapes => {
                 let paste = crate::core::command::Command::Paste;
                 return apply_editor(editor, paste, &mut state.effects);

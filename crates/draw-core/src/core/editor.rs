@@ -48,7 +48,7 @@ use crate::core::tools::layout::{self, EdgeList, GraphError, PlotError, PointLis
 use crate::core::tools::navigate::{self, Pan};
 use crate::core::tools::text::{self, CaretMove, TextEdit};
 use crate::core::tools::{Overlay, Phase, Pointer, ToolCtx, ToolStates, ToolView, select};
-use crate::machine::{Effect, Gesture, Modal, Pages, Stage, View};
+use crate::machine::{ClipboardOp, Effect, Gesture, Modal, Pages, Stage, View};
 
 /// Stroke widths offered by `[` / `]`, in screen pixels, ascending.
 pub const WIDTH_LADDER_PX: [f32; 10] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0];
@@ -2726,6 +2726,7 @@ impl Editor {
             Key::Escape => return self.finish_text(),
             Key::Enter if mods.ctrl => return self.finish_text(),
             Key::Z if mods == ctrl_only => return self.cancel_text(),
+            Key::C | Key::X if mods == ctrl_only => return self.copy_open_text(key == Key::X),
             // ADR-T31-1: Tab and Enter walk the cells of a grid.
             Key::Tab | Key::Enter if in_cell && (mods == Modifiers::NONE || mods == shift_only) => {
                 let step = match (key, mods.shift) {
@@ -2768,7 +2769,15 @@ impl Editor {
     /// Asks for the selected text on the clipboard, and with `cut` removes it.
     /// Returns whether the view changed.
     fn copy_open_text(&mut self, cut: bool) -> bool {
-        todo!()
+        let Some(edit) = &mut self.tools.text.edit else {
+            return false;
+        };
+        let Some(text) = edit.selected_text().map(str::to_owned) else {
+            return false;
+        };
+        self.effects
+            .push(Effect::Clipboard(ClipboardOp::Write(text)));
+        cut && edit.delete()
     }
 
     /// Ends the open text block, committing it as one undo step: a new

@@ -251,7 +251,7 @@ pub struct TabletUiState {
 impl TabletUiState {
     /// What *Paste* of the insert menu gives, from the remembered clip (T261).
     fn paste_kind(&self, editor: &Editor) -> PasteKind {
-        insert_menu::paste_kind(self.clip, editor.has_copied(), self.copied_stamp)
+        self.paste_kind_of(self.clip, editor)
     }
 
     /// What *Paste* gives when the clipboard holds `clip`.
@@ -261,7 +261,13 @@ impl TabletUiState {
         clip: Option<draw_sys::android::clipboard::ClipInfo>,
         editor: &Editor,
     ) -> PasteKind {
-        todo!()
+        // Android labels every text of draw as its own, so the clip written
+        // from an open text must not count as the copied shapes (ADR-T279-1).
+        let clip = clip.map(|mut clip| {
+            clip.own &= Some(clip.stamp) != self.text_stamp;
+            clip
+        });
+        insert_menu::paste_kind(clip, editor.has_copied(), self.copied_stamp)
     }
 }
 

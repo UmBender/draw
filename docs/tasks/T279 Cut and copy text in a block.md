@@ -116,7 +116,7 @@ fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState);
 - [x] spec
 - [x] tests
 - [x] models
-- [ ] behaviour
+- [x] behaviour
 - [ ] quality
 - [ ] docs
 
@@ -129,3 +129,4 @@ fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState);
 - 2026-12-26 — UNATTENDED CHOICE: that stamp is not kept over a restart of the Android app; the case is described in ADR-T279-1.
 - 2026-12-26 — Tests written. Those of `draw-core` do not compile until the models step adds `TextEdit::selected_text`. In `app.rs` the five tests that need a written clipboard fail; `text_paste_replaces_the_selection_with_and_without_the_tablet_ui` and `text_paste_of_nothing_keeps_the_selection` pass already, as planned.
 - 2026-12-26 — Manual check for the owner: copy, cut and paste between a block and another app on Windows and on the tablet.
+- 2026-12-26 — Behaviour done; `cargo test --workspace --no-fail-fast` passed. One earlier run failed once in `sheet_sessions_never_panic_and_change_nothing` (`tests/fuzz.rs`), on a random session with no `Ctrl+C` or `Ctrl+X`, so not through this task's code: after the session, `?` and `Esc` changed the snapshot (probably a text is still open after `Command::Cancel` and takes the `?`). For the owner to fix apart: the seed proptest recorded (`cc 74c0df9e…`) is not committed, it is in the stash `batch-T279-2026-12-26`.
