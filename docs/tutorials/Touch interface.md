@@ -109,8 +109,9 @@ Design choices are recorded in
   island inside `safe_rect`. Dragging `DockControlKind::Grip` calls
   `snap_dock_edge(pos, safe)` to move the dock cleanly between edges.
 - `layout_popover` computes one mutually exclusive `ActivePopover` (`Style`,
-  `Shapes`, `Zoom`, `Export`, `Drawing`, or `Insert`) anchored to the dock and
-  clamped inside `safe_rect`.
+  `Pen`, `Eraser`, `Shapes`, `Zoom`, `Export`, `Drawing`, or `Insert`) anchored
+  to the dock and clamped inside `safe_rect`. A second tap on the tool in use
+  opens its options (`src/shell/tool_options.rs`).
 - `layout_page_buttons` puts `‹ n/m ›` in a bottom corner inside the safe area;
   the number opens the **Pages** panel (`src/shell/pages_panel.rs`), with a
   preview of every page.
@@ -122,12 +123,11 @@ Design choices are recorded in
 
 ### 3. Touch-friendly command palette (`src/shell/command_palette.rs`)
 
-- `PaletteCategory` filters `CommandPalette` matches using `keymap::topic_of`,
-  while `QuickAction` exposes top-level document and layout actions (`SaveFile`,
-  `ExportPng`, `ExportSvg`, `ClearPage`, `UnlockAll`, `ToggleFingerDraws`,
-  `SetDockEdge`, `ToggleHandedness`).
+- `PaletteCategory` filters `CommandPalette` matches using `keymap::topic_of`.
+  The settings are not here: they have their own panel
+  (`src/shell/settings.rs`).
 - `touch_layout` fits the modal sheet strictly inside `safe_rect` with `48 dp`
-  quick-action buttons, category chips, and a clipped list of `TOUCH_ROW_DP`
+  category chips and a clipped list of `TOUCH_ROW_DP`
   (`48.0`) command rows offset by `TouchPaletteState::scroll_px`.
 - `route_touch_palette` ignores all non-pointer events (`TouchPaletteRoute::Ignored`)
   so keyboard navigation is untouched, distinguishes a vertical finger scroll

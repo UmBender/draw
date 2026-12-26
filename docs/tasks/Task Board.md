@@ -862,10 +862,10 @@ flowchart TD
 | [[T257 Resize and crop images]] | done | T256 | `task/T257-resize-and-crop-images` |
 | [[T258 Photos and the camera]] | done | T257 | `task/T258-photos-and-the-camera` |
 | [[T259 Insert menu]] | done | T258 | `task/T259-insert-menu` |
-| [[T260 Settings that are remembered]] | ready | T259 | `task/T260-settings-that-are-remembered` |
-| [[T261 System clipboard on Android]] | ready | T259 | `task/T261-system-clipboard-on-android` |
-| [[T262 Tool options on a second tap]] | ready | T259 | `task/T262-tool-options-on-a-second-tap` |
-| [[T263 Canvas menu on a long press]] | todo | T261 | `task/T263-canvas-menu-on-a-long-press` |
+| [[T260 Settings that are remembered]] | done | T259 | `task/T260-settings-that-are-remembered` |
+| [[T261 System clipboard on Android]] | done | T259 | `task/T261-system-clipboard-on-android` |
+| [[T262 Tool options on a second tap]] | done | T259 | `task/T262-tool-options-on-a-second-tap` |
+| [[T263 Canvas menu on a long press]] | ready | T261 | `task/T263-canvas-menu-on-a-long-press` |
 | [[T264 Open and receive files from other apps]] | ready | T259 | `task/T264-open-and-receive-files-from-other-apps` |
 | [[T265 Command list for touch]] | ready | T259 | `task/T265-command-list-for-touch` |
 | [[T266 Gesture guide]] | todo | T263, T260 | `task/T266-gesture-guide` |

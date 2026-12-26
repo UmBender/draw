@@ -1,7 +1,7 @@
 ---
 id: T263
 title: Canvas menu on a long press
-status: todo
+status: ready
 wave: 133
 branch: task/T263-canvas-menu-on-a-long-press
 depends_on: [T261]

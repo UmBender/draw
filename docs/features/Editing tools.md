@@ -142,7 +142,9 @@ what the tools do with them.
 
 ## Limits
 
-- No system clipboard: copy/paste only works inside one running instance.
+- On Linux and Windows, shapes are not on the system clipboard: copy/paste
+  of shapes only works inside one running instance. On Android, text and
+  images are exchanged with other apps ([[Touch interface]]).
 - No rotation and no edge-only handles. A resize does not snap.
 - A resize stops at 4 world units per shape, and the smallest selected shape
   stops the whole selection; a shape cannot be flipped.

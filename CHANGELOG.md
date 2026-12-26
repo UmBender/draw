@@ -118,6 +118,15 @@ All notable changes to draw are listed here. The format follows
   down, and every shape it touches is erased.
 - Scribbling over something with the pen tool erases it, and the scribble
   with it. One undo brings it back and leaves the scribble as ink.
+- Tablet: a **Settings** panel for what a finger does, the place of the dock,
+  the writing hand, anti-tremor, dots and snapping to other shapes; draw
+  remembers them when it closes.
+- On Android, copy and paste work with other apps, for text and images, and
+  **Copy image** copies the page, the screen or the selection as a picture.
+  The clipboard is read only when you paste.
+- Tablet: tapping the tool in use opens its options: width and anti-tremor
+  for the pen, **Clear the ink on this page** for the eraser, and names,
+  fill, **Keep proportions** and numbering for the shapes.
 
 ### Changed
 
