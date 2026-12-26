@@ -114,7 +114,7 @@
 | Keys | Action |
 | --- | --- |
 | Esc, Ctrl+Enter | Finish the block |
-| Ctrl+Z | Cancel the block |
+| Ctrl+Z, Ctrl+Y | Undo / redo typing |
 | Enter | New line |
 | Tab | Four spaces |
 | Arrows, Home, End | Move the cursor |
