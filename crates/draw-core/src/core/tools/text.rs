@@ -2496,6 +2496,7 @@ mod tests {
 
     /// Drags on to each `(line, col)` and checks whether an end changed and
     /// where the ends are.
+    #[expect(clippy::type_complexity, reason = "a table of rows, written in place")]
     fn assert_drags(e: &mut TextEdit, by: SelectBy, drags: &[((u8, u8), bool, (usize, usize))]) {
         for &((line, col), changed, want) in drags {
             let moved = e.drag_to(in_cell(line, col), by);

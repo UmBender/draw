@@ -63,7 +63,13 @@ impl ClickRow {
                 self.last = None;
                 None
             }
-            _ => None,
+            InputEvent::PointerUp { .. }
+            | InputEvent::KeyUp { .. }
+            | InputEvent::Char { .. }
+            | InputEvent::Pressure { .. }
+            | InputEvent::Paste(_)
+            | InputEvent::PasteGrid(_)
+            | InputEvent::Resize { .. } => None,
         }
     }
 }

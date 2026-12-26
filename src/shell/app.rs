@@ -1014,6 +1014,17 @@ fn sync_insets<P: Platform>(platform: &mut P, shell: &mut TabletShell) -> bool {
     changed
 }
 
+/// What watches each event of the mouse before the editor gets it: the hold
+/// that snaps a stroke, and the row of clicks (T281).
+fn observe_pointer(editor: &mut Editor, state: &mut InputState, event: &InputEvent, now: Instant) {
+    state.hold.observe(event, editor.tool(), now);
+    let since_start = now.saturating_duration_since(state.started).as_millis();
+    let at_ms = u64::try_from(since_start).unwrap_or(u64::MAX);
+    if let Some(count) = state.clicks.observe(event, at_ms, ROW_SLOP_PX) {
+        editor.set_clicks(count);
+    }
+}
+
 /// The input phase of a frame: the window metrics, the events of
 /// `platform` through the collector and the editor (ADR-T12-1,
 /// ADR-T162-1).
@@ -1076,13 +1087,7 @@ fn gather_input<P: Platform>(
             continue;
         }
         had_input = true;
-        let now = Instant::now();
-        state.hold.observe(&event, editor.tool(), now);
-        let since_start = now.saturating_duration_since(state.started).as_millis();
-        let at_ms = u64::try_from(since_start).unwrap_or(u64::MAX);
-        if let Some(count) = state.clicks.observe(&event, at_ms, ROW_SLOP_PX) {
-            editor.set_clicks(count);
-        }
+        observe_pointer(editor, state, &event, Instant::now());
         let editing = editor.text_edit().is_some();
         if wants_clipboard(&event, editing) {
             dirty |= if state.tablet_shell.enabled {

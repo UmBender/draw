@@ -162,7 +162,7 @@ impl ClickRow {
 - [x] tests
 - [x] models
 - [x] behaviour
-- [ ] quality
+- [x] quality
 - [ ] docs
 
 ## Log
@@ -177,3 +177,4 @@ impl ClickRow {
 - 2026-12-26 — A closed text shows typeset and an open one shows its source, so the second click selects the word of the source under the pointer. It can differ from the word seen before opening, as the caret does today.
 - 2026-12-26 — Tests written before the types, so they do not compile yet and were not run. `src/shell/clicks.rs` has only its tests; `mod.rs` declares it. The [app] test moves `InputState::started` back to let time pass.
 - 2026-12-26 — *Files owned* widened by `tests/fuzz.rs` and `tests/fuzz.proptest-regressions`: `sheet_sessions_never_panic_and_change_nothing` failed on a session that ends with the button held inside an open text, where one `Cancel` ends the drag only (ADR-T278-1) and the text stays open. This predates the task. Its setup now uses `close_open_text`, as the palette test does; the assertions are unchanged and the failing seed is kept.
+- 2026-12-26 — Quality. The hold and the click row moved from `gather_input` into `observe_pointer`, and `ClickRow::observe` names every event it ignores. The test helper `assert_drags` got an `expect(clippy::type_complexity)`; what it checks is unchanged.
