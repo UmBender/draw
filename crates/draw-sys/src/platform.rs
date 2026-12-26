@@ -429,6 +429,10 @@ pub trait Platform {
     /// changed by other means; does nothing on desktop platforms.
     fn restart_ime(&mut self) {}
 
+    /// Tells the soft keyboard whether text is selected, which its next text
+    /// or deletion replaces; does nothing on desktop platforms (T282).
+    fn set_ime_selecting(&mut self, _selecting: bool) {}
+
     /// True once for each Back the user pressed; false on desktop platforms.
     fn take_back(&mut self) -> bool {
         false

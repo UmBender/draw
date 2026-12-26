@@ -14,12 +14,17 @@ use crate::shell::message::MessageTap;
 use crate::shell::pages_panel::PagesPanel;
 use crate::shell::pdf_chooser::PdfFlow;
 use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
+use crate::shell::text_selection;
 
 /// What is on top, the thing one Back acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackLayer {
     /// A stroke, a drag or a finger on the interface is in progress.
     Gesture,
+    /// The bar of the open text (T282).
+    TextBar,
+    /// The selection of the open text (T282).
+    TextSelection,
     /// A text is being edited.
     Text,
     /// A sub-menu of the selection.
@@ -95,8 +100,14 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
-    } else if editor.text_edit().is_some() {
-        BackLayer::Text
+    } else if let Some(edit) = editor.text_edit() {
+        if text_selection::shows_bar(&shell.ui, editor) {
+            BackLayer::TextBar
+        } else if edit.selection().is_some() {
+            BackLayer::TextSelection
+        } else {
+            BackLayer::Text
+        }
     } else if shell.ui.selection_popover != SelectionSubPopover::None {
         BackLayer::SubMenu
     } else if shell.ui.popover != ActivePopover::None {
@@ -127,6 +138,15 @@ pub fn back(
     };
     match topmost(editor, shell, touching) {
         BackLayer::Gesture => return BackOutcome::Ignored,
+        BackLayer::TextBar => shell.ui.text.close_bar(editor),
+        BackLayer::TextSelection => {
+            // It leaves the caret at the end of the selection.
+            let right = InputEvent::KeyDown {
+                key: Key::ArrowRight,
+                mods: Modifiers::NONE,
+            };
+            step_editor(editor, right, effects);
+        }
         BackLayer::Text => {
             step_editor(editor, escape, effects);
         }
@@ -217,12 +237,22 @@ mod tests {
     use crate::core::editor::Editor;
     use crate::core::geom::Vec2;
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
+    use crate::core::tools::text::TextEdit;
     use crate::shell::app::TabletShell;
     use crate::shell::drawing_store::DrawingStore;
     use crate::shell::drawings_screen::{DrawingsScreen, RenameField};
     use crate::shell::message::Message;
     use crate::shell::pages_panel::PagesPanel;
-    use crate::shell::tablet_ui::{ActivePopover, SelectionSubPopover};
+    use crate::shell::tablet_ui::{
+        self, ActivePopover, SelectionSubPopover, TabletRoute, TouchMetrics,
+    };
+    use std::ops::Range;
+
+    const SHIFT: Modifiers = Modifiers {
+        shift: true,
+        ctrl: false,
+        alt: false,
+    };
 
     /// A platform with Backs waiting, that looks at the files folder when the
     /// app leaves.
@@ -760,6 +790,95 @@ mod tests {
             SelectionSubPopover::Overflow
         );
         assert_eq!(rig.topmost(), BackLayer::SubMenu);
+    }
+
+    // ---- T282 AC-4 the open text --------------------------------------------
+
+    /// A rig with "hello" open for editing.
+    fn hello_rig() -> Rig {
+        let mut rig = Rig::new();
+        rig.editor.apply(Command::SetTool(Tool::Text));
+        let pos = Vec2::new(700.0, 400.0);
+        rig.press(pos);
+        rig.release(pos);
+        for ch in "hello".chars() {
+            rig.editor.handle(InputEvent::Char {
+                ch,
+                mods: Modifiers::NONE,
+            });
+        }
+        assert_eq!(rig.topmost(), BackLayer::Text);
+        rig
+    }
+
+    /// The selected bytes and the caret; `None` when no text is open.
+    fn text_ends(rig: &Rig) -> Option<(Option<Range<usize>>, usize)> {
+        rig.editor
+            .text_edit()
+            .map(|edit| (edit.selection(), edit.caret()))
+    }
+
+    #[test]
+    fn back_closes_the_text_bar_then_the_selection_then_the_text() {
+        // Arrange: "ell" is selected, the caret at its start.
+        let mut rig = hello_rig();
+        for (key, mods) in [
+            (Key::ArrowLeft, Modifiers::NONE),
+            (Key::ArrowLeft, SHIFT),
+            (Key::ArrowLeft, SHIFT),
+            (Key::ArrowLeft, SHIFT),
+        ] {
+            rig.editor.handle(InputEvent::KeyDown { key, mods });
+        }
+        assert_eq!(text_ends(&rig), Some((Some(1..4), 1)));
+
+        // Act / Assert
+        for (layer, left) in [
+            (BackLayer::TextBar, Some((Some(1..4), 1))),
+            (BackLayer::TextSelection, Some((None, 4))),
+            (BackLayer::Text, None),
+        ] {
+            assert_eq!(rig.topmost(), layer);
+            assert_eq!(rig.back(), BackOutcome::Closed, "{layer:?}");
+            assert_eq!(text_ends(&rig), left, "{layer:?}");
+        }
+        assert!(rig.editor.file().to_text().contains("hello"));
+    }
+
+    #[test]
+    fn back_closes_the_caret_bar_then_the_text() {
+        // Arrange: a tap on the caret, through the routes of the interface.
+        let mut rig = hello_rig();
+        let Some([top, bottom]) = rig.editor.text_edit().map(TextEdit::caret_line) else {
+            panic!("a text is open");
+        };
+        let pos = rig.editor.camera().world_to_screen((top + bottom) * 0.5);
+        let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+        for event in [
+            InputEvent::PointerDown { pos, button, mods },
+            InputEvent::PointerUp { pos, button, mods },
+        ] {
+            let route = tablet_ui::route(
+                rig.editor.viewport(),
+                rig.shell.insets,
+                TouchMetrics::for_dpi(1.0),
+                &mut rig.shell.ui,
+                &rig.editor,
+                event,
+            );
+            let TabletRoute::Forward(event) = route else {
+                panic!("the tap goes on to the text: {route:?}");
+            };
+            rig.editor.handle(event);
+        }
+
+        // Act / Assert
+        assert_eq!(rig.topmost(), BackLayer::TextBar);
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(text_ends(&rig), Some((None, 5)));
+        assert_eq!(rig.topmost(), BackLayer::Text);
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(text_ends(&rig), None);
     }
 
     // ---- AC-4 leaving -------------------------------------------------------

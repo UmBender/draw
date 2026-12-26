@@ -12,6 +12,7 @@ use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
 use crate::core::palette::{ColorId, PALETTE_LEN, palette};
 use crate::core::shape::Shape;
 use crate::core::smoothing::SmoothingLevel;
+use crate::core::tools::text::TextEnd;
 use crate::shell::drawing_menu::{self, DrawingMenuAction, OpenDrawing, SaveState};
 use crate::shell::drawings_screen;
 use crate::shell::export_menu::{
@@ -23,6 +24,7 @@ use crate::shell::insert_menu::{self, InsertItem, PasteKind};
 use crate::shell::message::{Message, MessageKind, MessageTap};
 use crate::shell::render::{hex_color, hex_color_alpha, rgba_color};
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::text_selection::{self, TextTouch};
 use crate::shell::tool_options;
 use crate::shell::ui_shapes::Icon;
 use crate::shell::{ui_shapes, ui_text};
@@ -210,7 +212,7 @@ pub enum SelectionSubPopover {
 }
 
 /// Persistent shell UI state for the adaptive tablet touch interface (T231).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent flags of the interface, none of them a state of another"
@@ -246,6 +248,8 @@ pub struct TabletUiState {
     pub text_stamp: Option<i64>,
     /// Whether rectangles and ellipses keep their proportions (T262).
     pub keep_proportions: bool,
+    /// The handles and the bar of the open text (T282).
+    pub text: TextTouch,
 }
 
 impl TabletUiState {
@@ -942,6 +946,8 @@ pub enum TabletRoute {
     PasteClipboard,
     /// Do a row of the drawing menu (T248).
     DrawingMenu(DrawingMenuAction),
+    /// Start a drag of one end of the selected text (T282).
+    GrabText(TextEnd),
 }
 
 /// One key of the TeX accessory bar or its `αβ` popover (T236, ADR-T236-1).
@@ -1483,7 +1489,7 @@ fn draw_tex_bar<G: Gpu>(ctx: &mut RenderCtx<G>, bar: &TexBarLayout, state: &Tabl
 /// Outer margin from the safe-area edge to the floating dock in dp.
 const DOCK_MARGIN_DP: f32 = 4.0;
 /// Inner padding between the dock island border and its controls in dp.
-const DOCK_PAD_DP: f32 = 6.0;
+pub(crate) const DOCK_PAD_DP: f32 = 6.0;
 /// Corner radius of the floating dock island in dp.
 const DOCK_RADIUS_DP: f32 = 16.0;
 /// Corner radius of popover cards and the selection bar in dp.
@@ -1518,7 +1524,7 @@ const EXPORT_PANEL_DP: f32 = 520.0;
 /// A column of the export panel narrower than this takes the short label.
 const EXPORT_NARROW_DP: f32 = 140.0;
 /// Vertical clearance between selection bounds and the floating selection bar.
-const SELECTION_CLEARANCE_DP: f32 = 16.0;
+pub(crate) const SELECTION_CLEARANCE_DP: f32 = 16.0;
 /// Text size for dock and popover labels in logical pixels.
 const LABEL_TEXT_PX: u16 = 13;
 /// Widest a result message gets in dp (T241).
@@ -2313,8 +2319,44 @@ pub fn layout_selection_bar(
     let bar_w =
         primary_kinds.len() as f32 * btn + (primary_kinds.len() - 1) as f32 * gap + 2.0 * pad;
     let bar_h = btn + 2.0 * pad;
+    let clearance = SELECTION_CLEARANCE_DP;
     let bar_size = Vec2::new(bar_w, bar_h);
+    let frame = place_bar(sel, clearance, clearance, bar_size, safe, dock);
+    let controls: Vec<SelectionControl> = primary_kinds
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| {
+            let cx = frame.min.x + pad + i as f32 * (btn + gap);
+            let cy = frame.min.y + pad;
+            SelectionControl {
+                kind,
+                rect: Aabb::from_corners(Vec2::new(cx, cy), Vec2::new(cx + btn, cy + btn)),
+            }
+        })
+        .collect();
 
+    let (sub_frame, sub_controls) =
+        layout_selection_sub_popover(state.selection_popover, frame, safe);
+
+    Some(SelectionBarLayout {
+        frame,
+        controls,
+        sub_frame,
+        sub_controls,
+    })
+}
+
+/// The place of a bar of `size` for `target`: `above` it, or `below` it when
+/// there is no room, inside `safe` and off the dock.
+pub(crate) fn place_bar(
+    target: Aabb,
+    above: f32,
+    below: f32,
+    size: Vec2,
+    safe: Aabb,
+    dock: &DockLayout,
+) -> Aabb {
+    let (bar_w, bar_h) = (size.x, size.y);
     let mut min_x = safe.min.x;
     let mut max_x = (safe.max.x - bar_w).max(safe.min.x);
     if !dock.collapsed {
@@ -2328,10 +2370,10 @@ pub fn layout_selection_bar(
             DockEdge::Top => {}
         }
     }
-    let x = (sel.center().x - bar_w * 0.5).clamp(min_x, max_x.max(min_x));
+    let x = (target.center().x - bar_w * 0.5).clamp(min_x, max_x.max(min_x));
 
-    let above_y = sel.min.y - SELECTION_CLEARANCE_DP - bar_h;
-    let below_y = sel.max.y + SELECTION_CLEARANCE_DP;
+    let above_y = target.min.y - above - bar_h;
+    let below_y = target.max.y + below;
     let above_rect =
         Aabb::from_corners(Vec2::new(x, above_y), Vec2::new(x + bar_w, above_y + bar_h));
     let below_rect =
@@ -2358,30 +2400,8 @@ pub fn layout_selection_bar(
         below_y.clamp(min_y, max_y)
     };
 
-    let origin = clamp_origin_in_safe(Vec2::new(x, y), bar_size, safe);
-    let frame = Aabb::from_corners(origin, origin + bar_size);
-    let controls: Vec<SelectionControl> = primary_kinds
-        .into_iter()
-        .enumerate()
-        .map(|(i, kind)| {
-            let cx = frame.min.x + pad + i as f32 * (btn + gap);
-            let cy = frame.min.y + pad;
-            SelectionControl {
-                kind,
-                rect: Aabb::from_corners(Vec2::new(cx, cy), Vec2::new(cx + btn, cy + btn)),
-            }
-        })
-        .collect();
-
-    let (sub_frame, sub_controls) =
-        layout_selection_sub_popover(state.selection_popover, frame, safe);
-
-    Some(SelectionBarLayout {
-        frame,
-        controls,
-        sub_frame,
-        sub_controls,
-    })
+    let origin = clamp_origin_in_safe(Vec2::new(x, y), size, safe);
+    Aabb::from_corners(origin, origin + size)
 }
 
 /// A tap on `tool` while it is in use: opens or closes its options.
@@ -2656,8 +2676,11 @@ pub fn hits_ui(
     {
         return true;
     }
+    let free = text_selection::free_area(viewport, insets, state, editor);
     layout_selection_bar(viewport, insets, &dock, state, editor)
+        .or_else(|| text_selection::layout_text_bar(viewport, insets, &dock, state, editor))
         .is_some_and(|bar| bar.frame.contains(pos))
+        || text_selection::handle_at(editor, free, pos).is_some()
 }
 
 /// A tap on one control of the export panel (T244).
@@ -2720,13 +2743,18 @@ pub fn route(
         }
     }
 
+    if let Some(routed) = text_selection::route_held(&mut state.text, editor, &event) {
+        return routed;
+    }
+    let free = text_selection::free_area(viewport, insets, state, editor);
+
     let InputEvent::PointerDown {
         pos,
         button: PointerButton::Left,
         mods,
     } = event
     else {
-        return TabletRoute::Forward(event);
+        return text_selection::route_text(state, editor, free, event);
     };
 
     if !pos.is_finite() {
@@ -2780,6 +2808,12 @@ pub fn route(
         }
     }
 
+    if let Some(bar) = text_selection::layout_text_bar(viewport, insets, &dock, state, editor)
+        && let Some(routed) = text_selection::route_text_bar(&bar, state, editor, pos)
+    {
+        return routed;
+    }
+
     // 4. Dismiss any open popover on outside tap.
     if state.popover != ActivePopover::None || state.selection_popover != SelectionSubPopover::None
     {
@@ -2799,7 +2833,8 @@ pub fn route(
         });
     }
 
-    TabletRoute::Forward(event)
+    // 6. The handles and the caret of an open text (T282).
+    text_selection::route_text(state, editor, free, event)
 }
 
 /// Routes a tap on the page buttons at `pos`: the number opens the panel, an
@@ -3449,6 +3484,12 @@ pub fn draw<G: Gpu>(
     let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
 
     draw_enlarged_handles(ctx, editor, metrics);
+    // A press that only places the caret has no handle.
+    let selected = editor.text_edit().is_some_and(|e| e.selection().is_some());
+    if selected || state.text.is_holding() {
+        let free = text_selection::free_area(viewport, insets, state, editor);
+        text_selection::draw_handles(ctx, editor, free);
+    }
 
     let dock = layout_dock(viewport, insets, state, editor);
     let dock_radius = if dock.collapsed {
@@ -3482,7 +3523,9 @@ pub fn draw<G: Gpu>(
         draw_popover_overlay(ctx, &popover, editor, *state, &dock, drawing);
     }
 
-    if let Some(bar) = layout_selection_bar(viewport, insets, &dock, state, editor) {
+    if let Some(bar) = layout_selection_bar(viewport, insets, &dock, state, editor)
+        .or_else(|| text_selection::layout_text_bar(viewport, insets, &dock, state, editor))
+    {
         draw_selection_bar_overlay(ctx, &bar, editor, *state);
     }
 

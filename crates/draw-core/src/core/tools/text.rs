@@ -155,6 +155,15 @@ pub enum SelectBy {
     Line(usize),
 }
 
+/// One end of a selection, in the order of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextEnd {
+    /// Where the selected text starts.
+    Start,
+    /// Where it ends.
+    End,
+}
+
 /// A text block being edited: its text, caret and placement.
 #[derive(Debug, Clone)]
 pub struct TextEdit {
@@ -360,8 +369,13 @@ impl TextEdit {
     /// The caret as a world segment, top to bottom of its line.
     #[must_use]
     pub fn caret_line(&self) -> [Vec2; 2] {
+        self.line_at(self.caret)
+    }
+
+    /// The caret line of byte `index`.
+    fn line_at(&self, index: usize) -> [Vec2; 2] {
         let (origin, size) = self.placed();
-        let top = text_layout::caret_point(origin, &self.text, size, self.caret);
+        let top = text_layout::caret_point(origin, &self.text, size, index);
         [top, top + Vec2::new(0.0, text_layout::line_height(size))]
     }
 
@@ -386,6 +400,30 @@ impl TextEdit {
     #[must_use]
     pub fn selection(&self) -> Option<Range<usize>> {
         (self.fixed != self.caret).then(|| self.fixed.min(self.caret)..self.fixed.max(self.caret))
+    }
+
+    /// Where the selection starts and ends, each as a world segment from the
+    /// top to the bottom of its line; `None` when nothing is selected.
+    #[must_use]
+    pub fn selection_ends(&self) -> Option<[[Vec2; 2]; 2]> {
+        self.selection()
+            .map(|range| [self.line_at(range.start), self.line_at(range.end)])
+    }
+
+    /// Puts the caret at `end` of the selection and the fixed end at the
+    /// other, so that a drag moves that end. Returns false, and changes
+    /// nothing, when nothing is selected.
+    pub fn hold_end(&mut self, end: TextEnd) -> bool {
+        let Some(range) = self.selection() else {
+            return false;
+        };
+        let before = (self.caret, self.fixed);
+        (self.caret, self.fixed) = match end {
+            TextEnd::Start => (range.start, range.end),
+            TextEnd::End => (range.end, range.start),
+        };
+        self.end_run_if_moved(before);
+        true
     }
 
     /// The selected part of the text, as typed; `None` when nothing is selected.
@@ -2649,6 +2687,57 @@ mod tests {
                 prop_assert!(at_end.start == end || at_end.end == end);
                 prop_assert_eq!(e.text(), text.as_str());
             }
+        }
+    }
+
+    // ---- T282 select text by touch -----------------------------------------
+
+    #[test]
+    fn selection_ends_are_the_lines_of_both_ends() {
+        // The line of the caret at `index` of the same text.
+        let line_at = |index| edit(LINES, index).caret_line();
+
+        // In the order of the text, whichever end the caret is.
+        for (fixed, caret) in [(4, 10), (10, 4)] {
+            let e = selecting(LINES, fixed, caret);
+            assert_eq!(e.selection_ends(), Some([line_at(4), line_at(10)]));
+        }
+        assert_eq!(edit(LINES, 4).selection_ends(), None);
+
+        // In a shape the text is placed in its frame.
+        let Some(mut e) = TextEdit::open_in(ShapeId(1), &host_rect(), TextSlot::Shape, 10.0) else {
+            panic!("a rectangle has a text slot");
+        };
+        type_in(&mut e, "abc");
+        e.select_all();
+        let end = e.caret_line();
+        let Some(ends) = e.selection_ends() else {
+            panic!("the text is selected");
+        };
+        assert_eq!(ends[1], end);
+        e.set_caret(0);
+        assert_eq!(ends[0], e.caret_line());
+    }
+
+    #[test]
+    fn hold_end_puts_the_caret_at_that_end() {
+        for (fixed, caret) in [(4, 10), (10, 4)] {
+            let mut e = selecting(LINES, fixed, caret);
+
+            assert!(e.hold_end(TextEnd::Start));
+            assert_eq!(ends(&e), (10, 4));
+            assert!(e.hold_end(TextEnd::End));
+            assert_eq!(ends(&e), (4, 10));
+            // The end that is held already.
+            assert!(e.hold_end(TextEnd::End));
+            assert_eq!(ends(&e), (4, 10));
+            assert_eq!(e.text(), LINES);
+        }
+
+        let mut e = edit(LINES, 4);
+        for end in [TextEnd::Start, TextEnd::End] {
+            assert!(!e.hold_end(end));
+            assert_eq!(ends(&e), (4, 4));
         }
     }
 

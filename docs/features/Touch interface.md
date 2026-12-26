@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]", "[[ADR-T262-1 Tool options in dock popovers]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]", "[[ADR-T262-1 Tool options in dock popovers]]", "[[ADR-T282-1 The shell grabs an end of the text selection]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -49,8 +49,10 @@ desktop UI unchanged when tablet mode is off.
 | Change the settings | **Settings** in the drawing menu: **A finger on the canvas** (*Moves the page* or *Draws*), **Dock position** (*Top*, *Left*, *Right*), **Writing hand** (*Right*, *Left*), **Anti-tremor** (*Off* to *High*), **Dots on the canvas** and **Snap to other shapes**. A tap applies at once; **Done**, a tap outside, `Escape`, `Enter` or **Back** closes the panel. The six are remembered when `draw` closes |
 | Run any command by touch | **All commands** in the drawing menu: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose **Dock position** and **Writing hand** in **Settings** |
-| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field or crop of an image, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
+| Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field or crop of an image, bar of the selected text, text selection, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
+| Select text | In an open text, drag over it with a finger or the pen, or double tap a word (triple tap for the line). Drag the handles at its ends to change it; one can pass the other. The bar over it has **Cut**, **Copy**, **Paste** and **Select all**; typing or a suggestion of the keyboard replaces the selection |
+| Paste or select all with nothing selected | Tap the caret: a short bar shows **Paste** and **Select all**; tap it again to hide the bar |
 | Insert TeX symbols while typing | Use the bar above the keyboard: `$`, `$$`, `\`, `{ }`, `^`, `_`, `\frac`, `\sum`, `\int`, `αβ` (more symbols, and the keys that do not fit), `A−` / `A+`, Paste, **Cancel** and **Done** |
 | Find, open or start a drawing (Android) | Press **Back** on the canvas: cards show preview, name, date and pages, newest first, the open one ringed. Tap a card to open it, or **New drawing** for an empty one with the pen; drag to scroll |
 | Rename, duplicate or delete a drawing | Tap `⋯` on its card. **Rename** opens a text field (`Enter` confirms, `Escape` cancels; empty and taken names are refused); the message after **Delete** has **Undo** |
@@ -177,7 +179,20 @@ desktop UI unchanged when tablet mode is off.
   ordinary input events. `ImeSync` shows and hides the keyboard with text-edit
   mode, `layout_tex_bar` docks the bar above it, and the view pans when the bar
   would cover the text. With `--tablet-ui` the bar also shows on desktop.
-
+- **Text selection (`src/shell/text_selection.rs`):** `handles` hangs a `48 dp`
+  target with an `18 dp` drop under the line of each end, so a third tap still
+  reaches the line; with no room below, it stands over the line. A press on one
+  calls `Editor::grab_text_end`, and until it is lifted other fingers do nothing
+  ([[ADR-T282-1 The shell grabs an end of the text selection]]).
+  `layout_text_bar` places the bar with the code of the selection bar of shapes,
+  inside the safe area and above the keyboard, the TeX bar and its symbols; it
+  hides during a drag and under a popover. **Copy** keeps the selection and
+  closes the bar. **Back** closes the bar, then the selection, then the text; a
+  closed bar returns with another selection or a touch on a handle. The
+  clipboard is read only on **Paste**. While text is selected,
+  `ImeState::set_selecting` drops the composing text and makes one deletion of
+  the keyboard one `Backspace`, however many characters it asks for, so nothing
+  beside the selection is lost.
 - **Back (`src/shell/back.rs`,
   `crates/draw-sys/src/android/keymap.rs`):** `BackKey` turns a release of the
   Back key into one `Platform::take_back` request and keeps it out of the typed
@@ -220,7 +235,12 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 - The radial quick menu (`M5`) is deferred and handwriting-to-TeX (`K2`) was
   rejected in [[T226 Tablet interaction proposal]].
 - With the soft keyboard open, the first **Back** only closes the keyboard and
-  the text stays open; the next one closes the block. Predictive back is off.
+  the text stays open; the next ones close the bar and the selection of the
+  text, if any, and then the block. Predictive back is off.
+- While a text is open, one finger works on it with every tool: outside the text
+  it closes it instead of moving the page. Two fingers still pan and zoom.
+- Selecting text has no magnifier. The handles, the bar and the suggestions of
+  the soft keyboard can only be fully verified on the tablet.
 - Shapes are pasted only in the same `draw`; other apps get their text or a
   picture. The **Paste** row names the kind of the clip, not its words: showing
   them would read the clip before **Paste**.
