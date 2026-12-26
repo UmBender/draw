@@ -8662,6 +8662,519 @@ mod tests {
         assert_eq!(filled_cells(&loaded, id), [(0, 0), (1, 0), (2, 0)]);
     }
 
+    // ---- T278 select text in a block ----------------------------------------
+
+    mod text_selection {
+        use std::ops::Range;
+
+        use proptest::prelude::*;
+
+        use super::*;
+
+        const CTRL_SHIFT: Modifiers = Modifiers {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        };
+
+        /// The selected bytes of the open text.
+        fn selected(ed: &Editor) -> Option<Range<usize>> {
+            ed.text_edit().and_then(TextEdit::selection)
+        }
+
+        fn caret(ed: &Editor) -> Option<usize> {
+            ed.text_edit().map(TextEdit::caret)
+        }
+
+        /// An open block "hello world" at (100, 50), the caret at its end.
+        fn hello() -> Editor {
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "hello world");
+            ed
+        }
+
+        /// An open block "one two", line break, "six": 11 bytes.
+        fn two_lines() -> Editor {
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "one two");
+            key(&mut ed, Key::Enter);
+            typed(&mut ed, "six");
+            ed
+        }
+
+        fn press_col(ed: &mut Editor, col: f32) -> bool {
+            down(ed, PointerButton::Left, column_x(100.0, col), 60.0)
+        }
+
+        fn move_col(ed: &mut Editor, col: f32) -> bool {
+            move_to(ed, column_x(100.0, col), 60.0)
+        }
+
+        fn release_col(ed: &mut Editor, col: f32) -> bool {
+            up(ed, PointerButton::Left, column_x(100.0, col), 60.0)
+        }
+
+        /// Drags over columns 1 to 4 of the open one-line text of `cols`
+        /// characters, wherever it is shown.
+        fn drag_one_to_four(ed: &mut Editor, cols: f32) {
+            let Some(b) = ed.text_edit().map(TextEdit::bounds) else {
+                panic!("a text is open");
+            };
+            let cell = (b.max.x - b.min.x) / cols;
+            let y = b.center().y;
+            down(ed, PointerButton::Left, b.min.x + cell, y);
+            move_to(ed, b.min.x + 4.0 * cell, y);
+            up(ed, PointerButton::Left, b.min.x + 4.0 * cell, y);
+        }
+
+        /// The line of the `text` record of a snapshot.
+        fn text_record(ed: &Editor) -> String {
+            let text = ed.snapshot().to_text();
+            match text.lines().find(|line| line.starts_with("text ")) {
+                Some(line) => line.to_owned(),
+                None => panic!("no text record\n{text}"),
+            }
+        }
+
+        fn reload(ed: &Editor) -> Editor {
+            let text = ed.snapshot().to_text();
+            match Snapshot::parse(&text) {
+                Ok(snapshot) => Editor::from_snapshot(snapshot),
+                Err(err) => panic!("{err}\n{text}"),
+            }
+        }
+
+        // AC-1
+
+        #[test]
+        fn text_shift_keys_extend_the_selection() {
+            let mut ed = two_lines();
+
+            assert!(key_with(&mut ed, Key::ArrowLeft, SHIFT));
+            assert_eq!(selected(&ed), Some(10..11));
+            assert!(key_with(&mut ed, Key::Home, SHIFT));
+            assert_eq!(selected(&ed), Some(8..11));
+            assert!(key_with(&mut ed, Key::ArrowUp, SHIFT));
+            assert_eq!(selected(&ed), Some(0..11));
+            assert!(key_with(&mut ed, Key::End, SHIFT));
+            assert_eq!(selected(&ed), Some(7..11));
+            assert!(key_with(&mut ed, Key::ArrowRight, SHIFT));
+            assert_eq!(selected(&ed), Some(8..11));
+            assert!(key_with(&mut ed, Key::ArrowUp, SHIFT));
+            assert!(key_with(&mut ed, Key::ArrowDown, SHIFT));
+            assert_eq!(selected(&ed), Some(8..11));
+
+            // Without `Shift` the arrow goes to the end of the selection.
+            assert!(key(&mut ed, Key::ArrowRight));
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(11)));
+        }
+
+        #[test]
+        fn text_ctrl_a_selects_the_text_not_the_shapes() {
+            // Arrange: another shape on the page.
+            let mut ed = shape_text_editor(vec![rect(500.0, 400.0, 50.0, 50.0)], Tool::Text);
+            place(&mut ed, 100.0, 50.0, "abc");
+
+            // Act / Assert: only the plain chord selects.
+            assert!(!key_with(&mut ed, Key::A, CTRL_SHIFT));
+            assert_eq!(selected(&ed), None);
+            assert!(key_with(&mut ed, Key::A, CTRL));
+            assert_eq!((selected(&ed), caret(&ed)), (Some(0..3), Some(3)));
+            assert_eq!(ed.selection(), []);
+        }
+
+        // AC-2
+
+        #[test]
+        fn text_ctrl_keys_move_by_word_and_to_the_ends() {
+            let mut ed = two_lines();
+
+            for (pressed, want) in [
+                (Key::ArrowLeft, 8),
+                (Key::ArrowLeft, 4),
+                (Key::ArrowRight, 7),
+                (Key::ArrowRight, 11),
+                (Key::Home, 0),
+                (Key::ArrowRight, 3),
+                (Key::End, 11),
+            ] {
+                assert!(key_with(&mut ed, pressed, CTRL), "{pressed:?} to {want}");
+                assert_eq!(caret(&ed), Some(want), "{pressed:?}");
+                assert_eq!(selected(&ed), None, "{pressed:?}");
+            }
+        }
+
+        #[test]
+        fn text_ctrl_shift_keys_extend_by_word_and_to_the_ends() {
+            let mut ed = two_lines();
+
+            for (pressed, want) in [
+                (Key::ArrowLeft, Some(8..11)),
+                (Key::ArrowLeft, Some(4..11)),
+                (Key::ArrowRight, Some(7..11)),
+                (Key::Home, Some(0..11)),
+                (Key::End, None),
+            ] {
+                assert!(key_with(&mut ed, pressed, CTRL_SHIFT), "{pressed:?}");
+                assert_eq!(selected(&ed), want, "{pressed:?}");
+            }
+        }
+
+        // AC-3
+
+        #[test]
+        fn text_drag_selects_with_the_text_and_select_tools() {
+            // Arrange: the Text tool on a block.
+            let mut ed = hello();
+
+            // Act / Assert
+            assert!(press_col(&mut ed, 2.0));
+            assert_eq!(ed.active_gesture(), Some(ActiveGesture::Tool(Tool::Text)));
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(2)));
+            assert!(move_col(&mut ed, 7.0));
+            assert_eq!((selected(&ed), caret(&ed)), (Some(2..7), Some(7)));
+            assert!(move_col(&mut ed, 1.0));
+            assert_eq!((selected(&ed), caret(&ed)), (Some(1..2), Some(1)));
+            assert!(release_col(&mut ed, 5.0));
+            assert_eq!(selected(&ed), Some(2..5));
+            assert_eq!(ed.active_gesture(), None);
+
+            // The Select tool on the open text of a selected shape.
+            let mut ed = shape_text_editor(vec![rect(0.0, 0.0, 200.0, 100.0)], Tool::Select);
+            click(&mut ed, 0.0, 50.0);
+            click(&mut ed, 100.0, 50.0);
+            typed(&mut ed, "abcdef");
+            drag_one_to_four(&mut ed, 6.0);
+            assert_eq!(selected(&ed), Some(1..4));
+            assert_eq!(ed.tool(), Tool::Select);
+        }
+
+        #[test]
+        fn text_shift_click_extends_and_a_click_clears() {
+            // Arrange: the caret is at the end, 11.
+            let mut ed = hello();
+
+            for (col, want) in [(5.0, 5..11), (8.0, 8..11)] {
+                // Act
+                let changed = ed.handle(InputEvent::PointerDown {
+                    pos: Vec2::new(column_x(100.0, col), 60.0),
+                    button: PointerButton::Left,
+                    mods: SHIFT,
+                });
+                release_col(&mut ed, col);
+
+                // Assert
+                assert!(changed);
+                assert_eq!(selected(&ed), Some(want));
+            }
+
+            press_col(&mut ed, 3.0);
+            release_col(&mut ed, 3.0);
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(3)));
+        }
+
+        #[test]
+        fn text_drag_out_of_the_block_goes_on_selecting() {
+            // Arrange
+            let mut ed = hello();
+            press_col(&mut ed, 4.0);
+
+            // Act / Assert: above and to the left, then below and right.
+            assert!(move_to(&mut ed, 5.0, 5.0));
+            assert_eq!(selected(&ed), Some(0..4));
+            assert!(move_to(&mut ed, 700.0, 500.0));
+            assert_eq!(selected(&ed), Some(4..11));
+            up(&mut ed, PointerButton::Left, 700.0, 500.0);
+            assert_eq!(selected(&ed), Some(4..11));
+            assert_eq!(editing(&ed).as_deref(), Some("hello world"));
+            assert!(ed.document().is_empty(), "nothing was committed");
+        }
+
+        #[test]
+        fn text_closed_during_a_drag_ends_the_drag() {
+            for (pressed, mods, left) in [(Key::Escape, NONE, 1), (Key::Z, CTRL, 0)] {
+                // Arrange
+                let mut ed = hello();
+                press_col(&mut ed, 2.0);
+                move_col(&mut ed, 7.0);
+
+                // Act
+                key_with(&mut ed, pressed, mods);
+
+                // Assert: the rest of the drag does nothing.
+                assert_eq!(ed.active_gesture(), None, "{pressed:?}");
+                assert!(!move_to(&mut ed, 300.0, 300.0), "{pressed:?}");
+                up(&mut ed, PointerButton::Left, 300.0, 300.0);
+                assert_eq!(editing(&ed), None, "{pressed:?}");
+                assert_eq!(texts(&ed).len(), left, "{pressed:?}");
+            }
+        }
+
+        #[test]
+        fn text_cancelled_drag_keeps_the_text_and_selection() {
+            // Arrange
+            let mut ed = hello();
+            press_col(&mut ed, 2.0);
+            move_col(&mut ed, 7.0);
+
+            // Act: what a second finger does.
+            let changed = ed.apply(Command::Cancel);
+
+            // Assert
+            assert!(changed);
+            assert_eq!(ed.active_gesture(), None);
+            assert!(!move_col(&mut ed, 9.0));
+            assert_eq!(selected(&ed), Some(2..7));
+            assert_eq!(editing(&ed).as_deref(), Some("hello world"));
+        }
+
+        #[test]
+        fn text_drag_selects_in_a_shape_and_a_cell() {
+            for shape in [
+                rect(0.0, 0.0, 200.0, 100.0),
+                grid(0.0, 0.0, 400.0, 200.0, 2, 2),
+            ] {
+                // Arrange
+                let mut ed = shape_text_editor(vec![shape], Tool::Text);
+                place(&mut ed, 100.0, 50.0, "abcdef");
+                assert!(editing_host(&ed).is_some());
+
+                // Act
+                drag_one_to_four(&mut ed, 6.0);
+
+                // Assert: the band ends at the caret, as it is shown.
+                assert_eq!((selected(&ed), caret(&ed)), (Some(1..4), Some(4)));
+                let Some(edit) = ed.text_edit() else {
+                    panic!("the text stays open");
+                };
+                let bands = edit.selection_bands();
+                let [top, bottom] = edit.caret_line();
+                assert_eq!(bands.len(), 1);
+                assert!(approx_eq(bands[0].max.x, top.x, 1e-3), "{bands:?}");
+                assert!(approx_eq(bands[0].min.y, top.y, 1e-3), "{bands:?}");
+                assert!(approx_eq(bands[0].max.y, bottom.y, 1e-3), "{bands:?}");
+            }
+        }
+
+        // AC-4
+
+        #[test]
+        fn text_keys_replace_and_remove_the_selection() {
+            type Act = fn(&mut Editor) -> bool;
+            let cases: [(&str, Act, &str, usize); 6] = [
+                (
+                    "char",
+                    |ed| {
+                        ed.handle(InputEvent::Char {
+                            ch: 'X',
+                            mods: NONE,
+                        })
+                    },
+                    "heXworld",
+                    3,
+                ),
+                ("enter", |ed| key(ed, Key::Enter), "he\nworld", 3),
+                ("tab", |ed| key(ed, Key::Tab), "he    world", 6),
+                (
+                    "paste",
+                    |ed| ed.handle(InputEvent::Paste("y y".to_owned())),
+                    "hey yworld",
+                    5,
+                ),
+                ("backspace", |ed| key(ed, Key::Backspace), "heworld", 2),
+                ("delete", |ed| key(ed, Key::Delete), "heworld", 2),
+            ];
+            for (name, act, want, at) in cases {
+                // Arrange: "llo " is selected.
+                let mut ed = hello();
+                press_col(&mut ed, 2.0);
+                release_col(&mut ed, 6.0);
+
+                // Act / Assert
+                assert!(act(&mut ed), "{name}");
+                assert_eq!(editing(&ed).as_deref(), Some(want), "{name}");
+                assert_eq!((selected(&ed), caret(&ed)), (None, Some(at)), "{name}");
+            }
+        }
+
+        #[test]
+        fn text_ctrl_backspace_and_delete_remove_a_word() {
+            let mut ed = hello();
+
+            assert!(key_with(&mut ed, Key::Backspace, CTRL));
+            assert_eq!(editing(&ed).as_deref(), Some("hello "));
+            key_with(&mut ed, Key::Home, CTRL);
+            assert!(key_with(&mut ed, Key::Delete, CTRL));
+            assert_eq!(editing(&ed).as_deref(), Some(" "));
+            assert_eq!(caret(&ed), Some(0));
+        }
+
+        #[test]
+        fn text_tab_and_enter_in_a_cell_ignore_the_selection() {
+            // Arrange: 4 × 4 cells of 50.
+            let mut ed = shape_text_editor(vec![grid(0.0, 0.0, 200.0, 200.0, 4, 4)], Tool::Text);
+            place(&mut ed, 60.0, 110.0, "ab");
+            key_with(&mut ed, Key::A, CTRL);
+
+            // Act / Assert
+            assert!(key(&mut ed, Key::Tab));
+            assert_eq!(editing_host(&ed).map(|h| h.1), Some(cell(2, 2)));
+            assert_eq!(slot_text(&ed, 0, cell(1, 2)).as_deref(), Some("ab"));
+            typed(&mut ed, "cd");
+            key_with(&mut ed, Key::A, CTRL);
+            assert!(key(&mut ed, Key::Enter));
+            assert_eq!(editing_host(&ed).map(|h| h.1), Some(cell(2, 3)));
+            assert_eq!(slot_text(&ed, 0, cell(2, 2)).as_deref(), Some("cd"));
+            assert_eq!(selected(&ed), None);
+        }
+
+        // AC-5
+
+        #[test]
+        fn text_selection_without_a_change_asks_for_no_redraw() {
+            let mut ed = hello();
+            press_col(&mut ed, 2.0);
+            assert!(move_col(&mut ed, 7.0));
+            assert!(!move_col(&mut ed, 7.0), "same column");
+            assert!(release_col(&mut ed, 7.0), "the outline comes back");
+            assert!(!move_col(&mut ed, 9.0), "a hover");
+
+            assert!(key_with(&mut ed, Key::A, CTRL));
+            assert!(!key_with(&mut ed, Key::A, CTRL), "all selected already");
+            assert!(!key_with(&mut ed, Key::ArrowRight, SHIFT), "at the end");
+        }
+
+        // AC-6
+
+        fn arb_mods() -> impl Strategy<Value = Modifiers> {
+            (any::<bool>(), any::<bool>()).prop_map(|(shift, ctrl)| Modifiers {
+                shift,
+                ctrl,
+                alt: false,
+            })
+        }
+
+        fn arb_input() -> impl Strategy<Value = InputEvent> {
+            let keys = prop::sample::select(vec![
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::Home,
+                Key::End,
+                Key::Backspace,
+                Key::Delete,
+                Key::Enter,
+                Key::Tab,
+                Key::A,
+            ]);
+            let chars = prop::sample::select(vec!['a', ' ', 'β', '∑', '𝔸']);
+            let pos = || (60.0f32..400.0, 30.0f32..200.0).prop_map(|(x, y)| Vec2::new(x, y));
+            let button = PointerButton::Left;
+            prop_oneof![
+                4 => (keys, arb_mods()).prop_map(|(key, mods)| InputEvent::KeyDown { key, mods }),
+                3 => chars.prop_map(|ch| InputEvent::Char { ch, mods: NONE }),
+                1 => Just(InputEvent::Paste("é\r\n\tz".to_owned())),
+                1 => (pos(), arb_mods())
+                    .prop_map(move |(pos, mods)| InputEvent::PointerDown { pos, button, mods }),
+                2 => pos().prop_map(|pos| InputEvent::PointerMove { pos, mods: NONE }),
+                1 => pos().prop_map(move |pos| InputEvent::PointerUp { pos, button, mods: NONE }),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn text_random_input_keeps_the_selection_in_the_text(
+                events in prop::collection::vec(arb_input(), 0..60),
+            ) {
+                // Arrange
+                let mut ed = text_editor();
+                place(&mut ed, 100.0, 50.0, "aβ ∑c");
+
+                for event in events {
+                    // Act
+                    ed.handle(event);
+
+                    // Assert: `get` is `None` off a boundary or the text.
+                    if let Some(edit) = ed.text_edit() {
+                        prop_assert!(edit.text().is_char_boundary(edit.caret()));
+                        if let Some(range) = edit.selection() {
+                            prop_assert!(range.start < range.end);
+                            prop_assert!(edit.caret() == range.start || edit.caret() == range.end);
+                            prop_assert!(edit.text().get(range).is_some());
+                        }
+                    }
+                }
+            }
+        }
+
+        // AC-7
+
+        #[test]
+        fn snapshot_round_trips_a_text_selection_and_its_drag() {
+            // Arrange: a press that has not moved, then a drag.
+            let mut ed = hello();
+            press_col(&mut ed, 7.0);
+            assert_eq!(reload(&ed), ed);
+            move_col(&mut ed, 2.0);
+
+            // Act
+            let mut loaded = reload(&ed);
+
+            // Assert: equal now, and after the drag ends the same way.
+            assert!(ed.snapshot().to_text().contains("select-text "));
+            assert_eq!(loaded, ed);
+            assert_eq!((selected(&loaded), caret(&loaded)), (Some(2..7), Some(2)));
+            for editor in [&mut ed, &mut loaded] {
+                move_col(editor, 4.0);
+                release_col(editor, 9.0);
+            }
+            assert_eq!(loaded, ed);
+            assert_eq!(selected(&loaded), Some(7..9));
+        }
+
+        #[test]
+        fn snapshot_without_a_text_selection_has_the_old_record() {
+            // Arrange
+            let mut ed = hello();
+            let before = text_record(&ed);
+
+            // Act: select, and give the selection up.
+            key_with(&mut ed, Key::ArrowLeft, SHIFT);
+            let with = text_record(&ed);
+            key_with(&mut ed, Key::ArrowRight, SHIFT);
+
+            // Assert: it ends `<caret> <resized>`; a selection adds a token.
+            assert_eq!(before.rsplit(' ').nth(1), Some("11"));
+            assert_eq!(text_record(&ed), before);
+            assert_eq!(with.split(' ').count(), before.split(' ').count() + 1);
+            assert_eq!(with.rsplit(' ').next(), Some("11"));
+            assert_eq!(selected(&reload(&ed)), None);
+        }
+
+        #[test]
+        fn snapshot_with_a_bad_selection_end_is_refused() {
+            // Arrange: "aβ", the caret at 1 and the fixed end at 3.
+            let mut ed = text_editor();
+            place(&mut ed, 100.0, 50.0, "aβ");
+            key_with(&mut ed, Key::ArrowLeft, SHIFT);
+            let line = text_record(&ed);
+            let Some((head, "3")) = line.rsplit_once(' ') else {
+                panic!("the record ends with the fixed end: {line}");
+            };
+
+            for bad in [2, 99] {
+                // Act
+                let text = ed.snapshot().to_text();
+                let result = Snapshot::parse(&text.replace(&line, &format!("{head} {bad}")));
+
+                // Assert
+                let err = result.err().unwrap_or_else(|| panic!("{bad} accepted"));
+                assert!(err.message.contains("character boundary"), "{err}");
+            }
+        }
+    }
+
     // ---- T91 resize handles -----------------------------------------------
 
     const ALT: Modifiers = Modifiers {

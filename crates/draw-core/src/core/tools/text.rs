@@ -1187,6 +1187,412 @@ mod tests {
         }
     }
 
+    // ---- T278 select text in a block ---------------------------------------
+
+    /// An edit of `text` with the selection from `fixed` to `caret`.
+    fn selecting(text: &str, fixed: usize, caret: usize) -> TextEdit {
+        let mut e = edit(text, caret);
+        e.fixed = fixed;
+        e
+    }
+
+    /// Lines at bytes 0, 8 and 19; 22 bytes.
+    const LINES: &str = "one two\nthree four\nsix";
+
+    #[test]
+    fn go_with_extend_keeps_the_fixed_end() {
+        // From 13, after "three".
+        for (to, want) in [
+            (CaretMove::Left, 12),
+            (CaretMove::Right, 14),
+            (CaretMove::WordLeft, 8),
+            (CaretMove::WordRight, 18),
+            (CaretMove::Up, 5),
+            (CaretMove::Down, 22),
+            (CaretMove::LineStart, 8),
+            (CaretMove::LineEnd, 18),
+            (CaretMove::TextStart, 0),
+            (CaretMove::TextEnd, 22),
+        ] {
+            // Arrange
+            let mut extended = edit(LINES, 13);
+            let mut moved = edit(LINES, 13);
+
+            // Act / Assert
+            assert!(extended.go(to, true), "{to:?}");
+            assert_eq!(extended.caret(), want, "{to:?}");
+            let range = want.min(13)..want.max(13);
+            assert_eq!(extended.selection(), Some(range), "{to:?}");
+            assert!(moved.go(to, false), "{to:?}");
+            assert_eq!((moved.caret(), moved.selection()), (want, None), "{to:?}");
+        }
+    }
+
+    #[test]
+    fn go_back_to_the_fixed_end_selects_nothing() {
+        let mut e = edit("aβc", 1);
+
+        assert!(e.go(CaretMove::Right, true));
+        assert_eq!(e.selection(), Some(1..3));
+        assert!(e.go(CaretMove::Left, true));
+        assert_eq!((e.caret(), e.selection()), (1, None));
+    }
+
+    #[test]
+    fn go_left_and_right_with_a_selection_go_to_its_ends() {
+        for (fixed, caret) in [(2, 4), (4, 2)] {
+            for (to, want) in [(CaretMove::Left, 2), (CaretMove::Right, 4)] {
+                let mut e = selecting("abcdef", fixed, caret);
+
+                assert!(e.go(to, false), "{to:?} from {fixed}, {caret}");
+
+                assert_eq!((e.caret(), e.selection()), (want, None), "{to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn go_up_and_down_with_a_selection_move_from_the_caret() {
+        for (fixed, caret, to, want) in [
+            (8, 13, CaretMove::Down, 22),
+            (8, 13, CaretMove::Up, 5),
+            (13, 8, CaretMove::Down, 19),
+            (13, 8, CaretMove::Up, 0),
+        ] {
+            let mut e = selecting(LINES, fixed, caret);
+            assert!(e.go(to, false), "{to:?} from {caret}");
+            assert_eq!((e.caret(), e.selection()), (want, None), "{to:?}");
+        }
+
+        // On the first line only the selection goes away.
+        let mut e = selecting(LINES, 5, 2);
+        assert!(e.go(CaretMove::Up, false));
+        assert_eq!((e.caret(), e.selection()), (2, None));
+        assert!(!e.go(CaretMove::Up, false));
+    }
+
+    #[test]
+    fn select_all_puts_the_caret_at_the_end() {
+        let mut e = edit("aβ\nc", 1);
+
+        assert!(e.select_all());
+        assert_eq!((e.caret(), e.selection()), (5, Some(0..5)));
+        assert!(!e.select_all(), "all is selected already");
+        assert!(!edit("", 0).select_all());
+    }
+
+    #[test]
+    fn edits_replace_the_selection() {
+        type Act = fn(&mut TextEdit) -> bool;
+        let cases: [(Act, &str, usize); 4] = [
+            (|e| e.insert('β'), "aβd", 3),
+            (|e| e.insert('\n'), "a\nd", 2),
+            (TextEdit::tab, "a    d", 5),
+            (|e| e.paste("xy\r\nz"), "axy\nzd", 5),
+        ];
+        for (act, want, caret) in cases {
+            for (fixed, at) in [(1, 3), (3, 1)] {
+                let mut e = selecting("abcd", fixed, at);
+
+                assert!(act(&mut e), "{want:?}");
+
+                assert_eq!(e.text(), want);
+                assert_eq!((e.caret(), e.selection()), (caret, None), "{want:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn backspace_and_delete_remove_only_the_selection() {
+        type Act = fn(&mut TextEdit) -> bool;
+        let acts: [Act; 4] = [
+            TextEdit::backspace,
+            TextEdit::delete,
+            |e| e.delete_word(false),
+            |e| e.delete_word(true),
+        ];
+        for act in acts {
+            for (fixed, at) in [(1, 3), (3, 1)] {
+                let mut e = selecting("abcd", fixed, at);
+
+                assert!(act(&mut e));
+
+                assert_eq!(e.text(), "ad");
+                assert_eq!((e.caret(), e.selection()), (1, None));
+            }
+        }
+    }
+
+    #[test]
+    fn empty_paste_keeps_the_selection() {
+        for text in ["", "\u{7}"] {
+            let mut e = selecting("abcd", 1, 3);
+
+            assert!(!e.paste(text), "{text:?}");
+
+            assert_eq!(e.text(), "abcd");
+            assert_eq!((e.caret(), e.selection()), (3, Some(1..3)));
+        }
+
+        // A new size keeps it too.
+        let mut e = selecting("abcd", 1, 3);
+        assert!(e.step_size(true, 1.0));
+        assert_eq!(e.selection(), Some(1..3));
+    }
+
+    #[test]
+    fn delete_word_removes_to_the_word_bound() {
+        for (caret, forward, want, at) in [
+            (7, false, "one   ", 4),
+            (9, false, "one ", 4),
+            (3, true, "one  ", 3),
+            (7, true, "one two", 7),
+        ] {
+            let mut e = edit("one two  ", caret);
+
+            assert!(e.delete_word(forward), "{caret} {forward}");
+
+            assert_eq!(e.text(), want, "{caret} {forward}");
+            assert_eq!((e.caret(), e.selection()), (at, None));
+        }
+        assert!(!edit("ab", 0).delete_word(false));
+        assert!(!edit("ab", 2).delete_word(true));
+    }
+
+    /// A text as characters, and both ends as character indices.
+    #[derive(Debug, Default)]
+    struct Model {
+        chars: Vec<char>,
+        caret: usize,
+        fixed: usize,
+    }
+
+    impl Model {
+        fn text(&self) -> String {
+            self.chars.iter().collect()
+        }
+
+        fn byte(&self, index: usize) -> usize {
+            self.chars[..index].iter().map(|c| c.len_utf8()).sum()
+        }
+
+        /// Start and end of every line.
+        fn lines(&self) -> Vec<(usize, usize)> {
+            let mut lines = Vec::new();
+            let mut start = 0;
+            for (i, &ch) in self.chars.iter().enumerate() {
+                if ch == '\n' {
+                    lines.push((start, i));
+                    start = i + 1;
+                }
+            }
+            lines.push((start, self.chars.len()));
+            lines
+        }
+
+        /// The caret at `line` and `col`, both clamped.
+        fn at(&self, line: usize, col: usize) -> usize {
+            let lines = self.lines();
+            let (start, end) = lines[line.min(lines.len() - 1)];
+            (start + col).min(end)
+        }
+
+        fn is_word(&self, index: usize) -> bool {
+            self.chars[index].is_alphanumeric() || self.chars[index] == '_'
+        }
+
+        fn word_left(&self) -> usize {
+            let mut i = self.caret;
+            while i > 0 && !self.is_word(i - 1) {
+                i -= 1;
+            }
+            while i > 0 && self.is_word(i - 1) {
+                i -= 1;
+            }
+            i
+        }
+
+        fn word_right(&self) -> usize {
+            let mut i = self.caret;
+            while i < self.chars.len() && !self.is_word(i) {
+                i += 1;
+            }
+            while i < self.chars.len() && self.is_word(i) {
+                i += 1;
+            }
+            i
+        }
+
+        fn target(&self, to: CaretMove, extend: bool) -> usize {
+            let lines = self.lines();
+            let line = lines
+                .iter()
+                .filter(|(start, _)| *start <= self.caret)
+                .count()
+                - 1;
+            let col = self.caret - lines[line].0;
+            let jumps = !extend && self.caret != self.fixed;
+            match to {
+                CaretMove::Left if jumps => self.caret.min(self.fixed),
+                CaretMove::Right if jumps => self.caret.max(self.fixed),
+                CaretMove::Left => self.caret.saturating_sub(1),
+                CaretMove::Right => (self.caret + 1).min(self.chars.len()),
+                CaretMove::WordLeft => self.word_left(),
+                CaretMove::WordRight => self.word_right(),
+                CaretMove::Up if line == 0 => self.caret,
+                CaretMove::Up => self.at(line - 1, col),
+                CaretMove::Down if line + 1 == lines.len() => self.caret,
+                CaretMove::Down => self.at(line + 1, col),
+                CaretMove::LineStart => lines[line].0,
+                CaretMove::LineEnd => lines[line].1,
+                CaretMove::TextStart => 0,
+                CaretMove::TextEnd => self.chars.len(),
+            }
+        }
+
+        /// Puts `with` in place of the characters from `a` to `b`.
+        fn replace(&mut self, a: usize, b: usize, with: &str) {
+            let (from, to) = (a.min(b), a.max(b));
+            self.chars.splice(from..to, with.chars());
+            self.caret = from + with.chars().count();
+            self.fixed = self.caret;
+        }
+
+        /// Removes the selection, or up to `to` when there is none.
+        fn remove(&mut self, to: usize) {
+            let end = if self.caret == self.fixed {
+                to
+            } else {
+                self.fixed
+            };
+            self.replace(self.caret, end, "");
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum SelectOp {
+        Insert(char),
+        Tab,
+        Paste(String),
+        Backspace,
+        Delete,
+        DeleteWord(bool),
+        Go(CaretMove, bool),
+        All,
+        /// A press or, with `true`, a drag to a line and a column.
+        Point(u8, u8, bool),
+    }
+
+    fn arb_select_op() -> impl Strategy<Value = SelectOp> {
+        let ch = || prop::sample::select(vec!['a', '7', '_', ' ', '-', '\n', 'β', 'é', '∑', '𝔸']);
+        let moves = prop::sample::select(vec![
+            CaretMove::Left,
+            CaretMove::Right,
+            CaretMove::WordLeft,
+            CaretMove::WordRight,
+            CaretMove::Up,
+            CaretMove::Down,
+            CaretMove::LineStart,
+            CaretMove::LineEnd,
+            CaretMove::TextStart,
+            CaretMove::TextEnd,
+        ]);
+        prop_oneof![
+            6 => ch().prop_map(SelectOp::Insert),
+            1 => Just(SelectOp::Tab),
+            2 => prop::collection::vec(prop_oneof![4 => ch(), 1 => Just('\r'), 1 => Just('\t')], 0..6)
+                .prop_map(|chars| SelectOp::Paste(chars.into_iter().collect())),
+            1 => Just(SelectOp::Backspace),
+            1 => Just(SelectOp::Delete),
+            1 => any::<bool>().prop_map(SelectOp::DeleteWord),
+            8 => (moves, any::<bool>()).prop_map(|(to, extend)| SelectOp::Go(to, extend)),
+            1 => Just(SelectOp::All),
+            3 => (0u8..6, 0u8..12, any::<bool>())
+                .prop_map(|(line, col, drag)| SelectOp::Point(line, col, drag)),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn edit_random_operations_match_a_simple_model(
+            ops in prop::collection::vec(arb_select_op(), 0..80),
+        ) {
+            // Arrange
+            let mut e = TextEdit::new(Vec2::ZERO, 10.0, STYLE);
+            let mut m = Model::default();
+
+            for op in ops {
+                // Act
+                let before = (m.text(), m.caret, m.fixed);
+                let changed = match &op {
+                    SelectOp::Insert(ch) => {
+                        m.replace(m.caret, m.fixed, &ch.to_string());
+                        e.insert(*ch)
+                    }
+                    SelectOp::Tab => {
+                        m.replace(m.caret, m.fixed, &" ".repeat(TAB_SPACES));
+                        e.tab()
+                    }
+                    SelectOp::Paste(text) => {
+                        let cleaned = clean_paste(text);
+                        if !cleaned.is_empty() {
+                            m.replace(m.caret, m.fixed, &cleaned);
+                        }
+                        // The same text over itself still counts.
+                        prop_assert_eq!(e.paste(text), !cleaned.is_empty());
+                        before != (m.text(), m.caret, m.fixed)
+                    }
+                    SelectOp::Backspace => {
+                        m.remove(m.caret.saturating_sub(1));
+                        e.backspace()
+                    }
+                    SelectOp::Delete => {
+                        m.remove((m.caret + 1).min(m.chars.len()));
+                        e.delete()
+                    }
+                    SelectOp::DeleteWord(forward) => {
+                        m.remove(if *forward { m.word_right() } else { m.word_left() });
+                        e.delete_word(*forward)
+                    }
+                    SelectOp::Go(to, extend) => {
+                        m.caret = m.target(*to, *extend);
+                        if !extend {
+                            m.fixed = m.caret;
+                        }
+                        e.go(*to, *extend)
+                    }
+                    SelectOp::All => {
+                        m.fixed = 0;
+                        m.caret = m.chars.len();
+                        e.select_all()
+                    }
+                    SelectOp::Point(line, col, drag) => {
+                        // Cells of 6 by 12.5: on a column, inside a line.
+                        let p = Vec2::new(f32::from(*col) * 6.0, f32::from(*line) * 12.5 + 6.0);
+                        m.caret = m.at(usize::from(*line), usize::from(*col));
+                        if *drag {
+                            e.extend_to(p)
+                        } else {
+                            m.fixed = m.caret;
+                            e.set_caret_at(p);
+                            before != (m.text(), m.caret, m.fixed)
+                        }
+                    }
+                };
+
+                // Assert
+                prop_assert_eq!(e.text(), m.text(), "{:?}", op);
+                prop_assert_eq!(e.caret(), m.byte(m.caret), "{:?}", op);
+                prop_assert_eq!(e.fixed, m.byte(m.fixed), "{:?}", op);
+                prop_assert!(e.text().is_char_boundary(e.caret()));
+                prop_assert!(e.text().is_char_boundary(e.fixed));
+                let after = (m.text(), m.caret, m.fixed);
+                let types = matches!(op, SelectOp::Insert(_) | SelectOp::Tab);
+                prop_assert_eq!(changed, types || before != after, "{:?}", op);
+            }
+        }
+    }
+
     // ---- T153 the anchor of an edit ----------------------------------------
 
     #[test]

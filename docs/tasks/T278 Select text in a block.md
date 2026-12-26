@@ -122,14 +122,17 @@ pub fn delete_word(&mut self, forward: bool) -> bool;
   `extend_to` returns. `pointer_up` with its button: `extend_to`, drop the gesture, return `true`
   (the outline of the selected shape comes back).
 - `finish_text` and `cancel_text` drop a `SelectText` gesture, so the rest of the drag does
-  nothing. `Command::Cancel` drops it through `cancel_gesture` and leaves the text open.
+  nothing. `apply` commits an open text before a command, so it needs one more case before that:
+  `Command::Cancel` with a `SelectText` gesture returns `cancel_gesture()` and leaves the text
+  open. Without that gesture it commits the text, as today.
 - `text_key` looks only at `ctrl` and `shift` for the moves (`Alt` is ignored, as today).
   `extend` is `mods.shift`. With `ctrl`: `←` `→` by word, `Home` `End` to the ends, `Backspace`
   and `Delete` call `delete_word`; `↑` and `↓` are the same as without it. `Ctrl+A` alone
   (no `Shift`, no `Alt`) is `select_all`.
 
 Snapshots: the `text` record ends with `<resized>`, then `<fixed>` only when something is
-selected. The gesture record is `select-text <button> <fresh>`.
+selected. The gesture record is `select-text <button> <fresh>`. A bad `<fixed>` is refused with
+`selection end <n> is not on a character boundary`.
 
 `crates/draw-core/src/theme.rs`
 
@@ -161,7 +164,7 @@ selected. The gesture record is `select-text <button> <fresh>`.
 ## Subtasks (one commit each)
 
 - [x] spec
-- [ ] tests
+- [x] tests
 - [ ] models
 - [ ] behaviour
 - [ ] quality
@@ -175,4 +178,5 @@ selected. The gesture record is `select-text <button> <fresh>`.
 - 2026-12-26 — UNATTENDED CHOICE: a drag is a gesture of its own, `Gesture::SelectText` (ADR-T278-1). *Files owned* is widened by the gesture module, where the type is defined.
 - 2026-12-26 — UNATTENDED CHOICE: the band is stronger on the canvas (opacity 160) than on a filled shape (63), because the glyphs are light on one and dark on the other.
 - 2026-12-26 — UNATTENDED CHOICE: the drag of the press that opens a text does not select.
+- 2026-12-26 — Tests written; they do not compile until the models step adds the types. The tests of [editor] are in `mod tests::text_selection`. Two rules of the spec made exact: `Command::Cancel` during a drag, and the message for a bad selection end.
 - 2026-12-26 — Manual check for the owner: the look of the band on the canvas and on a filled shape.

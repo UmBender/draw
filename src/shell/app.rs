@@ -8584,6 +8584,20 @@ mod tests {
         }
     }
 
+    // ---- Select text in a block (T278) ----------------------------------------
+
+    #[test]
+    fn open_text_selection_is_drawn_before_the_glyphs() {
+        // Arrange: the source above the tests.
+        let source = include_str!("app.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let at = |call: &str| must(code.find(call), call);
+
+        // Act, Assert
+        assert!(at(".draw_text_selection(") < at(".draw_source_preview("));
+        assert_eq!(code.matches(".draw_text_selection(").count(), 1);
+    }
+
     // ---- Hold and scribble on the desktop (T275) ------------------------------
 
     /// The classic desktop with the pen tool.
