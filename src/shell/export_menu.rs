@@ -60,6 +60,8 @@ pub enum ExportDestination {
     Folder,
     /// The share screen.
     Share,
+    /// The clipboard, as an image (T261).
+    Clipboard,
 }
 
 impl ExportDestination {
@@ -70,6 +72,7 @@ impl ExportDestination {
             Self::Gallery => FileTarget::Gallery,
             Self::Folder => FileTarget::Folder,
             Self::Share => FileTarget::Share,
+            Self::Clipboard => FileTarget::Clipboard,
         }
     }
 }
@@ -142,7 +145,11 @@ impl ExportMenu {
                     && self.what_now(has_selection) != ExportWhat::Screen
             }
             ExportControl::To(to) => {
-                to != ExportDestination::Gallery || self.format == ExportFormat::Png
+                let png_only = matches!(
+                    to,
+                    ExportDestination::Gallery | ExportDestination::Clipboard
+                );
+                !png_only || self.format == ExportFormat::Png
             }
         }
     }
@@ -244,7 +251,9 @@ pub fn result_message(
     name: &str,
     outcome: &FileOutcome,
 ) -> Option<Message> {
+    let copies = request.to == ExportDestination::Clipboard;
     match outcome {
+        FileOutcome::Done { .. } if copies => Some(Message::done("Image copied")),
         FileOutcome::Done { place } => {
             Some(Message::done(if request.to == ExportDestination::Share {
                 format!("Sent to the share screen: {name}")
@@ -263,8 +272,13 @@ pub fn result_message(
             } else {
                 reason
             };
+            let what = if copies {
+                "Could not copy the image"
+            } else {
+                "Could not export"
+            };
             Some(
-                Message::failed(format!("Could not export: {reason}"))
+                Message::failed(format!("{what}: {reason}"))
                     .with_action(MessageAction::ExportAgain(request)),
             )
         }
@@ -290,6 +304,7 @@ pub const fn control_label(control: ExportControl, narrow: bool) -> &'static str
         ExportControl::To(ExportDestination::Folder) if narrow => "Folder…",
         ExportControl::To(ExportDestination::Folder) => "Save to folder…",
         ExportControl::To(ExportDestination::Share) => "Share…",
+        ExportControl::To(ExportDestination::Clipboard) => "Copy image",
     }
 }
 
@@ -488,6 +503,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// T261 AC-3.
+    #[test]
+    fn copy_image_is_offered_for_png_only() {
+        let to = ExportDestination::Clipboard;
+        let control = ExportControl::To(to);
+        assert_eq!(to.target(), FileTarget::Clipboard);
+        for narrow in [false, true] {
+            assert_eq!(control_label(control, narrow), "Copy image");
+        }
+
+        for format in FORMATS {
+            for what in WHATS {
+                let menu = menu(what, format, false);
+                let enabled = format == ExportFormat::Png;
+                assert_eq!(menu.is_enabled(control, true), enabled, "{menu:?}");
+                assert!(!menu.is_active(control, true), "never the main button");
+                assert_eq!(menu.chosen(control, true), menu);
+                let expected = enabled.then(|| request(what, format, to));
+                assert_eq!(menu.request(to, 1, true), expected, "{menu:?}");
+            }
+        }
+
+        // The result, whatever the place says.
+        let request = request(ExportWhat::Page, ExportFormat::Png, to);
+        for place in ["", "Pictures/draw"] {
+            let place = place.to_owned();
+            assert_eq!(
+                result_message(request, "graphs-p2.png", &FileOutcome::Done { place }),
+                Some(Message::done("Image copied"))
+            );
+        }
+        let reason = "no room".to_owned();
+        assert_eq!(
+            result_message(request, "graphs-p2.png", &FileOutcome::Failed { reason }),
+            Some(
+                Message::failed("Could not copy the image: no room")
+                    .with_action(MessageAction::ExportAgain(request))
+            )
+        );
     }
 
     #[test]

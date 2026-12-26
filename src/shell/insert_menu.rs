@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use draw_core::machine::Effect;
+use draw_sys::android::clipboard::{ClipInfo, ClipKind};
 use draw_sys::android::images::{ImageOutcome, ImageSource};
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::Platform;
@@ -58,16 +59,21 @@ impl InsertItem {
         }
     }
 
-    /// The muted text under the label; `copied` says whether draw copied something.
+    /// The muted text under the label; only *Paste* depends on `paste`.
     #[must_use]
-    pub const fn note(self, copied: bool) -> &'static str {
+    pub const fn note(self, paste: PasteKind) -> &'static str {
         match self {
             Self::Photo => "From the gallery",
             Self::Camera => "",
             Self::File => "PNG, JPEG, WebP, HEIF",
             Self::Pdf => "Choose which pages",
-            Self::Paste if copied => "Copied shapes",
-            Self::Paste => "Nothing copied",
+            Self::Paste => match paste {
+                PasteKind::Shapes => "Copied shapes",
+                PasteKind::Text => "Text",
+                PasteKind::Image => "Image",
+                PasteKind::Other => "Cannot be pasted here",
+                PasteKind::Nothing => "Nothing copied",
+            },
         }
     }
 
@@ -83,10 +89,44 @@ impl InsertItem {
         }
     }
 
-    /// Whether the row can be chosen; only *Paste* depends on `copied`.
+    /// Whether the row can be chosen; only *Paste* depends on `paste`.
     #[must_use]
-    pub const fn is_enabled(self, copied: bool) -> bool {
-        copied || !matches!(self, Self::Paste)
+    pub const fn is_enabled(self, paste: PasteKind) -> bool {
+        !matches!(
+            (self, paste),
+            (Self::Paste, PasteKind::Other | PasteKind::Nothing)
+        )
+    }
+}
+
+/// What *Paste* gives now (ADR-T261-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteKind {
+    /// The shapes copied in draw.
+    Shapes,
+    /// The text of the clipboard.
+    Text,
+    /// The image of the clipboard.
+    Image,
+    /// A clip draw cannot use.
+    Other,
+    /// Nothing was copied.
+    Nothing,
+}
+
+/// The newest copy: `copied` says whether draw copied shapes, `remembered` is
+/// the stamp of the clip at that moment.
+#[must_use]
+pub fn paste_kind(clip: Option<ClipInfo>, copied: bool, remembered: Option<i64>) -> PasteKind {
+    let clip = clip.unwrap_or(ClipInfo::EMPTY);
+    let from_draw = clip.own || remembered == Some(clip.stamp);
+    match clip.kind {
+        ClipKind::Empty if copied => PasteKind::Shapes,
+        ClipKind::Empty => PasteKind::Nothing,
+        _ if copied && from_draw => PasteKind::Shapes,
+        ClipKind::Text => PasteKind::Text,
+        ClipKind::Image => PasteKind::Image,
+        ClipKind::Other => PasteKind::Other,
     }
 }
 
@@ -130,9 +170,12 @@ pub fn choose(
         InsertItem::Camera => shell.image_asked = Some(ImageSource::Camera),
         InsertItem::File => shell.image_asked = Some(ImageSource::File),
         InsertItem::Pdf => shell.pdf_asked = Some(PdfEntry::Canvas),
+        // The app reads the clipboard after the input (ADR-T261-1).
         InsertItem::Paste => {
-            apply_editor(editor, Command::SetTool(Tool::Select), effects);
-            apply_editor(editor, Command::Paste, effects);
+            if editor.text_edit().is_none() {
+                apply_editor(editor, Command::SetTool(Tool::Select), effects);
+            }
+            shell.paste_asked = true;
         }
     }
     true
@@ -190,13 +233,18 @@ pub fn is_empty_page(editor: &Editor) -> bool {
 const fn what(source: ImageSource) -> &'static str {
     match source {
         ImageSource::Photos | ImageSource::Camera => "photo",
-        ImageSource::File => "image",
+        ImageSource::File | ImageSource::Clipboard => "image",
     }
 }
 
 /// Says why the image of `source` was not inserted.
 fn fail(shell: &mut TabletShell, source: ImageSource, reason: &str, now: Instant) {
-    let text = format!("Could not insert the {}: {reason}", what(source));
+    let verb = if source == ImageSource::Clipboard {
+        "paste"
+    } else {
+        "insert"
+    };
+    let text = format!("Could not {verb} the {}: {reason}", what(source));
     shell.say(Message::failed(text), now);
 }
 
@@ -328,7 +376,12 @@ mod tests {
     use draw_sys::android::pdf::{PdfInfo, PdfRequests};
     use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 
-    use super::{ImageDesk, InsertItem, choose, free_view, image_box, is_empty_page, layout};
+    use draw_sys::android::clipboard::{ClipInfo, ClipKind};
+
+    use super::{
+        ImageDesk, InsertItem, PasteKind, choose, free_view, image_box, is_empty_page, layout,
+        paste_kind,
+    };
     use crate::core::background::BackgroundImage;
     use crate::core::camera::Camera;
     use crate::core::command::{Command, Tool};
@@ -609,14 +662,14 @@ mod tests {
         assert_eq!(InsertItem::ALL, expected.map(|(item, ..)| item));
         for (item, label, note, icon) in expected {
             assert_eq!(item.label(), label);
-            assert_eq!(item.note(true), note);
+            assert_eq!(item.note(PasteKind::Shapes), note);
             assert_eq!(item.icon(), icon);
             assert!(Icon::ALL.contains(&icon), "{icon:?}");
-            assert!(item.is_enabled(true));
+            assert!(item.is_enabled(PasteKind::Shapes));
             let is_paste = item == InsertItem::Paste;
-            assert_eq!(item.is_enabled(false), !is_paste);
+            assert_eq!(item.is_enabled(PasteKind::Nothing), !is_paste);
             let without = if is_paste { "Nothing copied" } else { note };
-            assert_eq!(item.note(false), without);
+            assert_eq!(item.note(PasteKind::Nothing), without);
         }
 
         // One column, in that order.
@@ -658,6 +711,98 @@ mod tests {
         }
     }
 
+    /// T261 AC-2: the table of *Which copy is pasted*, row by row.
+    #[test]
+    fn paste_takes_the_newest_copy() {
+        let clip = |kind, own, stamp| Some(ClipInfo { kind, own, stamp });
+        let kinds = [
+            (ClipKind::Text, PasteKind::Text),
+            (ClipKind::Image, PasteKind::Image),
+            (ClipKind::Other, PasteKind::Other),
+        ];
+
+        // No system clipboard, or an empty one: the shapes of draw.
+        for none in [None, clip(ClipKind::Empty, false, 0)] {
+            for remembered in [None, Some(0), Some(7)] {
+                assert_eq!(paste_kind(none, true, remembered), PasteKind::Shapes);
+                assert_eq!(paste_kind(none, false, remembered), PasteKind::Nothing);
+            }
+        }
+        for (kind, theirs) in kinds {
+            // The clip of draw, or the one that was there at the last copy.
+            assert_eq!(
+                paste_kind(clip(kind, true, 9), true, None),
+                PasteKind::Shapes
+            );
+            let same = paste_kind(clip(kind, false, 7), true, Some(7));
+            assert_eq!(same, PasteKind::Shapes);
+            // A newer clip of another app.
+            for remembered in [None, Some(7)] {
+                let newer = paste_kind(clip(kind, false, 9), true, remembered);
+                assert_eq!(newer, theirs, "{kind:?} {remembered:?}");
+            }
+            // No shapes: what the clip has, whoever wrote it.
+            for own in [false, true] {
+                let found = paste_kind(clip(kind, own, 7), false, Some(7));
+                assert_eq!(found, theirs, "{kind:?} own {own}");
+            }
+        }
+    }
+
+    /// T261 AC-2.
+    #[test]
+    fn paste_row_names_the_kind_of_the_clip() {
+        for (kind, note, enabled) in [
+            (PasteKind::Shapes, "Copied shapes", true),
+            (PasteKind::Text, "Text", true),
+            (PasteKind::Image, "Image", true),
+            (PasteKind::Other, "Cannot be pasted here", false),
+            (PasteKind::Nothing, "Nothing copied", false),
+        ] {
+            assert_eq!(InsertItem::Paste.note(kind), note);
+            assert_eq!(InsertItem::Paste.is_enabled(kind), enabled, "{kind:?}");
+            for item in InsertItem::ALL {
+                if item != InsertItem::Paste {
+                    assert!(item.is_enabled(kind), "{item:?} {kind:?}");
+                    assert_eq!(item.note(kind), item.note(PasteKind::Nothing));
+                }
+            }
+        }
+    }
+
+    /// T261 AC-3.
+    #[test]
+    fn pasted_image_is_placed_like_an_inserted_one() {
+        for used in [false, true] {
+            // Act: the same image from a file and from the clipboard.
+            let placed = [ImageSource::File, ImageSource::Clipboard].map(|source| {
+                let name = format!("pasted-{used}-{source:?}");
+                let mut rig = if used {
+                    Rig::used(&name)
+                } else {
+                    Rig::new(&name)
+                };
+                assert!(rig.pick(source, &png(40, 10)));
+                let (id, bounds) = rig.image();
+                let message = rig.shell.messages.message().cloned();
+                let state = (rig.is_locked(id), rig.editor.tool(), rig.count(), message);
+                (bounds, state)
+            });
+
+            // Assert
+            let [file, pasted] = placed;
+            assert_near(pasted.0, file.0);
+            assert_eq!(pasted.1, file.1, "used {used}");
+        }
+
+        // A failure is one of *Paste*.
+        let mut rig = Rig::new("pasted-failure");
+        let failed = ImageOutcome::Failed(ImageFailure::NoCamera);
+        rig.deliver(ImageSource::Clipboard, failed);
+        let text = format!("Could not paste the image: {}", ImageFailure::NoCamera);
+        assert_eq!(rig.failure(), text);
+    }
+
     #[test]
     fn paste_needs_something_copied() {
         // Arrange, Act: nothing was copied.
@@ -668,19 +813,18 @@ mod tests {
         // Assert: nothing happened, and the menu is still there.
         assert_eq!((rig.count(), rig.editor.tool()), (1, Tool::Pen));
         assert_eq!(rig.shell.ui.popover, ActivePopover::Insert);
+        assert!(!rig.shell.paste_asked);
         rig.shell.ui.popover = ActivePopover::None;
 
         // Act: the rectangle was copied.
         rig.editor.apply(Command::SelectAll);
-        let old = rig.editor.selection().to_vec();
         rig.editor.apply(Command::Copy);
         rig.editor.apply(Command::SetTool(Tool::Pen));
         rig.tap_item(InsertItem::Paste);
 
         // Assert
-        assert_eq!((rig.count(), rig.editor.tool()), (2, Tool::Select));
-        assert_eq!(rig.editor.selection().len(), 1);
-        assert_ne!(rig.editor.selection(), old);
+        assert!(rig.shell.paste_asked, "the app pastes after the input");
+        assert_eq!(rig.count(), 1);
         assert_eq!(rig.shell.ui.popover, ActivePopover::None);
     }
 

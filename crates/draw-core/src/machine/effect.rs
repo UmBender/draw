@@ -31,6 +31,8 @@ pub enum Effect {
     /// Copy the view as an image (`Ctrl+Shift+C` without a selection,
     /// ADR-T207-1).
     CopyView,
+    /// Shapes were copied or cut (T261).
+    Copied,
     /// A key refused to act: say why in the log.
     Notify(String),
     /// Send a `Tick` at this instant.

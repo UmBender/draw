@@ -303,6 +303,8 @@ pub enum FileTarget {
     Folder = 1,
     /// The share screen.
     Share = 2,
+    /// The clipboard, as the address of a PNG (T261).
+    Clipboard = 3,
 }
 
 /// A file the shell wants to hand out of the app.
@@ -379,7 +381,7 @@ pub enum FileRequestError {
     Unsupported,
     /// Another request is still running.
     Busy,
-    /// The gallery takes only PNG images.
+    /// The gallery and the clipboard take only PNG images.
     GalleryNeedsPng,
     /// The file could not be written to the app cache, and why.
     Write(String),
@@ -392,7 +394,9 @@ impl fmt::Display for FileRequestError {
         match self {
             Self::Unsupported => f.write_str("files cannot leave the app on this system"),
             Self::Busy => f.write_str("another file is still being saved or shared"),
-            Self::GalleryNeedsPng => f.write_str("the gallery takes only PNG images"),
+            Self::GalleryNeedsPng => {
+                f.write_str("the gallery and the clipboard take only PNG images")
+            }
             Self::Write(reason) => write!(f, "could not write the file: {reason}"),
             Self::Launch => f.write_str("Android did not accept the file"),
         }
@@ -423,15 +427,16 @@ impl FileRequests {
     /// Starts a request and returns its id.
     ///
     /// # Errors
-    /// [`FileRequestError::GalleryNeedsPng`] for another type in the gallery,
-    /// which is checked first, and [`FileRequestError::Busy`] while another
-    /// request runs.
+    /// [`FileRequestError::GalleryNeedsPng`] for another type in the gallery
+    /// or the clipboard, which is checked first, and
+    /// [`FileRequestError::Busy`] while another request runs.
     pub fn begin(
         &mut self,
         target: FileTarget,
         mime_type: SafMimeType,
     ) -> Result<FileRequestId, FileRequestError> {
-        if target == FileTarget::Gallery && mime_type != SafMimeType::PngImage {
+        let png_only = matches!(target, FileTarget::Gallery | FileTarget::Clipboard);
+        if png_only && mime_type != SafMimeType::PngImage {
             return Err(FileRequestError::GalleryNeedsPng);
         }
         if self.pending.is_some() {
@@ -784,6 +789,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// T261 AC-3: *Copy image* hands out a PNG and nothing else.
+    #[test]
+    fn clipboard_takes_only_a_png() {
+        for mime_type in [
+            SafMimeType::DrawDocument,
+            SafMimeType::SvgImage,
+            SafMimeType::PdfDocument,
+        ] {
+            let mut requests = FileRequests::new();
+            assert!(
+                requests.begin(FileTarget::Clipboard, mime_type).is_err(),
+                "{mime_type:?}"
+            );
+            assert_eq!(requests.pending(), None);
+        }
+
+        let mut requests = FileRequests::new();
+        let id = begin_png(&mut requests, FileTarget::Clipboard);
+        assert_eq!(requests.pending(), Some(id));
+        assert_eq!(FileTarget::Clipboard as i32, 3);
     }
 
     /// T242 AC-3: whatever the drawing is called, the name is one plain name.

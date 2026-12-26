@@ -34,6 +34,24 @@ public final class DrawActivity extends NativeActivity {
     /** Made before Rust starts, as {@link #files}. */
     private final ImageBridge images = new ImageBridge(this);
 
+    /** Made before Rust starts, as {@link #files}. */
+    private final ClipboardBridge clipboard = new ClipboardBridge(this);
+
+    /** Called by Rust: describes the clip without reading it. */
+    String clipInfo() {
+        return clipboard.info();
+    }
+
+    /** Called by Rust for Paste: the text of the clip, or null. */
+    String clipText() {
+        return clipboard.text();
+    }
+
+    /** Called by Rust when shapes with text are copied. */
+    void setClipText(String text) {
+        clipboard.setText(text);
+    }
+
     private ImeView imeView;
     private boolean imeWanted;
     private int imeBottomPx;

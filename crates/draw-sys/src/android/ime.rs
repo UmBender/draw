@@ -15,6 +15,8 @@ pub const JNI_DELETE_LOCAL_REF: usize = 23;
 pub const JNI_GET_OBJECT_CLASS: usize = 31;
 /// `JNIEnv` slot of `GetMethodID`.
 pub const JNI_GET_METHOD_ID: usize = 33;
+/// `JNIEnv` slot of `CallObjectMethodA`.
+pub const JNI_CALL_OBJECT_METHOD_A: usize = 36;
 /// `JNIEnv` slot of `CallVoidMethodA`.
 pub const JNI_CALL_VOID_METHOD_A: usize = 63;
 /// `JNIEnv` slot of `NewString`.
@@ -545,6 +547,7 @@ mod tests {
         assert_eq!(JNI_DELETE_LOCAL_REF, 23);
         assert_eq!(JNI_GET_OBJECT_CLASS, 31);
         assert_eq!(JNI_GET_METHOD_ID, 33);
+        assert_eq!(JNI_CALL_OBJECT_METHOD_A, 36);
         assert_eq!(JNI_CALL_VOID_METHOD_A, 63);
         assert_eq!(JNI_NEW_STRING, 163);
         assert_eq!(JNI_GET_STRING_LENGTH, 164);

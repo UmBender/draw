@@ -1573,8 +1573,8 @@ impl Editor {
             }
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
-            Command::Copy => self.run_edit(clipboard::copy),
-            Command::Cut => self.run_edit(clipboard::cut),
+            Command::Copy => self.take_copy(clipboard::copy),
+            Command::Cut => self.take_copy(clipboard::cut),
             Command::Paste => self.run_edit(clipboard::paste),
             Command::Duplicate => self.run_edit(clipboard::duplicate),
             Command::SelectAll => self.run_edit(select::select_all),
@@ -1777,6 +1777,56 @@ impl Editor {
     #[must_use]
     pub fn has_copied(&self) -> bool {
         !self.clipboard.shapes().is_empty()
+    }
+
+    /// The text of the copied text shapes, from the bottom up, one per line;
+    /// `None` with no text shape among them (T261).
+    #[must_use]
+    pub fn copied_text(&self) -> Option<String> {
+        let texts: Vec<&str> = self
+            .clipboard
+            .shapes()
+            .iter()
+            .filter_map(|shape| {
+                if let Shape::Text { text, .. } = shape {
+                    Some(text.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        (!texts.is_empty()).then(|| texts.join("\n"))
+    }
+
+    /// Adds `text` as one selected text shape centred at `center`, in world
+    /// coordinates. `None`, and no change, for a blank text, a centre that is
+    /// not finite or an open text edit (T261).
+    pub fn insert_text(&mut self, text: &str, center: Vec2) -> Option<ShapeId> {
+        let text = text::clean_paste(text);
+        if self.tools.text.edit.is_some() || text.trim().is_empty() || !center.is_finite() {
+            return None;
+        }
+        let new_size = self.tools.text.new_size_px(self.style.width_px);
+        let shape = Shape::Text {
+            origin: center,
+            text,
+            size: self.view.camera.world_len(new_size),
+            style: Style {
+                color: self.style.color,
+                width: self.view.camera.world_len(self.style.width_px),
+            },
+        };
+        let delta = center - shape.bounds().center();
+        self.cancel_gesture();
+        self.apply(Command::SetTool(Tool::Select));
+        let done = self.track_document(true, |ed| {
+            ed.run_edit(|ctx| clipboard::insert_copies(ctx, vec![shape], delta))
+        });
+        if done {
+            self.view.selection.first().copied()
+        } else {
+            None
+        }
     }
 
     /// Adds `image` on top as an image shape in the box `bounds`, as one undo
@@ -2474,6 +2524,20 @@ impl Editor {
         };
         let changed = edit(&mut ctx);
         self.prune_selection();
+        changed || cancelled
+    }
+
+    /// Runs a copy or a cut, and tells the shell when it took shapes (T261).
+    /// Returns whether a redraw is needed.
+    fn take_copy(&mut self, copy: fn(&mut ToolCtx<'_>) -> bool) -> bool {
+        // Looked at before the edit, since a cut empties the selection.
+        let cancelled = self.cancel_gesture();
+        self.prune_selection();
+        let taken = !self.view.selection.is_empty();
+        let changed = self.run_edit(copy);
+        if taken {
+            self.effects.push(Effect::Copied);
+        }
         changed || cancelled
     }
 
@@ -12705,6 +12769,80 @@ mod tests {
             assert!(ed.apply(Command::Redo));
             assert_eq!(contents(&ed), after);
         }
+    }
+
+    /// T261 AC-1.
+    #[test]
+    fn copied_text_joins_text_shapes_in_z_order() {
+        let mut ed = shape_text_editor(vec![rect(300.0, 100.0, 50.0, 50.0)], Tool::Select);
+        assert_eq!(ed.copied_text(), None);
+        ed.apply(Command::SelectAll);
+        ed.apply(Command::Copy);
+        assert_eq!(ed.copied_text(), None, "no text shape");
+
+        // The order of the page, not the one of the selection.
+        for (y, text) in [(400.0, "one\ntwo"), (50.0, "ação")] {
+            assert!(ed.insert_text(text, Vec2::new(100.0, y)).is_some());
+        }
+        ed.view.selection = ids(&ed).into_iter().rev().collect();
+        ed.apply(Command::Copy);
+        assert_eq!(ed.copied_text().as_deref(), Some("one\ntwo\nação"));
+    }
+
+    /// T261 AC-1.
+    #[test]
+    fn copy_and_cut_report_copied_only_when_something_was_taken() {
+        for command in [Command::Copy, Command::Cut] {
+            let mut ed = shape_text_editor(vec![rect(0.0, 0.0, 9.0, 9.0)], Tool::Select);
+            ed.apply(command);
+            assert!(!ed.take_effects().contains(&Effect::Copied));
+            ed.apply(Command::SelectAll);
+            ed.apply(command);
+            assert_eq!(ed.take_effects(), [Effect::Copied], "{command:?}");
+        }
+    }
+
+    /// T261 AC-1.
+    #[test]
+    fn inserted_text_is_centred_selected_and_one_undo_step() {
+        // Arrange
+        let mut ed = shape_text_editor(vec![rect(0.0, 0.0, 9.0, 9.0)], Tool::Pen);
+        let (before, undos) = (contents(&ed), ed.history.undo_len());
+        let center = Vec2::new(200.0, 150.0);
+
+        // Act / Assert: nothing to insert, or nowhere.
+        for (text, at) in [
+            ("", center),
+            (" \n\t", center),
+            ("a", Vec2::new(f32::NAN, 0.0)),
+            ("a", Vec2::new(0.0, f32::INFINITY)),
+        ] {
+            assert_eq!(ed.insert_text(text, at), None, "{text:?} {at:?}");
+        }
+        assert_eq!((contents(&ed), ed.tool()), (before.clone(), Tool::Pen));
+
+        // Act
+        let id = ed.insert_text("one\ntwo", center);
+
+        // Assert
+        assert_eq!((id, ed.selection()), (Some(ids(&ed)[1]), &ids(&ed)[1..]));
+        assert_eq!(
+            (ed.tool(), ed.history.undo_len()),
+            (Tool::Select, undos + 1)
+        );
+        let found = ed.selection_bounds().map(|bounds| bounds.center());
+        assert!(
+            found.is_some_and(|at| (at - center).length() < 0.5),
+            "{found:?}"
+        );
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(contents(&ed), before);
+
+        // Act / Assert: an open text keeps the page as it is.
+        let mut ed = text_editor();
+        place(&mut ed, 100.0, 100.0, "ab");
+        assert_eq!(ed.insert_text("x", center), None);
+        assert_eq!(editing(&ed).as_deref(), Some("ab"));
     }
 
     /// T259 AC-1.

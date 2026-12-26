@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 
+pub mod clipboard;
 pub mod egl;
 #[cfg(target_os = "android")]
 pub mod ffi;
@@ -23,6 +24,7 @@ pub mod lifecycle;
 pub mod pdf;
 pub mod storage;
 
+use self::clipboard::ClipInfo;
 use self::egl::{SurfaceResizeState, SurfaceState, SurfaceSyncAction};
 use self::images::{
     ImageOutcome, ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
@@ -84,8 +86,9 @@ pub struct AndroidPlatform {
     redraw_needed: bool,
     inset_policy: InsetPolicy,
     debug_logs: VecDeque<String>,
-    clipboard_text: Option<String>,
-    clipboard_png: Vec<u8>,
+    /// Stands in for the clipboard of Android on the host.
+    #[cfg(not(target_os = "android"))]
+    clip: Option<(i64, String)>,
     update_scheduled: bool,
     /// The limit of the next idle wait, used once.
     wake: Option<std::time::Duration>,
@@ -545,18 +548,48 @@ impl Platform for AndroidPlatform {
         self.lifecycle.window_metrics()
     }
 
+    fn clip_info(&mut self) -> Option<ClipInfo> {
+        #[cfg(target_os = "android")]
+        let info = self
+            .runtime
+            .as_ref()
+            .and_then(|rt| rt.java.as_ref()?.clip_info())
+            .and_then(|line| ClipInfo::parse(&line));
+        #[cfg(not(target_os = "android"))]
+        let info = self.clip.as_ref().map(|&(stamp, _)| ClipInfo {
+            kind: clipboard::ClipKind::Text,
+            own: true,
+            stamp,
+        });
+        Some(info.unwrap_or(ClipInfo::EMPTY))
+    }
+
     fn clipboard_text(&mut self) -> Option<String> {
-        self.clipboard_text.clone()
+        #[cfg(target_os = "android")]
+        return self.runtime.as_ref()?.java.as_ref()?.clip_text();
+        #[cfg(not(target_os = "android"))]
+        return self.clip.as_ref().map(|(_, text)| text.clone());
     }
 
     fn set_clipboard_text(&mut self, text: &str) {
-        self.clipboard_text = Some(text.to_owned());
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            if !java.is_some_and(|java| java.set_clip_text(text)) {
+                self.debug_logs
+                    .push_back("the clipboard refused the text".to_owned());
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let stamp = self.clip.as_ref().map_or(0, |&(stamp, _)| stamp);
+            self.clip = Some((stamp.saturating_add(1), text.to_owned()));
+        }
     }
 
-    fn set_clipboard_png(&mut self, png: &[u8]) {
-        self.clipboard_png.clear();
-        self.clipboard_png.extend_from_slice(png);
-    }
+    /// Does nothing: *Copy image* is a request with `FileTarget::Clipboard`,
+    /// since Android takes the address of a file (T261).
+    fn set_clipboard_png(&mut self, _png: &[u8]) {}
 
     fn schedule_update(&mut self) {
         self.update_scheduled = true;

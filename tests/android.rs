@@ -937,6 +937,105 @@ fn assert_contains_none(what: &str, text: &str, needles: &[&str]) {
     }
 }
 
+/// T261 AC-1: the clips of draw carry its label, and only the SDK is used.
+#[test]
+fn android_clipboard_labels_its_clips_and_uses_only_stock_sdk() {
+    let bridge = java_code("ClipboardBridge");
+
+    assert_contains_all(
+        "ClipboardBridge.java",
+        &bridge,
+        &["android.content.ClipboardManager", "\"draw\""],
+    );
+    assert_contains_all(
+        "setText",
+        java_method(&bridge, "setText"),
+        &["ClipData.newPlainText(", "setPrimaryClip("],
+    );
+    assert_contains_none(
+        "ClipboardBridge.java",
+        &bridge,
+        &["androidx", "coerceTo", "PrimaryClipChangedListener"],
+    );
+    assert_contains_all(
+        "DrawActivity.java",
+        &java_code("DrawActivity"),
+        &["ClipboardBridge"],
+    );
+}
+
+/// T261 AC-2: the content is read for *Paste* alone; the description, which
+/// shows no notice, does the rest.
+#[test]
+fn android_clipboard_content_is_read_only_by_the_paste_methods() {
+    let bridge = java_code("ClipboardBridge");
+    let info = java_method(&bridge, "info");
+    assert_contains_all(
+        "info",
+        info,
+        &[
+            "getPrimaryClipDescription()",
+            "getTimestamp()",
+            "getLabel()",
+        ],
+    );
+    assert_contains_all(
+        "text",
+        java_method(&bridge, "text"),
+        &["getPrimaryClip()", "getText()"],
+    );
+
+    // One place for text and one for images.
+    for (class, reads) in [
+        ("ClipboardBridge", 1),
+        ("ImageBridge", 1),
+        ("FileBridge", 0),
+        ("DrawActivity", 0),
+    ] {
+        let found = java_code(class).matches("getPrimaryClip()").count();
+        assert_eq!(found, reads, "{class}.java");
+    }
+    assert_contains_none("info", info, &["getPrimaryClip()", "getItemAt("]);
+}
+
+/// T261 AC-3: a copied image is an address of the provider of T242.
+#[test]
+fn android_copy_image_hands_out_a_provider_address() {
+    let bridge = java_code("FileBridge");
+    assert_contains_all(
+        "FileBridge.java",
+        &bridge,
+        &[
+            "CLIPBOARD = 3",
+            "ShareProvider",
+            "ClipData.newUri(",
+            "\"draw image\"",
+            "setPrimaryClip(",
+        ],
+    );
+
+    let manifest = read("packaging/android/app/src/main/AndroidManifest.xml");
+    assert_contains_all(
+        "ShareProvider",
+        manifest_provider(&manifest, "ShareProvider"),
+        &["android:grantUriPermissions=\"true\""],
+    );
+}
+
+/// T261 AC-3: a pasted image is converted as a picked one.
+#[test]
+fn android_pasted_image_goes_through_the_image_bridge() {
+    let bridge = java_code("ImageBridge");
+    assert_contains_all(
+        "ImageBridge.java",
+        &bridge,
+        &["CLIPBOARD = 3", "getPrimaryClip()", "getUri()"],
+    );
+    assert_contains_all("pick", java_method(&bridge, "pick"), &["CLIPBOARD"]);
+    // The one that takes the result of a picker, and the one of the clipboard.
+    assert!(bridge.matches("convert(id, ").count() >= 2, "{bridge}");
+}
+
 /// T242 AC-2: a PNG goes to `Pictures/draw` through `MediaStore` from Android
 /// 10 on, hidden until it is complete, and no permission is asked for.
 #[test]
