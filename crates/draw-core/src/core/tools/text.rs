@@ -288,6 +288,12 @@ impl TextEdit {
         (self.fixed != self.caret).then(|| self.fixed.min(self.caret)..self.fixed.max(self.caret))
     }
 
+    /// The selected part of the text, as typed; `None` when nothing is selected.
+    #[must_use]
+    pub fn selected_text(&self) -> Option<&str> {
+        todo!()
+    }
+
     /// World boxes of the selection, placed as the glyphs are.
     #[must_use]
     pub fn selection_bands(&self) -> Vec<Aabb> {

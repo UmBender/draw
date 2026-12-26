@@ -3403,6 +3403,12 @@ fn remember_copy<P: Platform>(platform: &mut P, editor: &Editor, shell: &mut Tab
     shell.ui.copied_stamp = platform.clip_info().map(|clip| clip.stamp);
 }
 
+/// Puts the text copied from an open text on the clipboard and remembers its
+/// stamp (ADR-T279-1).
+fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState) {
+    todo!()
+}
+
 /// Pastes the newest copy, reading only what its description promises
 /// (ADR-T261-1). Returns whether the view changed.
 fn paste_newest<P: Platform>(

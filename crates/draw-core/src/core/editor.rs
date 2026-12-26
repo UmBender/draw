@@ -2765,6 +2765,12 @@ impl Editor {
         edit.go(to, mods.shift)
     }
 
+    /// Asks for the selected text on the clipboard, and with `cut` removes it.
+    /// Returns whether the view changed.
+    fn copy_open_text(&mut self, cut: bool) -> bool {
+        todo!()
+    }
+
     /// Ends the open text block, committing it as one undo step: a new
     /// block is inserted, a changed one replaced, a blank one removed
     /// (ADR-T29-2). A resized block's on-screen size, kept to the text

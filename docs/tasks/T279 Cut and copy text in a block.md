@@ -115,7 +115,7 @@ fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState);
 
 - [x] spec
 - [x] tests
-- [ ] models
+- [x] models
 - [ ] behaviour
 - [ ] quality
 - [ ] docs
