@@ -1,7 +1,7 @@
 ---
 title: Text blocks
 task: "[[T29 Text blocks]]"
-adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]", "[[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]", "[[ADR-T280-1 An open text has its own undo steps]]", "[[ADR-T281-1 The shell counts clicks and the gesture keeps what they select]]"]
+adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]", "[[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]", "[[ADR-T280-1 An open text has its own undo steps]]", "[[ADR-T281-1 The shell counts clicks and the gesture keeps what they select]]", "[[ADR-T282-1 The shell grabs an end of the text selection]]"]
 tutorial: "[[29 Typing on a canvas without losing the shortcuts]]"
 shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V", "Ctrl+A", "Ctrl+C", "Ctrl+X"]
 tags: [feature]
@@ -32,6 +32,7 @@ back.
 | Select | `Shift` with any of those moves, drag inside the block, or `Shift` + click |
 | Select all the text | `Ctrl+A` |
 | Select a word / a line | double / triple click; keep the last one held and drag to take more |
+| Select by touch (tablet) | drag over the open text or double tap a word, then drag the handles at its ends; the bar has **Cut**, **Copy**, **Paste** and **Select all** |
 | Delete | `Backspace`, `Delete` |
 | Delete a word | `Ctrl+Backspace`, `Ctrl+Delete` |
 | Copy / cut the selected text | `Ctrl+C` / `Ctrl+X` |
@@ -115,6 +116,13 @@ not touched. On Android the shell remembers the stamp of that clip, so that
 ([[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]).
 Only plain text is copied.
 
+The tablet interface adds a handle at each end of the selection and a bar with
+its commands ([[Touch interface]]); the desktop draws neither. The shell places
+them (`src/shell/text_selection.rs`) and asks the core for one thing,
+`Editor::grab_text_end`: the caret goes to the end that is held, and the rest is
+a drag that selects by characters, so passing the other end swaps them
+([[ADR-T282-1 The shell grabs an end of the text selection]]).
+
 ## Undo while typing
 
 An open text has its own undo steps; `Ctrl+Z` never closes it and never
@@ -140,7 +148,8 @@ one `Decoration::CodeBand` over all its content lines
 ## Limits
 
 - The remembered size lasts for the session only.
-- There are no touch selection handles.
+- The handles and the bar of a selection are only in the tablet interface, and
+  there is no magnifier under the finger.
 - A double click selects only in a text, with the Text tool or in an open one.
 - The undo steps of an open text end when it is finished, and hold at most
   4 MiB; the oldest go first.

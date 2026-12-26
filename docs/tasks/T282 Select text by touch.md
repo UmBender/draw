@@ -1,7 +1,7 @@
 ---
 id: T282
 title: Select text by touch
-status: in-progress
+status: review
 wave: 147
 branch: task/T282-select-text-by-touch
 depends_on: [T281]
@@ -158,7 +158,7 @@ a text is open.
 - [x] models
 - [x] behaviour
 - [x] quality
-- [ ] docs
+- [x] docs
 
 ## Log
 
@@ -175,3 +175,4 @@ a text is open.
 - 2026-12-26 — Behaviour: every body and call is written (core, `ime`, `text_selection`, `tablet_ui`, `back`, `app`). A finger that rolls beside the caret is kept on it until something is selected. A press clears a closed bar, so the same word selected again shows it. Text copied by a touch is written to the clipboard after the touches of the frame; only the keys were written before. All tests pass. Left for the quality: clippy (Linux and Windows), docs, `scripts/android.sh check`.
 - 2026-12-26 — Quality: the matches on input events name every variant, and `app::sync_viewport` was taken out of `gather_input`, which was too long. In the tests only the form of some checks changed (`assert_eq!` with an empty list, method paths). `scripts/check.sh` and `scripts/android.sh check` pass. No Java changed. Left for the docs: `Text blocks.md`, `Touch interface.md`, the keys if any changed, and the status.
 - 2026-12-26 — UNATTENDED CHOICE: a handle hangs under its line, and stands over it when the TeX bar or the keyboard leaves no room below.
+- 2026-12-26 — Docs: `Text blocks` and `Touch interface`. No key changed, so the cheat sheet and the site page stay as they are. No tutorial. `scripts/check.sh` passes; `scripts/android.sh check` passed in the quality step and only docs changed since. Manual checks left, on the tablet: drag both handles with a finger and with the pen, the place of the bar with the keyboard open, a suggestion and a held deletion of the soft keyboard over a selection, and the three Backs.
