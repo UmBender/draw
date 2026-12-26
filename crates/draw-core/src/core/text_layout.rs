@@ -991,7 +991,22 @@ pub fn caret_from_point(origin: Vec2, text: &str, size: f32, p: Vec2) -> usize {
 /// start. A non-finite `p` or size gives 0.
 #[must_use]
 pub fn char_from_point(origin: Vec2, text: &str, size: f32, p: Vec2) -> usize {
-    todo!("T281: the character under {p:?} in {text:?} at {origin:?}, size {size}")
+    let size = em(size);
+    let local = p - origin;
+    if size <= 0.0 || !local.is_finite() {
+        return 0;
+    }
+    // Float-to-int casts saturate: negative values become 0.
+    let line = (local.y / line_height(size)).floor() as usize;
+    let col = (local.x / (ADVANCE * size)).floor() as usize;
+    // Right of the line the column is past its last character.
+    let line = line_at(text, caret_index(text, line, 0));
+    text[line.clone()]
+        .char_indices()
+        .map(|(at, _)| line.start + at)
+        .take(col.saturating_add(1))
+        .last()
+        .unwrap_or(line.start)
 }
 
 /// The longest run around the character at byte `index` with characters of
@@ -1000,7 +1015,15 @@ pub fn char_from_point(origin: Vec2, text: &str, size: f32, p: Vec2) -> usize {
 /// to a `char` boundary.
 #[must_use]
 pub fn word_at(text: &str, index: usize) -> Range<usize> {
-    todo!("T281: the word of {text:?} at {index}")
+    let index = floor_boundary(text, index);
+    let Some(under) = text[index..].chars().next().filter(|&ch| ch != '\n') else {
+        return index..index;
+    };
+    let kind = |ch: char| (is_word(ch), ch.is_whitespace());
+    let same = |ch: char| ch != '\n' && kind(ch) == kind(under);
+    let start = text[..index].trim_end_matches(same).len();
+    let end = text.len() - text[index..].trim_start_matches(same).len();
+    start..end
 }
 
 /// The line that holds byte `index`, without its line break; an index at the
@@ -1008,7 +1031,10 @@ pub fn word_at(text: &str, index: usize) -> Range<usize> {
 /// boundary.
 #[must_use]
 pub fn line_at(text: &str, index: usize) -> Range<usize> {
-    todo!("T281: the line of {text:?} at {index}")
+    let index = floor_boundary(text, index);
+    let start = text[..index].rfind('\n').map_or(0, |at| at + 1);
+    let end = text[index..].find('\n').map_or(text.len(), |at| index + at);
+    start..end
 }
 
 /// Every character to draw except line breaks, in text order, at its cell.

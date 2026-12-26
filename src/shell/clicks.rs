@@ -2,7 +2,7 @@
 //! double click selects a word and a triple click a line (T281, ADR-T281-1).
 
 use crate::core::geom::Vec2;
-use crate::core::input::InputEvent;
+use crate::core::input::{InputEvent, PointerButton};
 
 /// The longest time from one press of a row to the next, in milliseconds.
 pub const ROW_MAX_MS: u64 = 400;
@@ -36,10 +36,35 @@ impl ClickRow {
     /// a row may be. A move further than that, a press of another button, a
     /// key or a scroll ends the row.
     pub fn observe(&mut self, event: &InputEvent, at_ms: u64, slop: f32) -> Option<u8> {
-        todo!(
-            "T281: {event:?} at {at_ms} ms within {slop} after {:?}",
-            self.last
-        )
+        match *event {
+            InputEvent::PointerDown {
+                pos,
+                button: PointerButton::Left,
+                ..
+            } => {
+                let count = self
+                    .last
+                    .filter(|last| {
+                        at_ms.saturating_sub(last.at_ms) <= ROW_MAX_MS
+                            && last.pos.distance(pos) <= slop
+                    })
+                    .map_or(1, |last| last.count % 3 + 1);
+                // A bad position starts no row.
+                self.last = pos.is_finite().then_some(Press { pos, at_ms, count });
+                Some(count)
+            }
+            InputEvent::PointerMove { pos, .. } => {
+                self.last = self.last.filter(|last| last.pos.distance(pos) <= slop);
+                None
+            }
+            InputEvent::PointerDown { .. }
+            | InputEvent::KeyDown { .. }
+            | InputEvent::Scroll { .. } => {
+                self.last = None;
+                None
+            }
+            _ => None,
+        }
     }
 }
 

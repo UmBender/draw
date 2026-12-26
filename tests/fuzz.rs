@@ -2057,7 +2057,8 @@ proptest! {
     ) {
         // Arrange: any reachable state, then a visit that ends with Esc.
         let mut editor = run_session_on(Editor::new(), &session)?;
-        editor.apply(Command::Cancel);
+        // Close whatever a session left open first, so the visit starts clean.
+        close_open_text(&mut editor);
         let before = editor.clone();
 
         // Act

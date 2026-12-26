@@ -456,9 +456,18 @@ impl Editor {
             Some(Gesture::Minimap { button, world }) => {
                 l.word("minimap").put(&button).put(&world);
             }
-            Some(gesture @ Gesture::SelectText(..)) => {
+            Some(gesture @ Gesture::SelectText(_, by)) => {
                 let fresh = gesture.stage() == Some(Stage::Down);
                 l.word("select-text").put(&gesture.button()).bool(fresh);
+                match by {
+                    SelectBy::Char => {}
+                    SelectBy::Word(at) => {
+                        l.word("word").word(at);
+                    }
+                    SelectBy::Line(at) => {
+                        l.word("line").word(at);
+                    }
+                }
             }
             Some(gesture) => {
                 let tool = gesture.tool().unwrap_or_default();
@@ -2245,7 +2254,7 @@ impl Editor {
     /// Says that the next press is the `count`-th of a row: in an open
     /// text, 2 selects a word and 3 a line (ADR-T281-1).
     pub fn set_clicks(&mut self, count: u8) {
-        todo!("T281: the next press is number {count}")
+        self.clicks = count;
     }
 
     /// The text block being edited, if any (ADR-T29-2).
@@ -2365,6 +2374,8 @@ impl Editor {
     /// the caret and any other press that does not pan commits it first
     /// (ADR-T29-2).
     fn pointer_down(&mut self, pos: Vec2, button: PointerButton, mods: Modifiers) -> bool {
+        // The count is for this press, whatever it does.
+        let clicks = std::mem::replace(&mut self.clicks, 1);
         let mut cancelled = false;
         if let Some(gesture) = self.gesture {
             if !gesture.yields_to(button) {
@@ -2395,13 +2406,18 @@ impl Editor {
             let world = self.view.camera.screen_to_world(pos);
             let tol = self.view.camera.world_len(select::HIT_TOLERANCE_PX);
             if let Some(edit) = &mut self.tools.text.edit {
-                if button == PointerButton::Left && edit.bounds().expand(tol).contains(world) {
-                    if mods.shift {
+                // A second click stays in the text even outside its box:
+                // the source can be smaller than what was clicked.
+                if button == PointerButton::Left
+                    && (clicks >= 2 || edit.bounds().expand(tol).contains(world))
+                {
+                    let by = if mods.shift {
                         edit.extend_to(world);
+                        SelectBy::Char
                     } else {
-                        edit.set_caret_at(world);
-                    }
-                    self.gesture = Some(Gesture::select_text(button, SelectBy::Char));
+                        edit.press_at(world, clicks)
+                    };
+                    self.gesture = Some(Gesture::select_text(button, by));
                     return true;
                 }
                 committed = self.finish_text();
@@ -2437,7 +2453,10 @@ impl Editor {
             }
             Some(gesture @ Gesture::SelectText(..)) => {
                 *gesture = gesture.moved();
-                self.select_text_to(pos)
+                let Gesture::SelectText(_, by) = *gesture else {
+                    return false;
+                };
+                self.select_text_to(pos, by)
             }
             Some(gesture) => {
                 *gesture = gesture.moved();
@@ -2450,15 +2469,15 @@ impl Editor {
         }
     }
 
-    /// Takes the caret of the open text to screen point `pos`, keeping the
-    /// fixed end of its selection. Returns whether it moved.
-    fn select_text_to(&mut self, pos: Vec2) -> bool {
+    /// Extends the selection of the open text to screen point `pos` by the
+    /// units of `by`. Returns whether it changed.
+    fn select_text_to(&mut self, pos: Vec2, by: SelectBy) -> bool {
         let world = self.view.camera.screen_to_world(pos);
         self.tools
             .text
             .edit
             .as_mut()
-            .is_some_and(|edit| edit.extend_to(world))
+            .is_some_and(|edit| edit.drag_to(world, by))
     }
 
     /// How many steps of open texts were taken back or brought back
@@ -2500,9 +2519,9 @@ impl Editor {
                 self.gesture = None;
                 self.minimap_drag(world, pos)
             }
-            Some(gesture @ Gesture::SelectText(..)) if gesture.ends_on(button).is_some() => {
+            Some(gesture @ Gesture::SelectText(_, by)) if gesture.ends_on(button).is_some() => {
                 self.gesture = None;
-                self.select_text_to(pos);
+                self.select_text_to(pos, by);
                 // The outline of a selected shape comes back.
                 true
             }
@@ -3395,8 +3414,23 @@ fn read_gesture(r: &mut Reader<'_>) -> Result<Option<Gesture>, SnapshotError> {
                 }
             }
             "select-text" => {
-                let gesture = Gesture::select_text(t.get()?, SelectBy::Char);
-                if t.bool("fresh")? {
+                let button = t.get()?;
+                let fresh = t.bool("fresh")?;
+                // By characters nothing follows. An index past the text is
+                // snapped when it is used.
+                let by = if t.at_end() {
+                    SelectBy::Char
+                } else {
+                    match t.word("selection unit")? {
+                        "word" => SelectBy::Word(t.number("selection index")?),
+                        "line" => SelectBy::Line(t.number("selection index")?),
+                        other => {
+                            return Err(t.error(format!("unknown selection unit `{other}`")));
+                        }
+                    }
+                };
+                let gesture = Gesture::select_text(button, by);
+                if fresh {
                     Some(gesture)
                 } else {
                     Some(gesture.moved())

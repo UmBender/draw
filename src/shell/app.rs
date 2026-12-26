@@ -50,7 +50,7 @@ use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
 use crate::shell::backend::{self, Backend};
-use crate::shell::clicks::ClickRow;
+use crate::shell::clicks::{ClickRow, ROW_SLOP_PX};
 use crate::shell::command_palette::{self, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
 use crate::shell::diag::segment::{Context, FrameSample};
@@ -90,7 +90,9 @@ use crate::shell::sheet;
 use crate::shell::tablet;
 use crate::shell::tablet_ui::{self, ActivePopover, TabletRoute, TabletUiState, TouchMetrics};
 use crate::shell::toolbar::{self, Route};
-use crate::shell::touch::{GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter};
+use crate::shell::touch::{
+    DEFAULT_TAP_SLOP_DP, GestureNotice, HoverCursor, TouchAction, TouchConfig, TouchRouter,
+};
 use crate::shell::{ui_shapes, ui_text};
 use crate::theme;
 use draw_sys::android::pdf::PdfId;
@@ -933,6 +935,12 @@ fn process_android_motion_batches<P: Platform>(
             .handle_sample(sample, editor.tool(), &mut state.touch_actions);
         let actions = std::mem::take(&mut state.touch_actions);
         for action in actions {
+            if let TouchAction::Input(event) = &action {
+                let slop = DEFAULT_TAP_SLOP_DP * safe_dpi;
+                if let Some(count) = state.touch_clicks.observe(event, sample.time_ms, slop) {
+                    editor.set_clicks(count);
+                }
+            }
             dirty |= apply_touch_action(editor, state, action);
         }
     }
@@ -1068,7 +1076,13 @@ fn gather_input<P: Platform>(
             continue;
         }
         had_input = true;
-        state.hold.observe(&event, editor.tool(), Instant::now());
+        let now = Instant::now();
+        state.hold.observe(&event, editor.tool(), now);
+        let since_start = now.saturating_duration_since(state.started).as_millis();
+        let at_ms = u64::try_from(since_start).unwrap_or(u64::MAX);
+        if let Some(count) = state.clicks.observe(&event, at_ms, ROW_SLOP_PX) {
+            editor.set_clicks(count);
+        }
         let editing = editor.text_edit().is_some();
         if wants_clipboard(&event, editing) {
             dirty |= if state.tablet_shell.enabled {

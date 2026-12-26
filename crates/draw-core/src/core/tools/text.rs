@@ -467,14 +467,58 @@ impl TextEdit {
     /// selects the word under `p`, 3 its line, and any other count puts the
     /// caret there. Returns what a drag from here selects by.
     pub fn press_at(&mut self, p: Vec2, clicks: u8) -> SelectBy {
-        todo!("T281: press {clicks} at {p:?}")
+        let at = self.char_at(p);
+        let by = match clicks {
+            2 => SelectBy::Word(at),
+            3 => SelectBy::Line(at),
+            _ => {
+                self.set_caret_at(p);
+                return SelectBy::Char;
+            }
+        };
+        if let Some(unit) = self.unit_at(by, at) {
+            let before = (self.caret, self.fixed);
+            (self.fixed, self.caret) = (unit.start, unit.end);
+            self.end_run_if_moved(before);
+        }
+        by
     }
 
     /// Extends the selection to world point `p` by the units of `by`, and
     /// keeps the word or line of the press selected. Returns whether an end
     /// changed.
     pub fn drag_to(&mut self, p: Vec2, by: SelectBy) -> bool {
-        todo!("T281: drag to {p:?} by {by:?}")
+        let (SelectBy::Word(at) | SelectBy::Line(at)) = by else {
+            return self.extend_to(p);
+        };
+        let (Some(from), Some(to)) = (self.unit_at(by, at), self.unit_at(by, self.char_at(p)))
+        else {
+            return false;
+        };
+        let before = (self.caret, self.fixed);
+        (self.fixed, self.caret) = if to.start < from.start {
+            (from.end, to.start)
+        } else {
+            (from.start, from.end.max(to.end))
+        };
+        self.end_run_if_moved(before)
+    }
+
+    /// Byte index of the character under world point `p`, placed as the
+    /// glyphs are.
+    fn char_at(&self, p: Vec2) -> usize {
+        let (origin, size) = self.placed();
+        text_layout::char_from_point(origin, &self.text, size, p)
+    }
+
+    /// The word or line of `by` that holds byte `index`; `None` by
+    /// characters.
+    fn unit_at(&self, by: SelectBy, index: usize) -> Option<Range<usize>> {
+        match by {
+            SelectBy::Char => None,
+            SelectBy::Word(_) => Some(text_layout::word_at(&self.text, index)),
+            SelectBy::Line(_) => Some(text_layout::line_at(&self.text, index)),
+        }
     }
 
     /// Ends the open run when the caret or the fixed end is not where
