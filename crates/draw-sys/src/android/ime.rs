@@ -435,6 +435,93 @@ mod tests {
         assert!(presses(&both, RawKey::Backspace) + presses(&both, RawKey::Delete) <= cap);
     }
 
+    /// T282 AC-3.
+    #[test]
+    fn ime_selecting_forgets_the_composition() {
+        // Arrange
+        let mut state = shown();
+        let _ = feed(&mut state, ImeEvent::Compose("ab".to_owned()));
+
+        // Nothing is selected, frame after frame: the composition goes on.
+        state.set_selecting(false);
+        assert_eq!(
+            feed(&mut state, ImeEvent::Compose("abc".to_owned())),
+            [ch('c')]
+        );
+
+        // Act: the whole word replaces the selection.
+        state.set_selecting(true);
+        state.set_selecting(true);
+
+        // Assert
+        assert_eq!(
+            feed(&mut state, ImeEvent::Commit("abcd".to_owned())),
+            [ch('a'), ch('b'), ch('c'), ch('d')]
+        );
+    }
+
+    /// T282 AC-3.
+    #[test]
+    fn ime_delete_with_a_selection_is_one_backspace() {
+        for (before, after) in [(1, 0), (3, 0), (0, 2), (2, 2), (u32::MAX, u32::MAX)] {
+            let mut state = shown();
+            state.set_selecting(true);
+
+            let out = feed(&mut state, ImeEvent::Delete { before, after });
+
+            assert_eq!(out, stroke(RawKey::Backspace), "{before}, {after}");
+        }
+    }
+
+    /// T282 AC-3.
+    #[test]
+    fn ime_selecting_ends_with_the_first_text() {
+        let delete_two = || ImeEvent::Delete {
+            before: 2,
+            after: 0,
+        };
+
+        // Several events may come before the next frame.
+        for first in [
+            ImeEvent::Compose("a".to_owned()),
+            ImeEvent::Commit("a".to_owned()),
+            delete_two(),
+        ] {
+            let mut state = shown();
+            state.set_selecting(true);
+            assert!(!feed(&mut state, first).is_empty());
+            let out = feed(&mut state, delete_two());
+            assert_eq!(presses(&out, RawKey::Backspace), 2);
+        }
+
+        // The composition that replaced the selection goes on.
+        let mut state = shown();
+        state.set_selecting(true);
+        assert_eq!(
+            feed(&mut state, ImeEvent::Compose("h".to_owned())),
+            [ch('h')]
+        );
+        assert_eq!(
+            feed(&mut state, ImeEvent::Compose("he".to_owned())),
+            [ch('e')]
+        );
+
+        // Events that emit nothing leave the selection as it is.
+        let mut state = shown();
+        state.set_selecting(true);
+        for nothing in [
+            ImeEvent::Compose(String::new()),
+            ImeEvent::Commit(String::new()),
+            ImeEvent::Delete {
+                before: 0,
+                after: 0,
+            },
+        ] {
+            assert_eq!(feed(&mut state, nothing), []);
+        }
+        assert_eq!(feed(&mut state, delete_two()), stroke(RawKey::Backspace));
+    }
+
     #[test]
     fn ime_events_while_hidden_are_ignored() {
         // Arrange

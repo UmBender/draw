@@ -2652,6 +2652,57 @@ mod tests {
         }
     }
 
+    // ---- T282 select text by touch -----------------------------------------
+
+    #[test]
+    fn selection_ends_are_the_lines_of_both_ends() {
+        // The line of the caret at `index` of the same text.
+        let line_at = |index| edit(LINES, index).caret_line();
+
+        // In the order of the text, whichever end the caret is.
+        for (fixed, caret) in [(4, 10), (10, 4)] {
+            let e = selecting(LINES, fixed, caret);
+            assert_eq!(e.selection_ends(), Some([line_at(4), line_at(10)]));
+        }
+        assert_eq!(edit(LINES, 4).selection_ends(), None);
+
+        // In a shape the text is placed in its frame.
+        let Some(mut e) = TextEdit::open_in(ShapeId(1), &host_rect(), TextSlot::Shape, 10.0) else {
+            panic!("a rectangle has a text slot");
+        };
+        type_in(&mut e, "abc");
+        e.select_all();
+        let end = e.caret_line();
+        let Some(ends) = e.selection_ends() else {
+            panic!("the text is selected");
+        };
+        assert_eq!(ends[1], end);
+        e.set_caret(0);
+        assert_eq!(ends[0], e.caret_line());
+    }
+
+    #[test]
+    fn hold_end_puts_the_caret_at_that_end() {
+        for (fixed, caret) in [(4, 10), (10, 4)] {
+            let mut e = selecting(LINES, fixed, caret);
+
+            assert!(e.hold_end(TextEnd::Start));
+            assert_eq!(ends(&e), (10, 4));
+            assert!(e.hold_end(TextEnd::End));
+            assert_eq!(ends(&e), (4, 10));
+            // The end that is held already.
+            assert!(e.hold_end(TextEnd::End));
+            assert_eq!(ends(&e), (4, 10));
+            assert_eq!(e.text(), LINES);
+        }
+
+        let mut e = edit(LINES, 4);
+        for end in [TextEnd::Start, TextEnd::End] {
+            assert!(!e.hold_end(end));
+            assert_eq!(ends(&e), (4, 4));
+        }
+    }
+
     // ---- T153 the anchor of an edit ----------------------------------------
 
     #[test]

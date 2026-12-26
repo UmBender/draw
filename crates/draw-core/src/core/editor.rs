@@ -9782,6 +9782,83 @@ mod tests {
             assert_eq!((selected(&ed), caret(&ed)), (None, Some(3)));
         }
 
+        // T282 AC-1
+
+        /// `hello()` with columns 2 to 7 selected by a drag.
+        fn two_to_seven() -> Editor {
+            let mut ed = hello();
+            press_col(&mut ed, 2.0);
+            move_col(&mut ed, 7.0);
+            release_col(&mut ed, 7.0);
+            assert_eq!((selected(&ed), caret(&ed)), (Some(2..7), Some(7)));
+            ed
+        }
+
+        #[test]
+        fn text_grab_end_drags_that_end_and_crosses_the_other() {
+            // Arrange: a count that waits for its press.
+            let mut ed = two_to_seven();
+            ed.set_clicks(2);
+
+            // Act / Assert: the start, then past the end.
+            assert!(ed.grab_text_end(TextEnd::Start));
+            assert_eq!((selected(&ed), caret(&ed)), (Some(2..7), Some(2)));
+            assert!(move_col(&mut ed, 4.0));
+            assert_eq!(selected(&ed), Some(4..7));
+            assert!(move_col(&mut ed, 9.0));
+            assert_eq!((selected(&ed), caret(&ed)), (Some(7..9), Some(9)));
+            release_col(&mut ed, 9.0);
+            assert_eq!(selected(&ed), Some(7..9));
+
+            // The end, then onto the start: nothing is selected.
+            assert!(ed.grab_text_end(TextEnd::End));
+            assert!(move_col(&mut ed, 10.0));
+            assert_eq!(selected(&ed), Some(7..10));
+            assert!(move_col(&mut ed, 7.0));
+            release_col(&mut ed, 7.0);
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(7)));
+
+            // The grab took the count.
+            press_col(&mut ed, 2.75);
+            release_col(&mut ed, 2.75);
+            assert_eq!((selected(&ed), caret(&ed)), (None, Some(3)));
+
+            // A grab without a move keeps the selection.
+            let mut ed = two_to_seven();
+            assert!(ed.grab_text_end(TextEnd::Start));
+            release_col(&mut ed, 2.0);
+            assert_eq!(selected(&ed), Some(2..7));
+        }
+
+        #[test]
+        fn text_grab_end_needs_a_selection_and_no_gesture() {
+            // Arrange: no text, nothing selected, a drag in progress, and the
+            // palette and the sheet over the selected text.
+            let mut dragging = two_to_seven();
+            press_col(&mut dragging, 1.0);
+            move_col(&mut dragging, 5.0);
+            assert_eq!(selected(&dragging), Some(1..5));
+            let mut palette = two_to_seven();
+            palette.apply(Command::OpenPalette);
+            let mut sheet = two_to_seven();
+            sheet.apply(Command::OpenSheet);
+
+            for (name, mut ed) in [
+                ("no text", text_editor()),
+                ("no selection", hello()),
+                ("dragging", dragging),
+                ("palette", palette),
+                ("sheet", sheet),
+            ] {
+                let before = ed.snapshot().to_text();
+                for end in [TextEnd::Start, TextEnd::End] {
+                    // Act / Assert
+                    assert!(!ed.grab_text_end(end), "{name}");
+                    assert_eq!(ed.snapshot().to_text(), before, "{name}");
+                }
+            }
+        }
+
         #[test]
         fn text_shift_click_ignores_the_count() {
             for count in [2, 3] {
