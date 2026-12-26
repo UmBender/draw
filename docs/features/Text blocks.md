@@ -1,9 +1,9 @@
 ---
 title: Text blocks
 task: "[[T29 Text blocks]]"
-adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]"]
+adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]", "[[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]"]
 tutorial: "[[29 Typing on a canvas without losing the shortcuts]]"
-shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V", "Ctrl+A"]
+shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V", "Ctrl+A", "Ctrl+C", "Ctrl+X"]
 tags: [feature]
 ---
 
@@ -33,7 +33,8 @@ back.
 | Select all the text | `Ctrl+A` |
 | Delete | `Backspace`, `Delete` |
 | Delete a word | `Ctrl+Backspace`, `Ctrl+Delete` |
-| Paste text from another app | `Ctrl+V` while the block or shape text is open |
+| Copy / cut the selected text | `Ctrl+C` / `Ctrl+X` |
+| Paste text, also from another app | `Ctrl+V` while the block or shape text is open |
 | Throw the edit away | `Ctrl+Z` while typing |
 | Edit a block again | Text tool: click it |
 | Select a block (to move, resize or convert it) | Select tool: one click on it shows its handles at once |
@@ -92,6 +93,15 @@ goes on when it leaves the block; the drag of the click that opens a text does
 not select. The selection is a band behind the glyphs, with half a cell for a
 selected line break.
 
+`Ctrl+C` and `Ctrl+X` put the selected source on the system clipboard, as
+typed; with nothing selected they do nothing. The core has no clipboard, so
+`Editor` queues the text as `Effect::Clipboard` and the shell writes it right
+after that key, so a `Ctrl+V` in the same frame reads it. The copied shapes are
+not touched. On Android the shell remembers the stamp of that clip, so that
+*Paste* gives the text and not shapes copied before it
+([[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]).
+Only plain text is copied.
+
 ## Markup
 
 The text is stored as written. The finished block shows Markdown inline
@@ -105,8 +115,9 @@ one `Decoration::CodeBand` over all its content lines
 ## Limits
 
 - The remembered size lasts for the session only.
-- The selection cannot be cut or copied, and there is no selection by double
-  click or by touch handles.
+- There is no selection by double click or by touch handles.
+- After a restart of the Android app, *Paste* with no text open may give the
+  shapes copied before a text that was copied from a block.
 - One monospaced font family; no word wrap, alignment or font choice.
 - Code blocks have no syntax highlighting and no indented form.
 - No IME composition (dead keys work through the keyboard layout).

@@ -1,7 +1,7 @@
 ---
 id: T279
 title: Cut and copy text in a block
-status: in-progress
+status: review
 wave: 144
 branch: task/T279-cut-and-copy-text-in-a-block
 depends_on: [T278]
@@ -118,7 +118,7 @@ fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState);
 - [x] models
 - [x] behaviour
 - [x] quality
-- [ ] docs
+- [x] docs
 
 ## Log
 
@@ -131,3 +131,4 @@ fn write_copied_text<P: Platform>(platform: &mut P, state: &mut InputState);
 - 2026-12-26 — Manual check for the owner: copy, cut and paste between a block and another app on Windows and on the tablet.
 - 2026-12-26 — Behaviour done; `cargo test --workspace --no-fail-fast` passed. One earlier run failed once in `sheet_sessions_never_panic_and_change_nothing` (`tests/fuzz.rs`), on a random session with no `Ctrl+C` or `Ctrl+X`, so not through this task's code: after the session, `?` and `Esc` changed the snapshot (probably a text is still open after `Command::Cancel` and takes the `?`). For the owner to fix apart: the seed proptest recorded (`cc 74c0df9e…`) is not committed, it is in the stash `batch-T279-2026-12-26`.
 - 2026-12-26 — Quality done: `scripts/check.sh` passed with no change to the code.
+- 2026-12-26 — Docs: the feature note, the cheat sheet, the keymap, the architecture note and the site page. No tutorial. Outside *Files owned*, as for the docs of T278.

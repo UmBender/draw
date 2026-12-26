@@ -91,6 +91,7 @@ cancel · `Enter` new line · `Tab` 4 spaces · arrows, `Home`, `End` move
 (`Ctrl`: by word, to the ends) · `Shift` + move, drag or `Shift`+click select ·
 `Ctrl+A` all · `Backspace`, `Delete` delete (`Ctrl`: a word) ·
 `Ctrl+]` / `Ctrl+[` bigger / smaller ·
+`Ctrl+C` / `Ctrl+X` copy / cut the selected text ·
 `Ctrl+V` paste text from the system clipboard.
 Edit again: Text click, or Select double-click. Formulas: `$…$` inline,
 `$$…$$` display (own line, centred; `\dfrac`, `\displaystyle` too).
