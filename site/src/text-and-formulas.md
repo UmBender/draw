@@ -6,7 +6,7 @@ While a block is open every key types; only these act:
 
 | Key | Action | Key | Action |
 |-----|--------|-----|--------|
-| `Esc`, `Ctrl+Enter` | Finish (one undo step) | `Ctrl+Z` | Throw the edit away |
+| `Esc`, `Ctrl+Enter` | Finish (one undo step) | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo typing |
 | `Enter` | New line | `Tab` | Four spaces |
 | `←` `→` `↑` `↓` | Move the caret | `Home` / `End` | Line start / end |
 | `Ctrl+←` / `Ctrl+→` | Move by word | `Ctrl+Home` / `Ctrl+End` | Start / end of the text |
@@ -15,6 +15,10 @@ While a block is open every key types; only these act:
 | Click outside | Finish | Typing over a selection | Replaces it |
 | `Ctrl+C` / `Ctrl+X` | Copy / cut the selected text | `Ctrl+V` | Paste text from the system clipboard |
 | `Ctrl+]` / `Ctrl+[` | Bigger / smaller text | | |
+
+While you type, `Ctrl+Z` takes back the last change, not the whole text:
+characters typed in a row go together, up to a space or a line break. To
+throw an edit away, undo until nothing is left to undo, then press `Esc`.
 
 Edit a block again with the Text tool (click it) or Select (double-click
 it). Its size starts from `[` / `]` and its colour from `1`–`6` when you

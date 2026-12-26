@@ -32,7 +32,7 @@ cells, with or without indices.
 | Cell below / above | `Enter` / `Shift+Enter` |
 | Bigger / smaller text | `Ctrl+]` / `Ctrl+[` while typing |
 | Finish | `Esc`, `Ctrl+Enter` or a click elsewhere |
-| Cancel the edit | `Ctrl+Z` while typing |
+| Undo / redo typing | `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` while typing |
 | Clear text (and fill) | Eraser pressed inside the shape or cell (`E`, or right drag) |
 
 Every other key works as in [[Text blocks]]. Each finished edit, and

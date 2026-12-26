@@ -1,7 +1,7 @@
 ---
 title: Text blocks
 task: "[[T29 Text blocks]]"
-adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]", "[[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]"]
+adrs: ["[[ADR-T29-1 Text shape with monospaced layout and an embedded font]]", "[[ADR-T29-2 Text edit mode]]", "[[ADR-T29-3 Resize text while typing]]", "[[ADR-T37-1 Remember the last text size]]", "[[ADR-T83-1 Paste text through an input event]]", "[[ADR-T221-1 Inline styles as markup in the text]]", "[[ADR-T224-1 Fenced code blocks in text blocks]]", "[[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]", "[[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]", "[[ADR-T280-1 An open text has its own undo steps]]"]
 tutorial: "[[29 Typing on a canvas without losing the shortcuts]]"
 shortcuts: ["T", "Esc", "Ctrl+Enter", "Enter", "Tab", "Ctrl+Z", "Ctrl+[", "Ctrl+]", "Ctrl+V", "Ctrl+A", "Ctrl+C", "Ctrl+X"]
 tags: [feature]
@@ -35,7 +35,7 @@ back.
 | Delete a word | `Ctrl+Backspace`, `Ctrl+Delete` |
 | Copy / cut the selected text | `Ctrl+C` / `Ctrl+X` |
 | Paste text, also from another app | `Ctrl+V` while the block or shape text is open |
-| Throw the edit away | `Ctrl+Z` while typing |
+| Undo / redo while typing | `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y`; on a tablet, the dock or a two / three finger tap |
 | Edit a block again | Text tool: click it |
 | Select a block (to move, resize or convert it) | Select tool: one click on it shows its handles at once |
 | Text size | `[` / `]` before clicking (the stroke width ladder: 14–76 px) |
@@ -73,7 +73,7 @@ survives a zoom; `State::new_size_px` gives it or the width rule
 `Ctrl+V` in an open edit makes the shell read the system clipboard and send
 `InputEvent::Paste`; `text::clean_paste` keeps line breaks, drops control
 characters, turns a tab into four spaces and stops at 64 KiB. Pasted text
-is part of the edit, so `Ctrl+Z` during it throws it away. Outside an edit
+is part of the edit, so `Ctrl+Z` during it takes the whole paste back. Outside an edit
 `Ctrl+V` still pastes shapes
 ([[ADR-T83-1 Paste text through an input event]]).
 While typing, only the overlay is redrawn and the caret does not blink, so
@@ -102,6 +102,18 @@ not touched. On Android the shell remembers the stamp of that clip, so that
 ([[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]).
 Only plain text is copied.
 
+## Undo while typing
+
+An open text has its own undo steps; `Ctrl+Z` never closes it and never
+reaches the history of the document
+([[ADR-T280-1 An open text has its own undo steps]]). Characters typed in a
+row are one step, which ends at a space, a line break or a move of the caret;
+so are `Backspace` in a row and `Delete` in a row. A paste, a cut, a removed
+selection or word and a size change are one step each. Undo gives back the
+caret and the selection of that moment. To throw an edit away, take back every
+step and press `Esc`. Once the text is finished, the whole edit is one undo
+step of the document.
+
 ## Markup
 
 The text is stored as written. The finished block shows Markdown inline
@@ -116,6 +128,8 @@ one `Decoration::CodeBand` over all its content lines
 
 - The remembered size lasts for the session only.
 - There is no selection by double click or by touch handles.
+- The undo steps of an open text end when it is finished, and hold at most
+  4 MiB; the oldest go first.
 - After a restart of the Android app, *Paste* with no text open may give the
   shapes copied before a text that was copied from a block.
 - One monospaced font family; no word wrap, alignment or font choice.

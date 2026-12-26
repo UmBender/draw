@@ -1,7 +1,7 @@
 ---
 id: T280
 title: Undo and redo while typing
-status: in-progress
+status: review
 wave: 145
 branch: task/T280-undo-and-redo-while-typing
 depends_on: [T279]
@@ -149,7 +149,7 @@ fn step_text(&mut self, redo: bool) -> bool;
 - [x] models
 - [x] behaviour
 - [x] quality
-- [ ] docs
+- [x] docs
 
 ## Log
 
@@ -165,3 +165,5 @@ fn step_text(&mut self, redo: bool) -> bool;
 - 2026-12-26 — Behaviour done; `cargo test` is green.
 - 2026-12-26 — Files owned widened to `tests/fuzz.rs` (and its `.proptest-regressions`): the three snapshot round-trip tests asked a loaded editor to stay equal to the original after `Ctrl+Z` in the open text, which contradicts AC-1 (`text_steps_are_not_written_in_a_snapshot`). The earlier line saying the file needs no change was wrong. `check_snapshot_continues_equal` now also asserts that a loaded text has no steps, and gives neither editor an undo or redo key while the text open at the snapshot stays open; every other event is compared as before. Owner: please review this test change.
 - 2026-12-26 — Quality done; `scripts/check.sh` and `scripts/android.sh check` are green. Clippy rejected the committed tests in `tools/text.rs`, so three lint-only edits were made there (a local renamed to `after_go`, a `Before` type alias, `const UNIT` moved to the top of its test); no input or assertion changed.
+- 2026-12-26 — Docs done. No tutorial. Files owned widened, because they named the old rule: `crates/draw-core/src/core/sheet.rs` (the sheet row is now "Ctrl+Z, Ctrl+Y: Undo / redo typing") with `site/src/generated/shortcuts.md`, `docs/features/Text blocks.md`, `docs/features/Text in shapes.md`, `docs/architecture/Keymap.md`.
+- 2026-12-26 — Manual check for the owner, on the tablet: with a text open, the dock's Undo and Redo and the two and three finger taps step the text, and the soft keyboard does not bring back the word it was composing.
