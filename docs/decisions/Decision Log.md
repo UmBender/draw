@@ -247,3 +247,8 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 236 | [[ADR-T261-1 The clipboard is described first and read on paste]] | accepted | decision | 0014, T242-1, T258-1 | — |
 | 237 | [[ADR-T262-1 Tool options in dock popovers]] | accepted | decision | T231-1, T260-1 | — |
 | 238 | [[ADR-T277-1 Another app can bring its own Android entry]] | accepted | decision | T132-1, T229-1 | — |
+| 239 | [[ADR-T278-1 The selection of an open text is a fixed end beside the caret]] | accepted | decision | T29-2, T31-1, T74-1 | — |
+| 240 | [[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]] | accepted | decision | 0003, T83-1, T134-1, T278-1 | amends T261-1 |
+| 241 | [[ADR-T280-1 An open text has its own undo steps]] | accepted | decision | T37-1, T74-1, T278-1, T279-1 | amends T29-2 |
+| 242 | [[ADR-T281-1 The shell counts clicks and the gesture keeps what they select]] | accepted | decision | 0003, T275-1, T278-1 | — |
+| 243 | [[ADR-T282-1 The shell grabs an end of the text selection]] | accepted | decision | 0003, T278-1, T281-1 | — |

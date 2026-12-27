@@ -1,7 +1,7 @@
 ---
 id: T279
 title: Cut and copy text in a block
-status: review
+status: done
 wave: 144
 branch: task/T279-cut-and-copy-text-in-a-block
 depends_on: [T278]

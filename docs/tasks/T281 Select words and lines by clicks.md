@@ -1,11 +1,11 @@
 ---
 id: T281
 title: Select words and lines by clicks
-status: review
+status: done
 wave: 146
 branch: task/T281-select-words-and-lines-by-clicks
 depends_on: [T280]
-adrs: [ADR-T281-1]
+adrs: ["[[ADR-T281-1 The shell counts clicks and the gesture keeps what they select]]"]
 feature: "[[Text blocks]]"
 tutorial: ""
 tags: [task, text, shell]

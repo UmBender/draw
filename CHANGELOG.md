@@ -127,12 +127,20 @@ All notable changes to draw are listed here. The format follows
 - Tablet: tapping the tool in use opens its options: width and anti-tremor
   for the pen, **Clear the ink on this page** for the eraser, and names,
   fill, **Keep proportions** and numbering for the shapes.
+- While a text is open, part of it can be selected: with `Shift` and the
+  arrows, by dragging, with `Ctrl+A`, or a word or a line with a double or
+  triple click. Typing replaces it, and `Ctrl+C` and `Ctrl+X` copy and cut
+  it to other apps. `Ctrl` moves and deletes by words.
+- Tablet: selected text has handles at its ends and a bar with **Cut**,
+  **Copy**, **Paste** and **Select all**; a double tap selects a word.
 
 ### Changed
 
 - New saves and PNG and SVG exports go to `~/Documents/draw` (the
   documents folder of `xdg-user-dirs`, e.g. `~/Documentos/draw`), created
   when missing, instead of straight into `~`. Files already in `~` stay.
+- `Ctrl+Z` in an open text takes back the last change instead of throwing the
+  whole edit away, and `Ctrl+Shift+Z` or `Ctrl+Y` brings it back.
 - `README.md` is now a short overview pointing to the documentation site.
 - `draw file.draw` opens an empty file as a new drawing, like a missing
   one, and the first `Ctrl+S` writes it; before, it was refused.

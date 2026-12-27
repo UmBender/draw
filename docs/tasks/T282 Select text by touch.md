@@ -1,7 +1,7 @@
 ---
 id: T282
 title: Select text by touch
-status: review
+status: done
 wave: 147
 branch: task/T282-select-text-by-touch
 depends_on: [T281]

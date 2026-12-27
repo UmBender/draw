@@ -892,8 +892,8 @@ flowchart TD
 | [[T275 Hold to shape on the desktop]] | done | T230, T268 | `task/T275-hold-to-shape-on-the-desktop` |
 | [[T276 Small pen dots]] | done | T34, T35, T230 | `fix/T276-small-pen-dots` |
 | [[T277 draw as a library]] | done | T262 | `task/T277-draw-as-a-library` |
-| [[T278 Select text in a block]] | ready | T277 | `task/T278-select-text-in-a-block` |
-| [[T279 Cut and copy text in a block]] | todo | T278 | `task/T279-cut-and-copy-text-in-a-block` |
-| [[T280 Undo and redo while typing]] | todo | T279 | `task/T280-undo-and-redo-while-typing` |
-| [[T281 Select words and lines by clicks]] | todo | T280 | `task/T281-select-words-and-lines-by-clicks` |
-| [[T282 Select text by touch]] | todo | T281 | `task/T282-select-text-by-touch` |
+| [[T278 Select text in a block]] | done | T277 | `task/T278-select-text-in-a-block` |
+| [[T279 Cut and copy text in a block]] | done | T278 | `task/T279-cut-and-copy-text-in-a-block` |
+| [[T280 Undo and redo while typing]] | done | T279 | `task/T280-undo-and-redo-while-typing` |
+| [[T281 Select words and lines by clicks]] | done | T280 | `task/T281-select-words-and-lines-by-clicks` |
+| [[T282 Select text by touch]] | done | T281 | `task/T282-select-text-by-touch` |

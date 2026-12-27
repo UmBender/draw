@@ -1,7 +1,7 @@
 ---
 id: T280
 title: Undo and redo while typing
-status: review
+status: done
 wave: 145
 branch: task/T280-undo-and-redo-while-typing
 depends_on: [T279]

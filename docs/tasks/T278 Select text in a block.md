@@ -1,7 +1,7 @@
 ---
 id: T278
 title: Select text in a block
-status: review
+status: done
 wave: 143
 branch: task/T278-select-text-in-a-block
 depends_on: [T277]

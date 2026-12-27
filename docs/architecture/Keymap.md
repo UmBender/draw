@@ -101,13 +101,19 @@ block is open **no binding above fires**: every key types its character
 | `←` / `→` | Previous / next character |
 | `↑` / `↓` | Previous / next line, same column |
 | `Home` / `End` | Start / end of the line |
-| `Backspace` / `Delete` | Delete the character before / after the caret |
+| `Ctrl+←` / `Ctrl+→` | Previous / next word |
+| `Ctrl+Home` / `Ctrl+End` | Start / end of the text |
+| `Shift` + any of those moves | Select ([[ADR-T278-1 The selection of an open text is a fixed end beside the caret]]) |
+| `Ctrl+A` | Select all the text |
+| `Backspace` / `Delete` | Delete the selection, or the character before / after the caret |
+| `Ctrl+Backspace` / `Ctrl+Delete` | Delete the selection, or the word before / after the caret |
 | `Ctrl+]` / `Ctrl+[` | Bigger / smaller text, one step of the 14–76 px ladder ([[ADR-T29-3 Resize text while typing]]) |
 | `Ctrl+C` / `Ctrl+X` | Copy / cut the selected text to the system clipboard; nothing without a selection ([[ADR-T279-1 Text copied from an open text leaves as a clipboard effect]]) |
 | `Ctrl+V` | Paste text from the system clipboard at the caret, replacing the selection ([[ADR-T83-1 Paste text through an input event]]) |
 
 A press outside the block (that does not pan) commits it too; toolbar
-buttons commit it before acting, except Undo, which cancels it.
+buttons commit it before acting, except Undo, which takes back its last
+change.
 
 ## Gesture macros
 
