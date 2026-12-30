@@ -123,7 +123,7 @@ Everything phase 2 has to create. Names and signatures are fixed.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T265): …`
-- [ ] tests — `test(T265): …`
+- [x] tests — `test(T265): …`
 - [ ] models — `feat(T265): …`
 - [ ] behaviour — `feat(T265): …`
 - [ ] quality — `chore(T265): …`
@@ -140,4 +140,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — UNATTENDED CHOICE: with no keyboard attached no row is highlighted, and `Enter` of the soft keyboard closes that keyboard. Today it runs the highlighted row, which can be out of view.
 - 2026-12-30 — UNATTENDED CHOICE: a new query scrolls the list to its top, or the first matches could be out of view.
 - 2026-12-30 — UNATTENDED CHOICE: with a keyboard attached the arrows keep the order of the keymap, so the highlight can jump between groups. The order inside `CommandPalette` is shared with the desktop.
+- 2026-12-30 — Tests written, not compiled: they need the types of *Design*. Changed from chips to headings, on purpose: `touch_palette_layout_fits_safe_insets_with_48dp_rows` and `touch_palette_routes_row_tap_and_outside_dismiss` and `touch_palette_visual_style_uses_clean_rows` (renamed), `touch_palette_lists_the_page_commands`, `commands_view_has_no_quick_actions`; the helper `last_rows` became `walk`. Added for AC-2: [list] `touch_state_reset_keeps_the_keyboard`. No test of `app.rs` pressed `Enter` in the list, so none changed.
 - 2026-12-30 — For the tests step: existing tests of `command_palette.rs` that use chips or `PaletteCategory::All` (`touch_palette_layout_fits_safe_insets_with_48dp_rows_and_chips`, `touch_palette_routes_category_filter_row_tap_and_outside_dismiss`, `touch_palette_visual_style_uses_pill_chips_and_clean_rows`, `touch_palette_lists_the_page_commands`, `commands_view_has_no_quick_actions`, helper `last_rows`) change to headings, each with a *Log* line. `ImePlatform` in `app.rs` needs `has_hardware_keyboard`, from its `ImeState`; its tests that press `Enter` in the list need a keyboard attached.

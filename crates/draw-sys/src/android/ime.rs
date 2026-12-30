@@ -598,6 +598,30 @@ mod tests {
         );
     }
 
+    /// T265 AC-2.
+    #[test]
+    fn hardware_keyboard_is_known_while_the_soft_one_is_hidden() {
+        // Arrange
+        let mut state = ImeState::default();
+        assert!(!state.hardware_keyboard());
+
+        // Act, Assert: hidden, then shown.
+        for visible in [false, true] {
+            state.set_visible(visible);
+            for attached in [true, true, false] {
+                let events = feed(&mut state, ImeEvent::HardwareKeyboard { attached });
+                assert_eq!(events, []);
+                assert_eq!(state.hardware_keyboard(), attached);
+            }
+        }
+
+        // It does not end a composition: only the new letter is typed.
+        let _ = feed(&mut state, ImeEvent::Compose("a".to_owned()));
+        let _ = feed(&mut state, ImeEvent::HardwareKeyboard { attached: true });
+        let events = feed(&mut state, ImeEvent::Compose("ab".to_owned()));
+        assert_eq!(events, [ch('b')]);
+    }
+
     #[test]
     fn ime_inset_converts_px_to_dp_and_sanitizes() {
         // Arrange
