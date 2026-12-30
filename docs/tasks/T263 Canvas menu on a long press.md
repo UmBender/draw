@@ -186,4 +186,8 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — UNATTENDED CHOICE: *Insert image* places the photo as the insert menu does, not at the finger.
 - 2026-12-30 — UNATTENDED CHOICE: the timer is a wake-up of the loop, not the `schedule_update` of the pen hold ([[ADR-T263-1 Finger hold timer]]).
 - 2026-12-30 — Files owned widened by `insert_menu.rs`: the image of the clipboard is placed there.
+- 2026-12-30 — The tests step has two commits. Part 1: `touch.rs`, `canvas_menu.rs`, `back.rs`, `insert_menu.rs`, `editor.rs`; written, not compiled yet. **Left for part 2**, before any code:
+  - `app.rs`: `canvas_hold_wakes_the_loop_once` (`menu_wake_in` is 500, 300 and 0 ms for a clock set by hand; `ImePlatform` counts `schedule_update` and keeps the waits of `wake_within`, read after `tick_store`), `canvas_hold_opens_the_menu_without_new_samples` (`ImeRig`, move `touch_clock` 500 ms back, a frame with no batch; `clip` is filled once; the lift does nothing) and `paste_here_puts_shapes_and_text_at_the_finger` (`clip_rig`).
+  - `canvas_menu.rs`, `never_opens_over_something_open`: add the palette, the sheet, the pages panel and the PDF chooser (set up as in the tests of `back.rs`). `unlock_frees_one_shape` presses the inside of an unfilled rectangle: check that it is hit there, else use its edge (300, 350).
+  - Run `cargo test --no-run` and check that only the missing items of the contract are errors.
 - Manual check for the owner: rest the hand while writing for some minutes; the menu never opens.

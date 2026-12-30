@@ -803,6 +803,51 @@ mod tests {
         assert_eq!(rig.failure(), text);
     }
 
+    /// T263 AC-3.
+    #[test]
+    fn pasted_image_is_centred_at_the_finger() {
+        let finger = Vec2::new(420.0, 380.0);
+        let bytes = png(40, 10);
+
+        // Arrange: where the image goes without a point.
+        let mut plain = Rig::used("at-plain");
+        assert!(plain.pick(ImageSource::Clipboard, &bytes));
+        let (_, usual) = plain.image();
+
+        // Act: a page with content.
+        let mut rig = Rig::used("at-used");
+        rig.shell.image_at = Some(rig.editor.camera().screen_to_world(finger));
+        assert!(rig.pick(ImageSource::Clipboard, &bytes));
+
+        // Assert: the same size, around the finger, selected and free.
+        let (id, bounds) = rig.image();
+        let half = (usual.max - usual.min) * 0.5;
+        assert_near(bounds, Aabb::from_corners(finger - half, finger + half));
+        assert!(!rig.is_locked(id));
+        assert_eq!(rig.editor.selection(), [id]);
+        assert_eq!(rig.shell.image_at, None, "used once");
+
+        // Act / Assert: the next one goes to the usual place.
+        assert!(rig.pick(ImageSource::Clipboard, &bytes));
+        assert_near(rig.image().1, usual);
+
+        // Act / Assert: a request that fails does not leave its point behind.
+        rig.shell.image_at = Some(Vec2::ZERO);
+        let failed = ImageOutcome::Failed(ImageFailure::NoCamera);
+        rig.deliver(ImageSource::Clipboard, failed);
+        assert!(rig.pick(ImageSource::Clipboard, &bytes));
+        assert_near(rig.image().1, usual);
+
+        // Act / Assert: on an empty page it fills the page and is locked.
+        let mut filled = Rig::new("at-filled");
+        assert!(filled.pick(ImageSource::Clipboard, &bytes));
+        let mut empty = Rig::new("at-empty");
+        empty.shell.image_at = Some(empty.editor.camera().screen_to_world(finger));
+        assert!(empty.pick(ImageSource::Clipboard, &bytes));
+        assert_near(empty.image().1, filled.image().1);
+        assert!(empty.is_locked(empty.image().0));
+    }
+
     #[test]
     fn paste_needs_something_copied() {
         // Arrange, Act: nothing was copied.

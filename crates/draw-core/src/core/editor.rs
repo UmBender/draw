@@ -14117,6 +14117,88 @@ mod tests {
         assert_eq!(contents(&ed), before);
     }
 
+    /// T263 AC-3.
+    #[test]
+    fn unlock_shape_frees_any_kind_in_one_step() {
+        // Arrange: a rectangle and an image locked, a rectangle free.
+        let shapes = vec![
+            rect(0.0, 0.0, 50.0, 50.0),
+            image_shape(100.0, 0.0, 40.0, 20.0, &data(4, 2, 100)),
+            rect(200.0, 0.0, 50.0, 50.0),
+        ];
+        for (freed, kept) in [(0, 1), (1, 0)] {
+            let mut ed = locked_editor(shapes.clone(), &[0, 1], Tool::Pen);
+            let all = ids(&ed);
+            let before = contents(&ed);
+
+            // Act / Assert: an unknown id and a free shape record nothing.
+            for refused in [ShapeId(u64::MAX), all[2]] {
+                assert!(!ed.unlock_shape(refused), "{refused:?}");
+            }
+            assert_eq!((contents(&ed), ed.tool()), (before.clone(), Tool::Pen));
+
+            // Act
+            assert!(ed.unlock_shape(all[freed]));
+
+            // Assert: only that shape is free and selected; one undo step.
+            assert_eq!(ed.tool(), Tool::Select);
+            assert_eq!(ed.selection(), [all[freed]]);
+            assert_eq!(locked(&ed), vec![all[kept]]);
+            assert!(ed.apply(Command::Undo));
+            assert_eq!(contents(&ed), before);
+        }
+    }
+
+    /// T263 AC-3.
+    #[test]
+    fn paste_at_centres_on_the_point() {
+        // The centre of the joint box of the selected shapes.
+        let centre = |ed: &Editor| {
+            ed.selection()
+                .iter()
+                .filter_map(|&id| ed.document().get(id).map(Shape::bounds))
+                .reduce(|a, b| a.union(&b))
+                .map(|bounds| bounds.center())
+        };
+        let near = |found: Option<Vec2>, at: Vec2| found.is_some_and(|c| c.approx_eq(at, 0.01));
+
+        // Arrange: a view that is moved, so that world and screen differ, and
+        // the cursor somewhere else.
+        let mut ed = shape_text_editor(three_rects(), Tool::Select);
+        ed.view.camera.zoom_at(Vec2::ZERO, 2.0);
+        ed.view.camera.pan_by_screen(Vec2::new(120.0, -45.0));
+        let cursor = Vec2::new(30.0, 40.0);
+        ed.handle(InputEvent::PointerMove {
+            pos: cursor,
+            mods: Modifiers::NONE,
+        });
+        let cursor = ed.camera().screen_to_world(cursor);
+        let at = Vec2::new(700.0, -300.0);
+        assert!(!ed.paste_at(at), "nothing was copied");
+        ed.view.selection = ids(&ed)[..2].to_vec();
+        ed.apply(Command::Copy);
+        let before = contents(&ed);
+        assert!(!ed.paste_at(Vec2::new(f32::NAN, 0.0)));
+        assert_eq!(contents(&ed), before);
+
+        // Act
+        assert!(ed.paste_at(at));
+
+        // Assert: both copies, selected, around the point.
+        assert_eq!(ed.document().len(), 5);
+        assert_eq!(ed.selection().len(), 2);
+        assert!(near(centre(&ed), at), "{:?}", centre(&ed));
+
+        // The cursor did not change: the usual paste still goes there.
+        assert!(ed.apply(Command::Paste));
+        assert!(near(centre(&ed), cursor), "{:?}", centre(&ed));
+
+        // Each paste is one undo step.
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(contents(&ed), before);
+    }
+
     /// T259 AC-5.
     #[test]
     fn insert_image_is_one_undo() {

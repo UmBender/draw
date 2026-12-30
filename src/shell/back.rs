@@ -536,6 +536,27 @@ mod tests {
         assert_eq!(rig.topmost(), BackLayer::Canvas);
     }
 
+    /// T263 AC-4.
+    #[test]
+    fn back_closes_the_canvas_menu() {
+        // Arrange: the menu over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        rig.shell.canvas_menu = Some(crate::shell::canvas_menu::CanvasMenu::open(
+            &rig.editor,
+            Vec2::new(700.0, 300.0),
+        ));
+
+        // Act / Assert: the menu alone, then the selection.
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.canvas_menu, None);
+        assert_eq!(rig.editor.selection().len(), 1);
+        assert!(!rig.shell.paste_asked);
+        assert_eq!(rig.shell.image_asked, None);
+        assert_ne!(rig.topmost(), BackLayer::Menu);
+    }
+
     /// T254 AC-5.
     #[test]
     fn back_closes_the_chooser() {
