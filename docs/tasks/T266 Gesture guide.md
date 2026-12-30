@@ -1,7 +1,7 @@
 ---
 id: T266
 title: Gesture guide
-status: todo
+status: ready
 wave: 136
 branch: task/T266-gesture-guide
 depends_on: [T263, T260]

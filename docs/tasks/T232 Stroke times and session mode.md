@@ -1,10 +1,10 @@
 ---
 id: T232
 title: Stroke times and session mode
-status: todo
-wave: 105
+status: ready
+wave: 149
 branch: task/T232-stroke-times-and-session-mode
-depends_on: [T228, T229, T264]
+depends_on: [T228, T229, T243, T254, T264, T283]
 adrs: []
 feature: ""
 tutorial: ""
@@ -15,55 +15,56 @@ tags: [task, core, format, android]
 
 ## Goal
 
-Each stroke records when it started and ended, saved in the document, and draw has a session mode: another app opens draw with a background page and an output file, and on exit draw saves the document and a PNG. This is what lets a study app measure writing time per question.
+draw has a session mode: a study tool opens it beside itself, names the question on the page, and
+gets the document and a picture of each page while draw stays open. The stroke times are
+[[T283 Stroke times in the document]]; this task is the link.
 
-Part of the Android port, planned on 2026-12-19: [[T226 Tablet interaction proposal]] comes first, then T227–T233. The spec step of each task turns the draft below into acceptance criteria with tests.
+Asked for by the owner on 2026-12-30. The study tool does not have its side yet, so the messages
+are defined here and written down for it. The reasons are in
+[[Study and exam proposal#What T232 needs to change]] (ideas D1, D2 and D3).
 
-## Known facts (2026-12-19)
+## Known facts (2026-12-30)
 
-- Target device: Lenovo Tab M11 (TB330FU), Android 15 (ZUI 17), Mali-G52 (OpenGL ES 3.2), with its stylus. The owner writes maths by hand there today, in Nebo.
-- What already carries over: the headless core ([[ADR-0003 Headless core and thin shell]]), the `Gpu` and `Platform` traits ([[ADR-T140-1 The Gpu and Platform traits]]), the OpenGL ES 3.0 backend over EGL ([[ADR-T145-1 GL context, function table and Gpu over OpenGL ES 3.0]]), pen pressure ([[ADR-T35-2 Pressure as per-point width factors on pen strokes]]), pen samples in `RawEvent` ([[ADR-T162-1 RawEvent carries the backend records and the pen samples]]) and device loss ([[ADR-T189-2 Device loss in the Gpu trait]]).
-- Rules that hold: no new crate in a desktop build unless an ADR allows it ([[ADR-0014 Minimal dependencies and no unsafe]]); the file format promise ([[ADR-T108-1 The draw file format and its promise]]); the redraw budgets ([[ADR-T24-5 Redraw budgets]]); the binary limit ([[ADR-T82-1 Shipped binary limit of 20 MiB]]); Linux and Windows behaviour does not change.
+- An app opened beside another one cannot return a result, so there is no result on exit.
+- The study tool lends `content:` addresses to write to, never paths. A grant lasts until the activity that received it is finished, so each message brings its own.
+- [[T264 Open and receive files from other apps]] receives the intent, with draw closed or open. [[T243 Whole-page image]] makes the picture. [[T254 Solve a list in PDF]] opens a PDF page by page.
+- `launchMode` and `onNewIntent` come from T264. The core has no clock.
+- Rules that hold: no new crate in a default build ([[ADR-0014 Minimal dependencies and no unsafe]]), `unsafe` only in `draw-sys`, the file format promise ([[ADR-T108-1 The draw file format and its promise]]), the redraw budgets ([[ADR-T24-5 Redraw budgets]]), the binary limit ([[ADR-T82-1 Shipped binary limit of 20 MiB]]), and Linux and Windows keep behaving as they do.
 
-## Spec (draft)
+## Spec
 
-- Core and format: start and end time per stroke, optional field, old files unchanged; an ADR.
-- Session mode on Android: an `Intent` with the background (PNG, later a PDF page), the output paths and an id; draw returns a result to the caller on exit.
-- Session mode on the desktop: the same through command-line flags, so it is testable.
-- Times are wall-clock UTC in milliseconds; no other data about the user is stored.
+The spec step names the types and may rename or add tests; it may not drop a criterion.
 
-## Amendment (2026-12-24)
-
-From [[Study and exam proposal#What T232 needs to change]] (ideas D1, D2 and D3, verdict `later`).
-Where it differs from the draft above, this holds. **Do not start before the owner asks for it**: the
-study tool has to be in use first.
-
-- **Split in two at the spec step.** Stroke times (core, any system) come first, then the link
-  (Android). They are useful apart, and strokes made without times stay without.
-- **Stroke times.** Version 3 of the document, written only when a stroke has times, and times are
-  recorded only in a session. Every other drawing keeps version 1 or 2. Say what happens to the time
-  of erased strokes, or the time spent writing comes out too short.
-- **No result on exit.** An app opened beside another one cannot return a result, and draw stays
-  open for the whole session. The study tool lends draw addresses to write to, never paths, and draw
-  writes at each page change and when it is paused.
-- **Messages while open.** *Go to this question* arrives with draw closed or open, and is handled
-  when the pen is up. The intent is received as in [[T264 Open and receive files from other apps]].
-- **Pages.** A PDF opened as in [[T254 Solve a list in PDF]], or a blank page headed with the reference
-  of the question. No PNG as background.
-- **Picture of the page (D3).** The whole-page image of [[T243 Whole-page image]], written to the lent
-  address. Making it must not delay the next page: measure it.
-- **Open for the owner:** the page turns by itself or asks, and one page per question or one long page.
-- The flags for the desktop stay, to test the link without a tablet.
+- **AC-1** — **Start.** A session intent starts a drawing with stroke times on; ending the session turns them off. Without a session nothing changes.
+  *Test:* `shell::session::tests::session_turns_stroke_times_on_and_off`
+- **AC-2** — **Go to a question.** A message names a question and draw turns to its page by itself, with draw closed or open. While the pen is down it waits for the pen to go up; of several that wait, the last one wins.
+  *Test:* `shell::session::tests::question_waits_for_the_pen`
+- **AC-3** — **One page per question.** A question seen for the first time gets a page: a blank one headed with its reference, or the page of the lent PDF that the message names. Going back to a question goes back to its page.
+  *Test:* `shell::session::tests::question_has_one_page`
+- **AC-4** — **Written back.** At each page change and when draw is paused, the document and the picture of the page left are written to the lent addresses. A failed write shows a message, keeps the drawing and is tried again at the next one.
+  *Test:* `shell::session::tests::page_change_writes_document_and_picture`
+- **AC-5** — **No waiting.** The picture and the writes run off the main thread; the next page is there within the redraw budget. The measure is in the *Log*.
+  *Test:* `shell::session::tests::page_turn_does_not_wait_for_the_picture`
+- **AC-6** — **Untrusted.** Only `content:` addresses, bounded lengths for the id and the reference, and a malformed message is refused without touching the open drawing, which is saved before a session starts.
+  *Test:* `android::storage::tests::bad_session_message_is_refused`, `tests/android.rs` `android_manifest_accepts_sessions`
+- **AC-7** — **Desktop.** Command-line flags start the same session with files in place of addresses, so the link is tested without a tablet; `--help` lists them.
+  *Test:* `shell::options::tests::session_flags_parse`
 
 ## Out of scope
 
-- Analysing the times (that is the caller's job).
+- The side of the study tool. Analysing the times.
+- A result on exit; a PNG as background; one long page for all questions.
 
 ## Files owned
 
-- `crates/draw-core` (model, format)
-- `crates/draw-sys/src/android/` (intent)
-- `crates/draw-app` (flags)
+- `src/shell/session.rs` (new), `src/shell/mod.rs` (module line)
+- `src/shell/app.rs` (wiring), `src/shell/options.rs`, `src/main.rs`
+- `crates/draw-sys/src/platform.rs`, `crates/draw-sys/src/android/`
+- `packaging/android/app/src/main/java/io/github/umbender/draw/`
+- `packaging/android/app/src/main/AndroidManifest.xml`
+- `tests/android.rs`
+- `docs/features/Session mode.md` (new: the messages, for whoever writes the other side)
+- the ADR this task writes
 
 ## Subtasks (one commit each)
 
@@ -81,3 +82,4 @@ Settled in the spec step.
 ## Log
 
 - 2026-12-24 — Amended from the study and exam proposal ([[T273 Study and exam feedback and plan]]).
+- 2026-12-30 — The owner asked for it. Split: the stroke times went to T283. Settled: the page turns by itself, one page per question.

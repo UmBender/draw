@@ -392,6 +392,11 @@ flowchart TD
   T228 --> T232[T232 Stroke times and session mode]
   T229 --> T232
   T264 --> T232
+  T243 --> T232
+  T254 --> T232
+  T249 --> T283[T283 Stroke times in the document]
+  T255 --> T283
+  T283 --> T232
   T228 --> T233[T233 PDF pages as backgrounds]
   T227 --> T233
   T229 --> T234[T234 Android rotation and EGL surface resize]
@@ -564,8 +569,8 @@ flowchart TD
 | 102 | [[T229 Android platform]] |
 | 103 | [[T230 Touch and pen input on Android]] |
 | 104 | [[T231 Touch interface]] |
-| 105 | [[T232 Stroke times and session mode]] · [[T234 Android rotation and EGL surface resize]] · [[T235 Tablet UI icons and prototype visual parity]] |
-| 106 | [[T233 PDF pages as backgrounds]] · [[T236 Android soft keyboard and TeX accessory bar]] |
+| 105 | [[T234 Android rotation and EGL surface resize]] · [[T235 Tablet UI icons and prototype visual parity]] |
+| 106 | [[T236 Android soft keyboard and TeX accessory bar]] |
 | 107 | [[T237 Tablet flow survey]] |
 | 108 | [[T238 Tablet flow prototype]] |
 | 109 | [[T239 Plan the tablet flow tasks]] |
@@ -607,6 +612,9 @@ flowchart TD
 | 145 | [[T280 Undo and redo while typing]] |
 | 146 | [[T281 Select words and lines by clicks]] |
 | 147 | [[T282 Select text by touch]] |
+| 148 | [[T283 Stroke times in the document]] |
+| 149 | [[T232 Stroke times and session mode]] |
+| 150 | [[T233 PDF pages as backgrounds]] |
 | 139 | [[T269 Study and exam interview]] |
 | 140 | [[T270 Proposal pipeline]] |
 | 141 | [[T271 Study and exam proposal]] |
@@ -846,7 +854,7 @@ flowchart TD
 | [[T229 Android platform]] | done | T227 | `task/T229-android-platform` |
 | [[T230 Touch and pen input on Android]] | done | T229, T226 | `task/T230-touch-and-pen-input-on-android` |
 | [[T231 Touch interface]] | done | T230, T226 | `task/T231-touch-interface` |
-| [[T232 Stroke times and session mode]] | todo | T228, T229, T264 | `task/T232-stroke-times-and-session-mode` |
+| [[T232 Stroke times and session mode]] | ready | T228, T229, T243, T254, T264, T283 | `task/T232-stroke-times-and-session-mode` |
 | [[T233 PDF pages as backgrounds]] | ready | T228, T227, T254 | `task/T233-pdf-pages-as-backgrounds` |
 | [[T234 Android rotation and EGL surface resize]] | done | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
 | [[T235 Tablet UI icons and prototype visual parity]] | done | T231 | `task/T235-tablet-ui-icons-and-prototype-parity` |
@@ -880,7 +888,7 @@ flowchart TD
 | [[T263 Canvas menu on a long press]] | ready | T261 | `task/T263-canvas-menu-on-a-long-press` |
 | [[T264 Open and receive files from other apps]] | ready | T259 | `task/T264-open-and-receive-files-from-other-apps` |
 | [[T265 Command list for touch]] | ready | T259 | `task/T265-command-list-for-touch` |
-| [[T266 Gesture guide]] | todo | T263, T260 | `task/T266-gesture-guide` |
+| [[T266 Gesture guide]] | ready | T263, T260 | `task/T266-gesture-guide` |
 | [[T267 Eraser area follows the speed]] | done | T230 | `task/T267-eraser-area-follows-the-speed` |
 | [[T268 Scribble to erase]] | done | T117, T267 | `task/T268-scribble-to-erase` |
 | [[T269 Study and exam interview]] | done | T254 | `task/T269-study-and-exam-interview` |
@@ -897,3 +905,4 @@ flowchart TD
 | [[T280 Undo and redo while typing]] | done | T279 | `task/T280-undo-and-redo-while-typing` |
 | [[T281 Select words and lines by clicks]] | done | T280 | `task/T281-select-words-and-lines-by-clicks` |
 | [[T282 Select text by touch]] | done | T281 | `task/T282-select-text-by-touch` |
+| [[T283 Stroke times in the document]] | ready | T249, T255 | `task/T283-stroke-times-in-the-document` |
