@@ -64,6 +64,11 @@ pub enum ImeEvent {
         /// Covered height at the bottom of the window, in physical pixels.
         bottom_px: i32,
     },
+    /// A hardware keyboard was attached or detached.
+    HardwareKeyboard {
+        /// Whether one is attached and not hidden.
+        attached: bool,
+    },
 }
 
 /// What the app knows about the soft keyboard: whether it asked for it, the
@@ -96,6 +101,13 @@ impl ImeState {
     #[must_use]
     pub fn visible(&self) -> bool {
         self.visible
+    }
+
+    /// Whether a hardware keyboard is attached, false until the first
+    /// [`ImeEvent::HardwareKeyboard`].
+    #[must_use]
+    pub fn hardware_keyboard(&self) -> bool {
+        todo!("T265: keep the state of the hardware keyboard")
     }
 
     /// Forgets the composition, so the next event starts a new one.
@@ -171,7 +183,7 @@ impl ImeState {
                 }
                 decode_key_event(action, keycode, meta_state, 0, out);
             }
-            ImeEvent::Inset { .. } => {}
+            ImeEvent::Inset { .. } | ImeEvent::HardwareKeyboard { .. } => {}
         }
     }
 

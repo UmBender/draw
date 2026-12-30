@@ -425,6 +425,12 @@ pub trait Platform {
     /// desktop platforms (ADR-T236-1).
     fn set_ime_visible(&mut self, _visible: bool) {}
 
+    /// Whether a hardware keyboard is attached (Android); desktop platforms
+    /// always have one.
+    fn has_hardware_keyboard(&self) -> bool {
+        true
+    }
+
     /// Makes the soft keyboard forget its current composition, after the text
     /// changed by other means; does nothing on desktop platforms.
     fn restart_ime(&mut self) {}

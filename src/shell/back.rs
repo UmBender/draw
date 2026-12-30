@@ -29,6 +29,8 @@ pub enum BackLayer {
     Text,
     /// A sub-menu of the selection.
     SubMenu,
+    /// The soft keyboard of the search field (T265).
+    Search,
     /// A menu, a popover, the palette or the shortcut sheet.
     Menu,
     /// A message that offers a choice.
@@ -159,6 +161,7 @@ pub fn back(
             }
         }
         BackLayer::SubMenu => shell.ui.selection_popover = SelectionSubPopover::None,
+        BackLayer::Search => todo!("T265: close the keyboard of the search field"),
         BackLayer::Menu if shell.drawings.is_some() => {
             if let Some(screen) = &mut shell.drawings {
                 screen.close_top();

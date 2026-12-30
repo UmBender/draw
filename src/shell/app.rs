@@ -2946,6 +2946,7 @@ fn dispatch_touch_palette(
         }
         TouchPaletteRoute::Swallow => false,
         TouchPaletteRoute::Redraw => true,
+        TouchPaletteRoute::Search => todo!("T265: open the keyboard of the search field"),
         TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
         TouchPaletteRoute::Apply(cmd) => {
             let mut dirty = step_editor(editor, dismiss_palette, effects);
@@ -9426,11 +9427,7 @@ mod tests {
     /// Opens the list as its row in the menu does, and runs a frame.
     fn open_list(rig: &mut ImeRig) {
         let state = &mut rig.state;
-        open_palette(
-            &mut rig.editor,
-            &mut state.tablet_shell,
-            &mut state.effects,
-        );
+        open_palette(&mut rig.editor, &mut state.tablet_shell, &mut state.effects);
         rig.frame();
         assert!(rig.editor.palette().is_some());
     }
@@ -9584,6 +9581,8 @@ mod tests {
 
     #[test]
     fn desktop_platforms_count_as_having_a_keyboard() {
+        use crate::shell::recording::RecordingPlatform;
+
         let platform = RecordingPlatform::new(WindowMetrics {
             width: 1280.0,
             height: 800.0,
