@@ -13668,6 +13668,134 @@ mod tests {
         assert_eq!(ed.page_count(), PAGE_LIMIT);
     }
 
+    /// The first shape of the page shown: a locked text that is `heading`.
+    fn assert_headed(ed: &Editor, heading: &str) -> Aabb {
+        let Some((id, shape)) = ed.document().shapes().next() else {
+            panic!("no heading {heading:?}");
+        };
+        assert!(
+            matches!(shape, Shape::Text { text, .. } if text == heading),
+            "{shape:?} is not {heading:?}"
+        );
+        assert!(ed.document().is_locked(id), "{heading:?} is not locked");
+        shape.bounds()
+    }
+
+    /// T232 AC-3: the heading says which page it is, wherever the page goes.
+    #[test]
+    fn headed_page_is_found_by_its_heading() {
+        // Arrange
+        let mut ed = paged_editor(&[1], 0);
+        assert_eq!(ed.page_with_heading("Q 1"), None);
+
+        // Act
+        let first = ed.add_headed_page("Q 1", None, Camera::default());
+        let second = ed.add_headed_page("Q 2", None, Camera::default());
+
+        // Assert: each is a new last page, and it is shown.
+        assert_eq!((first, second), (Some(1), Some(2)));
+        assert_eq!((ed.page(), ed.page_count()), (2, 3));
+        assert_headed(&ed, "Q 2");
+        for (heading, page) in [
+            ("Q 1", Some(1)),
+            ("Q 2", Some(2)),
+            // Only the whole heading counts.
+            ("Q", None),
+            ("q 1", None),
+            ("Q 1 ", None),
+            ("Q 3", None),
+        ] {
+            assert_eq!(ed.page_with_heading(heading), page, "{heading:?}");
+        }
+        assert_eq!(ed.page(), 2, "looking for a page does not turn to it");
+
+        // Act, Assert: the pages change places, and the headings go along.
+        assert!(act(&mut ed, PageAction::MoveEarlier, Some(2)));
+        assert_eq!(ed.page_with_heading("Q 2"), Some(1));
+        assert_eq!(ed.page_with_heading("Q 1"), Some(2));
+
+        // Act, Assert: a text that is not locked is not a heading.
+        go(&mut ed, 2);
+        assert!(ed.apply(Command::UnlockAll));
+        assert_eq!(ed.page_with_heading("Q 1"), None);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(ed.page_with_heading("Q 1"), Some(2));
+
+        // Act, Assert: of two pages with one heading, the first.
+        assert_eq!(
+            ed.add_headed_page("Q 1", None, Camera::default()),
+            Some(3),
+            "adding does not look for the heading"
+        );
+        assert_eq!(ed.page_with_heading("Q 1"), Some(2));
+    }
+
+    /// T232 AC-3: a blank drawing gets no empty first page, and undo leaves
+    /// the page and its heading alone.
+    #[test]
+    fn headed_page_fills_a_blank_drawing_and_is_not_undone() {
+        let image = background_image(4, 4, Vec2::new(10.0, 20.0), 1.0, [200; 4]);
+        let camera = Camera::new(Vec2::new(7.0, 8.0), 1.5);
+        for sheet in [None, Some(image)] {
+            // Arrange
+            let mut ed = Editor::new();
+            let revision = ed.document_revision();
+
+            // Act
+            let page = ed.add_headed_page("Q 1", sheet.clone(), camera);
+
+            // Assert
+            assert_eq!((page, ed.page_count()), (Some(0), 1));
+            assert!(ed.document_revision() > revision);
+            assert_eq!(*ed.camera(), camera);
+            assert_eq!(ed.background(), sheet.as_ref());
+            let heading = assert_headed(&ed, "Q 1");
+            if let Some(sheet) = &sheet {
+                assert!(
+                    heading.max.y <= sheet.bounds().min.y,
+                    "{heading:?} is over the page"
+                );
+            }
+
+            // Assert: undo takes back only what the user drew.
+            assert!(!ed.can_undo() && !ed.apply(Command::Undo));
+            ed.apply(Command::SetTool(Tool::Rect));
+            down(&mut ed, PointerButton::Left, 300.0, 300.0);
+            move_to(&mut ed, 400.0, 380.0);
+            up(&mut ed, PointerButton::Left, 400.0, 380.0);
+            assert_eq!(ed.document().len(), 2);
+            assert!(ed.apply(Command::Undo));
+            assert!(!ed.can_undo());
+            assert_eq!((ed.document().len(), ed.page_count()), (1, 1));
+            assert_headed(&ed, "Q 1");
+        }
+
+        // A blank page of a drawing with more pages is the user's.
+        let mut ed = paged_editor(&[1, 0], 1);
+        let page = ed.add_headed_page("Q 1", None, camera);
+        assert_eq!((page, ed.page_count()), (Some(2), 3));
+
+        // An open text is kept, so the drawing is not blank.
+        let mut ed = text_editor();
+        place(&mut ed, 100.0, 50.0, "x");
+        assert_eq!(ed.add_headed_page("Q 1", None, camera), Some(1));
+        assert!(ed.text_edit().is_none());
+        go(&mut ed, 0);
+        assert_eq!(texts(&ed), ["x"]);
+
+        // Refused, and nothing changes: no heading, or no room.
+        let mut ed = Editor::new();
+        for blank in ["", "  "] {
+            assert_eq!(ed.add_headed_page(blank, None, camera), None);
+        }
+        assert!(ed.document().is_empty());
+        go(&mut ed, PAGE_LIMIT - 1);
+        go(&mut ed, 3);
+        assert_eq!(ed.add_headed_page("Q 1", None, camera), None);
+        assert_eq!((ed.page(), ed.page_count()), (3, PAGE_LIMIT));
+        assert_eq!(ed.page_with_heading("Q 1"), None);
+    }
+
     /// T254 AC-6.
     #[test]
     fn dark_paper_on_all_pages() {

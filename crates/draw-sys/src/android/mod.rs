@@ -23,6 +23,7 @@ pub mod jni;
 pub mod keymap;
 pub mod lifecycle;
 pub mod pdf;
+pub mod session;
 pub mod storage;
 
 use self::clipboard::ClipInfo;
@@ -2695,6 +2696,83 @@ mod tests {
         let source = platform.poll_image().map(|result| result.source);
         assert_eq!(source, Some(ImageSource::Received));
         assert_eq!(ImageSource::Received.code(), 4);
+    }
+
+    /// T232 AC-2, AC-6: a message is judged here, and the copy of its PDF
+    /// stays only when the shell gets it.
+    #[test]
+    fn session_message_reaches_the_shell_once() {
+        // Arrange
+        let root = TempRoot::new("session");
+        let incoming_dir = root.0.join("cache").join("incoming");
+        let mut platform = platform_in(&root.0);
+        assert_eq!(platform.poll_session(), None);
+        let fields = |kind: &str| {
+            format!("{kind}\nlist-1\n12 b\n3\ncontent://study/document\ncontent://study/picture")
+        };
+        let name = "application/pdf\nList.pdf";
+        let bring_pdf = |id: u64| {
+            let path = incoming_dir.join(id.to_string());
+            fs::create_dir_all(&incoming_dir).unwrap_or_else(|err| panic!("{err}"));
+            fs::write(&path, b"%PDF-1.7\n").unwrap_or_else(|err| panic!("{err}"));
+            path
+        };
+
+        // Act: a question with a PDF.
+        let path = bring_pdf(5);
+        platform.update_scheduled = false;
+        platform.deliver_session(5, 1, 0, name, &fields("question"));
+
+        // Assert
+        assert!(platform.update_scheduled);
+        let Some(Ok(message)) = platform.poll_session() else {
+            panic!("no message");
+        };
+        let session::SessionStep::Question(question) = message.step else {
+            panic!("no question");
+        };
+        let Some(session::LentPage { file, page }) = question.sheet else {
+            panic!("no page of a PDF");
+        };
+        assert_eq!(page, 2);
+        assert_eq!(file.map(|file| file.path), Ok(path.clone()));
+        assert!(path.exists());
+        assert_eq!(platform.poll_session(), None);
+
+        // Act, Assert: a copy that failed, and no PDF at all.
+        for (id, outcome, failure) in [
+            (6, 2, Some(incoming::IncomingFailure::TooLarge)),
+            (7, -1, None),
+        ] {
+            platform.deliver_session(id, 1, outcome, "", &fields("question"));
+            let Some(Ok(message)) = platform.poll_session() else {
+                panic!("no message {id}");
+            };
+            let session::SessionStep::Question(question) = message.step else {
+                panic!("no question {id}");
+            };
+            assert_eq!(question.sheet.and_then(|sheet| sheet.file.err()), failure);
+        }
+
+        // Act, Assert: a message that came before leaves nothing.
+        let old = bring_pdf(4);
+        platform.deliver_session(4, 1, 0, name, &fields("question"));
+        assert_eq!(platform.poll_session(), None);
+        assert!(!old.exists());
+
+        // Act, Assert: a refused one, and a kind that takes no PDF, leave no
+        // copy either.
+        let refused = bring_pdf(8);
+        platform.deliver_session(8, 2, 0, name, &fields("question"));
+        assert_eq!(
+            platform.poll_session(),
+            Some(Err(session::SessionError::Version(2)))
+        );
+        assert!(!refused.exists());
+        let unused = bring_pdf(9);
+        platform.deliver_session(9, 1, 0, name, &fields("end"));
+        assert!(matches!(platform.poll_session(), Some(Ok(_))));
+        assert!(!unused.exists());
     }
 
     /// T258 AC-2: Rust makes the folder of a request; the original goes when

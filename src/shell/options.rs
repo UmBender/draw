@@ -485,6 +485,82 @@ mod tests {
         ));
     }
 
+    /// T232 AC-7: the flags are the message of the study tool, with files in
+    /// place of addresses.
+    #[test]
+    fn session_flags_parse() {
+        use draw_sys::android::session::{Address, Question, SessionMessage, SessionStep};
+
+        const START: [&str; 4] = ["--session", "list-1", "--session-document", "out/a.draw"];
+        const QUESTION: [&str; 4] = ["--question", " 12 b ", "--session-picture", "out/12.png"];
+        let file = |path: &str| Address::File(PathBuf::from(path));
+        let with = |more: &[&str]| parsed(&[&START[..], more].concat());
+
+        // Act, Assert: without the flags there is no session.
+        assert_eq!(Options::default().session, None);
+
+        // Act, Assert: the start alone.
+        let Parsed::Run(start) = with(&[]) else {
+            panic!("refused the start");
+        };
+        assert_eq!(
+            start.session,
+            Some(SessionMessage {
+                id: "list-1".to_owned(),
+                step: SessionStep::Start {
+                    document: file("out/a.draw"),
+                },
+            })
+        );
+        assert!(start.tablet_ui);
+        assert_eq!(start.file, None);
+
+        // Act, Assert: at a question, in any order and with `=`.
+        let expected = Some(SessionMessage {
+            id: "list-1".to_owned(),
+            step: SessionStep::Question(Question {
+                reference: "12 b".to_owned(),
+                document: file("out/a.draw"),
+                picture: file("out/12.png"),
+                sheet: None,
+            }),
+        });
+        let equals = [
+            "--session-picture=out/12.png",
+            "--question=12 b",
+            "--session-document=out/a.draw",
+            "--session=list-1",
+        ];
+        for found in [with(&QUESTION), parsed(&equals)] {
+            let Parsed::Run(options) = found else {
+                panic!("refused the question: {found:?}");
+            };
+            assert_eq!(options.session, expected);
+            assert!(options.tablet_ui);
+        }
+
+        // Act, Assert: a pair that is not whole, a value that is not valid, or
+        // another thing to open. The message names a flag.
+        for refused in [
+            parsed(&START[..2]),
+            parsed(&START[2..]),
+            parsed(&START[..1]),
+            parsed(&QUESTION),
+            with(&QUESTION[..2]),
+            with(&QUESTION[2..]),
+            parsed(&["--session", "../a", "--session-document", "a.draw"]),
+            with(&["--question", " ", "--session-picture", "a.png"]),
+            with(&["notes.draw"]),
+            with(&["--background", "sheet.png"]),
+            with(&["--snapshot", "a.snap"]),
+        ] {
+            assert!(
+                matches!(&refused, Parsed::Refused(why) if why.contains("--session") || why.contains("--question")),
+                "{refused:?}"
+            );
+        }
+    }
+
     #[test]
     fn options_parse_accepts_tablet_ui_flag_and_refuses_value() {
         // Arrange / Act

@@ -132,7 +132,7 @@ Tests and behaviour have two parts, each its own session. Part 1: `draw-core`, `
 the manifest, the options and `--help`. Part 2: the desk, the store, the PDF desk and the wiring.
 
 - [x] spec — `docs(T232): …`
-- [ ] tests, part 1 — `test(T232): …`
+- [x] tests, part 1 — `test(T232): …`
 - [ ] tests, part 2 — `test(T232): …`
 - [ ] models — `feat(T232): …`
 - [ ] behaviour, part 1 — `feat(T232): …`
@@ -153,4 +153,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — UNATTENDED CHOICE: a question starts its session when it is not running, and the heading is how a page is found again. PDF pages have the heading too.
 - 2026-12-30 — UNATTENDED CHOICE: AC-5 said that the picture runs off the main thread. Drawing and reading it back need the GPU context, which is there: they run in a turn after the page change, and the rest on a worker. For the owner to accept.
 - 2026-12-30 — UNATTENDED CHOICE: no flag lends a PDF, because the desktop opens none before [[T233 PDF pages as backgrounds]].
+- 2026-12-30 — Tests, part 1. Two more than the spec names, both in `draw-sys`: `session_queue_keeps_the_last_question` and `session_message_reaches_the_shell_once`. The second one names `AndroidPlatform::deliver_session(id: u64, version: i32, pdf_outcome: i32, pdf_text: &str, fields: &str)`. The activity method for `write` is `writeAddress`.
+- 2026-12-30 — UNATTENDED CHOICE: `SessionBridge` and `IncomingBridge` share the folder `cache/incoming`, so they share one counter and one limit, both in `IncomingBridge`. Its clean-up of leftovers must not remove a copy of a session.
 - 2026-12-30 — Renamed: `bad_session_message_is_refused` is in `android::session`, not `android::storage`.

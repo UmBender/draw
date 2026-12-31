@@ -443,6 +443,21 @@ mod tests {
         assert!(!text.contains("X11 only"), "{text}");
     }
 
+    /// T232 AC-7.
+    #[test]
+    fn help_lists_the_session_flags() {
+        let text = help_text();
+
+        for flag in [
+            "--session <",
+            "--session-document <",
+            "--question <",
+            "--session-picture <",
+        ] {
+            assert!(text.contains(flag), "{flag} missing: {text}");
+        }
+    }
+
     #[test]
     fn help_hides_the_test_flags() {
         let text = help_text();
