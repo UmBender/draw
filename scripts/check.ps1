@@ -22,7 +22,9 @@ function gate {
 
 gate 'format' { cargo fmt --all '--' --check }
 gate 'clippy' { cargo clippy --workspace --all-targets '--' -D warnings }
+gate 'clippy-pdf' { cargo clippy -p draw --features pdf --all-targets '--' -D warnings }
 gate 'tests' { cargo test --workspace --all-targets --no-fail-fast }
+gate 'tests-pdf' { cargo test -p draw --features pdf --lib '--' pdf }
 $env:RUSTDOCFLAGS = '-D warnings'
 gate 'docs' { cargo doc --workspace --no-deps }
 Remove-Item Env:RUSTDOCFLAGS

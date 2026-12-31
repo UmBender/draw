@@ -101,6 +101,9 @@ pub struct Options {
     pub trace_export: Option<(PathBuf, PathBuf)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
+    /// A PDF whose pages become backgrounds (T233). It is never the file
+    /// that is saved to.
+    pub pdf: Option<PathBuf>,
     /// A PNG image to load as the active page's background layer
     /// (`--background`, T228).
     pub background: Option<PathBuf>,
@@ -133,6 +136,7 @@ impl Default for Options {
             report: None,
             trace_export: None,
             file: None,
+            pdf: None,
             background: None,
             detach: false,
             tablet_ui: false,
@@ -354,7 +358,27 @@ fn read(args: &[OsString]) -> Result<Options, String> {
     {
         return Err("cannot combine `--background` with a positional PNG file".to_owned());
     }
+    take_pdf(&mut options)?;
     Ok(options)
+}
+
+/// Moves a PDF named as the file to `pdf`: it is only read, so it is never
+/// the file that is saved to (T233).
+fn take_pdf(options: &mut Options) -> Result<(), String> {
+    options.pdf = options
+        .file
+        .take_if(|file| options.from_md.is_none() && crate::shell::file::is_pdf_path(file));
+    if options.pdf.is_none() {
+        return Ok(());
+    }
+    let flag = if options.background.is_some() {
+        "--background"
+    } else if options.launch != Launch::Normal {
+        "--recover"
+    } else {
+        return Ok(());
+    };
+    Err(format!("cannot combine `{flag}` with a PDF file"))
 }
 
 /// The flags that make one message of a study session (ADR-T232-1).
@@ -514,6 +538,52 @@ mod tests {
         };
         assert_eq!(a.e2e.frame, Some(PathBuf::from("/tmp/out.ppm")));
         assert_eq!(b.e2e.frame, Some(PathBuf::from("/tmp/eq.ppm")));
+    }
+
+    /// T233 AC-2: a PDF is never the file that `Ctrl+S` writes.
+    #[test]
+    fn pdf_argument_is_a_document_to_choose_from() {
+        assert_eq!(Options::default().pdf, None);
+        for name in ["list.pdf", "dir/List 3.PDF", "a.Pdf"] {
+            let Parsed::Run(options) = parsed(&["--tablet-ui", name, "--detach"]) else {
+                panic!("refused {name}");
+            };
+            assert_eq!(options.pdf, Some(PathBuf::from(name)));
+            assert_eq!(options.file, None);
+        }
+
+        for name in ["notes.draw", "sheet.png", "pdf", "list.pdf.draw"] {
+            let Parsed::Run(options) = parsed(&[name]) else {
+                panic!("refused {name}");
+            };
+            assert_eq!(options.pdf, None);
+            assert_eq!(options.file, Some(PathBuf::from(name)));
+        }
+
+        // The second word of `--from-md` stays the output file.
+        let Parsed::Run(options) = parsed(&["--from-md", "notes.md", "out.pdf"]) else {
+            panic!("refused --from-md");
+        };
+        assert_eq!(options.pdf, None);
+        assert_eq!(options.file, Some(PathBuf::from("out.pdf")));
+    }
+
+    #[test]
+    fn pdf_argument_refuses_background_and_recover() {
+        for (flag, args) in [
+            (
+                "--background",
+                &["--background", "sheet.png", "list.pdf"][..],
+            ),
+            ("--background", &["list.PDF", "--background=sheet.png"]),
+            ("--recover", &["list.pdf", "--recover"]),
+            ("--recover", &["--recover", "prev", "list.pdf"]),
+        ] {
+            let Parsed::Refused(text) = parsed(args) else {
+                panic!("accepted {args:?}");
+            };
+            assert!(text.contains(flag) && text.contains("PDF"), "{text}");
+        }
     }
 
     #[test]

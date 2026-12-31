@@ -61,7 +61,7 @@ fn version_text() -> String {
 fn help_text() -> String {
     format!(
         "{}\n\n\
-Usage: draw [FILE.draw | IMAGE.png] [OPTIONS]\n\
+Usage: draw [FILE.draw | IMAGE.png | FILE.pdf] [OPTIONS]\n\
        draw --from-md FILE.md [OUT.draw]\n\
        draw --report REPORT.txt [OTHER.txt]\n\
        draw --trace-export DUMP.log OUT.json\n\
@@ -156,6 +156,10 @@ fn main() {
                 eprintln!("draw: {problem}");
                 std::process::exit(1);
             }
+        }
+        if let Some(Err(problem)) = options.pdf.as_deref().map(draw::shell::file::check_pdf) {
+            eprintln!("draw: {problem}");
+            std::process::exit(1);
         }
         if let Some(Err(problem)) = options
             .background

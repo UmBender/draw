@@ -603,7 +603,7 @@ impl PdfDesk {
             .message()
             .is_some_and(|message| message.action == Some(MessageAction::StopPdf));
         if stale && !matches!(shell.pdf, PdfFlow::Importing(_)) {
-            shell.say(Message::done("PDF import stopped"), now);
+            shell.say_pdf(Message::done("PDF import stopped"), now);
             changed = true;
         }
         changed
@@ -620,6 +620,15 @@ impl PdfDesk {
     ) {
         self.stop(platform, shell);
         match platform.open_pdf_file(file) {
+            Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
+            Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
+        }
+    }
+
+    /// Opens the PDF file `path` of the command line (T233). Says why when
+    /// it does not start.
+    pub fn open_path(&mut self, shell: &mut TabletShell, path: &Path, now: Instant) {
+        match self.source.open_path(path) {
             Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
             Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
         }
@@ -759,7 +768,13 @@ impl PdfDesk {
         let PdfFlow::Choosing(chooser) = &shell.pdf else {
             return;
         };
-        let (doc, target, name) = (chooser.doc, chooser.target, chooser.info.name.clone());
+        let (doc, name) = (chooser.doc, chooser.info.name.clone());
+        // With no drawing store there is no other drawing to go to (T233).
+        let target = if store.is_some() {
+            chooser.target
+        } else {
+            PdfTarget::ThisDrawing
+        };
         let (pages, cut) = pages_that_fit(&chooser.chosen(), editor, target);
         if pages.is_empty() {
             if let Some(cut) = cut {
@@ -789,7 +804,7 @@ impl PdfDesk {
         }
         self.ready.clear();
         self.cut = cut;
-        shell.say(Message::pdf_progress(1, pages.len()), now);
+        shell.say_pdf(Message::pdf_progress(1, pages.len()), now);
         shell.pdf = PdfFlow::Importing(PdfImport {
             doc,
             name,
@@ -935,7 +950,7 @@ impl PdfDesk {
             };
             let (done, total) = (import.done, import.pages.len());
             if !full && done < total {
-                shell.say(Message::pdf_progress(done + 1, total), now);
+                shell.say_pdf(Message::pdf_progress(done + 1, total), now);
                 continue;
             }
             let failed: Vec<String> = import
@@ -955,7 +970,7 @@ impl PdfDesk {
             } else if let Some(cut) = cut {
                 fail(shell, &cut, now);
             } else {
-                shell.say(Message::done(format!("Pages added: {added}")), now);
+                shell.say_pdf(Message::done(format!("Pages added: {added}")), now);
             }
         }
         changed
@@ -963,7 +978,7 @@ impl PdfDesk {
 }
 
 fn fail(shell: &mut TabletShell, text: &str, now: Instant) {
-    shell.say(Message::failed(text), now);
+    shell.say_pdf(Message::failed(text), now);
 }
 
 /// Opens a new drawing named after the PDF `name`.
@@ -1681,6 +1696,54 @@ mod tests {
             let old = fs::read_to_string(rig.files.join("A.draw"));
             assert_eq!(old.ok(), Some(before));
         }
+    }
+
+    /// T233 AC-2: the desktop interface has no store and no tablet interface.
+    #[test]
+    fn pdf_pages_go_to_the_open_drawing_without_a_store() {
+        // Arrange: a blank drawing, as after `draw file.pdf`.
+        let mut rig = Rig::new("no-store");
+        rig.shell = TabletShell::new(false);
+        rig.editor = Editor::new();
+        rig.editor.handle(InputEvent::Resize { size: VIEW });
+        rig.choosing(PdfEntry::Received, 2);
+
+        // Act: the chooser takes the tap with the tablet interface off.
+        let found = layout(rig.chooser(), VIEW, rig.shell.insets);
+        rig.tap(found.confirm.center());
+        assert_eq!(rig.shell.pdf_answer, Some(ChooserRequest::Confirm));
+        rig.desk.step(
+            &mut rig.platform,
+            &mut rig.shell,
+            None,
+            &mut rig.editor,
+            None,
+            Instant::now(),
+        );
+
+        // Assert
+        assert!(matches!(rig.shell.pdf, PdfFlow::Importing(_)));
+        assert_eq!(rig.text().1, Message::pdf_progress(1, 2).text);
+        rig.arrive(1);
+        rig.arrive(2);
+        assert_eq!(sources(&rig.editor), [1, 2]);
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        let expected = (MessageKind::Done, "Pages added: 2".to_owned());
+        assert_eq!(rig.text(), expected);
+        assert_eq!(rig.editor.document().len(), 0, "a tap drew on the canvas");
+    }
+
+    /// T233 AC-2: a PDF that cannot start says why and leaves no flow.
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn pdf_path_without_the_feature_is_a_message() {
+        let mut rig = Rig::new("no-feature");
+        rig.shell = TabletShell::new(false);
+        let path = rig.files.join("Lista.pdf");
+        rig.desk.open_path(&mut rig.shell, &path, Instant::now());
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        let expected = format!("Could not open the PDF: {}", PdfError::Unsupported);
+        assert_eq!(rig.text(), (MessageKind::Failed, expected));
     }
 
     #[test]

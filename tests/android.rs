@@ -222,7 +222,7 @@ fn adr_t227_1_exists_and_records_toolchain_contract() {
 }
 
 /// T227 AC-2: root `Cargo.toml` declares `[features]` with `default = []` and
-/// dormant `pdf = []` so desktop builds do not enable PDF support by default.
+/// `pdf` so desktop builds do not enable PDF support by default (T233 AC-1).
 #[test]
 fn cargo_toml_declares_pdf_feature_off_by_default() {
     // Arrange
@@ -241,8 +241,10 @@ fn cargo_toml_declares_pdf_feature_off_by_default() {
         "expected `default = []` in [features], got {features:?}"
     );
     assert!(
-        compact.iter().any(|line| line == "pdf=[]"),
-        "expected `pdf = []` in [features], got {features:?}"
+        compact
+            .iter()
+            .any(|line| line == "pdf=[\"dep:pdfium-render\"]"),
+        "expected `pdf = [\"dep:pdfium-render\"]` in [features], got {features:?}"
     );
 }
 

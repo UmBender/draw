@@ -13,8 +13,8 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-# Dormant feature gate for PDF background pages (T233, ADR-T227-1).
-pdf = []
+# PDF pages as backgrounds on Linux and Windows (T233, ADR-T233-1).
+pdf = ["dep:pdfium-render"]
 # For another app that depends on this crate: leaves the Android entry point
 # to it (ADR-T277-1).
 library = []
@@ -33,6 +33,8 @@ draw-core = { path = "crates/draw-core" }
 draw-gfx = { path = "crates/draw-gfx" }
 draw-sys = { path = "crates/draw-sys" }
 fontdue = "0.9"
+# Loads the PDFium library at run time, with the `pdf` feature (ADR-T233-1).
+pdfium-render = { version = "=0.9.8", optional = true, default-features = false, features = ["pdfium_latest", "thread_safe"] }
 png = "0.17"
 # Same version fontdue uses: no second copy (ADR-T114-1).
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
