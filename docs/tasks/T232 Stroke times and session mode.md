@@ -135,7 +135,7 @@ the manifest, the options and `--help`. Part 2: the desk, the store, the PDF des
 - [x] tests, part 1 — `test(T232): …`
 - [x] tests, part 2 — `test(T232): …`
 - [x] models — `feat(T232): …`
-- [ ] behaviour, part 1 — `feat(T232): …`
+- [x] behaviour, part 1 — `feat(T232): …`
 - [ ] behaviour, part 2 — `feat(T232): …`
 - [ ] quality — `chore(T232): …`
 - [ ] docs — `docs(T232): …`
@@ -162,3 +162,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Models. Every type and signature of the spec is there; the bodies that are left are `todo!("T232 behaviour")`, and nothing calls them yet. `DrawingStore::opened` counts already. The private types of `SessionDesk` (`Running`, `Due`, `Writing`) are a first design: part 2 may change them. The compiler warns about unused code until the behaviour.
 - 2026-12-30 — Fixed a test that did not compile: `page_change_writes_document_and_picture` gave `&Vec<u8>` where the helper takes `&[u8]`. The check is the same.
 - 2026-12-30 — Left for behaviour, part 1: `write_address` and `poll_address` of `AndroidPlatform`, the two native methods, Java, the manifest, `--help`. For part 2: the calls in `app.rs`, `PdfFlow::Lending` in `PdfDesk::step`, and holding received files while a page is lent.
+- 2026-12-30 — Behaviour, part 1. Its tests are green: `draw-core` (editor), `draw-sys`, the options, `--help` and `tests/android.rs`. For Android, `scripts/android.sh check -p draw-sys` and `gradle -p packaging/android :app:compileDebugJavaWithJavac` pass. The whole `scripts/android.sh check` and `build` were not run: they deny warnings, and the types of part 2 are still unused. Run both after part 2. Nothing was tried on a device.

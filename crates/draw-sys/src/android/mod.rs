@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::platform::{CloseState, Platform, RawEvent, WindowMetrics};
 
@@ -38,7 +39,10 @@ use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, Surf
 use self::pdf::{
     PdfError, PdfEvent, PdfFailure, PdfId, PdfJob, PdfOpen, PdfPageRequest, PdfRequests,
 };
-use self::session::{SessionError, SessionMessage, SessionQueue};
+use self::session::{
+    Address, AddressResult, AddressWrite, AddressWriteId, LentPage, Question, SessionError,
+    SessionMessage, SessionQueue, SessionStep,
+};
 use self::storage::{
     AndroidPaths, FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests,
     FileResult, SafQueue,
@@ -112,6 +116,8 @@ pub struct AndroidPlatform {
     sessions: SessionQueue,
     /// The number of the newest message that was taken.
     last_session: u64,
+    /// Ends of the writes to addresses that wait for the shell.
+    address_results: VecDeque<AddressResult>,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -399,18 +405,7 @@ impl AndroidPlatform {
             return;
         };
         let path = paths.incoming_dir().join(id.to_string());
-        let incoming = if code == 0 {
-            let (mime, name) = text.split_once('\n').unwrap_or((text, ""));
-            read_head(&path)
-                .map(|head| IncomingFile {
-                    kind: IncomingKind::of(mime, &head),
-                    name: name.to_owned(),
-                    path: path.clone(),
-                })
-                .map_err(|err| IncomingFailure::Other(err.to_string()))
-        } else {
-            Err(IncomingFailure::from_code(code, text))
-        };
+        let incoming = received_copy(&path, code, text);
         let failed = incoming.is_err();
         let taken = self.incoming.deliver(id, incoming);
         if failed || !taken {
@@ -435,7 +430,49 @@ impl AndroidPlatform {
         pdf_text: &str,
         fields: &str,
     ) {
-        todo!("T232 behaviour")
+        /// The outcome of a message that lends no PDF.
+        const NO_PDF: i32 = -1;
+
+        let Some(paths) = self.paths.as_ref() else {
+            return;
+        };
+        let path = paths.incoming_dir().join(id.to_string());
+        let pdf = (pdf_outcome != NO_PDF).then(|| received_copy(&path, pdf_outcome, pdf_text));
+        let message = session::parse(version, fields, pdf);
+        let newer = id > self.last_session;
+        let keeps_copy = newer
+            && matches!(
+                &message,
+                Ok(SessionMessage {
+                    step: SessionStep::Question(Question {
+                        sheet: Some(LentPage { file: Ok(_), .. }),
+                        ..
+                    }),
+                    ..
+                })
+            );
+        if !keeps_copy {
+            // Most messages have no copy.
+            let _ = fs::remove_file(&path);
+        }
+        if newer {
+            self.last_session = id;
+            self.sessions.push(message);
+            self.schedule_update();
+        }
+    }
+
+    /// Takes the end of the write `id` to an address, with an empty `error`
+    /// when the file was written, and wakes the shell (ADR-T232-1).
+    pub fn deliver_address_result(&mut self, id: u64, error: &str) {
+        let result = if error.is_empty() {
+            Ok(())
+        } else {
+            Err(error.to_owned())
+        };
+        let id = AddressWriteId(id);
+        self.address_results.push_back(AddressResult { id, result });
+        self.schedule_update();
     }
 
     /// The folder of the image request `id`; `None` with no storage paths.
@@ -834,6 +871,34 @@ impl Platform for AndroidPlatform {
         self.sessions.pop()
     }
 
+    fn write_address(&mut self, write: AddressWrite) -> Result<AddressWriteId, FileRequestError> {
+        /// Of the process, so that a late result of an activity that ended is
+        /// not taken for one of the next activity.
+        static LAST_ID: AtomicU64 = AtomicU64::new(0);
+
+        let Address::Content(to) = write.to else {
+            return Err(FileRequestError::Unsupported);
+        };
+        let id = LAST_ID.fetch_add(1, Ordering::Relaxed) + 1;
+        #[cfg(target_os = "android")]
+        {
+            let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
+            let sent = java
+                .zip(write.from.to_str())
+                .is_some_and(|(java, from)| java.write_address(id, from, &to));
+            if !sent {
+                return Err(FileRequestError::Launch);
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        drop(to);
+        Ok(AddressWriteId(id))
+    }
+
+    fn poll_address(&mut self) -> Option<AddressResult> {
+        self.address_results.pop_front()
+    }
+
     fn open_pdf_file(&mut self, file: &IncomingFile) -> Result<PdfId, PdfError> {
         let doc = self.pdf_requests.begin_open()?;
         if let Err(err) = self.start_pdf(doc, Some(file)) {
@@ -857,6 +922,22 @@ impl Platform for AndroidPlatform {
         }
         Ok(id)
     }
+}
+
+/// How the copy of a file at `path` ended, from the `code` and the `text` of
+/// `IncomingBridge.java`.
+fn received_copy(path: &std::path::Path, code: i32, text: &str) -> Incoming {
+    if code != 0 {
+        return Err(IncomingFailure::from_code(code, text));
+    }
+    let (mime, name) = text.split_once('\n').unwrap_or((text, ""));
+    read_head(path)
+        .map(|head| IncomingFile {
+            kind: IncomingKind::of(mime, &head),
+            name: name.to_owned(),
+            path: path.to_path_buf(),
+        })
+        .map_err(|err| IncomingFailure::Other(err.to_string()))
 }
 
 /// The first bytes of the file at `path`, enough to know its kind.
@@ -1031,6 +1112,47 @@ mod native_entry {
         });
     }
 
+    // TEST: android_session_bridge_checks_and_writes
+    unsafe extern "C" fn session_message(
+        env: *mut JNIEnv,
+        _class: JObject,
+        id: i64,
+        version: i32,
+        pdf_outcome: i32,
+        pdf_text: JObject,
+        fields: JObject,
+    ) {
+        // TEST: android_session_bridge_checks_and_writes
+        // SAFETY: called by the Java VM with this thread's `env` and strings.
+        let [pdf_text, fields] =
+            [pdf_text, fields].map(|text| unsafe { jni::read_string(env, text) });
+        push_to_current(NativeCmd::Session {
+            // A message with the id 0 is never taken.
+            id: u64::try_from(id).unwrap_or(0),
+            version,
+            pdf_outcome,
+            pdf_text,
+            fields,
+        });
+    }
+
+    // TEST: android_session_bridge_checks_and_writes
+    unsafe extern "C" fn session_written(
+        env: *mut JNIEnv,
+        _class: JObject,
+        id: i64,
+        error: JObject,
+    ) {
+        // TEST: android_session_bridge_checks_and_writes
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let error = unsafe { jni::read_string(env, error) };
+        push_to_current(NativeCmd::SessionWritten {
+            // No write has the id 0.
+            id: u64::try_from(id).unwrap_or(0),
+            error,
+        });
+    }
+
     /// Runs on the worker thread of `ImageBridge.java`, so it touches no state.
     // TEST: target_size_is_limited
     extern "C" fn image_target(_env: *mut JNIEnv, _class: JObject, width: i32, height: i32) -> i64 {
@@ -1147,6 +1269,16 @@ mod native_entry {
                 incoming_result as *const c_void,
             ),
             row(
+                c"nativeSession",
+                c"(JIILjava/lang/String;Ljava/lang/String;)V",
+                session_message as *const c_void,
+            ),
+            row(
+                c"nativeSessionWritten",
+                c"(JLjava/lang/String;)V",
+                session_written as *const c_void,
+            ),
+            row(
                 c"nativeImageTarget",
                 c"(II)J",
                 image_target as *const c_void,
@@ -1175,6 +1307,19 @@ mod native_entry {
             id: u64,
             code: i32,
             text: String,
+        },
+        /// A message of a study session (ADR-T232-1).
+        Session {
+            id: u64,
+            version: i32,
+            pdf_outcome: i32,
+            pdf_text: String,
+            fields: String,
+        },
+        /// How a write to an address ended (ADR-T232-1).
+        SessionWritten {
+            id: u64,
+            error: String,
         },
         /// How an image request ended (ADR-T258-1).
         ImageResult {
@@ -1466,6 +1611,18 @@ mod native_entry {
                     }
                     NativeCmd::Incoming { id, code, text } => {
                         self.deliver_incoming(id, code, &text);
+                    }
+                    NativeCmd::Session {
+                        id,
+                        version,
+                        pdf_outcome,
+                        pdf_text,
+                        fields,
+                    } => {
+                        self.deliver_session(id, version, pdf_outcome, &pdf_text, &fields);
+                    }
+                    NativeCmd::SessionWritten { id, error } => {
+                        self.deliver_address_result(id, &error);
                     }
                     NativeCmd::ImageResult { id, code, text } => {
                         self.deliver_image_result(id, code, &text);

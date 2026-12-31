@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::fs;
 use std::path::PathBuf;
 
 use super::incoming::Incoming;
@@ -36,7 +37,14 @@ impl Address {
     /// [`SessionError::Address`] when it is not a `content:` address with an
     /// authority, or is longer than [`MAX_ADDRESS_BYTES`].
     pub fn content(text: &str) -> Result<Self, SessionError> {
-        todo!("T232 behaviour")
+        let has_authority = text
+            .strip_prefix("content://")
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '?', '#']));
+        if has_authority && text.len() <= MAX_ADDRESS_BYTES {
+            Ok(Self::Content(text.to_owned()))
+        } else {
+            Err(SessionError::Address)
+        }
     }
 }
 
@@ -135,7 +143,40 @@ pub fn parse(
     fields: &str,
     pdf: Option<Incoming>,
 ) -> Result<SessionMessage, SessionError> {
-    todo!("T232 behaviour")
+    if version != SESSION_VERSION {
+        return Err(SessionError::Version(version));
+    }
+    let lines: Vec<&str> = fields.split('\n').collect();
+    let [kind, session, question, page, document, picture] = lines[..] else {
+        return Err(SessionError::Malformed);
+    };
+    if !matches!(kind, "start" | "question" | "end") {
+        return Err(SessionError::Kind);
+    }
+    let id = session_id(session)?;
+    let step = match kind {
+        "start" => SessionStep::Start {
+            document: Address::content(document)?,
+        },
+        "question" => SessionStep::Question(Question {
+            reference: reference(question)?,
+            document: Address::content(document)?,
+            picture: Address::content(picture)?,
+            sheet: pdf.map(|file| lent_page(file, page)).transpose()?,
+        }),
+        _ => SessionStep::End,
+    };
+    Ok(SessionMessage { id, step })
+}
+
+/// The page `number` of `file`; the message counts from 1.
+fn lent_page(file: Incoming, number: &str) -> Result<LentPage, SessionError> {
+    let page = number
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| number.checked_sub(1))
+        .ok_or(SessionError::Page)?;
+    Ok(LentPage { file, page })
 }
 
 /// Judges the id of a session: 1 to [`MAX_SESSION_ID_BYTES`] of
@@ -144,7 +185,15 @@ pub fn parse(
 /// # Errors
 /// [`SessionError::Id`].
 pub fn session_id(text: &str) -> Result<String, SessionError> {
-    todo!("T232 behaviour")
+    let valid = (1..=MAX_SESSION_ID_BYTES).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    if valid {
+        Ok(text.to_owned())
+    } else {
+        Err(SessionError::Id)
+    }
 }
 
 /// Judges the reference of a question, and takes the spaces around it away:
@@ -153,7 +202,14 @@ pub fn session_id(text: &str) -> Result<String, SessionError> {
 /// # Errors
 /// [`SessionError::Reference`].
 pub fn reference(text: &str) -> Result<String, SessionError> {
-    todo!("T232 behaviour")
+    let trimmed = text.trim();
+    let valid = !text.contains(char::is_control)
+        && (1..=MAX_REFERENCE_CHARS).contains(&trimmed.chars().count());
+    if valid {
+        Ok(trimmed.to_owned())
+    } else {
+        Err(SessionError::Reference)
+    }
 }
 
 /// The messages that wait for the shell, oldest first.
@@ -166,7 +222,18 @@ impl SessionQueue {
     /// Adds a message. A question replaces the one right before it when both
     /// are of the same session; the PDF copy of the replaced one is removed.
     pub fn push(&mut self, message: Result<SessionMessage, SessionError>) {
-        todo!("T232 behaviour")
+        if let (Some(Ok(last)), Ok(next)) = (self.waiting.back(), &message)
+            && last.id == next.id
+            && matches!(next.step, SessionStep::Question(_))
+            && let SessionStep::Question(replaced) = &last.step
+        {
+            if let Some(LentPage { file: Ok(copy), .. }) = &replaced.sheet {
+                // A copy that stays is removed with the leftovers of the cache.
+                let _ = fs::remove_file(&copy.path);
+            }
+            self.waiting.pop_back();
+        }
+        self.waiting.push_back(message);
     }
 
     /// Takes the oldest message.

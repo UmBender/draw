@@ -39,6 +39,7 @@ public final class DrawActivity extends NativeActivity {
 
     /** Files that other apps open or share with draw (ADR-T264-1). */
     private final IncomingBridge incoming = new IncomingBridge(this);
+    private final SessionBridge sessions = new SessionBridge(this);
 
     /** Called by Rust: describes the clip without reading it. */
     String clipInfo() {
@@ -83,6 +84,13 @@ public final class DrawActivity extends NativeActivity {
     /** How the copy {@code id} of a file of another app ended; from any thread. */
     static native void nativeIncoming(long id, int outcome, String text);
 
+    /** A message of a study session; pdfOutcome is -1 when it lends no PDF. */
+    static native void nativeSession(long id, int version, int pdfOutcome, String pdfText,
+            String fields);
+
+    /** The end of a write to an address; the error is empty when it was written. */
+    static native void nativeSessionWritten(long id, String error);
+
     /** The size to bring an image to, {@code width << 32 | height}; 0 for none. */
     static native long nativeImageTarget(int width, int height);
 
@@ -91,6 +99,7 @@ public final class DrawActivity extends NativeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         incoming.take(intent);
+        sessions.take(intent);
     }
 
     @Override
@@ -100,6 +109,7 @@ public final class DrawActivity extends NativeActivity {
         // An activity that is made again has the intent it already served.
         if (savedInstanceState == null) {
             incoming.take(getIntent());
+            sessions.take(getIntent());
         }
         imeView = new ImeView(this);
         addContentView(imeView, new ViewGroup.LayoutParams(1, 1));
@@ -163,6 +173,11 @@ public final class DrawActivity extends NativeActivity {
         images.convertFile(id, folder, name);
     }
 
+    /** Called from Rust on the app thread; ends in nativeSessionWritten (ADR-T232-1). */
+    void writeAddress(long id, String from, String to) {
+        sessions.write(id, from, to);
+    }
+
     /** Called from Rust on the app thread; ends in nativePdfResult (ADR-T253-1). */
     void renderPdfPage(long doc, int page, int width, int height, String path) {
         pdf.renderPage(doc, page, width, height, path);
@@ -192,6 +207,7 @@ public final class DrawActivity extends NativeActivity {
         pdf.close();
         images.close();
         incoming.close();
+        sessions.close();
         super.onDestroy();
     }
 

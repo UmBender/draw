@@ -42,6 +42,11 @@
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <!-- A message of a study session; its addresses are in the ClipData. -->
+            <intent-filter>
+                <action android:name="io.github.umbender.draw.action.SESSION" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- Read by the app a person shares with, one granted address at a time. -->

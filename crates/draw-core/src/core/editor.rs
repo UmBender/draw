@@ -1982,14 +1982,85 @@ impl Editor {
         image: Option<BackgroundImage>,
         camera: Camera,
     ) -> Option<usize> {
-        todo!("T232 behaviour")
+        /// Letter height, and the space around the heading, in screen pixels.
+        const SIZE_PX: f32 = 24.0;
+        const GAP_PX: f32 = 16.0;
+
+        let last = self.pages.count();
+        let refused = heading.trim().is_empty()
+            || last >= PAGE_LIMIT
+            || image.as_ref().is_some_and(|image| !image.is_finite());
+        if refused {
+            return None;
+        }
+        // An open text is kept, and then the drawing is not blank.
+        self.cancel_gesture();
+        self.finish_text();
+        let page = if last == 1 && self.doc == Document::new() {
+            0
+        } else {
+            self.go_to_page(last);
+            last
+        };
+
+        let mut origin = camera.screen_to_world(Vec2::new(GAP_PX, GAP_PX));
+        let mut shape = Shape::Text {
+            origin,
+            text: heading.to_owned(),
+            size: camera.world_len(SIZE_PX),
+            style: Style {
+                color: self.style.color,
+                width: camera.world_len(self.style.width_px),
+            },
+        };
+        let bounds = shape.bounds();
+        let corner = image.as_ref().map_or(origin, |image| {
+            let top = image.bounds().min;
+            Vec2::new(
+                top.x,
+                top.y - camera.world_len(GAP_PX) - (bounds.max.y - bounds.min.y),
+            )
+        });
+        origin += corner - bounds.min;
+        if let Shape::Text { origin: at, .. } = &mut shape {
+            *at = origin;
+        }
+
+        self.doc.set_background_direct(image);
+        self.view.camera = camera;
+        self.view.selection.clear();
+        let id = self.doc.next_id();
+        let edits = vec![
+            Edit::Insert {
+                index: 0,
+                id,
+                shape,
+            },
+            Edit::Lock { id, locked: true },
+        ];
+        let added = self
+            .history
+            .commit(&mut self.doc, Transaction::from(edits))
+            .is_ok();
+        debug_assert!(added, "a new page takes its heading");
+        // The heading is part of the page: undo starts after it.
+        self.history = std::mem::take(&mut Page::fresh(0).history);
+        self.page_log.clear();
+        self.stamp = PageStamp::next();
+        self.redraw_document();
+        Some(page)
     }
 
     /// The first page that has a locked text equal to `heading`; the page
     /// shown stays (T232).
     #[must_use]
     pub fn page_with_heading(&self, heading: &str) -> Option<usize> {
-        todo!("T232 behaviour")
+        let is_headed = |doc: &Document| {
+            doc.shapes().any(|(id, shape)| {
+                matches!(shape, Shape::Text { text, .. } if text == heading) && doc.is_locked(id)
+            })
+        };
+        (0..self.pages.count()).find(|&page| self.page_document(page).is_some_and(is_headed))
     }
 
     /// Shows the active page's background image as dark paper, or as it is,

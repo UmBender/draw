@@ -68,6 +68,10 @@ Usage: draw [FILE.draw | IMAGE.png] [OPTIONS]\n\
        draw --help | --version\n\n\
 Options:\n  \
   --background <file>  Load a PNG image as the locked page background\n  \
+  --session <id>    Start or go on with a study session; needs --session-document\n  \
+  --session-document <file>  Where the session writes its drawing\n  \
+  --question <ref>  Turn to the page of this question; needs --session-picture\n  \
+  --session-picture <file>   Where the session writes the PNG of that page\n  \
   --from-md <file>  Convert a Markdown file to .draw and exit\n  \
   --recover [prev]  Open the last autosave (or the one before it)\n  \
   --report <a> [b]  Print a diagnostics report, or compare two, and exit\n  \

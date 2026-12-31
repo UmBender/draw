@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use draw_sys::android::session::SessionMessage;
+use draw_sys::android::session::{self, Address, Question, SessionMessage, SessionStep};
 
 use crate::shell::app::DEFAULT_MSAA_SAMPLES;
 use crate::shell::autosave::Launch;
@@ -262,6 +262,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
     // What `--recover` and the file argument read: the words that are
     // neither a flag nor a flag's value.
     let mut rest: Vec<OsString> = Vec::new();
+    let mut session = SessionFlags::default();
     let mut words = args.iter().peekable();
     while let Some(arg) = words.next() {
         let text = arg.to_string_lossy();
@@ -336,6 +337,12 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                     .ok_or_else(|| format!("`--{name}` needs a value"))?;
                 apply(&mut options, name, &value)?;
             }
+            "session" | "session-document" | "question" | "session-picture" => {
+                let value = inline
+                    .or_else(|| words.next().cloned())
+                    .ok_or_else(|| format!("`--{name}` needs a value"))?;
+                session.set(name, &value)?;
+            }
             _ => return Err(format!("unknown option `--{flag}`")),
         }
     }
@@ -346,6 +353,17 @@ fn read(args: &[OsString]) -> Result<Options, String> {
         return Err(
             "`--trace-export` takes a dump file and an output file and nothing else".to_owned(),
         );
+    }
+    options.session = session.message()?;
+    if options.session.is_some() {
+        if !rest.is_empty() || options.background.is_some() || options.snapshot.is_some() {
+            return Err(
+                "`--session` opens its own drawing: it takes no file, `--recover`, \
+                 `--background` or `--snapshot`"
+                    .to_owned(),
+            );
+        }
+        options.tablet_ui = true;
     }
     options.launch = Launch::from_args(rest.iter().cloned());
     options.file = crate::shell::file::path_from_args(rest);
@@ -358,6 +376,50 @@ fn read(args: &[OsString]) -> Result<Options, String> {
         return Err("cannot combine `--background` with a positional PNG file".to_owned());
     }
     Ok(options)
+}
+
+/// The flags that make one message of a study session (ADR-T232-1).
+#[derive(Debug, Default)]
+struct SessionFlags {
+    id: Option<String>,
+    document: Option<PathBuf>,
+    reference: Option<String>,
+    picture: Option<PathBuf>,
+}
+
+impl SessionFlags {
+    /// Sets the flag `name` from `value`, or says why the value is not valid.
+    fn set(&mut self, name: &str, value: &OsString) -> Result<(), String> {
+        let text = value.to_string_lossy();
+        let bad = |error: session::SessionError| format!("`--{name}`: {error}");
+        match name {
+            "session" => self.id = Some(session::session_id(&text).map_err(bad)?),
+            "question" => self.reference = Some(session::reference(&text).map_err(bad)?),
+            "session-document" => self.document = Some(PathBuf::from(value)),
+            _ => self.picture = Some(PathBuf::from(value)),
+        }
+        Ok(())
+    }
+
+    /// The message, `None` without any flag, or why the flags are not whole.
+    fn message(self) -> Result<Option<SessionMessage>, String> {
+        let (id, document) = match (self.id, self.document) {
+            (Some(id), Some(document)) => (id, Address::File(document)),
+            (None, None) if self.reference.is_none() && self.picture.is_none() => return Ok(None),
+            _ => return Err("a session needs `--session` and `--session-document`".to_owned()),
+        };
+        let step = match (self.reference, self.picture) {
+            (Some(reference), Some(picture)) => SessionStep::Question(Question {
+                reference,
+                document,
+                picture: Address::File(picture),
+                sheet: None,
+            }),
+            (None, None) => SessionStep::Start { document },
+            _ => return Err("`--question` and `--session-picture` go together".to_owned()),
+        };
+        Ok(Some(SessionMessage { id, step }))
+    }
 }
 
 /// Sets the option `name` from `value`, or says why the value is not valid.
