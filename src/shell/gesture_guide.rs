@@ -162,7 +162,7 @@ pub fn layout(viewport: Vec2, insets: SafeInsets, facts: GuideFacts, scroll: f32
         Vec2::ZERO
     };
     // `max` and `min` drop a size that is not a number.
-    let width = (safe.width() - 2.0 * MARGIN_DP).max(0.0).min(MAX_WIDTH_DP);
+    let width = MAX_WIDTH_DP.min((safe.width() - 2.0 * MARGIN_DP).max(0.0));
     let inner = (width - 2.0 * PAD_DP).max(0.0);
     let columns = if inner >= TWO_COLUMNS_DP { 2 } else { 1 };
     let all = rows(facts);
@@ -607,8 +607,8 @@ mod tests {
                     assert_eq!(listed.len(), shown.len(), "{viewport:?}");
                     for (&&(row, rect), &index) in listed.iter().zip(&shown) {
                         assert_eq!(row, all[index]);
-                        let same = inside(place(index), rect) && inside(rect, place(index));
-                        assert!(same, "{viewport:?} {index} {rect:?}");
+                        let coincides = inside(place(index), rect) && inside(rect, place(index));
+                        assert!(coincides, "{viewport:?} {index} {rect:?}");
                     }
                     if hidden < 0.1 {
                         assert_eq!(shown.len(), all.len(), "{viewport:?}");
@@ -650,6 +650,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk through the drags and the wheel, each on the state of the last"
+    )]
     fn guide_scrolls_with_the_finger() {
         // Assert: the layout keeps the scroll within its limits.
         let none = SafeInsets::default();
