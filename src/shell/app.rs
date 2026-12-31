@@ -7760,9 +7760,17 @@ mod tests {
         backs: u32,
         /// The keyboard state that Android keeps (T282).
         ime: ImeState,
+        /// How often the next frame was asked for, and the waits of the loop
+        /// (T263).
+        updates: usize,
+        wakes: Vec<Option<Duration>>,
     }
 
     impl Platform for ImePlatform {
+        fn wake_within(&mut self, after: Option<Duration>) {
+            self.wakes.push(after);
+        }
+
         fn set_ime_selecting(&mut self, selecting: bool) {
             self.ime.set_selecting(selecting);
         }
@@ -7809,7 +7817,9 @@ mod tests {
 
         fn set_clipboard_png(&mut self, _png: &[u8]) {}
 
-        fn schedule_update(&mut self) {}
+        fn schedule_update(&mut self) {
+            self.updates += 1;
+        }
 
         fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
             std::future::ready(())
@@ -7862,6 +7872,8 @@ mod tests {
                     restarts: 0,
                     backs: 0,
                     ime: ImeState::default(),
+                    updates: 0,
+                    wakes: Vec::new(),
                 },
                 collector: Collector::new(),
                 editor: Editor::new(),
@@ -10664,6 +10676,196 @@ mod tests {
         // Assert
         assert_eq!(rig.text(), "aone\ntwo");
         assert_eq!(texts(&rig), [] as [&str; 0]);
+    }
+
+    // ---- canvas menu (T263) --------------------------------------------------
+
+    use crate::shell::canvas_menu::{self, CanvasMenu, CanvasMenuItem};
+
+    /// Where the tests hold a finger: an empty place, far from the interface.
+    const HOLD: Vec2 = Vec2::new(800.0, 300.0);
+
+    /// Lands a finger at [`HOLD`] with the pen tool, at 5000 ms.
+    fn land_finger(rig: &mut ImeRig, finger_draws: bool) {
+        rig.state.tablet_shell.finger_draws = finger_draws;
+        rig.editor.apply(Command::SetTool(Tool::Pen));
+        rig.queue_touch(MotionAction::Down, ToolType::Finger, HOLD, 5_000);
+        rig.frame();
+        assert_eq!(rig.state.tablet_shell.canvas_menu, None);
+    }
+
+    /// Makes the last touch sample half a second older.
+    fn half_a_second_later(rig: &mut ImeRig) {
+        let (time_ms, read) = must(rig.state.touch_clock, "touch clock");
+        assert_eq!(time_ms, 5_000);
+        let read = must(read.checked_sub(Duration::from_millis(500)), "past");
+        rig.state.touch_clock = Some((time_ms, read));
+    }
+
+    /// Taps the row of `item` in the open menu.
+    fn tap_row(rig: &mut ImeRig, item: CanvasMenuItem) {
+        let shell = &rig.state.tablet_shell;
+        let menu = must(shell.canvas_menu, "canvas menu");
+        let safe = tablet_ui::safe_rect(rig.editor.viewport(), shell.insets);
+        let rows = canvas_menu::layout(&menu, safe).rows;
+        let spot = must(rows.iter().find(|row| row.0 == item), "row")
+            .1
+            .center();
+        rig.tap(ToolType::Finger, spot, 8_000);
+    }
+
+    /// Opens the menu at [`HOLD`]; the frame describes the clipboard.
+    fn open_canvas_menu(rig: &mut ImeRig) {
+        rig.state.tablet_shell.canvas_menu = Some(CanvasMenu::open(&rig.editor, HOLD));
+        rig.frame();
+    }
+
+    /// Whether the middle of the selection is at [`HOLD`].
+    fn selection_is_at_hold(rig: &ImeRig) -> bool {
+        let bounds = must(rig.editor.selection_bounds(), "selection");
+        let center = rig.editor.camera().world_to_screen(bounds.center());
+        center.approx_eq(HOLD, 1.0)
+    }
+
+    /// T263 AC-1.
+    #[test]
+    fn canvas_hold_wakes_the_loop_once() {
+        // Arrange
+        let ms = Duration::from_millis;
+        let mut rig = ImeRig::new(true);
+        let now = Instant::now();
+        assert_eq!(menu_wake_in(&rig.state, now), None);
+        let updates = rig.platform.updates;
+        land_finger(&mut rig, false);
+
+        // Act, Assert: the wait counts from the landing, by a clock set here.
+        rig.state.touch_clock = Some((5_000, now));
+        for (passed, left) in [(0, 500), (200, 300), (499, 1), (500, 0), (900, 0)] {
+            let wait = menu_wake_in(&rig.state, now + ms(passed));
+            assert_eq!(wait, Some(ms(left)), "after {passed} ms");
+        }
+        rig.state.touch_clock = Some((5_200, now));
+        assert_eq!(menu_wake_in(&rig.state, now), Some(ms(300)));
+
+        // Act, Assert: the loop gets it as one wait, the sooner of all.
+        rig.state.touch_clock = Some((5_000, Instant::now()));
+        for (image_wake, least, most) in [(None, 1, 500), (Some(ms(0)), 0, 0)] {
+            let (platform, state) = (&mut rig.platform, &mut rig.state);
+            platform.wakes.clear();
+            tick_store(platform, &mut None, &rig.editor, state, image_wake);
+            let [Some(wait)] = platform.wakes[..] else {
+                panic!("one wait: {:?}", platform.wakes);
+            };
+            assert!((ms(least)..=ms(most)).contains(&wait), "{wait:?}");
+        }
+        assert_eq!(rig.platform.updates, updates, "no polling");
+
+        // Act, Assert: no wait without the finger.
+        rig.queue_touch(MotionAction::Up, ToolType::Finger, HOLD, 5_300);
+        rig.frame();
+        assert_eq!(menu_wake_in(&rig.state, Instant::now()), None);
+    }
+
+    /// T263 AC-1.
+    #[test]
+    fn canvas_hold_opens_the_menu_without_new_samples() {
+        for finger_draws in [false, true] {
+            // Arrange
+            let mut rig = clip_rig(Some("theirs"));
+            let revision = rig.editor.document_revision();
+            let infos = rig.platform.infos;
+            land_finger(&mut rig, finger_draws);
+            half_a_second_later(&mut rig);
+
+            // Act: a frame with no touch event.
+            let gathered = rig.gather();
+
+            // Assert: it is there, and asks once what the clipboard has.
+            assert!(gathered.dirty);
+            let menu = must(rig.state.tablet_shell.canvas_menu, "canvas menu");
+            assert_eq!((menu.at, menu.locked), (HOLD, None));
+            assert_eq!(menu.clip, Some(their_clip(ClipKind::Text, 5)));
+            rig.settle();
+            assert_eq!((rig.platform.infos, rig.platform.reads), (infos + 1, 0));
+
+            // Act, Assert: the lift does nothing; the next tap takes a row.
+            rig.queue_touch(MotionAction::Up, ToolType::Finger, HOLD, 5_700);
+            rig.frame();
+            assert_eq!(rig.state.tablet_shell.canvas_menu, Some(menu));
+            assert_eq!(rig.editor.document_revision(), revision);
+            assert!(rig.editor.active_gesture().is_none());
+            tap_row(&mut rig, CanvasMenuItem::SelectAll);
+            assert_eq!(rig.state.tablet_shell.canvas_menu, None);
+            assert_eq!(rig.editor.tool(), Tool::Select);
+            assert_eq!(rig.editor.selection().len(), 1);
+            assert_eq!(rig.editor.document_revision(), revision);
+        }
+
+        // Act, Assert: never without the tablet interface.
+        let mut rig = ImeRig::new(false);
+        land_finger(&mut rig, false);
+        half_a_second_later(&mut rig);
+        rig.frame();
+        assert_eq!(rig.state.tablet_shell.canvas_menu, None);
+    }
+
+    /// T263 AC-3.
+    #[test]
+    fn paste_here_puts_shapes_and_text_at_the_finger() {
+        // A moved view, so that world and screen differ.
+        let moved_rig = |text: Option<&str>| {
+            let mut rig = clip_rig(text);
+            let from = Vec2::new(700.0, 560.0);
+            rig.drag(RawButton::Middle, from, from + Vec2::new(60.0, 40.0));
+            let origin = rig.editor.camera().screen_to_world(Vec2::ZERO);
+            assert!(!origin.approx_eq(Vec2::ZERO, 1.0));
+            rig
+        };
+
+        // Act, Assert: shapes; the next usual paste goes elsewhere.
+        let mut rig = moved_rig(None);
+        ctrl_key(&mut rig, 'C');
+        rig.editor.apply(Command::SetTool(Tool::Pen));
+        open_canvas_menu(&mut rig);
+        tap_row(&mut rig, CanvasMenuItem::Paste);
+        assert_eq!((rig.editor.document().len(), rig.platform.reads), (2, 0));
+        assert_eq!(rig.editor.tool(), Tool::Select);
+        assert_eq!(rig.editor.selection().len(), 1);
+        assert!(selection_is_at_hold(&rig));
+        assert_eq!(rig.state.tablet_shell.paste_at, None);
+        ctrl_key(&mut rig, 'V');
+        assert_eq!(rig.editor.document().len(), 3);
+        assert!(!selection_is_at_hold(&rig));
+
+        // Act, Assert: text of another app.
+        let mut rig = moved_rig(Some("one\ntwo"));
+        open_canvas_menu(&mut rig);
+        tap_row(&mut rig, CanvasMenuItem::Paste);
+        assert_eq!((texts(&rig), rig.platform.reads), (vec!["one\ntwo"], 1));
+        assert_eq!(rig.editor.selection().len(), 1);
+        assert!(selection_is_at_hold(&rig));
+        assert_eq!(rig.state.tablet_shell.paste_at, None);
+
+        // Act, Assert: an image is asked for, and its place goes with it.
+        let mut rig = moved_rig(None);
+        rig.platform.clip = Some(their_clip(ClipKind::Image, 5));
+        open_canvas_menu(&mut rig);
+        tap_row(&mut rig, CanvasMenuItem::Paste);
+        let world = rig.editor.camera().screen_to_world(HOLD);
+        let shell = &rig.state.tablet_shell;
+        assert_eq!(shell.image_asked, Some(ImageSource::Clipboard));
+        assert_eq!((shell.image_at, shell.paste_at), (Some(world), None));
+        assert_eq!(rig.platform.reads, 0);
+
+        // Act, Assert: a clip that went away leaves no place behind.
+        let mut rig = moved_rig(Some("theirs"));
+        open_canvas_menu(&mut rig);
+        rig.platform.clip = Some(their_clip(ClipKind::Empty, 0));
+        tap_row(&mut rig, CanvasMenuItem::Paste);
+        assert_eq!(said(&rig), Some("Nothing to paste"));
+        let shell = &rig.state.tablet_shell;
+        assert_eq!((shell.image_at, shell.paste_at), (None, None));
+        assert_eq!(rig.editor.document().len(), 1);
     }
 
     /// T261 AC-2.

@@ -129,6 +129,9 @@ Paste goes where the finger is; *Unlock* frees only that shape.
 - `pub struct LockedShape { pub id: ShapeId, pub image: bool }`
 - `pub struct CanvasMenu { pub at: Vec2, pub locked: Option<LockedShape>, pub clip: Option<ClipInfo> }` — `Debug, Clone, Copy, PartialEq`; `at` in logical pixels.
 - `CanvasMenu::open(editor: &Editor, at: Vec2) -> Self` (`clip` is `None`); `CanvasMenu::items(&self) -> Vec<CanvasMenuItem>`.
+- The shape under the finger is `Document::topmost_where` with `Shape::hit` at the world point and the tolerance of the Select tool (`tools::select::HIT_TOLERANCE_PX` through `Camera::world_len`): the empty inside of a shape without a fill is no hit.
+- *Paste here* is enabled by `shell.ui.paste_kind_of(menu.clip, editor)`.
+- `CanvasMenuItem` and `LockedShape` are `Debug, Clone, Copy, PartialEq, Eq`; `CanvasMenuLayout` is `Debug, Clone, PartialEq`.
 - `pub struct CanvasMenuLayout { pub frame: Aabb, pub rows: Vec<(CanvasMenuItem, Aabb)> }` and `pub fn layout(menu: &CanvasMenu, safe: Aabb) -> CanvasMenuLayout` — 270 dp wide or as wide as `safe`, rows 56 dp, padding 8 dp; centred on the finger, 8 dp below it, or 8 dp above when it does not fit below, then clamped to `safe`.
 - `pub fn may_open(editor: &Editor, shell: &TabletShell, pos: Vec2, touching: bool) -> bool`
 - `pub fn handle(editor: &mut Editor, shell: &mut TabletShell, event: &InputEvent, effects: &mut Vec<Effect>) -> Option<bool>` — `Some(redraw)` when the menu took the event, `None` when the event goes on (no menu; another key or a resize, after closing). It acts on `PointerDown` with the left button; other pointer events and scrolls give `Some(false)`.
@@ -167,7 +170,7 @@ Paste goes where the finger is; *Unlock* frees only that shape.
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T263): …`
-- [ ] tests — `test(T263): …`
+- [x] tests — `test(T263): …`
 - [ ] models — `feat(T263): …`
 - [ ] behaviour — `feat(T263): …`
 - [ ] quality — `chore(T263): …`
@@ -190,4 +193,5 @@ No tutorial: the task teaches no new Rust idea.
   - `app.rs`: `canvas_hold_wakes_the_loop_once` (`menu_wake_in` is 500, 300 and 0 ms for a clock set by hand; `ImePlatform` counts `schedule_update` and keeps the waits of `wake_within`, read after `tick_store`), `canvas_hold_opens_the_menu_without_new_samples` (`ImeRig`, move `touch_clock` 500 ms back, a frame with no batch; `clip` is filled once; the lift does nothing) and `paste_here_puts_shapes_and_text_at_the_finger` (`clip_rig`).
   - `canvas_menu.rs`, `never_opens_over_something_open`: add the palette, the sheet, the pages panel and the PDF chooser (set up as in the tests of `back.rs`). `unlock_frees_one_shape` presses the inside of an unfilled rectangle: check that it is hit there, else use its edge (300, 350).
   - Run `cargo test --no-run` and check that only the missing items of the contract are errors.
+- 2026-12-30 — Part 2 of the tests is done: the list above is closed. The only compile errors left are missing items of the contract; the borrow checker has not seen the tests yet, because it runs after those errors.
 - Manual check for the owner: rest the hand while writing for some minutes; the menu never opens.

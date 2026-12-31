@@ -7,6 +7,7 @@ mod tests {
     use draw_core::machine::Effect;
     use draw_sys::android::images::ImageSource;
     use draw_sys::android::lifecycle::SafeInsets;
+    use draw_sys::android::pdf::{PdfInfo, PdfRequests};
 
     use super::{CanvasMenu, CanvasMenuItem, handle, layout, may_open};
     use crate::core::command::{Command, Tool};
@@ -17,11 +18,14 @@ mod tests {
     use crate::shell::drawings_screen::{DrawingsScreen, RenameField};
     use crate::shell::image_edit::{CropEdit, testkit::editor_with_image};
     use crate::shell::insert_menu::PasteKind;
+    use crate::shell::pages_panel::PagesPanel;
+    use crate::shell::pdf_chooser::{PdfChooser, PdfEntry, PdfFlow};
     use crate::shell::tablet_ui::{ActivePopover, safe_rect};
     use crate::shell::ui_shapes::Icon;
 
     const VIEW: Vec2 = Vec2::new(1280.0, 800.0);
-    const INSIDE: Vec2 = Vec2::new(350.0, 350.0);
+    /// On the left edge of the first rectangle: an empty inside is no hit.
+    const EDGE: Vec2 = Vec2::new(300.0, 350.0);
     const EMPTY: Vec2 = Vec2::new(800.0, 300.0);
 
     fn must<T>(value: Option<T>, what: &str) -> T {
@@ -37,7 +41,7 @@ mod tests {
         }
     }
 
-    /// A page with filled-in rectangles, one for each pair of corners.
+    /// A page with rectangles without a fill, one for each pair of corners.
     fn page(rects: &[(Vec2, Vec2)]) -> (Editor, TabletShell) {
         let mut editor = Editor::new();
         editor.handle(InputEvent::Resize { size: VIEW });
@@ -80,7 +84,7 @@ mod tests {
         let (mut editor, mut shell) = locked_page();
         let ids: Vec<_> = editor.document().shapes().map(|(id, _)| id).collect();
 
-        choose(&mut editor, &mut shell, INSIDE, CanvasMenuItem::UnlockShape);
+        choose(&mut editor, &mut shell, EDGE, CanvasMenuItem::UnlockShape);
 
         assert_eq!(shell.canvas_menu, None);
         assert_eq!(editor.tool(), Tool::Select);
@@ -96,9 +100,7 @@ mod tests {
         // On a locked shape, and beside it.
         let (mut editor, _) = locked_page();
         let id = must(editor.document().shapes().next(), "shape").0;
-        // The outline is under the finger whatever the fill is.
-        let edge = Vec2::new(300.0, 350.0);
-        let locked = must(CanvasMenu::open(&editor, edge).locked, "locked shape");
+        let locked = must(CanvasMenu::open(&editor, EDGE).locked, "locked shape");
         assert_eq!((locked.id, locked.image), (id, false));
         assert_eq!(CanvasMenu::open(&editor, EMPTY).locked, None);
 
@@ -109,7 +111,7 @@ mod tests {
         editor.handle(InputEvent::PointerMove { pos, mods });
         editor.handle(pointer(pos, false));
         assert_eq!(editor.document().len(), 3);
-        assert_eq!(CanvasMenu::open(&editor, edge).locked, None);
+        assert_eq!(CanvasMenu::open(&editor, EDGE).locked, None);
 
         // A locked image has its own words; a free one has no row.
         let (mut editor, id) = editor_with_image();
@@ -129,10 +131,9 @@ mod tests {
         use CanvasMenuItem::{InsertImage, Paste, SelectAll, UnlockImage, UnlockShape};
 
         let (editor, _) = locked_page();
-        let edge = Vec2::new(300.0, 350.0);
         let usual = [Paste, SelectAll, InsertImage];
         assert_eq!(CanvasMenu::open(&editor, EMPTY).items(), usual);
-        let on_shape = CanvasMenu::open(&editor, edge).items();
+        let on_shape = CanvasMenu::open(&editor, EDGE).items();
         assert_eq!(on_shape, [UnlockShape, Paste, SelectAll, InsertImage]);
         for (item, label, icon) in [
             (UnlockShape, "Unlock this shape", Icon::Unlock),
@@ -210,7 +211,7 @@ mod tests {
             let safe = safe_rect(view, insets);
             for x in [0.0, 0.3, 0.5, 1.0] {
                 for y in [0.0, 0.4, 0.8, 1.0] {
-                    let mut menu = CanvasMenu::open(&editor, Vec2::new(300.0, 350.0));
+                    let mut menu = CanvasMenu::open(&editor, EDGE);
                     menu.at = Vec2::new(view.x * x, view.y * y);
                     let found = layout(&menu, safe);
                     assert!(inside(safe, found.frame), "{:?}: {found:?}", menu.at);
@@ -250,8 +251,11 @@ mod tests {
         let outside = pointer(Vec2::new(200.0, 700.0), true);
         let taken = handle(&mut editor, &mut shell, &outside, &mut effects);
         assert_eq!((taken, shell.canvas_menu), (Some(true), None));
-        assert_eq!((editor.document().len(), editor.tool()), (before, Tool::Pen));
-        assert!(!editor.is_gesture_active());
+        assert_eq!(
+            (editor.document().len(), editor.tool()),
+            (before, Tool::Pen)
+        );
+        assert!(editor.active_gesture().is_none());
         // With no menu the event is for others.
         let taken = handle(&mut editor, &mut shell, &outside, &mut effects);
         assert_eq!(taken, None);
@@ -284,7 +288,22 @@ mod tests {
 
         // What the shell has open.
         let menu = CanvasMenu::open(&editor, EMPTY);
-        let open: [(&str, &dyn Fn(&mut TabletShell)); 5] = [
+        let doc = PdfRequests::new()
+            .begin_open()
+            .unwrap_or_else(|err| panic!("document: {err}"));
+        let open: [(&str, &dyn Fn(&mut TabletShell)); 7] = [
+            ("pages", &|shell| {
+                let (insets, hand) = (shell.insets, shell.ui.handedness);
+                shell.pages = Some(PagesPanel::open(&editor, VIEW, insets, hand));
+            }),
+            ("chooser", &|shell| {
+                let info = PdfInfo {
+                    name: "Lista.pdf".to_owned(),
+                    pages: Vec::new(),
+                };
+                let chooser = PdfChooser::new(doc, info, PdfEntry::Drawings);
+                shell.pdf = PdfFlow::Choosing(chooser);
+            }),
             ("menu", &|shell| shell.canvas_menu = Some(menu)),
             ("popover", &|shell| shell.ui.popover = ActivePopover::Insert),
             ("settings", &|shell| shell.settings_open = true),
@@ -295,6 +314,7 @@ mod tests {
                 shell.renaming = Some(RenameField {
                     path: PathBuf::from("A.draw"),
                     text: "A".to_owned(),
+                    error: None,
                 });
             }),
         ];
@@ -303,6 +323,27 @@ mod tests {
             set(&mut shell);
             assert!(!may_open(&editor, &shell, EMPTY, false), "{name}");
         }
+
+        // The palette and the shortcut sheet.
+        let palette = InputEvent::KeyDown {
+            key: Key::P,
+            mods: Modifiers {
+                shift: true,
+                ctrl: true,
+                alt: false,
+            },
+        };
+        let sheet = InputEvent::Char {
+            ch: '?',
+            mods: Modifiers::NONE,
+        };
+        for event in [palette, sheet] {
+            let (mut editor, shell) = page(&[]);
+            editor.handle(event);
+            assert!(editor.palette().is_some() || editor.sheet().is_some());
+            assert!(!may_open(&editor, &shell, EMPTY, false), "palette or sheet");
+        }
+
         let (image, _) = editor_with_image();
         let mut cropping = TabletShell::new(true);
         cropping.crop = CropEdit::open(&image);
