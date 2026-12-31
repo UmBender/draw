@@ -1,7 +1,7 @@
 ---
 id: T266
 title: Gesture guide
-status: in-progress
+status: review
 wave: 136
 branch: task/T266-gesture-guide
 depends_on: [T263, T260]
@@ -164,7 +164,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &GuideLayout);
 - [x] models — `feat(T266): …`
 - [x] behaviour — `feat(T266): …`
 - [x] quality — `chore(T266): …`
-- [ ] docs — `docs(T266): …`
+- [x] docs — `docs(T266): …`
 
 ## Learning path
 
@@ -181,3 +181,4 @@ No tutorial: the panel repeats the pattern of the settings (T260).
 - 2026-12-31 — Behaviour. Test fixed: `menu_has_no_save_button` still counted eight rows (nine with *Try again*); AC-1 makes it nine (ten).
 - 2026-12-31 — UNATTENDED CHOICE: four texts were wider than their column (up to 336 px; columns are 300 to 316), so AC-1's "every word fits its column" could not hold with them. Shortened in the table and in `guide_lists_every_gesture`; the fit assertion and the panel sizes did not change. Before: `With the pen tool, makes a clean shape`, `With the pen tool, erases what it covers`, `Opens a menu: paste, select all, image`, `Options of the pen, eraser and shapes`.
 - 2026-12-31 — Quality. `scripts/check.sh` green. Lint fixes in the tests, no input or assertion changed: a binding renamed (`same` → `coincides`) and `too_many_lines` expected on `guide_scrolls_with_the_finger`. In the layout, the width is capped in a form clippy accepts, with the same result.
+- 2026-12-31 — Docs. Feature note [[Touch interface]] updated; no limit of it is removed. No tutorial. `scripts/check.sh` and `scripts/android.sh check` green. To check on the tablet: read the guide and try each row.
