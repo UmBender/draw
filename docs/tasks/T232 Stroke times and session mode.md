@@ -137,7 +137,7 @@ the manifest, the options and `--help`. Part 2: the desk, the store, the PDF des
 - [x] models — `feat(T232): …`
 - [x] behaviour, part 1 — `feat(T232): …`
 - [x] behaviour, part 2 — `feat(T232): …`
-- [ ] quality — `chore(T232): …`
+- [x] quality — `chore(T232): …`
 - [ ] docs — `docs(T232): …`
 
 ## Learning path
@@ -165,3 +165,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Behaviour, part 1. Its tests are green: `draw-core` (editor), `draw-sys`, the options, `--help` and `tests/android.rs`. For Android, `scripts/android.sh check -p draw-sys` and `gradle -p packaging/android :app:compileDebugJavaWithJavac` pass. The whole `scripts/android.sh check` and `build` were not run: they deny warnings, and the types of part 2 are still unused. Run both after part 2. Nothing was tried on a device.
 - 2026-12-30 — Behaviour, part 2. All tests of the workspace are green. Two files more than *Files owned*: `src/shell/incoming.rs` (received files wait while a page is lent; two helpers are shared) and `site/src/configuration.md` (`configuration_page_documents_every_help_flag` asks for each flag of `--help`).
 - 2026-12-30 — Left for quality: clippy, `scripts/check.sh`, `scripts/android.sh check` and `build`, and the measure of AC-5.
+- 2026-12-31 — Quality. `scripts/check.sh` is green, and `scripts/android.sh check` and `build` pass. Clippy asked for small changes in the shell and in three tests, whose checks are the same.
+- 2026-12-31 — Measure of AC-5, by the new ignored test `perf_page_turn_from_1000_strokes_is_under_16ms` (1,000 strokes of 60 points, debug build on the PC, an upper bound): the desk adds 46 µs to the turn that changes the page (max 80 µs), so the budget of 16 ms holds. The later turn that takes the picture is 440 ms in that debug build, without the time of the GPU. The loop waits for that turn, so a pen that goes down in it is late.
+- 2026-12-31 — Not measured: the release build, because `cargo test --release --lib` stopped here while compiling `draw`, without an error (probably the memory cap of the batch), and the tablet. For the owner: run `cargo test --release --lib perf_page_turn -- --ignored --nocapture`, and write right after a page turn from a full page on the tablet.

@@ -687,7 +687,11 @@ impl PdfDesk {
             }
             PdfEvent::OpenCancelled { doc } if *doc == lending => "it was closed".to_owned(),
             PdfEvent::OpenFailed { doc, failure } if *doc == lending => failure.to_string(),
-            _ => return false,
+            PdfEvent::Opened { .. }
+            | PdfEvent::OpenCancelled { .. }
+            | PdfEvent::OpenFailed { .. }
+            | PdfEvent::PageReady { .. }
+            | PdfEvent::PageFailed { .. } => return false,
         };
         self.end_lending(platform, shell, Err(failure));
         true

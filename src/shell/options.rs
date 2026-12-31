@@ -282,27 +282,16 @@ fn read(args: &[OsString]) -> Result<Options, String> {
             None => (flag, None),
         };
         match name {
-            "frame-times" | "skip-preflight" => {
+            "frame-times" | "skip-preflight" | "detach" | "tablet-ui" => {
                 if inline.is_some() {
                     return Err(format!("`--{name}` takes no value"));
                 }
-                if name == "frame-times" {
-                    options.frame_times = true;
-                } else {
-                    options.skip_preflight = true;
+                match name {
+                    "frame-times" => options.frame_times = true,
+                    "skip-preflight" => options.skip_preflight = true,
+                    "detach" => options.detach = true,
+                    _ => options.tablet_ui = true,
                 }
-            }
-            "detach" => {
-                if inline.is_some() {
-                    return Err("`--detach` takes no value".to_owned());
-                }
-                options.detach = true;
-            }
-            "tablet-ui" => {
-                if inline.is_some() {
-                    return Err("`--tablet-ui` takes no value".to_owned());
-                }
-                options.tablet_ui = true;
             }
             "recover" => {
                 rest.push(OsString::from("--recover"));
@@ -354,17 +343,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
             "`--trace-export` takes a dump file and an output file and nothing else".to_owned(),
         );
     }
-    options.session = session.message()?;
-    if options.session.is_some() {
-        if !rest.is_empty() || options.background.is_some() || options.snapshot.is_some() {
-            return Err(
-                "`--session` opens its own drawing: it takes no file, `--recover`, \
-                 `--background` or `--snapshot`"
-                    .to_owned(),
-            );
-        }
-        options.tablet_ui = true;
-    }
+    session.start(&mut options, &rest)?;
     options.launch = Launch::from_args(rest.iter().cloned());
     options.file = crate::shell::file::path_from_args(rest);
     if options.background.is_some()
@@ -398,6 +377,24 @@ impl SessionFlags {
             "session-document" => self.document = Some(PathBuf::from(value)),
             _ => self.picture = Some(PathBuf::from(value)),
         }
+        Ok(())
+    }
+
+    /// Puts the message in `options`, with the tablet interface, or says why
+    /// it does not go with them or with the words in `rest`.
+    fn start(self, options: &mut Options, rest: &[OsString]) -> Result<(), String> {
+        options.session = self.message()?;
+        if options.session.is_none() {
+            return Ok(());
+        }
+        if !rest.is_empty() || options.background.is_some() || options.snapshot.is_some() {
+            return Err(
+                "`--session` opens its own drawing: it takes no file, `--recover`, \
+                 `--background` or `--snapshot`"
+                    .to_owned(),
+            );
+        }
+        options.tablet_ui = true;
         Ok(())
     }
 

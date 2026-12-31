@@ -1211,11 +1211,15 @@ fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
     desks: &mut Desks,
-    shell: &mut TabletShell,
+    input: &mut InputState,
     store: &mut Option<DrawingStore>,
     editor: &mut Editor,
     frame: &mut CachedFrame<G>,
 ) -> bool {
+    if std::mem::take(&mut input.pause_asked) {
+        desks.session.pause();
+    }
+    let shell = &mut input.tablet_shell;
     let mut dirty = serve_drawings(shell, store, editor);
     dirty |= desks.pdf.step(
         platform,
@@ -1340,14 +1344,11 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut input.tablet_shell,
         );
         poll_exports(&mut platform, &mut input.tablet_shell);
-        if std::mem::take(&mut input.pause_asked) {
-            desks.session.pause();
-        }
         gathered.dirty |= serve_drawings_and_pdf(
             &mut platform,
             &mut ctx,
             &mut desks,
-            &mut input.tablet_shell,
+            &mut input,
             &mut store,
             &mut editor,
             &mut frame,

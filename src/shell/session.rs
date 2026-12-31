@@ -334,11 +334,12 @@ impl SessionDesk {
             return false;
         }
         let doc = editor.document();
-        let about = doc.shapes().find_map(|(id, shape)| match shape {
-            Shape::Text { text, .. } if running.pictures.contains_key(text) => {
-                doc.is_locked(id).then(|| text.clone())
-            }
-            _ => None,
+        let about = doc.shapes().find_map(|(id, shape)| {
+            let Shape::Text { text, .. } = shape else {
+                return None;
+            };
+            let is_heading = running.pictures.contains_key(text) && doc.is_locked(id);
+            is_heading.then(|| text.clone())
         });
         let new = Shown { page, about, seen };
         let old = std::mem::replace(&mut running.shown, new);
@@ -606,7 +607,7 @@ impl SessionDesk {
                 }
                 Stage::Copying(copies)
             }
-            stage => stage,
+            stage @ (Stage::Making(_) | Stage::Copying(_)) => stage,
         };
         if let Stage::Copying(copies) = &mut writing.stage {
             while let Some(AddressResult { id, result }) = turn.platform.poll_address() {
@@ -768,6 +769,7 @@ mod tests {
     use super::{MAX_PICTURE_PIXELS, SessionDesk, picture_size};
     use crate::core::background::BackgroundImage;
     use crate::core::command::{Command, PageAction, Tool};
+    use crate::core::document::Document;
     use crate::core::editor::{Editor, PAGE_LIMIT};
     use crate::core::geom::{Aabb, Vec2};
     use crate::core::input::{InputEvent, Modifiers, PointerButton};
@@ -1197,7 +1199,7 @@ mod tests {
         fn page_of_pdf(&mut self, works: bool) -> PdfPageRequest {
             let request = must(self.platform.pdf.next_page(), "request").request;
             let path = self.root.join("page.png");
-            let png = encode_png(60, 85, &[200; 60 * 85 * 4]).unwrap_or_else(|e| panic!("{e}"));
+            let png = encode_png(60, 85, &vec![200; 60 * 85 * 4]).unwrap_or_else(|e| panic!("{e}"));
             write_file(&path, &png);
             let page = if works {
                 Ok(path)
@@ -1652,7 +1654,7 @@ mod tests {
             // Assert: said once, and not tried again before the next write.
             assert!(rig.failed(), "{way}");
             assert_eq!(rig.pages("1"), (1, 2, Some(0)), "{way}");
-            assert_eq!(rig.editor.page_document(0).map(|doc| doc.len()), Some(2));
+            assert_eq!(rig.editor.page_document(0).map(Document::len), Some(2));
             rig.written();
             rig.wait();
             assert!(rig.written().is_empty(), "{way}");
@@ -1667,7 +1669,7 @@ mod tests {
             // Assert: the picture that failed goes with the others.
             let mut names = rig.written_names();
             if way == "no folder" {
-                assert!(names.is_empty());
+                assert_eq!(names, Vec::<String>::new());
                 names = ["document", "picture-1", "picture-2"]
                     .into_iter()
                     .filter(|name| folder.join(name).exists())
@@ -1712,6 +1714,67 @@ mod tests {
         rig.drain();
         assert_eq!(rig.read_backs(), 1, "one page was left");
         assert_eq!(rig.written_names(), ["document", "picture-1"]);
+    }
+
+    /// T232 AC-5: what the desk adds to the turn that leaves a full page, and
+    /// to the later one that takes its picture. The GPU only records here, so
+    /// its own time is not in the second number. A debug build is slower, so
+    /// its times are an upper bound.
+    #[test]
+    #[ignore = "perf: run with `cargo test --release -- --ignored perf`"]
+    fn perf_page_turn_from_1000_strokes_is_under_16ms() {
+        const RUNS: usize = 21;
+
+        // Arrange
+        let mut rig = Rig::new("perf-turn");
+        rig.send(question("a", "1"));
+        rig.editor.apply(Command::SetTool(Tool::Pen));
+        for stroke in 0..1_000_u16 {
+            let (x, y) = (f32::from(stroke % 25) * 48.0, f32::from(stroke / 25) * 18.0);
+            rig.editor.handle(event("down", x, y));
+            for step in 1..60_u8 {
+                let along = f32::from(step);
+                rig.editor.handle(event(
+                    "move",
+                    x + along * 0.7,
+                    y + (along * 0.4).sin() * 7.0,
+                ));
+            }
+            rig.editor.handle(event("up", x + 42.0, y));
+        }
+        assert_eq!(rig.editor.document().len(), 1_001);
+        rig.drain();
+
+        // Act
+        let (mut turns, mut pictures) = (Vec::new(), Vec::new());
+        for _ in 0..RUNS {
+            rig.ctx.gpu_mut().take_calls();
+            let started = Instant::now();
+            rig.send(question("a", "2"));
+            turns.push(started.elapsed());
+            assert_eq!(rig.read_backs(), 0);
+            let started = Instant::now();
+            rig.step();
+            pictures.push(started.elapsed());
+            assert_eq!(rig.read_backs(), 1);
+            rig.drain();
+            rig.send(question("a", "1"));
+            rig.drain();
+        }
+
+        // Assert
+        turns.sort_unstable();
+        pictures.sort_unstable();
+        let (turn, picture) = (turns[RUNS / 2], pictures[RUNS / 2]);
+        eprintln!(
+            "perf: page turn: median {turn:?}, max {:?}",
+            turns[RUNS - 1]
+        );
+        eprintln!(
+            "perf: picture turn, no GPU: median {picture:?}, max {:?}",
+            pictures[RUNS - 1]
+        );
+        assert!(turn < Duration::from_millis(16), "{turn:?}");
     }
 
     /// T232 AC-5.
