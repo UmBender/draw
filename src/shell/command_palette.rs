@@ -337,6 +337,7 @@ impl Default for TouchPaletteState {
 impl TouchPaletteState {
     /// Resets scroll offset and active drag tracking when reopening the palette.
     pub fn reset(&mut self) {
+        self.searching = false;
         self.scroll_px = 0.0;
         self.dragging = false;
         self.pointer_down = None;
@@ -415,18 +416,27 @@ const TOUCH_PANEL_MAX_HEIGHT_DP: f32 = 680.0;
 const TOUCH_PANEL_MARGIN_DP: f32 = 8.0;
 /// Inner padding of the touch command palette in dp.
 const TOUCH_PANEL_PAD_DP: f32 = 12.0;
+/// Text size of a group heading in the touch command palette.
+const TOUCH_HEADING_TEXT_PX: u16 = 14;
 /// Height of the query header inside the touch command palette in dp.
-const TOUCH_HEADER_DP: f32 = 48.0;
+const TOUCH_HEADER_DP: f32 = MIN_TARGET_DP;
 
 /// Safe insets that also end above the soft keyboard of height `ime_bottom_dp`.
 #[must_use]
 pub fn above_keyboard(insets: SafeInsets, ime_bottom_dp: u16) -> SafeInsets {
-    todo!("T265: {insets:?} {ime_bottom_dp}")
+    SafeInsets {
+        bottom: insets.bottom.max(f32::from(ime_bottom_dp)),
+        ..insets
+    }
 }
 
 /// Text of the search field: the hint until it is used, else the query.
 fn search_label(query: &str, searching: bool) -> String {
-    todo!("T265: {query} {searching}")
+    if query.is_empty() && !searching {
+        "Search commands".to_owned()
+    } else {
+        format!("{query}_")
+    }
 }
 
 /// Computes the touch command palette layout clamped strictly inside
@@ -479,42 +489,67 @@ pub fn touch_layout(
         .map(|&(command, description)| (None, command, description));
     let filtered: Vec<_> = keymap.chain(pages).collect();
     let total_rows = filtered.len();
-    let content_height = total_rows as f32 * TOUCH_ROW_DP;
-    let max_scroll = (content_height - list_clip.height()).max(0.0);
+
+    // Unscrolled positions first: the scroll is clamped to their height.
+    let line = |top: f32, height: f32| {
+        Aabb::from_corners(
+            Vec2::new(list_clip.min.x, top),
+            Vec2::new(list_clip.max.x, top + height),
+        )
+    };
+    let mut bottom = list_clip.min.y;
+    let mut headings = Vec::new();
+    let mut rows = Vec::new();
+    for category in PaletteCategory::ALL {
+        let mut group = filtered
+            .iter()
+            .filter(|(_, command, _)| category.matches(*command))
+            .peekable();
+        if group.peek().is_none() {
+            continue;
+        }
+        headings.push(TouchPaletteHeading {
+            category,
+            rect: line(bottom, TOUCH_HEADING_DP),
+        });
+        bottom += TOUCH_HEADING_DP;
+        for &(chord, command, description) in group {
+            rows.push(TouchPaletteRow {
+                command,
+                description,
+                chord: chord.filter(|_| state.keyboard_attached),
+                rect: line(bottom, TOUCH_ROW_DP),
+            });
+            bottom += TOUCH_ROW_DP;
+        }
+    }
+
+    let max_scroll = (bottom - list_clip.max.y).max(0.0);
     let scroll = if state.scroll_px.is_finite() {
         state.scroll_px.clamp(0.0, max_scroll)
     } else {
         0.0
     };
-
-    let mut rows = Vec::new();
-    for (idx, (chord, command, description)) in filtered.into_iter().enumerate() {
-        let row_top = list_clip.min.y + idx as f32 * TOUCH_ROW_DP - scroll;
-        let row_bottom = row_top + TOUCH_ROW_DP;
-        if row_bottom <= list_clip.min.y || row_top >= list_clip.max.y {
-            continue;
-        }
-        let rect = Aabb::from_corners(
-            Vec2::new(list_clip.min.x, row_top),
-            Vec2::new(list_clip.max.x, row_bottom),
-        );
-        rows.push(TouchPaletteRow {
-            command,
-            description,
-            chord,
-            rect,
-        });
-    }
+    let scrolled_into_view = |rect: &mut Aabb| {
+        rect.min.y -= scroll;
+        rect.max.y -= scroll;
+        rect.max.y > list_clip.min.y && rect.min.y < list_clip.max.y
+    };
+    headings.retain_mut(|heading| scrolled_into_view(&mut heading.rect));
+    rows.retain_mut(|row| scrolled_into_view(&mut row.rect));
 
     TouchPaletteLayout {
         panel,
         search,
         list_clip,
-        headings: Vec::new(),
+        headings,
         rows,
         total_rows,
         max_scroll,
-        highlighted: None,
+        highlighted: palette
+            .highlighted()
+            .filter(|_| state.keyboard_attached)
+            .map(|(_, command, _)| command),
     }
 }
 
@@ -535,6 +570,13 @@ fn route_touch_palette_down(
         state.dragging = false;
         state.pressed_command = None;
         return TouchPaletteRoute::Dismiss;
+    }
+    if layout.search.contains(pos) {
+        state.pointer_down = None;
+        state.dragging = false;
+        state.pressed_command = None;
+        state.searching = true;
+        return TouchPaletteRoute::Search;
     }
     if layout.list_clip.contains(pos) {
         let hit_cmd = layout
@@ -738,35 +780,57 @@ pub fn draw_touch<G: Gpu>(
     );
     ui_shapes::ring(ctx, layout.panel, TOUCH_PANEL_RADIUS_DP, 1.5, accent);
 
-    let header_x = layout.panel.min.x + TOUCH_PANEL_PAD_DP;
-    let header_y = layout.panel.min.y + TOUCH_PANEL_PAD_DP;
-    let header_w = (layout.panel.width() - 2.0 * TOUCH_PANEL_PAD_DP).max(0.0);
-    let search_rect = Aabb::from_corners(
-        Vec2::new(header_x, header_y),
-        Vec2::new(header_x + header_w, header_y + TOUCH_HEADER_DP),
+    ui_shapes::fill(ctx, layout.search, TOUCH_CONTROL_RADIUS_DP, key_fill);
+    let search_ring = if state.searching { accent } else { edge };
+    ui_shapes::ring(
+        ctx,
+        layout.search,
+        TOUCH_CONTROL_RADIUS_DP,
+        1.0,
+        search_ring,
     );
-    ui_shapes::fill(ctx, search_rect, TOUCH_CONTROL_RADIUS_DP, key_fill);
-    ui_shapes::ring(ctx, search_rect, TOUCH_CONTROL_RADIUS_DP, 1.0, edge);
 
-    let (query_label, query_color) = if palette.query().is_empty() {
-        ("Filter commands...".to_owned(), dim)
+    let query_color = if palette.query().is_empty() && !state.searching {
+        dim
     } else {
-        (format!("> {}_", palette.query()), bright)
+        bright
     };
+    let query_label = search_label(palette.query(), state.searching);
     let query_size = ui_text::measure(&query_label, TEXT_PX);
     ctx.draw_menu_label(
         &query_label,
-        search_rect.min.x + PAD_PX,
-        search_rect.center().y + query_size.offset_y * 0.5,
+        layout.search.min.x + PAD_PX,
+        layout.search.center().y + query_size.offset_y * 0.5,
         TEXT_PX,
         query_color,
     );
 
-    let selected_command = palette
-        .rows()
-        .nth(palette.selected())
-        .map(|(_, cmd, _)| cmd);
-    draw_touch_rows(ctx, &layout.rows, layout.list_clip, selected_command);
+    draw_touch_rows(ctx, &layout.rows, layout.list_clip, layout.highlighted);
+    draw_touch_headings(ctx, &layout.headings, layout.list_clip);
+}
+
+/// Draws the group headings whose centre is inside `list_clip`.
+fn draw_touch_headings<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    headings: &[TouchPaletteHeading],
+    list_clip: Aabb,
+) {
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    for heading in headings {
+        let center_y = heading.rect.center().y;
+        if center_y < list_clip.min.y || center_y > list_clip.max.y {
+            continue;
+        }
+        let label = heading.category.label();
+        let size = ui_text::measure(label, TOUCH_HEADING_TEXT_PX);
+        ctx.draw_menu_label(
+            label,
+            heading.rect.min.x + PAD_PX,
+            center_y + size.offset_y * 0.5,
+            TOUCH_HEADING_TEXT_PX,
+            dim,
+        );
+    }
 }
 
 #[cfg(test)]

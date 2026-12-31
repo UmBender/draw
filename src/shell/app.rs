@@ -1022,6 +1022,9 @@ fn sync_insets<P: Platform>(platform: &mut P, shell: &mut TabletShell) -> bool {
         let ime_bottom = ime_bottom_dp(platform.ime_inset_bottom_dp());
         changed |= shell.ui.ime_bottom_dp != ime_bottom;
         shell.ui.ime_bottom_dp = ime_bottom;
+        let attached = platform.has_hardware_keyboard();
+        changed |= shell.palette.keyboard_attached != attached;
+        shell.palette.keyboard_attached = attached;
     }
     changed
 }
@@ -2915,7 +2918,7 @@ fn dispatch_touch_palette(
     };
     let route = command_palette::route_touch_palette(
         editor.viewport(),
-        shell.insets,
+        command_palette::above_keyboard(shell.insets, shell.ui.ime_bottom_dp),
         palette,
         &mut shell.palette,
         event.clone(),
@@ -2926,27 +2929,42 @@ fn dispatch_touch_palette(
     };
     match route {
         TouchPaletteRoute::Ignored => {
-            // Enter runs the highlighted row inside the editor.
-            let clears = matches!(
+            let enter = matches!(
                 event,
                 InputEvent::KeyDown {
                     key: Key::Enter,
                     ..
                 }
-            ) && palette
+            );
+            // The search key of the soft keyboard only closes it: the
+            // highlighted row does not show with no keyboard attached.
+            if enter && shell.palette.searching && !shell.palette.keyboard_attached {
+                shell.palette.searching = false;
+                return true;
+            }
+            // Enter runs the highlighted row inside the editor.
+            let clears = enter && palette
                 .rows()
                 .nth(palette.selected())
                 .is_some_and(|(_, command, _)| command == crate::core::command::Command::ClearAll);
+            let query = palette.query().to_owned();
             let before = editor.document_revision();
             let dirty = step_editor(editor, event, effects);
             if clears {
                 say_if_cleared(editor, shell, before);
             }
+            if editor.palette().is_some_and(|list| list.query() != query) {
+                shell.palette.scroll_px = 0.0;
+            }
             dirty
         }
         TouchPaletteRoute::Swallow => false,
         TouchPaletteRoute::Redraw => true,
-        TouchPaletteRoute::Search => todo!("T265: open the keyboard of the search field"),
+        TouchPaletteRoute::Search => {
+            // As a tap on the canvas: the keyboard is asked for again.
+            shell.canvas_pressed = true;
+            true
+        }
         TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
         TouchPaletteRoute::Apply(cmd) => {
             let mut dirty = step_editor(editor, dismiss_palette, effects);
@@ -3548,9 +3566,16 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
     let tapped = std::mem::take(&mut state.tablet_shell.canvas_pressed);
     let was_editing = state.ime_sync.editing;
     let renaming = state.tablet_shell.drawings.as_ref();
-    let editing = editor.text_edit().is_some()
+    let typing = editor.text_edit().is_some()
         || renaming.is_some_and(|s| s.rename.is_some())
         || state.tablet_shell.renaming.is_some();
+    // The list covers what is under it, an open text included.
+    let editing = if editor.palette().is_some() {
+        state.tablet_shell.palette.searching
+    } else {
+        state.tablet_shell.palette.searching = false;
+        typing
+    };
     if let Some(visible) = state.ime_sync.step(editing, tapped) {
         platform.set_ime_visible(visible);
     }
@@ -4309,7 +4334,7 @@ fn draw_tablet_chrome<G: Gpu>(
             ctx,
             palette,
             viewport,
-            tablet_shell.insets,
+            command_palette::above_keyboard(tablet_shell.insets, tablet_shell.ui.ime_bottom_dp),
             &tablet_shell.palette,
         );
     }

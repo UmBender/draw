@@ -83,6 +83,8 @@ pub struct ImeState {
     inset_px: i32,
     /// Whether the next text or deletion replaces selected text (T282).
     selecting: bool,
+    /// Whether a hardware keyboard is attached.
+    hardware_keyboard: bool,
 }
 
 impl ImeState {
@@ -107,7 +109,7 @@ impl ImeState {
     /// [`ImeEvent::HardwareKeyboard`].
     #[must_use]
     pub fn hardware_keyboard(&self) -> bool {
-        todo!("T265: keep the state of the hardware keyboard")
+        self.hardware_keyboard
     }
 
     /// Forgets the composition, so the next event starts a new one.
@@ -127,10 +129,15 @@ impl ImeState {
     }
 
     /// Decodes one keyboard event into the [`RawEvent`]s that reproduce it.
-    /// Only [`ImeEvent::Inset`] has an effect while the keyboard is hidden.
+    /// Only [`ImeEvent::Inset`] and [`ImeEvent::HardwareKeyboard`] have an
+    /// effect while the keyboard is hidden.
     pub fn apply(&mut self, event: ImeEvent, out: &mut Vec<RawEvent>) {
         if let ImeEvent::Inset { bottom_px } = event {
             self.inset_px = bottom_px.max(0);
+            return;
+        }
+        if let ImeEvent::HardwareKeyboard { attached } = event {
+            self.hardware_keyboard = attached;
             return;
         }
         if !self.visible {

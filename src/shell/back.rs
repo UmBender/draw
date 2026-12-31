@@ -99,6 +99,8 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
         } else {
             BackLayer::Menu
         }
+    } else if editor.palette().is_some() && shell.palette.searching && shell.ui.ime_bottom_dp > 0 {
+        BackLayer::Search
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
@@ -161,7 +163,7 @@ pub fn back(
             }
         }
         BackLayer::SubMenu => shell.ui.selection_popover = SelectionSubPopover::None,
-        BackLayer::Search => todo!("T265: close the keyboard of the search field"),
+        BackLayer::Search => shell.palette.searching = false,
         BackLayer::Menu if shell.drawings.is_some() => {
             if let Some(screen) = &mut shell.drawings {
                 screen.close_top();
