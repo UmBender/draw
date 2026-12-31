@@ -4829,13 +4829,12 @@ pub fn dispatch_touch_actions(
             TouchAction::Command(cmd) => {
                 editor.apply(*cmd);
             }
-            // Notices are result messages, said by the app (T241).
-            TouchAction::Notice(_) => {}
+            // Notices are result messages, said by the app (T241). The replayed
+            // gestures hold no finger still, so none opens the menu (T263).
+            TouchAction::Notice(_) | TouchAction::OpenCanvasMenu { .. } => {}
             TouchAction::ShapeRecognizedFeedback { pos } => {
                 overlay.trigger_pulse(*pos, now);
             }
-            // The replayed gestures hold no finger still (T263).
-            TouchAction::OpenCanvasMenu { .. } => {}
         }
     }
 }
