@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use draw_core::machine::Effect;
 use draw_sys::android::clipboard::{ClipInfo, ClipKind};
-use draw_sys::android::images::{ImageOutcome, ImageSource};
+use draw_sys::android::images::{ImageOutcome, ImageRequestError, ImageSource};
+use draw_sys::android::incoming::IncomingFile;
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::Platform;
 
@@ -233,7 +234,7 @@ pub fn is_empty_page(editor: &Editor) -> bool {
 const fn what(source: ImageSource) -> &'static str {
     match source {
         ImageSource::Photos | ImageSource::Camera => "photo",
-        ImageSource::File | ImageSource::Clipboard => "image",
+        ImageSource::File | ImageSource::Clipboard | ImageSource::Received => "image",
     }
 }
 
@@ -302,6 +303,8 @@ pub struct ImageDesk {
     picker: ImagePicker,
     /// Read images that wait for their place.
     waiting: VecDeque<(ImageSource, BackgroundImage)>,
+    /// The image of another app that waits for its new drawing (T264).
+    received: Option<BackgroundImage>,
 }
 
 impl ImageDesk {
@@ -311,7 +314,28 @@ impl ImageDesk {
         Self {
             picker: ImagePicker::new(files_dir),
             waiting: VecDeque::new(),
+            received: None,
         }
+    }
+
+    /// Asks for the image of another app. It does not go to the open page:
+    /// [`ImageDesk::take_received`] gives it when it is read.
+    ///
+    /// # Errors
+    /// The reason the request did not start; with [`ImageRequestError::Busy`]
+    /// `file` is still there.
+    pub fn open_file<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        file: &IncomingFile,
+    ) -> Result<(), ImageRequestError> {
+        let _ = platform;
+        todo!("T264: ask {:?} for {file:?}", self.picker)
+    }
+
+    /// Takes the image of another app, once, when it is read.
+    pub fn take_received(&mut self) -> Option<BackgroundImage> {
+        self.received.take()
     }
 
     /// Takes the request of `shell`, reads the results and places what waits.

@@ -31,6 +31,7 @@ use self::images::{
     ImageOutcome, ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
 };
 use self::ime::{ImeEvent, ImeState};
+use self::incoming::{Incoming, IncomingFile, IncomingFiles};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
 use self::pdf::{
@@ -103,6 +104,8 @@ pub struct AndroidPlatform {
     file_requests: FileRequests,
     pdf_requests: PdfRequests,
     image_requests: ImageRequests,
+    /// Files of other apps that wait for the shell.
+    incoming: IncomingFiles,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -379,6 +382,14 @@ impl AndroidPlatform {
         if self.image_requests.deliver(id, outcome) {
             self.schedule_update();
         }
+    }
+
+    /// Takes a result of `IncomingBridge.java` for the copy
+    /// `cache/incoming/<id>` and wakes the shell. The `text` of a finished copy
+    /// is the type, a line break and the name; else it is the reason. The copy
+    /// of a result that is not taken is removed (ADR-T264-1).
+    pub fn deliver_incoming(&mut self, id: u64, code: i32, text: &str) {
+        todo!("T264: the end {code} of {id} with {text:?}")
     }
 
     /// The folder of the image request `id`; `None` with no storage paths.
@@ -753,6 +764,21 @@ impl Platform for AndroidPlatform {
 
     fn poll_image(&mut self) -> Option<ImageResult> {
         self.image_requests.poll()
+    }
+
+    fn poll_incoming(&mut self) -> Option<Incoming> {
+        self.incoming.poll()
+    }
+
+    fn open_pdf_file(&mut self, file: &IncomingFile) -> Result<PdfId, PdfError> {
+        todo!("T264: move {file:?} to the folder of its document")
+    }
+
+    fn request_image_file(
+        &mut self,
+        file: &IncomingFile,
+    ) -> Result<ImageRequestId, ImageRequestError> {
+        todo!("T264: move {file:?} to the folder of its request")
     }
 }
 

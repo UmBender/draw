@@ -353,6 +353,20 @@ pub fn empty_trash(files_dir: &Path, unix_secs: u64) -> usize {
         .count()
 }
 
+/// Copies the drawing in `file`, which another app gave to draw as `name`,
+/// into `files_dir` under a free name, and gives its new path (T264). `name` is
+/// not trusted: it loses its extension and goes through [`safe_name`]. What is
+/// written is what was checked, so the file is read once.
+///
+/// # Errors
+///
+/// [`DrawingError::NotOpened`] when `file` is empty or no drawing, and
+/// [`DrawingError::Io`] when it cannot be read or written; `files_dir` is then
+/// as it was.
+pub fn import(file: &Path, name: &str, files_dir: &Path) -> Result<PathBuf, DrawingError> {
+    todo!("T264: copy {file:?} as {name:?} into {files_dir:?}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

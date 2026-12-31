@@ -149,7 +149,7 @@ Shell:
 
 - [x] spec — `docs(T264): …`
 - [x] tests — `test(T264): …`
-- [ ] models — `feat(T264): …`
+- [x] models — `feat(T264): …`
 - [ ] behaviour — `feat(T264): …`
 - [ ] quality — `chore(T264): …`
 - [ ] docs — `docs(T264): …`
@@ -177,3 +177,11 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Tests written. Added `app_serves_the_received_files` (tests/android.rs) for the
   wiring of AC-5. The tests also fix two details: `import` drops the extension of the name before
   `safe_name`, and the copy is removed when the open drawing cannot be saved, for every kind.
+- 2026-12-30 — Models: the types and signatures of the spec, with `todo!()` bodies. Only the 19
+  tests of this task fail. `DrawingStore::save_open` is already taken out of `switch`, with no
+  change of behaviour. `crates/draw-sys/src/android/` has the new `ImageSource::Received`.
+  Left for the behaviour: the bodies; `ImageDesk::step` puts a `Received` image in `received` and
+  its failure says "Could not open the image"; `incoming: IncomingDesk` in `Desks`, with its step
+  last in `serve_drawings_and_pdf`; `nativeIncoming`, `openPdfFile` and `convertImage` in the JNI
+  code; `IncomingBridge.java`, `PdfBridge.openFile`, `ImageBridge.convertFile`, `DrawActivity` and
+  the manifest. For the quality step: a few clippy warnings in the new tests.

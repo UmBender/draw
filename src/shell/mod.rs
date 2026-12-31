@@ -23,6 +23,7 @@ pub mod gpu_native;
 pub mod hold;
 pub mod image_edit;
 pub mod image_source;
+pub mod incoming;
 pub mod input_map;
 pub mod insert_menu;
 pub mod message;

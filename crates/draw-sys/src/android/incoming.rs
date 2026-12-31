@@ -1,6 +1,107 @@
 //! Files that other apps hand to draw (ADR-T264-1): what they are, why one
 //! could not be taken, and the queue that gives each of them once.
 
+use std::collections::VecDeque;
+use std::fmt;
+use std::path::PathBuf;
+
+/// The largest file draw takes from another app; `IncomingBridge.java` stops
+/// its copy there.
+pub const MAX_INCOMING_BYTES: u64 = 256 << 20;
+
+/// What a received file is, and so which way it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IncomingKind {
+    /// A PDF, for the page chooser.
+    Pdf,
+    /// An image, for a new drawing.
+    Image,
+    /// Anything else: only the parser of drawings knows whether it is one.
+    Drawing,
+}
+
+impl IncomingKind {
+    /// The kind of a file that starts with `head`. The signature decides; the
+    /// type `mime` that the other app gives counts only when there is none.
+    #[must_use]
+    pub fn of(mime: &str, head: &[u8]) -> Self {
+        todo!("T264: the kind of {mime:?} with {} bytes", head.len())
+    }
+}
+
+/// A file of another app, copied into the cache of draw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingFile {
+    /// What it is.
+    pub kind: IncomingKind,
+    /// The name as the other app gave it: not trusted, so never part of a path
+    /// before `safe_name`.
+    pub name: String,
+    /// The copy.
+    pub path: PathBuf,
+}
+
+/// Why a file of another app could not be taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IncomingFailure {
+    /// The address is not one draw reads, or the other app does not give it.
+    Refused,
+    /// It is larger than [`MAX_INCOMING_BYTES`].
+    TooLarge,
+    /// The storage is full.
+    NoSpace,
+    /// Any other reason, as Android words it.
+    Other(String),
+}
+
+impl IncomingFailure {
+    /// The failure of a code of `IncomingBridge.java`: 1 is refused, 2 too
+    /// large, 3 no space, any other keeps `text`.
+    #[must_use]
+    pub fn from_code(code: i32, text: &str) -> Self {
+        todo!("T264: the failure of code {code} with {text:?}")
+    }
+}
+
+impl fmt::Display for IncomingFailure {
+    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!("T264: the reason of {self:?}")
+    }
+}
+
+impl std::error::Error for IncomingFailure {}
+
+/// How the copy of one file ended.
+pub type Incoming = Result<IncomingFile, IncomingFailure>;
+
+/// The files that wait for the shell, each given once.
+#[derive(Debug, Default)]
+pub struct IncomingFiles {
+    /// The newest id taken; 0 before the first.
+    newest: u64,
+    /// The oldest is in front.
+    waiting: VecDeque<Incoming>,
+}
+
+impl IncomingFiles {
+    /// An empty queue.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes the result of `id`. `false`, and nothing is kept, for 0 and for an
+    /// id that is not above the newest one.
+    pub fn deliver(&mut self, id: u64, incoming: Incoming) -> bool {
+        todo!("T264: {incoming:?} of {id} after {}", self.newest)
+    }
+
+    /// Takes out the oldest result.
+    pub fn poll(&mut self) -> Option<Incoming> {
+        todo!("T264: the first of {:?}", self.waiting)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

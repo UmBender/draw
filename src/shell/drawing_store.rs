@@ -278,13 +278,13 @@ impl DrawingStore {
         }
     }
 
-    /// Saves the open drawing, then opens `to`, or a new blank drawing.
+    /// Finishes an open text and saves the open drawing before another one
+    /// takes its place. A blank drawing with no file has nothing to save.
     ///
     /// # Errors
     ///
-    /// [`DrawingError::NotSaved`] or [`DrawingError::NotOpened`]; the
-    /// editor and the store then keep what they had.
-    pub fn switch(&mut self, editor: &mut Editor, to: Option<&Path>) -> Result<(), DrawingError> {
+    /// [`DrawingError::NotSaved`]; the drawing stays open and unsaved.
+    pub fn save_open(&mut self, editor: &mut Editor) -> Result<(), DrawingError> {
         if editor.text_edit().is_some() {
             editor.handle(InputEvent::KeyDown {
                 key: Key::Escape,
@@ -297,6 +297,17 @@ impl DrawingStore {
         {
             return Err(DrawingError::NotSaved(failure.clone()));
         }
+        Ok(())
+    }
+
+    /// Saves the open drawing, then opens `to`, or a new blank drawing.
+    ///
+    /// # Errors
+    ///
+    /// [`DrawingError::NotSaved`] or [`DrawingError::NotOpened`]; the
+    /// editor and the store then keep what they had.
+    pub fn switch(&mut self, editor: &mut Editor, to: Option<&Path>) -> Result<(), DrawingError> {
+        self.save_open(editor)?;
         if to.is_some() && to == self.path.as_deref() {
             return Ok(());
         }
