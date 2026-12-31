@@ -265,10 +265,12 @@ fn read(outcome: ImageOutcome) -> Option<Result<BackgroundImage, String>> {
     }
 }
 
-/// Puts `image` on the page shown: locked and filling it when the page is empty.
+/// Puts `image` on the page shown: locked and filling it when the page is empty,
+/// else centred at the world point `at`, if there is one (T263).
 pub(super) fn place(
     source: ImageSource,
     image: &BackgroundImage,
+    at: Option<Vec2>,
     shell: &mut TabletShell,
     editor: &mut Editor,
     now: Instant,
@@ -277,6 +279,13 @@ pub(super) fn place(
     let free = free_view(editor.viewport(), shell.insets, shell.ui.dock_edge);
     let bounds = image.bounds();
     let id = image_box(bounds.max - bounds.min, editor.camera(), free, empty)
+        .map(|usual| match at {
+            Some(at) if !empty => {
+                let half = (usual.max - usual.min) * 0.5;
+                Aabb::from_corners(at - half, at + half)
+            }
+            _ => usual,
+        })
         .and_then(|bounds| editor.insert_image(image, bounds, empty));
     match id {
         None => fail(shell, source, "there is no room", now),
@@ -302,7 +311,9 @@ pub struct ImageDesk {
     /// The requests to the system.
     picker: ImagePicker,
     /// Read images that wait for their place.
-    waiting: VecDeque<(ImageSource, BackgroundImage)>,
+    waiting: VecDeque<(ImageSource, BackgroundImage, Option<Vec2>)>,
+    /// The world point of the request in flight (T263).
+    at: Option<Vec2>,
     /// The image of another app that waits for its new drawing (T264).
     received: Option<BackgroundImage>,
 }
@@ -314,6 +325,7 @@ impl ImageDesk {
         Self {
             picker: ImagePicker::new(files_dir),
             waiting: VecDeque::new(),
+            at: None,
             received: None,
         }
     }
@@ -347,18 +359,27 @@ impl ImageDesk {
         now: Instant,
     ) -> bool {
         let mut changed = false;
-        if let Some(source) = shell.image_asked.take()
-            && let Err(error) = self.picker.request(platform, source)
-        {
-            fail(shell, source, &error.to_string(), now);
-            changed = true;
+        if let Some(source) = shell.image_asked.take() {
+            let at = shell.image_at.take();
+            match self.picker.request(platform, source) {
+                Ok(_) => self.at = at,
+                Err(error) => {
+                    fail(shell, source, &error.to_string(), now);
+                    changed = true;
+                }
+            }
         }
         while let Some(result) = self.picker.poll(platform) {
+            let at = if result.source == ImageSource::Clipboard {
+                self.at.take()
+            } else {
+                None
+            };
             match read(result.outcome) {
                 Some(Ok(image)) if result.source == ImageSource::Received => {
                     self.received = Some(image);
                 }
-                Some(Ok(image)) => self.waiting.push_back((result.source, image)),
+                Some(Ok(image)) => self.waiting.push_back((result.source, image, at)),
                 Some(Err(reason)) => {
                     fail(shell, result.source, &reason, now);
                     changed = true;
@@ -371,10 +392,10 @@ impl ImageDesk {
             && shell.crop.is_none()
             && shell.drawings.is_none()
         {
-            let Some((source, image)) = self.waiting.pop_front() else {
+            let Some((source, image, at)) = self.waiting.pop_front() else {
                 break;
             };
-            place(source, &image, shell, editor, now);
+            place(source, &image, at, shell, editor, now);
             changed = true;
         }
         changed
@@ -827,6 +848,51 @@ mod tests {
         rig.deliver(ImageSource::Clipboard, failed);
         let text = format!("Could not paste the image: {}", ImageFailure::NoCamera);
         assert_eq!(rig.failure(), text);
+    }
+
+    /// T263 AC-3.
+    #[test]
+    fn pasted_image_is_centred_at_the_finger() {
+        let finger = Vec2::new(420.0, 380.0);
+        let bytes = png(40, 10);
+
+        // Arrange: where the image goes without a point.
+        let mut plain = Rig::used("at-plain");
+        assert!(plain.pick(ImageSource::Clipboard, &bytes));
+        let (_, usual) = plain.image();
+
+        // Act: a page with content.
+        let mut rig = Rig::used("at-used");
+        rig.shell.image_at = Some(rig.editor.camera().screen_to_world(finger));
+        assert!(rig.pick(ImageSource::Clipboard, &bytes));
+
+        // Assert: the same size, around the finger, selected and free.
+        let (id, bounds) = rig.image();
+        let half = (usual.max - usual.min) * 0.5;
+        assert_near(bounds, Aabb::from_corners(finger - half, finger + half));
+        assert!(!rig.is_locked(id));
+        assert_eq!(rig.editor.selection(), [id]);
+        assert_eq!(rig.shell.image_at, None, "used once");
+
+        // Act / Assert: the next one goes to the usual place.
+        assert!(rig.pick(ImageSource::Clipboard, &bytes));
+        assert_near(rig.image().1, usual);
+
+        // Act / Assert: a request that fails does not leave its point behind.
+        rig.shell.image_at = Some(Vec2::ZERO);
+        let failed = ImageOutcome::Failed(ImageFailure::NoCamera);
+        rig.deliver(ImageSource::Clipboard, failed);
+        assert!(rig.pick(ImageSource::Clipboard, &bytes));
+        assert_near(rig.image().1, usual);
+
+        // Act / Assert: on an empty page it fills the page and is locked.
+        let mut filled = Rig::new("at-filled");
+        assert!(filled.pick(ImageSource::Clipboard, &bytes));
+        let mut empty = Rig::new("at-empty");
+        empty.shell.image_at = Some(empty.editor.camera().screen_to_world(finger));
+        assert!(empty.pick(ImageSource::Clipboard, &bytes));
+        assert_near(empty.image().1, filled.image().1);
+        assert!(empty.is_locked(empty.image().0));
     }
 
     #[test]

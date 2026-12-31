@@ -3212,7 +3212,30 @@ fn draw_dock_control<G: Gpu>(
 /// Draws a row of the insert menu as those of the drawing menu, with the note
 /// under the label (T259).
 fn draw_insert_row<G: Gpu>(ctx: &mut RenderCtx<G>, item: InsertItem, rect: Aabb, paste: PasteKind) {
-    let (color, note_color) = if item.is_enabled(paste) {
+    let enabled = item.is_enabled(paste);
+    let (icon, label, note) = (item.icon(), item.label(), item.note(paste));
+    draw_icon_row(ctx, icon, label, note, enabled, rect);
+}
+
+/// Draws the panel of a menu, as that of a popover.
+pub(crate) fn draw_menu_panel<G: Gpu>(ctx: &mut RenderCtx<G>, frame: Aabb) {
+    let panel_bg = hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA);
+    let border = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    ui_shapes::fill(ctx, frame, CARD_RADIUS_DP, panel_bg);
+    ui_shapes::ring(ctx, frame, CARD_RADIUS_DP, 1.0, border);
+}
+
+/// Draws one menu row: an icon, the words and, under them, `note` when it is
+/// not empty. A row that is not `enabled` is dim.
+pub(crate) fn draw_icon_row<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    icon: ui_shapes::Icon,
+    label: &str,
+    note: &str,
+    enabled: bool,
+    rect: Aabb,
+) {
+    let (color, note_color) = if enabled {
         (
             hex_color(theme::TOOLBAR_TEXT),
             hex_color(theme::MENU_DIM_TEXT),
@@ -3227,7 +3250,7 @@ fn draw_insert_row<G: Gpu>(ctx: &mut RenderCtx<G>, item: InsertItem, rect: Aabb,
         Vec2::new(icon_left, rect.center().y - half),
         Vec2::new(icon_left + POPOVER_ICON_SIZE_DP, rect.center().y + half),
     );
-    ui_shapes::icon(ctx, item.icon(), icon_box, POPOVER_ICON_STROKE_DP, color);
+    ui_shapes::icon(ctx, icon, icon_box, POPOVER_ICON_STROKE_DP, color);
 
     let x = icon_box.max.x + MENU_ROW_INSET_DP;
     let width = rect.max.x - x;
@@ -3238,11 +3261,10 @@ fn draw_insert_row<G: Gpu>(ctx: &mut RenderCtx<G>, item: InsertItem, rect: Aabb,
         ctx.draw_menu_label(&label, x, baseline, LABEL_TEXT_PX, color);
     };
     let cy = rect.center().y;
-    let note = item.note(paste);
     if note.is_empty() {
-        line(item.label(), cy, color);
+        line(label, cy, color);
     } else {
-        line(item.label(), cy - 10.0, color);
+        line(label, cy - 10.0, color);
         line(note, cy + 12.0, note_color);
     }
 }

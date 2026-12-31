@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]", "[[ADR-T262-1 Tool options in dock popovers]]", "[[ADR-T264-1 Files from other apps are copied and judged by content]]", "[[ADR-T282-1 The shell grabs an end of the text selection]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]", "[[ADR-T262-1 Tool options in dock popovers]]", "[[ADR-T263-1 Finger hold timer]]", "[[ADR-T264-1 Files from other apps are copied and judged by content]]", "[[ADR-T282-1 The shell grabs an end of the text selection]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -40,6 +40,7 @@ desktop UI unchanged when tablet mode is off.
 | Copy to another app (Android) | **Copy** or **Cut** also gives other apps the text of the selected text shapes, one per line. For a picture of the selection, tap `⋯` and then **Image**; for the page or the screen, use **Copy image** in **Export** |
 | Open a file from another app (Android) | In the other app, open a PDF, an image or a `.draw` file and choose `draw`; a PDF or an image can also be shared to it. A **PDF** opens the page chooser with *New drawing* ticked; an **image** starts a new drawing, locked on its first page, with the pen ready; a **`.draw`** is copied into the drawings of `draw` and opened, and the file of the other app never changes. The open drawing is saved first |
 | Write on a photo | On an empty page (no shape, no background) the image fills the view, locked, with the pen ready; **Move it** in the message unlocks and selects it. On a page in use it arrives selected, a third of the view wide, or as tall as the view if it would not fit. One **Undo** removes it |
+| Open the canvas menu (Android) | Hold one finger still on the canvas for half a second: **Paste here** (centred at the finger; dim with nothing to paste), **Select all** and **Insert image** (the photos). On a locked shape or image, **Unlock this shape** or **Unlock this image** comes first: it frees and selects only that one, as one undo step. A finger that draws leaves no dot. A tap outside, `Escape` or **Back** closes it |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Image (copies a picture of the selection), Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode). The opposite corner stays, an image keeps its proportions, and one drag is one undo. A finger takes the corners of a selected image also when `Finger draws` is off |
 | Act on a selected image | With one image selected, the selection bar has `Duplicate`, `Copy`, **Crop**, **Dark paper**, `Lock`, `Delete` and `⋯`. **Dark paper** shows as on while the image is dark |
@@ -174,6 +175,17 @@ desktop UI unchanged when tablet mode is off.
   crop or Drawings screen is in the way; then `Editor::insert_image` adds it,
   locked or selected, as one undo step. A failure says why in a message, and
   cancelling says nothing.
+- **Canvas menu (`src/shell/canvas_menu.rs`, `src/shell/touch.rs`,
+  `src/shell/app.rs`):** a still finger sends no samples, so
+  `TouchRouter::menu_hold_deadline_ms` gives the loop one wake-up and
+  `tick_menu_hold` opens the menu then
+  ([[ADR-T263-1 Finger hold timer]]). A palm, a pen that is near, a second
+  finger, or a finger that moves past the slop spends the touch. It does not
+  open over an open text, crop, panel, popover or other layer, nor on a handle
+  of the selection. While open it takes the taps; another key or a new window
+  size closes it and then does its usual work. *Paste here* leaves the world
+  point in `TabletShell`: shapes and text are centred there, and `ImageDesk`
+  keeps it for an image that arrives later.
 - **Files from other apps (`IncomingBridge.java`,
   `crates/draw-sys/src/android/incoming.rs`, `src/shell/incoming.rs`):** the
   bridge takes only `content:` addresses that are not of `draw` itself, and
@@ -251,8 +263,13 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
   keymap, so the highlight can jump from one group to another.
 - Images are not rotated. A cropped image keeps the cut parts in the file, so
   cropping does not make it smaller.
-- Only a locked image says that it is locked; other locked shapes stay silent
-  until [[T263 Canvas menu on a long press]].
+- A tap says that it is locked only on a locked image; on other locked shapes,
+  hold a finger to find **Unlock this shape**. The inside of a shape without a
+  fill is not a hit: hold on its line.
+- The canvas menu is opened by a finger only, never by the pen, so it needs a
+  touch screen on Android. **Insert image** places the photo as **+** does, not
+  at the finger, and an image pasted on an empty page fills it. The hold and
+  the resting hand can only be fully verified on the tablet.
 - A window under 600 dp wide has no **Shapes** button: numbering and the grid
   size are in the command list there.
 - The export panel writes one page at a time: no all-pages or PDF export, and no

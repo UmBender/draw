@@ -32,6 +32,9 @@ pub const DEFAULT_HOLD_DWELL_MS: u64 = 350;
 pub const DEFAULT_HOLD_RADIUS_DP: f32 = 8.0;
 /// Default minimum stroke travel in logical dp before hold-at-end recognition arms (T230, G4).
 pub const DEFAULT_HOLD_MIN_TRAVEL_DP: f32 = 12.0;
+/// Default time in milliseconds a still finger rests before the canvas menu
+/// opens (T263).
+pub const DEFAULT_MENU_HOLD_MS: u64 = 500;
 
 /// Tunable thresholds and mode flags for [`TouchRouter`] (T230, ADR-T230-1).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +64,9 @@ pub struct TouchConfig {
     pub hold_radius_dp: f32,
     /// Minimum stroke travel in logical dp required to arm hold-at-end recognition (G4).
     pub hold_min_travel_dp: f32,
+    /// Time in milliseconds one still finger rests before the canvas menu
+    /// opens (T263).
+    pub menu_hold_ms: u64,
 }
 
 impl Default for TouchConfig {
@@ -77,6 +83,7 @@ impl Default for TouchConfig {
             hold_dwell_ms: DEFAULT_HOLD_DWELL_MS,
             hold_radius_dp: DEFAULT_HOLD_RADIUS_DP,
             hold_min_travel_dp: DEFAULT_HOLD_MIN_TRAVEL_DP,
+            menu_hold_ms: DEFAULT_MENU_HOLD_MS,
         }
     }
 }
@@ -118,6 +125,11 @@ pub enum TouchAction {
         /// Logical canvas coordinates of the held stroke endpoint.
         pos: Vec2,
     },
+    /// One finger rested on the canvas: open the menu there (T263).
+    OpenCanvasMenu {
+        /// Logical position of the finger.
+        pos: Vec2,
+    },
 }
 
 /// Active stylus contact tracked by [`TouchRouter`].
@@ -141,6 +153,10 @@ struct ActiveFinger {
     start_pos: Vec2,
     pos: Vec2,
     max_travel: f32,
+    /// When the finger landed.
+    down_ms: u64,
+    /// The finger can no longer open the canvas menu (T263).
+    menu_spent: bool,
 }
 
 /// Active multi-finger cohort for 2-finger Undo / 3-finger Redo detection (G2).
@@ -271,6 +287,75 @@ impl TouchRouter {
         Some(pen.hold_since_ms.saturating_add(self.config.hold_dwell_ms))
     }
 
+    /// When the one finger down would open the canvas menu, while it still
+    /// can (T263).
+    #[must_use]
+    pub fn menu_hold_deadline_ms(&self) -> Option<u64> {
+        let [finger] = self.fingers.as_slice() else {
+            return None;
+        };
+        let still = match self.finger_mode {
+            FingerMode::Pending => true,
+            FingerMode::Drawing { .. } => finger.max_travel <= self.config.tap_slop_dp,
+            FingerMode::Idle
+            | FingerMode::Panning { .. }
+            | FingerMode::Pinching { .. }
+            | FingerMode::Suppressed => false,
+        };
+        (still && !finger.menu_spent)
+            .then(|| finger.down_ms.saturating_add(self.config.menu_hold_ms))
+    }
+
+    /// At or after the deadline asks `can_open` once; when it agrees, cancels
+    /// a finger stroke, emits [`TouchAction::OpenCanvasMenu`], silences the
+    /// finger until it lifts and returns `true` (T263).
+    pub fn tick_menu_hold<F>(
+        &mut self,
+        now_ms: u64,
+        can_open: F,
+        out: &mut Vec<TouchAction>,
+    ) -> bool
+    where
+        F: FnOnce(Vec2) -> bool,
+    {
+        if self
+            .menu_hold_deadline_ms()
+            .is_none_or(|deadline| now_ms < deadline)
+        {
+            return false;
+        }
+        let Some(finger) = self.fingers.first_mut() else {
+            return false;
+        };
+        finger.menu_spent = true;
+        let pos = finger.pos;
+        if !can_open(pos) {
+            return false;
+        }
+        if matches!(self.finger_mode, FingerMode::Drawing { .. }) {
+            out.push(TouchAction::Command(Command::Cancel));
+        }
+        out.push(TouchAction::OpenCanvasMenu { pos });
+        if let Some(cohort) = &mut self.tap_cohort {
+            cohort.disqualified = true;
+        }
+        self.finger_mode = FingerMode::Suppressed;
+        true
+    }
+
+    /// No finger now down can open the canvas menu any more (T263).
+    fn spend_menu_hold(&mut self) {
+        for finger in &mut self.fingers {
+            finger.menu_spent = true;
+        }
+    }
+
+    /// Ignores a contact until it lifts; a resting hand opens no menu (T263).
+    fn reject(&mut self, pointer_id: i32) {
+        self.rejected_pointers.insert(pointer_id);
+        self.spend_menu_hold();
+    }
+
     /// Checks whether the hold-at-end shape recognition dwell timer has matured
     /// at `now_ms`. When armed and `can_recognize()` returns `true`, commits the
     /// stroke and emits [`Command::RecognizeShape`] plus
@@ -345,6 +430,7 @@ impl TouchRouter {
 
         match phase {
             TouchPhase::HoverEnter | TouchPhase::HoverMove => {
+                self.spend_menu_hold();
                 self.hover = Some(HoverCursor {
                     pos,
                     eraser: is_eraser,
@@ -515,7 +601,7 @@ impl TouchRouter {
             | TouchPhase::HoverEnter
             | TouchPhase::HoverMove
             | TouchPhase::HoverExit => {
-                self.rejected_pointers.insert(sample.pointer_id);
+                self.reject(sample.pointer_id);
             }
         }
     }
@@ -567,21 +653,21 @@ impl TouchRouter {
             }
             TouchPhase::Down => {
                 if self.in_pen_suppression(sample.time_ms) || self.is_palm_contact(&sample) {
-                    self.rejected_pointers.insert(sample.pointer_id);
+                    self.reject(sample.pointer_id);
                     if let Some(cohort) = &mut self.tap_cohort {
                         cohort.disqualified = true;
                     }
                     return;
                 }
                 if self.finger_mode == FingerMode::Suppressed {
-                    self.rejected_pointers.insert(sample.pointer_id);
+                    self.reject(sample.pointer_id);
                     return;
                 }
                 self.on_finger_down(sample.pointer_id, pos, sample.time_ms, out);
             }
             TouchPhase::Move => {
                 if self.is_palm_contact(&sample) {
-                    self.rejected_pointers.insert(sample.pointer_id);
+                    self.reject(sample.pointer_id);
                     if let Some(cohort) = &mut self.tap_cohort {
                         cohort.disqualified = true;
                     }
@@ -640,7 +726,12 @@ impl TouchRouter {
             start_pos: pos,
             pos,
             max_travel: 0.0,
+            down_ms: time_ms,
+            menu_spent: !self.rejected_pointers.is_empty(),
         });
+        if self.fingers.len() > 1 {
+            self.spend_menu_hold();
+        }
 
         match &mut self.tap_cohort {
             Some(cohort) => {
@@ -1010,7 +1101,9 @@ mod tests {
                 TouchAction::Command(cmd) => {
                     editor.apply(*cmd);
                 }
-                TouchAction::Notice(_) | TouchAction::ShapeRecognizedFeedback { .. } => {}
+                TouchAction::Notice(_)
+                | TouchAction::ShapeRecognizedFeedback { .. }
+                | TouchAction::OpenCanvasMenu { .. } => {}
             }
         }
     }
@@ -2197,5 +2290,350 @@ mod tests {
                 ..
             }) if pos.approx_eq(Vec2::new(250.0, 120.0), EPS)
         )));
+    }
+
+    /// A router fed by [`Holder::send`], for the hold of one finger (T263).
+    struct Holder {
+        router: TouchRouter,
+        out: Vec<TouchAction>,
+    }
+
+    impl Holder {
+        fn new(finger_draws: bool) -> Self {
+            let mut router = TouchRouter::default();
+            router.set_finger_draws(finger_draws);
+            Self {
+                router,
+                out: Vec::new(),
+            }
+        }
+
+        fn sample(&mut self, sample: TouchSample) {
+            self.router.handle_sample(sample, Tool::Pen, &mut self.out);
+        }
+
+        fn send(&mut self, id: i32, tool: ToolType, phase: TouchPhase, x: f32, time_ms: u64) {
+            self.sample(touch_sample(id, tool, phase, x, 100.0, time_ms));
+        }
+
+        fn finger(&mut self, id: i32, phase: TouchPhase, x: f32, time_ms: u64) {
+            self.send(id, ToolType::Finger, phase, x, time_ms);
+        }
+
+        /// Ticks at `now_ms`: whether the menu opened, and the points the
+        /// shell was asked about.
+        fn tick(&mut self, now_ms: u64, can_open: bool) -> (bool, Vec<Vec2>) {
+            let mut asked = Vec::new();
+            let opened = self.router.tick_menu_hold(
+                now_ms,
+                |pos| {
+                    asked.push(pos);
+                    can_open
+                },
+                &mut self.out,
+            );
+            (opened, asked)
+        }
+
+        /// Checks that no wait is armed and that a late tick does nothing.
+        fn assert_never(&mut self, case: &str) {
+            let before = self.out.clone();
+            assert_eq!(self.router.menu_hold_deadline_ms(), None, "{case}");
+            assert_eq!(self.tick(60_000, true), (false, Vec::new()), "{case}");
+            assert_eq!(self.out, before, "{case}");
+        }
+    }
+
+    #[test]
+    fn hold_opens_the_canvas_menu() {
+        // Arrange: 2 px per logical pixel; a drift of 3 dp stays in the slop
+        let mut hold = Holder::new(false);
+        hold.router.set_dpi(2.0);
+        assert_eq!(hold.router.config().menu_hold_ms, DEFAULT_MENU_HOLD_MS);
+        assert_eq!(hold.router.menu_hold_deadline_ms(), None);
+
+        // Act
+        hold.finger(0, TouchPhase::Down, 200.0, 1000);
+        let armed = hold.router.menu_hold_deadline_ms();
+        hold.finger(0, TouchPhase::Move, 206.0, 1200);
+        let after_drift = hold.router.menu_hold_deadline_ms();
+        let early = hold.tick(1499, true);
+        let nothing_yet = hold.out.is_empty();
+        let due = hold.tick(1500, true);
+
+        // Assert
+        let at = Vec2::new(103.0, 50.0);
+        assert_eq!(armed, Some(1500));
+        assert_eq!(after_drift, Some(1500));
+        assert_eq!(early, (false, Vec::new()));
+        assert!(nothing_yet);
+        assert_eq!(due, (true, vec![at]));
+        assert_eq!(hold.out, vec![TouchAction::OpenCanvasMenu { pos: at }]);
+        hold.assert_never("once per touch");
+    }
+
+    #[test]
+    fn hold_of_a_moving_finger_pans() {
+        // Arrange
+        let mut hold = Holder::new(false);
+
+        // Act: past the pan slop, then back to the start
+        hold.finger(0, TouchPhase::Down, 100.0, 0);
+        hold.finger(0, TouchPhase::Move, 106.0, 100);
+        hold.assert_never("panning");
+        hold.finger(0, TouchPhase::Move, 100.0, 200);
+        hold.assert_never("back at the start");
+        hold.finger(0, TouchPhase::Up, 100.0, 900);
+
+        // Assert
+        let middle = |action: &TouchAction| {
+            matches!(
+                action,
+                TouchAction::Input(
+                    InputEvent::PointerDown {
+                        button: PointerButton::Middle,
+                        ..
+                    } | InputEvent::PointerUp {
+                        button: PointerButton::Middle,
+                        ..
+                    }
+                )
+            )
+        };
+        assert_eq!(hold.out.iter().filter(|a| middle(a)).count(), 2);
+    }
+
+    #[test]
+    fn hold_of_a_drawing_finger_cancels_its_dot() {
+        // Arrange
+        let mut hold = Holder::new(true);
+        let mut editor = Editor::new();
+        editor.apply(Command::SetTool(Tool::Pen));
+
+        // Act: a drift of 10 dp is still a hold
+        hold.finger(0, TouchPhase::Down, 100.0, 0);
+        hold.finger(0, TouchPhase::Move, 110.0, 200);
+        let (opened, _) = hold.tick(500, true);
+        hold.finger(0, TouchPhase::Up, 110.0, 700);
+        apply_actions(&mut editor, &hold.out);
+
+        // Assert
+        assert!(opened);
+        assert!(
+            hold.out.ends_with(&[
+                TouchAction::Command(Command::Cancel),
+                TouchAction::OpenCanvasMenu {
+                    pos: Vec2::new(110.0, 100.0)
+                },
+            ]),
+            "{:?}",
+            hold.out
+        );
+        assert!(editor.document().is_empty());
+        assert!(!editor.can_undo());
+
+        // Past the tap slop it is a drawing, also after coming back
+        let mut drawing = Holder::new(true);
+        drawing.finger(0, TouchPhase::Down, 100.0, 0);
+        drawing.finger(0, TouchPhase::Move, 114.0, 100);
+        drawing.assert_never("drawing");
+        drawing.finger(0, TouchPhase::Move, 100.0, 200);
+        drawing.assert_never("back at the start");
+    }
+
+    #[test]
+    fn hold_with_a_second_finger_never_opens() {
+        for finger_draws in [false, true] {
+            for (lifted, left) in [(0, 1), (1, 0)] {
+                // Arrange
+                let mut hold = Holder::new(finger_draws);
+                let case = format!("draws {finger_draws}, lifted {lifted}");
+
+                // Act and assert: with both fingers, then with the one left
+                hold.finger(0, TouchPhase::Down, 100.0, 0);
+                hold.finger(1, TouchPhase::Down, 200.0, 300);
+                hold.assert_never(&case);
+                hold.finger(lifted, TouchPhase::Up, 100.0, 400);
+                hold.assert_never(&case);
+                hold.finger(left, TouchPhase::Up, 200.0, 1500);
+
+                // The next touch can open it again
+                hold.finger(0, TouchPhase::Down, 100.0, 3000);
+                assert_eq!(
+                    hold.router.menu_hold_deadline_ms(),
+                    Some(3500),
+                    "{case}, next touch"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hold_refused_by_the_shell_leaves_the_finger_alone() {
+        for (finger_draws, button) in [(false, PointerButton::Middle), (true, PointerButton::Left)]
+        {
+            // Arrange
+            let mut hold = Holder::new(finger_draws);
+            hold.finger(0, TouchPhase::Down, 100.0, 0);
+            let before = hold.out.clone();
+
+            // Act
+            let refused = hold.tick(500, false);
+
+            // Assert: asked once, nothing cancelled, and the finger goes on
+            assert_eq!(refused, (false, vec![Vec2::new(100.0, 100.0)]));
+            assert_eq!(hold.out, before);
+            hold.assert_never("asked once");
+            hold.finger(0, TouchPhase::Move, 160.0, 700);
+            hold.finger(0, TouchPhase::Up, 160.0, 800);
+            assert!(
+                hold.out.iter().any(|a| matches!(
+                    a,
+                    TouchAction::Input(InputEvent::PointerUp { button: up, .. }) if *up == button
+                )),
+                "{:?}",
+                hold.out
+            );
+            assert!(!hold.out.contains(&TouchAction::Command(Command::Cancel)));
+        }
+    }
+
+    #[test]
+    fn lifting_after_the_menu_does_nothing() {
+        for finger_draws in [false, true] {
+            // Arrange
+            let mut hold = Holder::new(finger_draws);
+            hold.finger(0, TouchPhase::Down, 100.0, 0);
+            assert!(hold.tick(500, true).0);
+            hold.out.clear();
+
+            // Act
+            hold.finger(0, TouchPhase::Move, 180.0, 600);
+            hold.finger(0, TouchPhase::Up, 180.0, 650);
+
+            // Assert
+            assert!(hold.out.is_empty(), "{:?}", hold.out);
+            hold.finger(0, TouchPhase::Down, 100.0, 2000);
+            assert_eq!(hold.router.menu_hold_deadline_ms(), Some(2500));
+            hold.finger(0, TouchPhase::Move, 180.0, 2100);
+            assert!(
+                hold.out
+                    .iter()
+                    .any(|a| matches!(a, TouchAction::Input(InputEvent::PointerDown { .. }))),
+                "the next touch works: {:?}",
+                hold.out
+            );
+        }
+    }
+
+    #[test]
+    fn palm_never_opens_the_menu() {
+        for finger_draws in [false, true] {
+            // A contact the system calls a palm
+            let mut hold = Holder::new(finger_draws);
+            hold.send(0, ToolType::Palm, TouchPhase::Down, 100.0, 0);
+            hold.assert_never("palm");
+
+            // A finger as large as a palm from the start
+            let wide = |phase, time_ms| TouchSample {
+                touch_major: 40.0,
+                ..touch_sample(0, ToolType::Finger, phase, 100.0, 100.0, time_ms)
+            };
+            let heavy = |phase, time_ms| TouchSample {
+                size: 0.6,
+                ..touch_sample(0, ToolType::Finger, phase, 100.0, 100.0, time_ms)
+            };
+            for large in [wide(TouchPhase::Down, 0), heavy(TouchPhase::Down, 0)] {
+                let mut hold = Holder::new(finger_draws);
+                hold.sample(large);
+                hold.assert_never("large at the start");
+            }
+
+            // A finger that grows, also when it is small again
+            for large in [wide(TouchPhase::Move, 200), heavy(TouchPhase::Move, 200)] {
+                let mut hold = Holder::new(finger_draws);
+                hold.finger(0, TouchPhase::Down, 100.0, 0);
+                hold.sample(large);
+                hold.assert_never("large later");
+                hold.finger(0, TouchPhase::Move, 100.0, 300);
+                hold.assert_never("small again");
+            }
+        }
+    }
+
+    #[test]
+    fn pen_near_never_opens_the_menu() {
+        let pen = ToolType::Stylus;
+        for finger_draws in [false, true] {
+            // The pen itself
+            let mut hold = Holder::new(finger_draws);
+            hold.send(9, pen, TouchPhase::Down, 300.0, 0);
+            hold.assert_never("the pen");
+
+            // A finger that lands while the pen draws, or just after it
+            hold.finger(0, TouchPhase::Down, 100.0, 50);
+            hold.assert_never("the pen draws");
+            hold.send(9, pen, TouchPhase::Up, 300.0, 100);
+            hold.finger(0, TouchPhase::Up, 100.0, 120);
+            hold.finger(0, TouchPhase::Down, 100.0, 449);
+            hold.assert_never("inside the grace time");
+            hold.finger(0, TouchPhase::Up, 100.0, 449);
+            hold.finger(0, TouchPhase::Down, 100.0, 450);
+            assert_eq!(hold.router.menu_hold_deadline_ms(), Some(950));
+
+            // A finger that lands while the pen hovers
+            let mut hold = Holder::new(finger_draws);
+            hold.send(9, pen, TouchPhase::HoverEnter, 300.0, 0);
+            hold.finger(0, TouchPhase::Down, 100.0, 10);
+            hold.assert_never("the pen hovers");
+            hold.send(9, pen, TouchPhase::HoverExit, 300.0, 20);
+            hold.assert_never("the pen hovered");
+
+            // The pen comes near during the wait, and leaves again
+            for (enter, leave) in [
+                (TouchPhase::HoverEnter, TouchPhase::HoverExit),
+                (TouchPhase::HoverMove, TouchPhase::HoverExit),
+                (TouchPhase::Down, TouchPhase::Up),
+            ] {
+                let mut hold = Holder::new(finger_draws);
+                hold.finger(0, TouchPhase::Down, 100.0, 0);
+                assert_eq!(hold.router.menu_hold_deadline_ms(), Some(500));
+                hold.send(9, pen, enter, 300.0, 100);
+                hold.assert_never("the pen came");
+                hold.send(9, pen, leave, 300.0, 200);
+                hold.assert_never("the pen left");
+            }
+        }
+    }
+
+    #[test]
+    fn finger_beside_a_palm_never_opens_the_menu() {
+        let palm = |phase, time_ms| touch_sample(7, ToolType::Palm, phase, 400.0, 300.0, time_ms);
+        let large = |phase, time_ms| TouchSample {
+            touch_major: 40.0,
+            ..touch_sample(7, ToolType::Finger, phase, 400.0, 300.0, time_ms)
+        };
+        for finger_draws in [false, true] {
+            for (down, up) in [
+                (palm(TouchPhase::Down, 50), palm(TouchPhase::Up, 200)),
+                (large(TouchPhase::Down, 50), large(TouchPhase::Up, 200)),
+            ] {
+                // The hand first, then the finger
+                let mut hold = Holder::new(finger_draws);
+                hold.sample(down);
+                hold.finger(0, TouchPhase::Down, 100.0, 100);
+                hold.assert_never("the hand rests");
+                hold.sample(up);
+                hold.assert_never("the hand lifted first");
+
+                // The finger first, then the hand
+                let mut hold = Holder::new(finger_draws);
+                hold.finger(0, TouchPhase::Down, 100.0, 0);
+                hold.sample(down);
+                hold.assert_never("the hand landed");
+                hold.sample(up);
+                hold.assert_never("the hand landed and lifted");
+            }
+        }
     }
 }

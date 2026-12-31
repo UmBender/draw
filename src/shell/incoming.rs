@@ -62,7 +62,9 @@ impl IncomingDesk {
                 .ok_or_else(no_folder)
                 .and_then(|store| store.switch(editor, None).map_err(|e| e.to_string()));
             match started {
-                Ok(()) => insert_menu::place(ImageSource::Received, &photo, shell, editor, now),
+                Ok(()) => {
+                    insert_menu::place(ImageSource::Received, &photo, None, shell, editor, now);
+                }
                 Err(reason) => fail(shell, &reason, now),
             }
             return true;
@@ -142,6 +144,7 @@ pub(super) fn close_layers<P: Platform>(
     shell.drawings_asked = false;
     shell.renaming = None;
     shell.settings_open = false;
+    shell.canvas_menu = None;
     shell.crop = None;
     shell.pages = None;
     shell.ui.popover = ActivePopover::None;

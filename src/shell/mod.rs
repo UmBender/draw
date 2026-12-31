@@ -5,6 +5,7 @@ pub mod app;
 pub mod autosave;
 pub mod back;
 pub mod backend;
+pub mod canvas_menu;
 pub mod clicks;
 pub mod command_palette;
 pub mod crash;

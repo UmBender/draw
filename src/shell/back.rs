@@ -78,7 +78,7 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     let cropping = shell.crop.as_ref().is_some_and(CropEdit::is_dragging);
     if editor.active_gesture().is_some() || shell.ui.dragging_grip || cropping || touching {
         BackLayer::Gesture
-    } else if matches!(shell.pdf, PdfFlow::Choosing(_)) {
+    } else if matches!(shell.pdf, PdfFlow::Choosing(_)) || shell.canvas_menu.is_some() {
         BackLayer::Menu
     } else if let Some(screen) = &shell.drawings {
         // It covers the canvas and everything on it.
@@ -157,6 +157,7 @@ pub fn back(
         BackLayer::Menu if matches!(shell.pdf, PdfFlow::Choosing(_)) => {
             shell.pdf_closing = shell.pdf.stop();
         }
+        BackLayer::Menu if shell.canvas_menu.is_some() => shell.canvas_menu = None,
         BackLayer::SubMenu | BackLayer::Menu if shell.pages.is_some() => {
             if !shell.pages.as_mut().is_some_and(PagesPanel::close_top) {
                 shell.pages = None;
@@ -540,6 +541,27 @@ mod tests {
         assert_eq!(rig.shell.ui.popover, ActivePopover::None);
         assert_eq!(rig.shell.image_asked, None);
         assert_eq!(rig.topmost(), BackLayer::Canvas);
+    }
+
+    /// T263 AC-4.
+    #[test]
+    fn back_closes_the_canvas_menu() {
+        // Arrange: the menu over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        rig.shell.canvas_menu = Some(crate::shell::canvas_menu::CanvasMenu::open(
+            &rig.editor,
+            Vec2::new(700.0, 300.0),
+        ));
+
+        // Act / Assert: the menu alone, then the selection.
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.canvas_menu, None);
+        assert_eq!(rig.editor.selection().len(), 1);
+        assert!(!rig.shell.paste_asked);
+        assert_eq!(rig.shell.image_asked, None);
+        assert_ne!(rig.topmost(), BackLayer::Menu);
     }
 
     /// T254 AC-5.
