@@ -65,6 +65,7 @@ use crate::shell::eraser_pace::{self, EraserPace};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
+use crate::shell::gesture_guide::{self, GestureGuide, GuideFacts};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
 use crate::shell::hold::HoldSnap;
 use crate::shell::image_edit::{self, CropEdit};
@@ -854,7 +855,8 @@ fn try_route_finger_to_tablet_ui(
     // stays with it until it goes up.
     let screen = state.tablet_shell.drawings.is_some()
         || state.tablet_shell.renaming.is_some()
-        || state.tablet_shell.settings_open;
+        || state.tablet_shell.settings_open
+        || state.tablet_shell.gesture_guide.is_some();
     let held = state.ui_finger_id == Some(sample.pointer_id);
     if !state.tablet_shell.enabled || (sample.tool != ToolType::Finger && !screen && !held) {
         return None;
@@ -969,12 +971,9 @@ fn process_android_motion_batches<P: Platform>(
         1.0
     };
     state.touch_router.set_dpi(safe_dpi);
-    // A finger must be able to open a text block to type in (T236).
-    state.touch_router.set_finger_draws(
-        state.tablet_shell.finger_draws
-            || editor.tool() == Tool::Text
-            || editor.text_edit().is_some(),
-    );
+    state
+        .touch_router
+        .set_finger_draws(state.tablet_shell.finger_acts(editor));
 
     state.touch_samples.clear();
     for batch in &state.motion_batches {
@@ -2846,6 +2845,8 @@ pub struct TabletShell {
     pub renaming: Option<RenameField>,
     /// Whether the settings panel is open (T260).
     pub settings_open: bool,
+    /// The gesture guide, while it is open (T266).
+    pub gesture_guide: Option<GestureGuide>,
     /// The panel of pages, while it is open (T251).
     pub pages: Option<PagesPanel>,
     /// *All drawings* was asked for, until the loop does it (T248).
@@ -3014,6 +3015,7 @@ impl TabletShell {
             open_drawing: OpenDrawing::default(),
             renaming: None,
             settings_open: false,
+            gesture_guide: None,
             pages: None,
             drawings_asked: false,
             list_stale: false,
@@ -3027,6 +3029,14 @@ impl TabletShell {
             paste_at: None,
             image_at: None,
         }
+    }
+
+    /// Whether one finger works with the tool in use instead of moving the
+    /// page.
+    #[must_use]
+    pub fn finger_acts(&self, editor: &Editor) -> bool {
+        // A finger must be able to open a text block to type in (T236).
+        self.finger_draws || editor.tool() == Tool::Text || editor.text_edit().is_some()
     }
 
     /// Shows a result message; nothing when the tablet interface is off.
@@ -3457,6 +3467,9 @@ pub fn dispatch_with_shell(
 
     if !matches!(event, InputEvent::Resize { .. }) && shell.settings_open {
         return settings::handle(editor, shell, &event);
+    }
+    if !matches!(event, InputEvent::Resize { .. }) && shell.gesture_guide.is_some() {
+        return gesture_guide::handle(editor, shell, &event);
     }
 
     // The window and the view still reach the editor.
@@ -4524,6 +4537,11 @@ fn draw_tablet_chrome<G: Gpu>(
         let panel = settings::layout(viewport, tablet_shell.insets);
         let values = settings::Settings::of(editor, tablet_shell);
         settings::draw(ctx, &panel, values);
+    }
+    if let Some(guide) = tablet_shell.gesture_guide {
+        let facts = GuideFacts::of(editor, tablet_shell);
+        let panel = gesture_guide::layout(viewport, tablet_shell.insets, facts, guide.scroll);
+        gesture_guide::draw(ctx, &panel);
     }
     if let Some(field) = &tablet_shell.renaming {
         let panel = drawings_screen::rename_layout(viewport, tablet_shell.insets);
@@ -10439,6 +10457,7 @@ mod tests {
         // Act, Assert: an open text and a menu do not.
         rig.shell.pdf = PdfFlow::Idle;
         rig.shell.ui.popover = ActivePopover::Insert;
+        rig.shell.gesture_guide = Some(GestureGuide::default());
         rig.editor
             .apply(crate::core::command::Command::SetTool(Tool::Text));
         let (button, mods) = (PointerButton::Left, Modifiers::NONE);
@@ -10452,6 +10471,7 @@ mod tests {
         assert_eq!(rig.open_name(), "C");
         assert!(rig.editor.text_edit().is_none());
         assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+        assert_eq!(rig.shell.gesture_guide, None);
     }
 
     /// T264 AC-5.
@@ -10745,6 +10765,86 @@ mod tests {
         assert!(rig.editor.text_edit().is_none());
         assert_eq!(rig.editor.document().len(), 0);
         assert_eq!(rig.platform.ime_calls, [] as [bool; 0]);
+    }
+
+    // ---- gesture guide (T266) ------------------------------------------------
+
+    use crate::shell::gesture_guide::{self, GestureGuide, GuideFacts};
+
+    /// T266 AC-1.
+    #[test]
+    fn gesture_guide_takes_every_touch() {
+        for tool in [ToolType::Finger, ToolType::Stylus] {
+            // Arrange: the Text tool opens a text wherever the canvas is hit.
+            let mut rig = ImeRig::new(true);
+            let camera = *rig.editor.camera();
+            rig.state.tablet_shell.gesture_guide = Some(GestureGuide::default());
+            rig.settle();
+            let shell = &rig.state.tablet_shell;
+            let facts = GuideFacts::of(&rig.editor, shell);
+            let guide = gesture_guide::layout(rig.editor.viewport(), shell.insets, facts, 0.0);
+            let outside = Vec2::new(800.0, 150.0);
+            assert!(!guide.frame.contains(outside));
+
+            // Act, Assert: a row does nothing, and a key goes nowhere.
+            rig.tap(tool, guide.rows[0].1.center(), 1_000);
+            rig.type_char('r');
+            let open = rig.state.tablet_shell.gesture_guide;
+            assert_eq!(open, Some(GestureGuide::default()), "{tool:?}");
+            assert_eq!(rig.editor.tool(), Tool::Text, "{tool:?}");
+
+            // Act, Assert: *Done*, and a tap outside, only close it.
+            for (pos, time_ms) in [(guide.done.center(), 3_000), (outside, 5_000)] {
+                rig.state.tablet_shell.gesture_guide = Some(GestureGuide::default());
+                rig.tap(tool, pos, time_ms);
+                assert_eq!(rig.state.tablet_shell.gesture_guide, None, "{tool:?}");
+                assert!(rig.editor.text_edit().is_none(), "{tool:?}");
+                assert_eq!(rig.editor.document().len(), 0, "{tool:?}");
+                assert_eq!(*rig.editor.camera(), camera, "{tool:?}");
+            }
+
+            // Act, Assert: the same place is the canvas again.
+            rig.tap(tool, outside, 7_000);
+            assert!(rig.editor.text_edit().is_some(), "{tool:?}");
+        }
+    }
+
+    /// T266 AC-2.
+    #[test]
+    fn guide_says_what_one_finger_does() {
+        use draw_sys::android::input::MotionAction;
+
+        for tool in [Tool::Pen, Tool::Rect, Tool::Select, Tool::Text] {
+            for finger_draws in [false, true] {
+                // Arrange
+                let mut rig = ImeRig::new(true);
+                rig.editor
+                    .apply(crate::core::command::Command::SetTool(tool));
+                rig.state.tablet_shell.finger_draws = finger_draws;
+                let camera = *rig.editor.camera();
+                let facts = GuideFacts::of(&rig.editor, &rig.state.tablet_shell);
+                let rows = gesture_guide::rows(facts);
+                let row = must(rows.iter().find(|row| row.title == "One finger"), "row");
+
+                // Act: a finger dragged over the empty canvas.
+                for (action, y, time_ms) in [
+                    (MotionAction::Down, 300.0, 1_000),
+                    (MotionAction::Move, 340.0, 1_020),
+                    (MotionAction::Move, 400.0, 1_040),
+                    (MotionAction::Up, 400.0, 1_060),
+                ] {
+                    let pos = Vec2::new(800.0, y);
+                    rig.queue_touch(action, ToolType::Finger, pos, time_ms);
+                    rig.frame();
+                }
+
+                // Assert
+                let moved = *rig.editor.camera() != camera;
+                let says = row.text == "Moves the page";
+                assert_eq!(moved, says, "{tool:?} {finger_draws}");
+                assert_eq!(says, !finger_draws && tool != Tool::Text, "{tool:?}");
+            }
+        }
     }
 
     #[test]

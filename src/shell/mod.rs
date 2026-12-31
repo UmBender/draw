@@ -18,6 +18,7 @@ pub mod eraser_pace;
 pub mod export;
 pub mod export_menu;
 pub mod file;
+pub mod gesture_guide;
 pub mod glyphs;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod gpu_native;

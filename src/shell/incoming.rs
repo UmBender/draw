@@ -144,6 +144,7 @@ pub(super) fn close_layers<P: Platform>(
     shell.drawings_asked = false;
     shell.renaming = None;
     shell.settings_open = false;
+    shell.gesture_guide = None;
     shell.canvas_menu = None;
     shell.crop = None;
     shell.pages = None;

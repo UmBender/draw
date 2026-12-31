@@ -11,6 +11,7 @@ use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::{TabletShell, apply_and_report, open_palette};
 use crate::shell::drawing_store::{DrawingStore, LOOP_WAIT};
 use crate::shell::drawings_screen::{RenameField, ScreenRequest, rename_layout};
+use crate::shell::gesture_guide;
 use crate::shell::settings;
 use crate::shell::tablet_ui::{ActivePopover, DockControl, DockControlKind};
 use crate::shell::ui_shapes::Icon;
@@ -75,6 +76,8 @@ pub enum DrawingMenuAction {
     FitToScreen,
     /// Open the settings.
     Settings,
+    /// Open the gesture guide (T266).
+    Gestures,
     /// Open the command list.
     AllCommands,
     /// Write the drawing again.
@@ -83,7 +86,7 @@ pub enum DrawingMenuAction {
 
 impl DrawingMenuAction {
     /// The rows of the menu, in order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Rename,
         Self::New,
         Self::AllDrawings,
@@ -91,6 +94,7 @@ impl DrawingMenuAction {
         Self::Duplicate,
         Self::FitToScreen,
         Self::Settings,
+        Self::Gestures,
         Self::AllCommands,
     ];
 
@@ -106,6 +110,7 @@ impl DrawingMenuAction {
             Self::Duplicate => "Duplicate",
             Self::FitToScreen => "Fit to screen",
             Self::Settings => "Settings",
+            Self::Gestures => "Gestures",
             Self::AllCommands => "All commands",
             Self::TryAgain => "Try again",
         }
@@ -122,6 +127,7 @@ impl DrawingMenuAction {
             Self::Duplicate => Icon::Duplicate,
             Self::FitToScreen => Icon::FitView,
             Self::Settings => Icon::Settings,
+            Self::Gestures => Icon::Hand,
             Self::AllCommands => Icon::Commands,
             Self::TryAgain => Icon::Redo,
         }
@@ -219,6 +225,9 @@ pub fn choose(
         }
         DrawingMenuAction::Settings => {
             settings::open(editor, shell, effects);
+        }
+        DrawingMenuAction::Gestures => {
+            gesture_guide::open(editor, shell, effects);
         }
         DrawingMenuAction::AllCommands => {
             open_palette(editor, shell, effects);
@@ -530,6 +539,7 @@ mod tests {
             (Action::Duplicate, "Duplicate", Icon::Duplicate),
             (Action::FitToScreen, "Fit to screen", Icon::FitView),
             (Action::Settings, "Settings", Icon::Settings),
+            (Action::Gestures, "Gestures", Icon::Hand),
             (Action::AllCommands, "All commands", Icon::Commands),
         ];
         assert_eq!(Action::ALL, rows.map(|(action, _, _)| action));
@@ -541,9 +551,9 @@ mod tests {
 
         // Act, Assert: one column, or two when the window is too low.
         for (width, height, menu) in [
-            (1440.0, 868.0, (330.0, 416.0)),
-            (540.0, 876.0, (330.0, 416.0)),
-            (300.0, 876.0, (300.0, 416.0)),
+            (1440.0, 868.0, (330.0, 464.0)),
+            (540.0, 876.0, (330.0, 464.0)),
+            (300.0, 876.0, (300.0, 464.0)),
             (900.0, 360.0, (330.0, 272.0)),
         ] {
             for save_failed in [false, true] {
@@ -585,7 +595,7 @@ mod tests {
             };
             let dock = layout_dock(viewport, insets, &ui, &editor);
             let menu = must(layout_popover(&dock, &ui, &editor), "menu");
-            assert_eq!(menu.controls.len(), 8);
+            assert_eq!(menu.controls.len(), 9);
             assert!(inside(safe_rect(viewport, insets), menu.frame));
             for control in &menu.controls {
                 assert!(inside(menu.frame, control.rect), "{control:?}");
@@ -868,9 +878,9 @@ mod tests {
         let safe = Aabb::from_corners(Vec2::ZERO, VIEW);
         let again = DockControlKind::DrawingMenu(DrawingMenuAction::TryAgain);
 
-        // Assert: saved, there are only the eight rows.
+        // Assert: saved, there are only the nine rows.
         let (_, saved) = layout(safe, false);
-        assert_eq!(saved.len(), 8);
+        assert_eq!(saved.len(), 9);
         assert!(saved.iter().all(|control| control.kind != again));
         for action in DrawingMenuAction::ALL {
             assert!(!action.label().contains("Save"), "{action:?}");
@@ -878,7 +888,7 @@ mod tests {
 
         // Assert: not saved, *Try again* is at the end of the first row.
         let (size, failed) = layout(safe, true);
-        assert_eq!(failed.len(), 9);
+        assert_eq!(failed.len(), 10);
         let button = must(failed.iter().find(|c| c.kind == again), "Try again").rect;
         let row = failed[0].rect;
         assert!(near(button.width(), 96.0) && near(button.height(), 48.0));
