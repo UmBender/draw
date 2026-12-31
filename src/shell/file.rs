@@ -165,6 +165,21 @@ pub fn is_png_path(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
 }
 
+/// Whether `path` has the extension of a PDF, in any case.
+#[must_use]
+pub fn is_pdf_path(path: &Path) -> bool {
+    todo!()
+}
+
+/// Whether the PDF `path` can be opened (T233).
+///
+/// # Errors
+/// The line to tell the person: this build has no `pdf` feature, or the file
+/// cannot be opened for reading.
+pub fn check_pdf(path: &Path) -> Result<(), String> {
+    todo!()
+}
+
 /// Reads and decodes `path` as a locked [`BackgroundImage`] at world origin
 /// `(0, 0)` and scale `1.0` (T228, ADR-T228-1).
 ///

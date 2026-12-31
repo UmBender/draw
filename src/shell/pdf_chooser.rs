@@ -625,6 +625,12 @@ impl PdfDesk {
         }
     }
 
+    /// Opens the PDF file `path` of the command line (T233). Says why when
+    /// it does not start.
+    pub fn open_path(&mut self, shell: &mut TabletShell, path: &Path, now: Instant) {
+        todo!()
+    }
+
     /// Reads page `page` (from 0) of `file` for the session, with no chooser
     /// and no previews. It arrives in [`PdfDesk::take_lent`], and the document
     /// is closed then (T232).

@@ -101,6 +101,9 @@ pub struct Options {
     pub trace_export: Option<(PathBuf, PathBuf)>,
     /// The file to open (or output `.draw` path with `--from-md`).
     pub file: Option<PathBuf>,
+    /// A PDF whose pages become backgrounds (T233). It is never the file
+    /// that is saved to.
+    pub pdf: Option<PathBuf>,
     /// A PNG image to load as the active page's background layer
     /// (`--background`, T228).
     pub background: Option<PathBuf>,
@@ -133,6 +136,7 @@ impl Default for Options {
             report: None,
             trace_export: None,
             file: None,
+            pdf: None,
             background: None,
             detach: false,
             tablet_ui: false,

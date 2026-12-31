@@ -115,7 +115,7 @@ Other files:
 
 - [x] spec — `docs(T233): …`
 - [x] tests — `test(T233): …`
-- [ ] models — `feat(T233): …`
+- [x] models — `feat(T233): …`
 - [ ] behaviour — `feat(T233): …`
 - [ ] quality — `chore(T233): …`
 - [ ] docs — `docs(T233): …`
@@ -137,3 +137,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-31 — Tests step done; it replaces what the two lines above call left. The default build of the library tests fails only for the names of *Types and signatures*. Never compiled: `pdfium.rs` and `pdf_with_the_feature_is_checked`, which need the crate. Not run: `tests/ci.rs`, `tests/deps.rs`, `tests/android.rs`.
 - 2026-12-31 — Existing tests changed on purpose: `GATES` and the step lists of `tests/ci.rs` (two more gates), `runtime_allowed` of `tests/deps.rs`, and `cargo_toml_declares_pdf_feature_off_by_default` of `tests/android.rs`, which pinned `pdf = []`.
 - 2026-12-31 — UNATTENDED CHOICE: `TabletShell::say` stays silent on the desktop, so the messages of a PDF have their own `say_pdf`.
+- 2026-12-31 — Models step done: the crate, the types and the signatures, with `todo!()` bodies. Both configurations of the library tests compile. Left for behaviour: the bodies, and the wiring of `app.rs` and `main.rs`.

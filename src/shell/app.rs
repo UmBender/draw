@@ -1758,6 +1758,7 @@ struct StartupInputs {
     launch: Launch,
     snapshot: Option<PathBuf>,
     file: Option<PathBuf>,
+    pdf: Option<PathBuf>,
     background: Option<PathBuf>,
 }
 
@@ -1767,6 +1768,7 @@ impl StartupInputs {
             launch: options.launch.clone(),
             snapshot: options.snapshot.clone(),
             file: options.file.clone(),
+            pdf: options.pdf.clone(),
             background: options.background.clone(),
         }
     }
@@ -1785,6 +1787,7 @@ fn open_drawing(
         launch,
         snapshot,
         file,
+        pdf: _,
         background,
     } = inputs;
     let start = std::mem::take(editor);
@@ -2944,6 +2947,11 @@ impl TabletShell {
         if self.enabled {
             self.messages.show(message, now);
         }
+    }
+
+    /// Shows a message about a PDF, also with the tablet interface off (T233).
+    pub fn say_pdf(&mut self, message: Message, now: Instant) {
+        todo!()
     }
 
     /// Where `pos` lands on the message on the screen, if it does.

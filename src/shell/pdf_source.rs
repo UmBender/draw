@@ -11,6 +11,9 @@ use draw_sys::android::pdf::{
 };
 use draw_sys::platform::Platform;
 
+#[cfg(feature = "pdf")]
+use crate::shell::pdfium::PdfWorker;
+
 /// Name of the stand-in folder in the files folder of draw.
 pub const STAND_IN_DIR: &str = "pdf-pages";
 
@@ -26,6 +29,9 @@ pub struct PdfSource {
     opening: Option<PdfId>,
     /// The PNG file of each page of the stand-in, in order.
     pages: Vec<PathBuf>,
+    /// Draws the pages of a PDF file.
+    #[cfg(feature = "pdf")]
+    worker: PdfWorker,
 }
 
 impl PdfSource {
@@ -38,7 +44,25 @@ impl PdfSource {
             requests: PdfRequests::new(),
             opening: None,
             pages: Vec::new(),
+            #[cfg(feature = "pdf")]
+            worker: PdfWorker::new(Vec::new()),
         }
+    }
+
+    /// Replaces the places to look for the PDFium library in.
+    #[cfg(feature = "pdf")]
+    #[must_use]
+    pub fn with_library(self, candidates: Vec<PathBuf>) -> Self {
+        todo!()
+    }
+
+    /// Opens the PDF file `path`. How it ends comes from [`PdfSource::poll`].
+    ///
+    /// # Errors
+    /// [`PdfError::Unsupported`] without the `pdf` feature, [`PdfError::Busy`]
+    /// while a document is open.
+    pub fn open_path(&mut self, path: &Path) -> Result<PdfId, PdfError> {
+        todo!()
     }
 
     /// Opens a PDF of the platform, or the stand-in folder where the platform

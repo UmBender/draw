@@ -1,5 +1,96 @@
 //! PDF pages drawn by PDFium on Linux and Windows (T233, ADR-T233-1).
 
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender};
+
+use draw_sys::android::pdf::{PdfFailure, PdfId, PdfJob, PdfOpen};
+
+/// `libpdfium.so`, or `pdfium.dll` on Windows.
+pub const LIBRARY_NAME: &str = if cfg!(windows) {
+    "pdfium.dll"
+} else {
+    "libpdfium.so"
+};
+
+/// `exe_dir/LIBRARY_NAME` when there is a folder, then `LIBRARY_NAME`.
+#[must_use]
+pub fn library_candidates(exe_dir: Option<&Path>) -> Vec<PathBuf> {
+    todo!()
+}
+
+/// What to install, naming [`LIBRARY_NAME`].
+#[must_use]
+pub fn missing_library_text() -> String {
+    todo!()
+}
+
+/// What the worker thread answers.
+#[derive(Debug)]
+pub enum PdfAnswer {
+    /// How the opening of `doc` ended.
+    Opened {
+        /// The document that was asked for.
+        doc: PdfId,
+        /// Its name and pages, or why it did not open.
+        open: PdfOpen,
+    },
+    /// One page of `doc`, as a PNG file or the reason it has none.
+    Page {
+        /// The document of the page.
+        doc: PdfId,
+        /// The file of the page.
+        page: Result<PathBuf, PdfFailure>,
+    },
+}
+
+/// What a user of the worker thread asks it for.
+#[derive(Debug)]
+enum PdfCommand {
+    Open { doc: PdfId, path: PathBuf },
+    Draw(PdfJob),
+    Close(PdfId),
+}
+
+/// One user of the worker thread of the process.
+#[derive(Debug)]
+pub struct PdfWorker {
+    /// The places to look for the library, in order.
+    candidates: Vec<PathBuf>,
+    /// Where the commands go; `None` until the first opening.
+    sender: Option<Sender<PdfCommand>>,
+    /// Where the answers come from.
+    receiver: Option<Receiver<PdfAnswer>>,
+}
+
+impl PdfWorker {
+    /// A user that looks for the library in `candidates`. Starts no thread.
+    #[must_use]
+    pub fn new(candidates: Vec<PathBuf>) -> Self {
+        todo!()
+    }
+
+    /// Asks to open the file `path` as the document `doc`.
+    pub fn open(&self, doc: PdfId, path: PathBuf) {
+        todo!()
+    }
+
+    /// Asks for the PNG file of one page.
+    pub fn draw(&self, job: PdfJob) {
+        todo!()
+    }
+
+    /// Closes `doc` and removes the folder of its pages.
+    pub fn close(&self, doc: PdfId) {
+        todo!()
+    }
+
+    /// The next answer, if one is there. Never waits.
+    #[must_use]
+    pub fn poll(&self) -> Option<PdfAnswer> {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
