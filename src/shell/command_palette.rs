@@ -213,17 +213,8 @@ pub const TOUCH_PANEL_RADIUS_DP: f32 = 18.0;
 /// instead of a row tap (M3).
 pub const TOUCH_DRAG_THRESHOLD_DP: f32 = 8.0;
 
-/// Returns the stadium pill corner radius (`rect.height() * 0.5`) for a touch
-/// category filter chip, or `0.0` for degenerate or non-finite rectangles.
-#[must_use]
-pub fn touch_chip_radius(rect: Aabb) -> f32 {
-    if !rect.min.is_finite() || !rect.max.is_finite() || rect.width() <= 0.0 || rect.height() <= 0.0
-    {
-        0.0
-    } else {
-        rect.height() * 0.5
-    }
-}
+/// Height of one group heading in the touch palette, in dp.
+pub const TOUCH_HEADING_DP: f32 = 32.0;
 
 /// Returns whether a [`Command`] row in the touch palette is destructive and
 /// should render with `theme::RED` warning tint.
@@ -258,12 +249,9 @@ pub const PAGE_COMMANDS: [(Command, &str); 6] = [
     (Command::Page(PageAction::Delete, None), "Delete this page"),
 ];
 
-/// Category filter chips displayed in the touch command palette (M3, ADR-T231-1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Groups of the touch command palette, each under its heading (T265).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteCategory {
-    /// Every command in the palette (default).
-    #[default]
-    All,
     /// Drawing and editing tools.
     Tools,
     /// Colours, stroke width, and smoothing.
@@ -278,8 +266,7 @@ pub enum PaletteCategory {
 
 impl PaletteCategory {
     /// All categories in display order.
-    pub const ALL: [Self; 6] = [
-        Self::All,
+    pub const ALL: [Self; 5] = [
         Self::Tools,
         Self::Style,
         Self::Edit,
@@ -287,11 +274,10 @@ impl PaletteCategory {
         Self::Helpers,
     ];
 
-    /// Short ASCII chip label for this category.
+    /// Short ASCII heading of this category.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
             Self::Tools => "Tools",
             Self::Style => "Style",
             Self::Edit => "Edit",
@@ -304,7 +290,6 @@ impl PaletteCategory {
     #[must_use]
     pub fn matches(self, command: Command) -> bool {
         match self {
-            Self::All => true,
             Self::Tools => topic_of(command) == Topic::Tools,
             Self::Style => topic_of(command) == Topic::Style,
             Self::Edit => topic_of(command) == Topic::Edit,
@@ -316,10 +301,12 @@ impl PaletteCategory {
 
 /// Interactive scroll, drag, and filter state for the touch command palette
 /// (M3, ADR-T231-1).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TouchPaletteState {
-    /// Active category filter chip.
-    pub category: PaletteCategory,
+    /// Whether the soft keyboard belongs to the search field.
+    pub searching: bool,
+    /// Whether a hardware keyboard is attached; shortcuts show only then.
+    pub keyboard_attached: bool,
     /// Vertical scroll offset of the command list in logical dp (`0.0..=max_scroll`).
     pub scroll_px: f32,
     /// Whether an active finger gesture has crossed [`TOUCH_DRAG_THRESHOLD_DP`]
@@ -333,9 +320,24 @@ pub struct TouchPaletteState {
     pub(crate) pressed_command: Option<Command>,
 }
 
+impl Default for TouchPaletteState {
+    fn default() -> Self {
+        Self {
+            searching: false,
+            keyboard_attached: true,
+            scroll_px: 0.0,
+            dragging: false,
+            pointer_down: None,
+            scroll_at_down: 0.0,
+            pressed_command: None,
+        }
+    }
+}
+
 impl TouchPaletteState {
     /// Resets scroll offset and active drag tracking when reopening the palette.
     pub fn reset(&mut self) {
+        self.searching = false;
         self.scroll_px = 0.0;
         self.dragging = false;
         self.pointer_down = None;
@@ -344,12 +346,12 @@ impl TouchPaletteState {
     }
 }
 
-/// One laid-out category filter chip in [`TouchPaletteLayout`].
+/// One group heading in [`TouchPaletteLayout`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CategoryChip {
-    /// Category represented by this chip.
+pub struct TouchPaletteHeading {
+    /// Group the heading names.
     pub category: PaletteCategory,
-    /// Hit and visual rectangle in logical dp (`>= 48 dp`).
+    /// Visual rectangle in logical dp, not clipped to the list.
     pub rect: Aabb,
 }
 
@@ -361,7 +363,7 @@ pub struct TouchPaletteRow {
     /// Human-readable command description.
     pub description: &'static str,
     /// Keymap shortcut chord for this command, `None` for a command that
-    /// has no key.
+    /// has no key or when no keyboard is attached.
     pub chord: Option<KeyChord>,
     /// Hit and visual rectangle in logical dp (`height >= TOUCH_ROW_DP`).
     pub rect: Aabb,
@@ -372,16 +374,20 @@ pub struct TouchPaletteRow {
 pub struct TouchPaletteLayout {
     /// Outer modal panel clamped strictly inside safe insets.
     pub panel: Aabb,
-    /// Category filter chips (`PaletteCategory::ALL`).
-    pub chips: Vec<CategoryChip>,
+    /// Search field at the top of the panel.
+    pub search: Aabb,
     /// Scrollable command list viewport inside `panel`.
     pub list_clip: Aabb,
+    /// Visible group headings overlapping `list_clip`.
+    pub headings: Vec<TouchPaletteHeading>,
     /// Visible rows overlapping `list_clip`.
     pub rows: Vec<TouchPaletteRow>,
-    /// Total number of filtered command rows matching query + category.
+    /// Total number of commands matching the query, without headings.
     pub total_rows: usize,
-    /// Maximum vertical scroll offset in dp (`>= 0.0`).
+    /// Maximum vertical scroll offset in dp (`>= 0.0`), headings included.
     pub max_scroll: f32,
+    /// Command of the selected row, `None` with no keyboard attached.
+    pub highlighted: Option<Command>,
 }
 
 /// Outcome of routing one [`InputEvent`] against the open touch command palette
@@ -392,8 +398,10 @@ pub enum TouchPaletteRoute {
     Ignored,
     /// Pointer event consumed with no visual change yet.
     Swallow,
-    /// Palette state changed (category switched or list scrolled): redraw.
+    /// Palette state changed (list scrolled): redraw.
     Redraw,
+    /// The search field was pressed: open the soft keyboard.
+    Search,
     /// Outside tap dismissed the palette (`Command::Cancel`).
     Dismiss,
     /// Row tap selected an editor [`Command`].
@@ -408,51 +416,27 @@ const TOUCH_PANEL_MAX_HEIGHT_DP: f32 = 680.0;
 const TOUCH_PANEL_MARGIN_DP: f32 = 8.0;
 /// Inner padding of the touch command palette in dp.
 const TOUCH_PANEL_PAD_DP: f32 = 12.0;
+/// Text size of a group heading in the touch command palette.
+const TOUCH_HEADING_TEXT_PX: u16 = 14;
 /// Height of the query header inside the touch command palette in dp.
-const TOUCH_HEADER_DP: f32 = 36.0;
-/// Text size for category chip labels in logical pixels.
-const TOUCH_CHIP_TEXT_PX: u16 = 14;
+const TOUCH_HEADER_DP: f32 = MIN_TARGET_DP;
 
-/// Lays out `count` touch cells of height `MIN_TARGET_DP` into responsive rows
-/// across `inner_x..inner_right` starting at `y`, returning the cell rects and
-/// the next `y` below the grid.
-fn layout_touch_grid(
-    count: usize,
-    max_cols: usize,
-    inner_x: f32,
-    inner_right: f32,
-    y: f32,
-    inner_bottom: f32,
-) -> (Vec<Aabb>, f32) {
-    let inner_w = (inner_right - inner_x).max(0.0);
-    let cols = (((inner_w + MIN_GAP_DP) / (MIN_TARGET_DP + MIN_GAP_DP))
-        .floor()
-        .max(1.0) as usize)
-        .min(max_cols);
-    let cell_w = if cols > 0 {
-        ((inner_w - MIN_GAP_DP * (cols.saturating_sub(1) as f32)) / cols as f32).max(MIN_TARGET_DP)
-    } else {
-        MIN_TARGET_DP
-    };
-    let mut rects = Vec::with_capacity(count);
-    for idx in 0..count {
-        let col = idx % cols;
-        let row = idx / cols;
-        let x0 = inner_x + col as f32 * (cell_w + MIN_GAP_DP);
-        let y0 = y + row as f32 * (MIN_TARGET_DP + MIN_GAP_DP);
-        rects.push(Aabb::from_corners(
-            Vec2::new(x0, y0),
-            Vec2::new(
-                (x0 + cell_w).min(inner_right),
-                (y0 + MIN_TARGET_DP).min(inner_bottom),
-            ),
-        ));
+/// Safe insets that also end above the soft keyboard of height `ime_bottom_dp`.
+#[must_use]
+pub fn above_keyboard(insets: SafeInsets, ime_bottom_dp: u16) -> SafeInsets {
+    SafeInsets {
+        bottom: insets.bottom.max(f32::from(ime_bottom_dp)),
+        ..insets
     }
-    let rows = count.div_ceil(cols);
-    let next_y =
-        (y + rows as f32 * MIN_TARGET_DP + rows.saturating_sub(1) as f32 * MIN_GAP_DP + MIN_GAP_DP)
-            .min(inner_bottom);
-    (rects, next_y)
+}
+
+/// Text of the search field: the hint until it is used, else the query.
+fn search_label(query: &str, searching: bool) -> String {
+    if query.is_empty() && !searching {
+        "Search commands".to_owned()
+    } else {
+        format!("{query}_")
+    }
 }
 
 /// Computes the touch command palette layout clamped strictly inside
@@ -484,19 +468,16 @@ pub fn touch_layout(
     let inner_bottom = (panel.max.y - TOUCH_PANEL_PAD_DP).max(panel.min.y);
     let y = (panel.min.y + TOUCH_PANEL_PAD_DP + TOUCH_HEADER_DP + MIN_GAP_DP).min(inner_bottom);
 
-    let (chip_rects, y) = layout_touch_grid(
-        PaletteCategory::ALL.len(),
-        PaletteCategory::ALL.len(),
-        inner_x,
-        inner_right,
-        y,
-        inner_bottom,
+    let search = Aabb::from_corners(
+        Vec2::new(
+            inner_x,
+            (panel.min.y + TOUCH_PANEL_PAD_DP).min(inner_bottom),
+        ),
+        Vec2::new(
+            inner_right,
+            (panel.min.y + TOUCH_PANEL_PAD_DP + TOUCH_HEADER_DP).min(inner_bottom),
+        ),
     );
-    let chips = PaletteCategory::ALL
-        .iter()
-        .zip(chip_rects)
-        .map(|(&category, rect)| CategoryChip { category, rect })
-        .collect();
 
     let list_clip = Aabb::from_corners(Vec2::new(inner_x, y), Vec2::new(inner_right, inner_bottom));
     let keymap = palette
@@ -506,45 +487,69 @@ pub fn touch_layout(
         .iter()
         .filter(|(_, description)| palette.finds(description))
         .map(|&(command, description)| (None, command, description));
-    let filtered: Vec<_> = keymap
-        .chain(pages)
-        .filter(|(_, cmd, _)| state.category.matches(*cmd))
-        .collect();
+    let filtered: Vec<_> = keymap.chain(pages).collect();
     let total_rows = filtered.len();
-    let content_height = total_rows as f32 * TOUCH_ROW_DP;
-    let max_scroll = (content_height - list_clip.height()).max(0.0);
+
+    // Unscrolled positions first: the scroll is clamped to their height.
+    let line = |top: f32, height: f32| {
+        Aabb::from_corners(
+            Vec2::new(list_clip.min.x, top),
+            Vec2::new(list_clip.max.x, top + height),
+        )
+    };
+    let mut bottom = list_clip.min.y;
+    let mut headings = Vec::new();
+    let mut rows = Vec::new();
+    for category in PaletteCategory::ALL {
+        let mut group = filtered
+            .iter()
+            .filter(|(_, command, _)| category.matches(*command))
+            .peekable();
+        if group.peek().is_none() {
+            continue;
+        }
+        headings.push(TouchPaletteHeading {
+            category,
+            rect: line(bottom, TOUCH_HEADING_DP),
+        });
+        bottom += TOUCH_HEADING_DP;
+        for &(chord, command, description) in group {
+            rows.push(TouchPaletteRow {
+                command,
+                description,
+                chord: chord.filter(|_| state.keyboard_attached),
+                rect: line(bottom, TOUCH_ROW_DP),
+            });
+            bottom += TOUCH_ROW_DP;
+        }
+    }
+
+    let max_scroll = (bottom - list_clip.max.y).max(0.0);
     let scroll = if state.scroll_px.is_finite() {
         state.scroll_px.clamp(0.0, max_scroll)
     } else {
         0.0
     };
-
-    let mut rows = Vec::new();
-    for (idx, (chord, command, description)) in filtered.into_iter().enumerate() {
-        let row_top = list_clip.min.y + idx as f32 * TOUCH_ROW_DP - scroll;
-        let row_bottom = row_top + TOUCH_ROW_DP;
-        if row_bottom <= list_clip.min.y || row_top >= list_clip.max.y {
-            continue;
-        }
-        let rect = Aabb::from_corners(
-            Vec2::new(list_clip.min.x, row_top),
-            Vec2::new(list_clip.max.x, row_bottom),
-        );
-        rows.push(TouchPaletteRow {
-            command,
-            description,
-            chord,
-            rect,
-        });
-    }
+    let scrolled_into_view = |rect: &mut Aabb| {
+        rect.min.y -= scroll;
+        rect.max.y -= scroll;
+        rect.max.y > list_clip.min.y && rect.min.y < list_clip.max.y
+    };
+    headings.retain_mut(|heading| scrolled_into_view(&mut heading.rect));
+    rows.retain_mut(|row| scrolled_into_view(&mut row.rect));
 
     TouchPaletteLayout {
         panel,
-        chips,
+        search,
         list_clip,
+        headings,
         rows,
         total_rows,
         max_scroll,
+        highlighted: palette
+            .highlighted()
+            .filter(|_| state.keyboard_attached)
+            .map(|(_, command, _)| command),
     }
 }
 
@@ -566,13 +571,12 @@ fn route_touch_palette_down(
         state.pressed_command = None;
         return TouchPaletteRoute::Dismiss;
     }
-    if let Some(chip) = layout.chips.iter().find(|c| c.rect.contains(pos)) {
-        state.category = chip.category;
-        state.scroll_px = 0.0;
-        state.dragging = false;
+    if layout.search.contains(pos) {
         state.pointer_down = None;
+        state.dragging = false;
         state.pressed_command = None;
-        return TouchPaletteRoute::Redraw;
+        state.searching = true;
+        return TouchPaletteRoute::Search;
     }
     if layout.list_clip.contains(pos) {
         let hit_cmd = layout
@@ -667,57 +671,9 @@ pub fn route_touch_palette(
     }
 }
 
-/// Draws a centred ASCII label inside `rect`.
-fn draw_centered_label<G: Gpu>(
-    ctx: &mut RenderCtx<G>,
-    label: &str,
-    rect: Aabb,
-    size_px: u16,
-    color: Color,
-) {
-    let size = ui_text::measure(label, size_px);
-    let x = rect.center().x - size.width * 0.5;
-    let y = rect.center().y + size.offset_y * 0.5;
-    ctx.draw_menu_label(label, x, y, size_px, color);
-}
-
 /// Corner radius of command rows and the search pill in the touch command
 /// palette, in dp.
 const TOUCH_CONTROL_RADIUS_DP: f32 = 10.0;
-
-/// Draws the category filter chips of the touch command palette as stadium pills.
-fn draw_touch_chips<G: Gpu>(
-    ctx: &mut RenderCtx<G>,
-    chips: &[CategoryChip],
-    active_category: PaletteCategory,
-) {
-    let dim = hex_color(theme::MENU_DIM_TEXT);
-    let accent = hex_color(theme::TOOLBAR_ACTIVE);
-    let active_fill = hex_color(theme::TOOLBAR_ACTIVE_FILL);
-    let bright = hex_color(theme::MENU_ACTIVE_BRIGHT);
-    let key_fill = hex_color(theme::MENU_KEY_FILL);
-
-    for chip in chips {
-        let active = chip.category == active_category;
-        let radius = touch_chip_radius(chip.rect);
-        ui_shapes::fill(
-            ctx,
-            chip.rect,
-            radius,
-            if active { active_fill } else { key_fill },
-        );
-        if active {
-            ui_shapes::ring(ctx, chip.rect, radius, 1.2, accent);
-        }
-        draw_centered_label(
-            ctx,
-            chip.category.label(),
-            chip.rect,
-            TOUCH_CHIP_TEXT_PX,
-            if active { bright } else { dim },
-        );
-    }
-}
 
 /// Draws the scrolled borderless command rows clipped vertically to `list_clip`,
 /// separated by subtle hairlines with active-row highlight and destructive tint.
@@ -824,36 +780,57 @@ pub fn draw_touch<G: Gpu>(
     );
     ui_shapes::ring(ctx, layout.panel, TOUCH_PANEL_RADIUS_DP, 1.5, accent);
 
-    let header_x = layout.panel.min.x + TOUCH_PANEL_PAD_DP;
-    let header_y = layout.panel.min.y + TOUCH_PANEL_PAD_DP;
-    let header_w = (layout.panel.width() - 2.0 * TOUCH_PANEL_PAD_DP).max(0.0);
-    let search_rect = Aabb::from_corners(
-        Vec2::new(header_x, header_y),
-        Vec2::new(header_x + header_w, header_y + TOUCH_HEADER_DP),
+    ui_shapes::fill(ctx, layout.search, TOUCH_CONTROL_RADIUS_DP, key_fill);
+    let search_ring = if state.searching { accent } else { edge };
+    ui_shapes::ring(
+        ctx,
+        layout.search,
+        TOUCH_CONTROL_RADIUS_DP,
+        1.0,
+        search_ring,
     );
-    ui_shapes::fill(ctx, search_rect, TOUCH_CONTROL_RADIUS_DP, key_fill);
-    ui_shapes::ring(ctx, search_rect, TOUCH_CONTROL_RADIUS_DP, 1.0, edge);
 
-    let (query_label, query_color) = if palette.query().is_empty() {
-        ("Filter commands...".to_owned(), dim)
+    let query_color = if palette.query().is_empty() && !state.searching {
+        dim
     } else {
-        (format!("> {}_", palette.query()), bright)
+        bright
     };
+    let query_label = search_label(palette.query(), state.searching);
     let query_size = ui_text::measure(&query_label, TEXT_PX);
     ctx.draw_menu_label(
         &query_label,
-        search_rect.min.x + PAD_PX,
-        search_rect.center().y + query_size.offset_y * 0.5,
+        layout.search.min.x + PAD_PX,
+        layout.search.center().y + query_size.offset_y * 0.5,
         TEXT_PX,
         query_color,
     );
 
-    draw_touch_chips(ctx, &layout.chips, state.category);
-    let selected_command = palette
-        .rows()
-        .nth(palette.selected())
-        .map(|(_, cmd, _)| cmd);
-    draw_touch_rows(ctx, &layout.rows, layout.list_clip, selected_command);
+    draw_touch_rows(ctx, &layout.rows, layout.list_clip, layout.highlighted);
+    draw_touch_headings(ctx, &layout.headings, layout.list_clip);
+}
+
+/// Draws the group headings whose centre is inside `list_clip`.
+fn draw_touch_headings<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    headings: &[TouchPaletteHeading],
+    list_clip: Aabb,
+) {
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    for heading in headings {
+        let center_y = heading.rect.center().y;
+        if center_y < list_clip.min.y || center_y > list_clip.max.y {
+            continue;
+        }
+        let label = heading.category.label();
+        let size = ui_text::measure(label, TOUCH_HEADING_TEXT_PX);
+        ctx.draw_menu_label(
+            label,
+            heading.rect.min.x + PAD_PX,
+            center_y + size.offset_y * 0.5,
+            TOUCH_HEADING_TEXT_PX,
+            dim,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -932,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn touch_palette_layout_fits_safe_insets_with_48dp_rows_and_chips() {
+    fn touch_palette_layout_fits_safe_insets_with_48dp_rows() {
         // Arrange
         use crate::shell::tablet_ui::{MIN_TARGET_DP, safe_rect};
         use draw_sys::android::lifecycle::SafeInsets;
@@ -953,12 +930,9 @@ mod tests {
 
         // Assert
         assert_inside(layout.panel, safe, "touch palette panel");
-        assert_eq!(layout.chips.len(), PaletteCategory::ALL.len());
-        for chip in &layout.chips {
-            assert_inside(chip.rect, layout.panel, "category chip");
-            assert!(chip.rect.height() >= MIN_TARGET_DP - 1e-3, "{chip:?}");
-            assert!(chip.rect.width() >= MIN_TARGET_DP - 1e-3, "{chip:?}");
-        }
+        assert_inside(layout.search, layout.panel, "search field");
+        assert_inside(layout.list_clip, layout.panel, "list");
+        assert!(layout.list_clip.min.y >= layout.search.max.y + MIN_GAP_DP - 1e-3);
         assert!(!layout.rows.is_empty(), "expected palette rows: {layout:?}");
         for row in &layout.rows {
             assert!(row.rect.height() >= TOUCH_ROW_DP - 1e-3, "{row:?}");
@@ -991,7 +965,7 @@ mod tests {
     }
 
     #[test]
-    fn touch_palette_routes_category_filter_row_tap_and_outside_dismiss() {
+    fn touch_palette_routes_row_tap_and_outside_dismiss() {
         // Arrange
         use draw_sys::android::lifecycle::SafeInsets;
 
@@ -1004,40 +978,10 @@ mod tests {
         };
         let palette = CommandPalette::new();
         let mut state = TouchPaletteState::default();
-        let initial = touch_layout(viewport, insets, &palette, &state);
-        let all_count = initial.total_rows;
+        let layout = touch_layout(viewport, insets, &palette, &state);
 
-        // Act 1: tap Tools category chip
-        let tools_chip = must(
-            initial
-                .chips
-                .iter()
-                .find(|c| c.category == PaletteCategory::Tools),
-            "Tools chip",
-        );
-        let chip_route = route_touch_palette(
-            viewport,
-            insets,
-            &palette,
-            &mut state,
-            left_down(tools_chip.rect.center()),
-        );
-        let filtered = touch_layout(viewport, insets, &palette, &state);
-
-        // Assert 1
-        assert_eq!(chip_route, TouchPaletteRoute::Redraw);
-        assert_eq!(state.category, PaletteCategory::Tools);
-        assert!(filtered.total_rows > 0 && filtered.total_rows < all_count);
-        for row in &filtered.rows {
-            assert!(
-                PaletteCategory::Tools.matches(row.command),
-                "non-Tools command {:?} leaked into Tools category",
-                row.command
-            );
-        }
-
-        // Act 2: tap first visible row (PointerDown + PointerUp without drag)
-        let first_row = must(filtered.rows.first(), "first filtered row");
+        // Act 1: tap first visible row (PointerDown + PointerUp without drag)
+        let first_row = must(layout.rows.first(), "first row");
         let down = route_touch_palette(
             viewport,
             insets,
@@ -1053,11 +997,11 @@ mod tests {
             left_up(first_row.rect.center()),
         );
 
-        // Assert 2
+        // Assert 1
         assert_eq!(down, TouchPaletteRoute::Swallow);
         assert_eq!(up, TouchPaletteRoute::Apply(first_row.command));
 
-        // Act 3: tap outside panel dismisses
+        // Act 2: tap outside panel dismisses
         let outside = route_touch_palette(
             viewport,
             insets,
@@ -1147,6 +1091,9 @@ mod tests {
             },
         );
         assert!(approx_eq(state.scroll_px, layout.max_scroll, 1e-2));
+        let end = touch_layout(viewport, insets, &palette, &state);
+        let last = must(end.rows.last(), "last row");
+        assert!(approx_eq(last.rect.max.y, end.list_clip.max.y, 1e-2));
 
         let _ = route_touch_palette(
             viewport,
@@ -1211,7 +1158,7 @@ mod tests {
     }
 
     #[test]
-    fn touch_palette_visual_style_uses_pill_chips_and_clean_rows() {
+    fn touch_palette_visual_style_uses_clean_rows() {
         use crate::core::command::Tool;
         use draw_sys::android::lifecycle::SafeInsets;
 
@@ -1229,24 +1176,8 @@ mod tests {
         // Act
         let layout = touch_layout(viewport, insets, &palette, &state);
 
-        // Assert: prototype 18 dp panel radius and stadium pill category chips.
+        // Assert: prototype 18 dp panel radius.
         assert!(approx_eq(TOUCH_PANEL_RADIUS_DP, 18.0, 1e-4));
-        assert_ne!(layout.chips, []);
-        for chip in &layout.chips {
-            let radius = touch_chip_radius(chip.rect);
-            assert!(
-                approx_eq(radius, chip.rect.height() * 0.5, 1e-3),
-                "chip radius {radius} != half height of {:?}",
-                chip.rect
-            );
-            assert!(radius >= 24.0 - 1e-3);
-        }
-
-        // Degenerate or non-finite rects sanitize to 0 radius.
-        let flat = Aabb::from_corners(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0));
-        let nan_rect = Aabb::from_corners(Vec2::new(f32::NAN, 0.0), Vec2::new(10.0, 48.0));
-        assert!(approx_eq(touch_chip_radius(flat), 0.0, 1e-4));
-        assert!(approx_eq(touch_chip_radius(nan_rect), 0.0, 1e-4));
 
         // Destructive styling flags ClearAll only.
         assert!(command_is_destructive(Command::ClearAll));
@@ -1279,28 +1210,296 @@ mod tests {
         Vec2::new(540.0, 900.0),
     ];
 
-    /// The commands of the rows at the end of the list, which must be the
-    /// `count` last ones and have no chord, and the number of all rows.
-    fn last_rows(
-        palette: &CommandPalette,
-        category: PaletteCategory,
-        count: usize,
-    ) -> (Vec<(Command, &'static str)>, usize) {
-        use draw_sys::android::lifecycle::SafeInsets;
+    /// The groups of the list, from the top.
+    const GROUPS: [PaletteCategory; 5] = [
+        PaletteCategory::Tools,
+        PaletteCategory::Style,
+        PaletteCategory::Edit,
+        PaletteCategory::View,
+        PaletteCategory::Helpers,
+    ];
 
-        let state = TouchPaletteState {
-            category,
-            scroll_px: f32::MAX,
+    /// One line of the list.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Item {
+        Heading(PaletteCategory),
+        Row(Command, &'static str, Option<KeyChord>),
+    }
+
+    fn palette_with(query: &str) -> CommandPalette {
+        let mut palette = CommandPalette::new();
+        for ch in query.chars() {
+            assert!(palette.insert(ch), "{query}");
+        }
+        palette
+    }
+
+    /// What the list must have for the query of `palette`, from the top.
+    fn wanted(palette: &CommandPalette, keyboard_attached: bool) -> Vec<Item> {
+        let mut items = Vec::new();
+        for group in GROUPS {
+            let keymap = palette
+                .rows()
+                .map(|(chord, command, text)| (command, text, keyboard_attached.then_some(chord)));
+            let pages = PAGE_COMMANDS
+                .iter()
+                .filter(|(_, text)| palette.finds(text))
+                .map(|&(command, text)| (command, text, None));
+            let rows: Vec<_> = keymap
+                .chain(pages)
+                .filter(|(command, ..)| group.matches(*command))
+                .map(|(command, text, chord)| Item::Row(command, text, chord))
+                .collect();
+            if !rows.is_empty() {
+                items.push(Item::Heading(group));
+                items.extend(rows);
+            }
+        }
+        items
+    }
+
+    /// Scrolls the list from start to end and gives every line once, from the
+    /// top. Checks the heights and that the lines do not overlap.
+    fn walk(viewport: Vec2, palette: &CommandPalette, keyboard_attached: bool) -> Vec<Item> {
+        let mut state = TouchPaletteState {
+            keyboard_attached,
             ..TouchPaletteState::default()
         };
-        let layout = touch_layout(WINDOWS[0], SafeInsets::default(), palette, &state);
-        let start = layout.rows.len().saturating_sub(count);
-        for (index, row) in layout.rows.iter().enumerate() {
-            assert_eq!(row.chord.is_none(), index >= start, "{row:?}");
+        let max = touch_layout(viewport, SafeInsets::default(), palette, &state).max_scroll;
+        let mut lines: Vec<(f32, f32, Item)> = Vec::new();
+        loop {
+            let layout = touch_layout(viewport, SafeInsets::default(), palette, &state);
+            assert!(approx_eq(layout.max_scroll, max, 1e-3));
+            let headings = layout.headings.iter().map(|heading| {
+                assert!(approx_eq(heading.rect.height(), TOUCH_HEADING_DP, 1e-2));
+                (heading.rect, Item::Heading(heading.category))
+            });
+            let rows = layout.rows.iter().map(|row| {
+                assert!(approx_eq(row.rect.height(), TOUCH_ROW_DP, 1e-2));
+                let item = Item::Row(row.command, row.description, row.chord);
+                (row.rect, item)
+            });
+            for (rect, item) in headings.chain(rows) {
+                let overlaps =
+                    rect.max.y > layout.list_clip.min.y && rect.min.y < layout.list_clip.max.y;
+                assert!(overlaps, "out of view: {item:?}");
+                let top = rect.min.y - layout.list_clip.min.y + state.scroll_px;
+                if !lines.iter().any(|line| approx_eq(line.0, top, 0.5)) {
+                    lines.push((top, top + rect.height(), item));
+                }
+            }
+            if state.scroll_px >= max {
+                break;
+            }
+            state.scroll_px = (state.scroll_px + 100.0).min(max);
         }
-        let rows = layout.rows[start..].iter();
-        let rows = rows.map(|row| (row.command, row.description));
-        (rows.collect(), layout.total_rows)
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for pair in lines.windows(2) {
+            assert!(pair[1].0 >= pair[0].1 - 0.1, "overlap: {pair:?}");
+        }
+        lines.into_iter().map(|line| line.2).collect()
+    }
+
+    // T265 AC-3.
+
+    #[test]
+    fn touch_list_is_grouped() {
+        assert_eq!(PaletteCategory::ALL, GROUPS);
+        let labels = GROUPS.map(PaletteCategory::label);
+        assert_eq!(labels, ["Tools", "Style", "Edit", "View", "Helpers"]);
+
+        let palette = CommandPalette::new();
+        for viewport in WINDOWS {
+            // Act
+            let items = walk(viewport, &palette, true);
+
+            // Assert: the headings in order, each row under its own.
+            let headings: Vec<_> = items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Heading(group) => Some(*group),
+                    Item::Row(..) => None,
+                })
+                .collect();
+            assert_eq!(headings, GROUPS, "{viewport:?}");
+            let mut group = None;
+            for item in items {
+                match item {
+                    Item::Heading(next) => group = Some(next),
+                    Item::Row(command, ..) => {
+                        assert!(must(group, "a heading first").matches(command), "{item:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn touch_list_loses_no_command() {
+        let palette = CommandPalette::new();
+        for viewport in WINDOWS {
+            let items = walk(viewport, &palette, true);
+
+            assert_eq!(items, wanted(&palette, true), "{viewport:?}");
+            let rows = items.len() - GROUPS.len();
+            assert_eq!(rows, palette.rows().count() + PAGE_COMMANDS.len());
+        }
+    }
+
+    #[test]
+    fn search_filters_inside_the_groups() {
+        for query in ["page", "move", "Move this page later", "a"] {
+            let palette = palette_with(query);
+            let items = walk(WINDOWS[0], &palette, true);
+
+            assert_ne!(items, [], "{query}");
+            assert_eq!(items, wanted(&palette, true), "{query}");
+        }
+
+        // A group without a match has no heading.
+        let items = walk(WINDOWS[0], &palette_with("Move this page later"), true);
+        assert!(items.contains(&Item::Heading(PaletteCategory::View)));
+        assert!(!items.contains(&Item::Heading(PaletteCategory::Tools)));
+
+        // Nothing matches.
+        let state = TouchPaletteState::default();
+        let none = palette_with("zzzzqqqq");
+        let layout = touch_layout(WINDOWS[0], SafeInsets::default(), &none, &state);
+        assert_eq!(layout.headings, []);
+        assert_eq!(layout.rows, []);
+        assert_eq!(layout.total_rows, 0);
+        assert_eq!(layout.highlighted, None);
+        assert!(approx_eq(layout.max_scroll, 0.0, 1e-4));
+    }
+
+    // T265 AC-2.
+
+    #[test]
+    fn shortcuts_need_a_keyboard() {
+        let palette = CommandPalette::new();
+        let highlighted = |keyboard_attached| {
+            let state = TouchPaletteState {
+                keyboard_attached,
+                ..TouchPaletteState::default()
+            };
+            touch_layout(WINDOWS[0], SafeInsets::default(), &palette, &state).highlighted
+        };
+
+        // The same commands in the same order, with and without the chords.
+        for keyboard_attached in [true, false] {
+            let items = walk(WINDOWS[0], &palette, keyboard_attached);
+            assert_eq!(items, wanted(&palette, keyboard_attached));
+        }
+        let selected = must(palette.highlighted(), "a highlighted row").1;
+        assert_eq!(highlighted(true), Some(selected));
+        assert_eq!(highlighted(false), None);
+    }
+
+    #[test]
+    fn touch_state_reset_keeps_the_keyboard() {
+        // Arrange
+        let mut state = TouchPaletteState::default();
+        assert!(state.keyboard_attached);
+        assert!(!state.searching);
+        state.keyboard_attached = false;
+        state.searching = true;
+        state.scroll_px = 90.0;
+
+        // Act
+        state.reset();
+
+        // Assert
+        let fresh = TouchPaletteState {
+            keyboard_attached: false,
+            ..TouchPaletteState::default()
+        };
+        assert_eq!(state, fresh);
+    }
+
+    // T265 AC-1.
+
+    #[test]
+    fn search_opens_the_keyboard_on_tap() {
+        let insets = SafeInsets::default();
+        let palette = CommandPalette::new();
+        for viewport in WINDOWS {
+            // Arrange
+            let mut state = TouchPaletteState::default();
+            let layout = touch_layout(viewport, insets, &palette, &state);
+            assert!(layout.search.height() >= MIN_TARGET_DP - 1e-3);
+            let route = |state: &mut TouchPaletteState, event| {
+                route_touch_palette(viewport, insets, &palette, state, event)
+            };
+
+            // Act, Assert: only the field asks for the keyboard.
+            let gap = Vec2::new(
+                layout.search.center().x,
+                f32::midpoint(layout.search.max.y, layout.list_clip.min.y),
+            );
+            let heading = must(layout.headings.first(), "heading").rect.center();
+            for pos in [gap, heading] {
+                let down = route(&mut state, left_down(pos));
+                assert_eq!(down, TouchPaletteRoute::Swallow, "{pos:?}");
+                let up = route(&mut state, left_up(pos));
+                assert_eq!(up, TouchPaletteRoute::Swallow, "{pos:?}");
+                assert!(!state.searching, "{pos:?}");
+            }
+
+            // A row that is still pressed is forgotten.
+            let row = must(layout.rows.first(), "row").rect.center();
+            let down = route(&mut state, left_down(row));
+            assert_eq!(down, TouchPaletteRoute::Swallow);
+            assert!(!state.searching);
+            for _ in 0..2 {
+                let search = route(&mut state, left_down(layout.search.center()));
+                assert_eq!(search, TouchPaletteRoute::Search);
+                assert!(state.searching);
+                let up = route(&mut state, left_up(row));
+                assert_eq!(up, TouchPaletteRoute::Swallow);
+                assert!(state.searching);
+            }
+        }
+    }
+
+    #[test]
+    fn search_label_shows_the_hint_until_it_is_used() {
+        assert_eq!(search_label("", false), "Search commands");
+        assert_eq!(search_label("", true), "_");
+        assert_eq!(search_label("un", true), "un_");
+        assert_eq!(search_label("un", false), "un_");
+    }
+
+    #[test]
+    fn list_ends_above_the_keyboard() {
+        let insets = SafeInsets {
+            top: 32.0,
+            bottom: 24.0,
+            left: 4.0,
+            right: 6.0,
+        };
+        // Closed, or lower than the safe inset.
+        for ime_bottom_dp in [0, 10, 24] {
+            assert_eq!(above_keyboard(insets, ime_bottom_dp), insets);
+        }
+
+        let palette = CommandPalette::new();
+        let state = TouchPaletteState::default();
+        for viewport in WINDOWS {
+            for ime_bottom_dp in [250_u16, 300, 400] {
+                // Act
+                let above = above_keyboard(insets, ime_bottom_dp);
+                let layout = touch_layout(viewport, above, &palette, &state);
+
+                // Assert
+                let bottom = f32::from(ime_bottom_dp);
+                assert_eq!(above, SafeInsets { bottom, ..insets });
+                let top_of_keyboard = viewport.y - bottom;
+                assert!(layout.panel.max.y <= top_of_keyboard + 1e-3);
+                assert_inside(layout.list_clip, layout.panel, "list");
+                assert!(layout.list_clip.height() >= 2.0 * TOUCH_ROW_DP);
+                assert_ne!(layout.rows, []);
+            }
+        }
     }
 
     #[test]
@@ -1322,25 +1521,20 @@ mod tests {
             .collect();
         assert_eq!(PAGE_COMMANDS.to_vec(), expected);
 
-        // After the rows of the keymap, in the two categories that fit.
-        let palette = CommandPalette::new();
-        for category in PaletteCategory::ALL {
-            let keymap = palette.rows().filter(|row| category.matches(row.1)).count();
-            let listed = matches!(category, PaletteCategory::All | PaletteCategory::View);
-            let expected = if listed { expected.as_slice() } else { &[] };
-            let (rows, total) = last_rows(&palette, category, expected.len());
-            assert_eq!(rows, expected, "{category:?}");
-            assert_eq!(total, keymap + expected.len(), "{category:?}");
-        }
+        // The last of View, just before the heading of Helpers.
+        let pages: Vec<_> = expected
+            .iter()
+            .map(|&(command, label)| Item::Row(command, label, None))
+            .collect();
+        let items = walk(WINDOWS[0], &CommandPalette::new(), true);
+        let helpers = Item::Heading(PaletteCategory::Helpers);
+        let end = must(items.iter().position(|item| *item == helpers), "Helpers");
+        assert_eq!(items[end - pages.len()..end], pages);
 
         // The query filters them.
-        let mut palette = CommandPalette::new();
-        for ch in "duplicate this page".chars() {
-            palette.insert(ch);
-        }
-        let (rows, total) = last_rows(&palette, PaletteCategory::All, 1);
-        assert_eq!(rows, expected[1..2]);
-        assert_eq!(total, palette.rows().count() + 1);
+        let items = walk(WINDOWS[0], &palette_with("duplicate this page"), true);
+        let found: Vec<_> = items.iter().filter(|item| pages.contains(item)).collect();
+        assert_eq!(found, [&pages[1]]);
 
         for (command, _) in PAGE_COMMANDS {
             let destructive = matches!(
@@ -1361,7 +1555,9 @@ mod tests {
         for viewport in WINDOWS {
             let layout = touch_layout(viewport, insets, &palette, &state);
 
-            assert_eq!(layout.chips.len(), PaletteCategory::ALL.len());
+            // Only the search field is above the list.
+            let header = layout.list_clip.min.y - layout.panel.min.y;
+            assert!(header <= TOUCH_PANEL_PAD_DP + TOUCH_HEADER_DP + MIN_GAP_DP + 1e-3);
             assert_ne!(layout.rows, []);
             assert_eq!(
                 layout.total_rows,

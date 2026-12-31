@@ -29,6 +29,8 @@ pub enum BackLayer {
     Text,
     /// A sub-menu of the selection.
     SubMenu,
+    /// The soft keyboard of the search field (T265).
+    Search,
     /// A menu, a popover, the palette or the shortcut sheet.
     Menu,
     /// A message that offers a choice.
@@ -97,6 +99,8 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
         } else {
             BackLayer::Menu
         }
+    } else if editor.palette().is_some() && shell.palette.searching && shell.ui.ime_bottom_dp > 0 {
+        BackLayer::Search
     } else if editor.palette().is_some() || editor.sheet().is_some() {
         // They cover everything and take the keys, an open text included.
         BackLayer::Menu
@@ -159,6 +163,7 @@ pub fn back(
             }
         }
         BackLayer::SubMenu => shell.ui.selection_popover = SelectionSubPopover::None,
+        BackLayer::Search => shell.palette.searching = false,
         BackLayer::Menu if shell.drawings.is_some() => {
             if let Some(screen) = &mut shell.drawings {
                 screen.close_top();
@@ -234,6 +239,7 @@ mod tests {
 
     use super::{BackLayer, BackOutcome, BackTurn, back, leave, serve, topmost};
     use crate::core::command::{Command, Tool};
+    use crate::core::command_palette::CommandPalette;
     use crate::core::editor::Editor;
     use crate::core::geom::Vec2;
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
@@ -656,6 +662,47 @@ mod tests {
             assert!(rig.editor.palette().is_none(), "{event:?}");
             assert!(rig.editor.sheet().is_none(), "{event:?}");
             assert_eq!(rig.open(), below, "{event:?}");
+        }
+    }
+
+    /// T265 AC-1.
+    #[test]
+    fn back_closes_the_keyboard_then_the_list() {
+        // The height of the keyboard; 0 when it was already dismissed.
+        for (ime_bottom_dp, first) in [(300, BackLayer::Search), (0, BackLayer::Menu)] {
+            // Arrange
+            let mut rig = Rig::new();
+            for event in [
+                InputEvent::KeyDown {
+                    key: Key::P,
+                    mods: Modifiers {
+                        shift: true,
+                        ctrl: true,
+                        alt: false,
+                    },
+                },
+                InputEvent::Char {
+                    ch: 'u',
+                    mods: Modifiers::NONE,
+                },
+            ] {
+                rig.editor.handle(event);
+            }
+            rig.shell.palette.searching = true;
+            rig.shell.ui.ime_bottom_dp = ime_bottom_dp;
+            assert_eq!(rig.topmost(), first);
+
+            // Act, Assert: the keyboard alone, with the query kept.
+            if first == BackLayer::Search {
+                assert_eq!(rig.back(), BackOutcome::Closed);
+                assert!(!rig.shell.palette.searching);
+                assert_eq!(rig.editor.palette().map(CommandPalette::query), Some("u"));
+                assert_eq!(rig.topmost(), BackLayer::Menu);
+            }
+
+            // Then the list.
+            assert_eq!(rig.back(), BackOutcome::Closed);
+            assert!(rig.editor.palette().is_none());
         }
     }
 

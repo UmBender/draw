@@ -64,6 +64,11 @@ pub enum ImeEvent {
         /// Covered height at the bottom of the window, in physical pixels.
         bottom_px: i32,
     },
+    /// A hardware keyboard was attached or detached.
+    HardwareKeyboard {
+        /// Whether one is attached and not hidden.
+        attached: bool,
+    },
 }
 
 /// What the app knows about the soft keyboard: whether it asked for it, the
@@ -78,6 +83,8 @@ pub struct ImeState {
     inset_px: i32,
     /// Whether the next text or deletion replaces selected text (T282).
     selecting: bool,
+    /// Whether a hardware keyboard is attached.
+    hardware_keyboard: bool,
 }
 
 impl ImeState {
@@ -98,6 +105,13 @@ impl ImeState {
         self.visible
     }
 
+    /// Whether a hardware keyboard is attached, false until the first
+    /// [`ImeEvent::HardwareKeyboard`].
+    #[must_use]
+    pub fn hardware_keyboard(&self) -> bool {
+        self.hardware_keyboard
+    }
+
     /// Forgets the composition, so the next event starts a new one.
     pub fn restart(&mut self) {
         self.composing.clear();
@@ -115,10 +129,15 @@ impl ImeState {
     }
 
     /// Decodes one keyboard event into the [`RawEvent`]s that reproduce it.
-    /// Only [`ImeEvent::Inset`] has an effect while the keyboard is hidden.
+    /// Only [`ImeEvent::Inset`] and [`ImeEvent::HardwareKeyboard`] have an
+    /// effect while the keyboard is hidden.
     pub fn apply(&mut self, event: ImeEvent, out: &mut Vec<RawEvent>) {
         if let ImeEvent::Inset { bottom_px } = event {
             self.inset_px = bottom_px.max(0);
+            return;
+        }
+        if let ImeEvent::HardwareKeyboard { attached } = event {
+            self.hardware_keyboard = attached;
             return;
         }
         if !self.visible {
@@ -171,7 +190,7 @@ impl ImeState {
                 }
                 decode_key_event(action, keycode, meta_state, 0, out);
             }
-            ImeEvent::Inset { .. } => {}
+            ImeEvent::Inset { .. } | ImeEvent::HardwareKeyboard { .. } => {}
         }
     }
 
@@ -596,6 +615,30 @@ mod tests {
                 repeat: false,
             })
         );
+    }
+
+    /// T265 AC-2.
+    #[test]
+    fn hardware_keyboard_is_known_while_the_soft_one_is_hidden() {
+        // Arrange
+        let mut state = ImeState::default();
+        assert!(!state.hardware_keyboard());
+
+        // Act, Assert: hidden, then shown.
+        for visible in [false, true] {
+            state.set_visible(visible);
+            for attached in [true, true, false] {
+                let events = feed(&mut state, ImeEvent::HardwareKeyboard { attached });
+                assert_eq!(events, []);
+                assert_eq!(state.hardware_keyboard(), attached);
+            }
+        }
+
+        // It does not end a composition: only the new letter is typed.
+        let _ = feed(&mut state, ImeEvent::Compose("a".to_owned()));
+        let _ = feed(&mut state, ImeEvent::HardwareKeyboard { attached: true });
+        let events = feed(&mut state, ImeEvent::Compose("ab".to_owned()));
+        assert_eq!(events, [ch('b')]);
     }
 
     #[test]

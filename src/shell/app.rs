@@ -1028,6 +1028,9 @@ fn sync_insets<P: Platform>(platform: &mut P, shell: &mut TabletShell) -> bool {
         let ime_bottom = ime_bottom_dp(platform.ime_inset_bottom_dp());
         changed |= shell.ui.ime_bottom_dp != ime_bottom;
         shell.ui.ime_bottom_dp = ime_bottom;
+        let attached = platform.has_hardware_keyboard();
+        changed |= shell.palette.keyboard_attached != attached;
+        shell.palette.keyboard_attached = attached;
     }
     changed
 }
@@ -2990,7 +2993,7 @@ fn dispatch_touch_palette(
     };
     let route = command_palette::route_touch_palette(
         editor.viewport(),
-        shell.insets,
+        command_palette::above_keyboard(shell.insets, shell.ui.ime_bottom_dp),
         palette,
         &mut shell.palette,
         event.clone(),
@@ -3001,26 +3004,45 @@ fn dispatch_touch_palette(
     };
     match route {
         TouchPaletteRoute::Ignored => {
-            // Enter runs the highlighted row inside the editor.
-            let clears = matches!(
+            let enter = matches!(
                 event,
                 InputEvent::KeyDown {
                     key: Key::Enter,
                     ..
                 }
-            ) && palette
-                .rows()
-                .nth(palette.selected())
-                .is_some_and(|(_, command, _)| command == crate::core::command::Command::ClearAll);
+            );
+            // The search key of the soft keyboard only closes it: the
+            // highlighted row does not show with no keyboard attached.
+            if enter && shell.palette.searching && !shell.palette.keyboard_attached {
+                shell.palette.searching = false;
+                return true;
+            }
+            // Enter runs the highlighted row inside the editor.
+            let clears = enter
+                && palette
+                    .rows()
+                    .nth(palette.selected())
+                    .is_some_and(|(_, command, _)| {
+                        command == crate::core::command::Command::ClearAll
+                    });
+            let query = palette.query().to_owned();
             let before = editor.document_revision();
             let dirty = step_editor(editor, event, effects);
             if clears {
                 say_if_cleared(editor, shell, before);
             }
+            if editor.palette().is_some_and(|list| list.query() != query) {
+                shell.palette.scroll_px = 0.0;
+            }
             dirty
         }
         TouchPaletteRoute::Swallow => false,
         TouchPaletteRoute::Redraw => true,
+        TouchPaletteRoute::Search => {
+            // As a tap on the canvas: the keyboard is asked for again.
+            shell.canvas_pressed = true;
+            true
+        }
         TouchPaletteRoute::Dismiss => step_editor(editor, dismiss_palette, effects),
         TouchPaletteRoute::Apply(cmd) => {
             let mut dirty = step_editor(editor, dismiss_palette, effects);
@@ -3649,9 +3671,17 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
     let tapped = std::mem::take(&mut state.tablet_shell.canvas_pressed);
     let was_editing = state.ime_sync.editing;
     let renaming = state.tablet_shell.drawings.as_ref();
-    let editing = editor.text_edit().is_some()
+    let typing = editor.text_edit().is_some()
         || renaming.is_some_and(|s| s.rename.is_some())
         || state.tablet_shell.renaming.is_some();
+    // With the list open only its search field takes the keyboard; an open text
+    // was committed when the list opened.
+    let editing = if editor.palette().is_some() {
+        state.tablet_shell.palette.searching
+    } else {
+        state.tablet_shell.palette.searching = false;
+        typing
+    };
     if let Some(visible) = state.ime_sync.step(editing, tapped) {
         platform.set_ime_visible(visible);
     }
@@ -4401,7 +4431,7 @@ fn draw_tablet_chrome<G: Gpu>(
             ctx,
             palette,
             viewport,
-            tablet_shell.insets,
+            command_palette::above_keyboard(tablet_shell.insets, tablet_shell.ui.ime_bottom_dp),
             &tablet_shell.palette,
         );
     }
@@ -8003,6 +8033,10 @@ mod tests {
             self.ime.set_selecting(selecting);
         }
 
+        fn has_hardware_keyboard(&self) -> bool {
+            self.ime.hardware_keyboard()
+        }
+
         fn clip_info(&mut self) -> Option<ClipInfo> {
             self.infos += 1;
             self.clip
@@ -9650,6 +9684,207 @@ mod tests {
             assert!(rig.editor.document().is_empty(), "smoothing {level}");
             rig.editor.apply(crate::core::command::Command::Undo);
             assert_eq!(rig.editor.document().len(), 2);
+        }
+    }
+
+    // ---- The list of commands (T265) -----------------------------------------
+
+    /// Opens the list as its row in the menu does, and runs a frame.
+    fn open_list(rig: &mut ImeRig) {
+        let state = &mut rig.state;
+        open_palette(&mut rig.editor, &mut state.tablet_shell, &mut state.effects);
+        rig.frame();
+        assert!(rig.editor.palette().is_some());
+    }
+
+    fn list_layout(rig: &ImeRig) -> command_palette::TouchPaletteLayout {
+        let shell = &rig.state.tablet_shell;
+        command_palette::touch_layout(
+            rig.editor.viewport(),
+            command_palette::above_keyboard(shell.insets, shell.ui.ime_bottom_dp),
+            must(rig.editor.palette(), "list"),
+            &shell.palette,
+        )
+    }
+
+    fn tap_search(rig: &mut ImeRig, time_ms: u64) {
+        let pos = list_layout(rig).search.center();
+        rig.tap(ToolType::Finger, pos, time_ms);
+    }
+
+    fn list_query(rig: &ImeRig) -> &str {
+        must(rig.editor.palette(), "list").query()
+    }
+
+    #[test]
+    fn list_opens_without_the_keyboard_and_a_tap_on_search_opens_it() {
+        // Act, Assert: the list alone asks for nothing.
+        let mut rig = ImeRig::new(true);
+        open_list(&mut rig);
+        rig.settle();
+        assert_eq!(rig.platform.ime_calls, [] as [bool; 0]);
+
+        // Each tap asks: the keyboard may have been dismissed.
+        tap_search(&mut rig, 1_000);
+        assert_eq!(rig.platform.ime_calls, [true]);
+        rig.platform.ime_bottom = 300.0;
+        rig.settle();
+        assert!(list_layout(&rig).panel.max.y <= 500.0);
+        assert_eq!(rig.platform.ime_calls, [true]);
+        tap_search(&mut rig, 3_000);
+        assert_eq!(rig.platform.ime_calls, [true, true]);
+
+        // The keyboard types in the field.
+        let all = list_layout(&rig).total_rows;
+        rig.ime(ImeEvent::Commit("page".to_owned()));
+        assert_eq!(list_query(&rig), "page");
+        assert!(list_layout(&rig).total_rows < all);
+        assert_eq!(rig.platform.ime_calls, [true, true]);
+    }
+
+    #[test]
+    fn closing_the_list_closes_its_keyboard() {
+        for on_row in [true, false] {
+            // Arrange
+            let mut rig = ImeRig::new(true);
+            open_list(&mut rig);
+            tap_search(&mut rig, 1_000);
+            rig.platform.ime_bottom = 300.0;
+            rig.settle();
+
+            // Act
+            let row = must(list_layout(&rig).rows.first(), "row").rect.center();
+            let pos = if on_row { row } else { Vec2::new(2.0, 2.0) };
+            rig.tap(ToolType::Finger, pos, 3_000);
+
+            // Assert
+            assert!(rig.editor.palette().is_none(), "{on_row}");
+            assert_eq!(rig.platform.ime_calls, [true, false], "{on_row}");
+            assert!(!rig.state.tablet_shell.palette.searching, "{on_row}");
+
+            // Opened again, it has no keyboard.
+            rig.platform.ime_bottom = 0.0;
+            open_list(&mut rig);
+            rig.settle();
+            assert_eq!(rig.platform.ime_calls, [true, false], "{on_row}");
+        }
+    }
+
+    #[test]
+    fn list_over_an_open_text_hides_the_keyboard_until_it_closes() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        rig.tap(ToolType::Finger, ImeRig::TEXT_POS, 1_000);
+        rig.ime(ImeEvent::Commit("a".to_owned()));
+        assert_eq!(rig.platform.ime_calls, [true]);
+
+        // Act, Assert
+        open_list(&mut rig);
+        assert_eq!(rig.platform.ime_calls, [true, false]);
+        let escape = InputEvent::KeyDown {
+            key: Key::Escape,
+            mods: Modifiers::NONE,
+        };
+        send(&mut rig, escape);
+        rig.frame();
+        assert!(rig.editor.palette().is_none());
+
+        // Opening the list ended the text: the document holds it, and no
+        // keyboard comes back.
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(texts(&rig), ["a"]);
+        assert_eq!(rig.platform.ime_calls, [true, false]);
+    }
+
+    #[test]
+    fn search_key_of_the_soft_keyboard_runs_nothing() {
+        for attached in [false, true] {
+            // Arrange: the Rectangle tool is the highlighted row.
+            let mut rig = ImeRig::new(true);
+            rig.ime(ImeEvent::HardwareKeyboard { attached });
+            open_list(&mut rig);
+            tap_search(&mut rig, 1_000);
+            let rect = Command::SetTool(Tool::Rect);
+            let row = must(rig.editor.palette(), "list")
+                .rows()
+                .find(|row| row.1 == rect);
+            let name = must(row, "Rectangle").2;
+            rig.ime(ImeEvent::Commit(name.to_owned()));
+            let highlighted = must(rig.editor.palette(), "list").highlighted();
+            assert_eq!(must(highlighted, "a row").1, rect);
+
+            // Act
+            rig.ime(ImeEvent::Commit("\n".to_owned()));
+
+            // Assert: the soft keyboard closes in both.
+            assert_eq!(rig.platform.ime_calls, [true, false], "{attached}");
+            assert!(!rig.state.tablet_shell.palette.searching, "{attached}");
+            if attached {
+                assert!(rig.editor.palette().is_none());
+                assert_eq!(rig.editor.tool(), Tool::Rect);
+            } else {
+                assert_eq!(list_query(&rig), name);
+                assert_eq!(rig.editor.tool(), Tool::Text);
+            }
+        }
+    }
+
+    #[test]
+    fn attaching_a_keyboard_redraws_the_list() {
+        let mut rig = ImeRig::new(true);
+        open_list(&mut rig);
+        rig.settle();
+        assert!(!rig.state.tablet_shell.palette.keyboard_attached);
+        for attached in [true, false] {
+            // Act
+            let event = ImeEvent::HardwareKeyboard { attached };
+            rig.platform.ime.apply(event, &mut rig.platform.events);
+
+            // Assert
+            assert!(rig.gather().dirty, "{attached}");
+            let shell = &rig.state.tablet_shell;
+            assert_eq!(shell.palette.keyboard_attached, attached);
+            assert!(!rig.gather().dirty, "{attached}");
+        }
+    }
+
+    #[test]
+    fn desktop_platforms_count_as_having_a_keyboard() {
+        use crate::shell::recording::RecordingPlatform;
+
+        let platform = RecordingPlatform::new(WindowMetrics {
+            width: 1280.0,
+            height: 800.0,
+            scale: 1.0,
+        });
+        assert!(platform.has_hardware_keyboard());
+    }
+
+    #[test]
+    fn a_new_query_starts_at_the_top_of_the_list() {
+        // Arrange
+        let mut rig = ImeRig::new(true);
+        open_list(&mut rig);
+        let key = |key| InputEvent::KeyDown {
+            key,
+            mods: Modifiers::NONE,
+        };
+        let letter = InputEvent::Char {
+            ch: 'e',
+            mods: Modifiers::NONE,
+        };
+
+        // Act, Assert: only a change of the query scrolls.
+        for (event, query, scroll) in [
+            (key(Key::ArrowDown), "", 100.0),
+            (letter, "e", 0.0),
+            (key(Key::Backspace), "", 0.0),
+        ] {
+            rig.state.tablet_shell.palette.scroll_px = 100.0;
+            send(&mut rig, event);
+            assert_eq!(list_query(&rig), query);
+            let found = rig.state.tablet_shell.palette.scroll_px;
+            assert!((found - scroll).abs() < 1e-3, "{query:?}: {found}");
         }
     }
 

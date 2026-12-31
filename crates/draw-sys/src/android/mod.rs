@@ -744,6 +744,10 @@ impl Platform for AndroidPlatform {
         Self::safe_insets(self)
     }
 
+    fn has_hardware_keyboard(&self) -> bool {
+        self.ime.hardware_keyboard()
+    }
+
     fn drain_motion_batches(&mut self, out: &mut Vec<MotionBatch>) {
         out.extend(self.motion_batches.drain(..));
     }
@@ -1221,6 +1225,12 @@ mod native_entry {
         push_ime_event(ImeEvent::Inset { bottom_px });
     }
 
+    extern "C" fn hardware_keyboard(_env: *mut JNIEnv, _class: JObject, attached: u8) {
+        push_ime_event(ImeEvent::HardwareKeyboard {
+            attached: attached != 0,
+        });
+    }
+
     /// Registers the keyboard and file callbacks of `DrawActivity` and points
     /// them at `bridge`.
     ///
@@ -1248,6 +1258,11 @@ mod native_entry {
             row(c"nativeImeDelete", c"(II)V", ime_delete as *const c_void),
             row(c"nativeImeKey", c"(III)V", ime_key as *const c_void),
             row(c"nativeImeInset", c"(I)V", ime_inset as *const c_void),
+            row(
+                c"nativeHardwareKeyboard",
+                c"(Z)V",
+                hardware_keyboard as *const c_void,
+            ),
             row(
                 c"nativeFileResult",
                 c"(JILjava/lang/String;)V",

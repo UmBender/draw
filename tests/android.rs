@@ -1097,6 +1097,45 @@ fn android_back_moves_the_task_to_the_background() {
     assert_contains_all("ffi.rs", &ffi, &["\"AKeyEvent_getFlags\"", "back.apply("]);
 }
 
+/// T265 AC-2: the activity says whether a keyboard is attached, at the start
+/// and when that changes.
+#[test]
+fn android_activity_reports_the_hardware_keyboard() {
+    // Act
+    let activity = java_code("DrawActivity");
+    let native = read("crates/draw-sys/src/android/mod.rs");
+
+    // Assert
+    assert_in_order(
+        "DrawActivity.onCreate",
+        java_method(&activity, "void onCreate"),
+        &[
+            "super.onCreate(",
+            "reportKeyboard(getResources().getConfiguration())",
+        ],
+    );
+    assert_in_order(
+        "DrawActivity.onConfigurationChanged",
+        java_method(&activity, "void onConfigurationChanged"),
+        &["super.onConfigurationChanged(", "reportKeyboard("],
+    );
+    assert_contains_all(
+        "DrawActivity.reportKeyboard",
+        java_method(&activity, "void reportKeyboard"),
+        &[
+            "nativeHardwareKeyboard(",
+            ".keyboard == Configuration.KEYBOARD_QWERTY",
+            ".hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO",
+        ],
+    );
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &["native void nativeHardwareKeyboard(boolean "],
+    );
+    assert_contains_all("mod.rs", &native, &["c\"nativeHardwareKeyboard\""]);
+}
+
 /// T242 AC-3: the folder picker suggests name and type, and the copy runs on
 /// the worker thread with a stream that shortens an existing file.
 #[test]

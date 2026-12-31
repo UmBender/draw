@@ -3,6 +3,7 @@ package io.github.umbender.draw;
 import android.app.NativeActivity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
@@ -72,6 +73,8 @@ public final class DrawActivity extends NativeActivity {
 
     private static native void nativeImeInset(int bottomPx);
 
+    private static native void nativeHardwareKeyboard(boolean attached);
+
     /** How the file request {@code id} ended; from any thread. */
     static native void nativeFileResult(long id, int outcome, String text);
 
@@ -117,6 +120,20 @@ public final class DrawActivity extends NativeActivity {
             reportInset(insets);
             return view.onApplyWindowInsets(insets);
         });
+        reportKeyboard(getResources().getConfiguration());
+    }
+
+    /** The manifest handles a keyboard attached or removed here. */
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        reportKeyboard(newConfig);
+    }
+
+    /** Shortcuts show only while a hardware keyboard can be typed on. */
+    private void reportKeyboard(Configuration config) {
+        nativeHardwareKeyboard(config.keyboard == Configuration.KEYBOARD_QWERTY
+                && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO);
     }
 
     /** Called from Rust on the app thread. */
