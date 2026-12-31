@@ -84,7 +84,9 @@ gate "clippy" cargo clippy --workspace --all-targets -- -D warnings
 if $windows_target; then
     gate "clippy-windows" cargo clippy --target "$WINDOWS_TARGET" --workspace --all-targets -- -D warnings
 fi
+gate "clippy-pdf" cargo clippy -p draw --features pdf --all-targets -- -D warnings
 gate "tests" cargo test --workspace --all-targets --no-fail-fast
+gate "tests-pdf" cargo test -p draw --features pdf --lib -- pdf
 # COMPILE_FAIL_CMD is overridden by tests/ci.rs, which runs this script with a fake cargo.
 gate "compile-fail" ${COMPILE_FAIL_CMD:-scripts/compile_fail.sh}
 RUSTDOCFLAGS="-D warnings" gate "docs" cargo doc --workspace --no-deps

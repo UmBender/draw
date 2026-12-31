@@ -1,9 +1,28 @@
-//! PDF pages drawn by PDFium on Linux and Windows (T233, ADR-T233-1).
+//! PDF pages drawn by `PDFium` on Linux and Windows (T233, ADR-T233-1).
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::format_collect,
+        clippy::verbose_bit_mask,
+        reason = "the PDF builder and the permission check of the tests read best as they are"
+    )
+)]
+
+use std::collections::HashMap;
+use std::fs::{self, DirBuilder, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 
-use draw_sys::android::pdf::{PdfFailure, PdfId, PdfJob, PdfOpen};
+use draw_sys::android::pdf::{PdfFailure, PdfId, PdfInfo, PdfJob, PdfOpen, PdfPageSize};
+use pdfium_render::prelude::{
+    PdfColor, PdfDocument, PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError,
+};
+
+use crate::shell::export::encode_png;
 
 /// `libpdfium.so`, or `pdfium.dll` on Windows.
 pub const LIBRARY_NAME: &str = if cfg!(windows) {
@@ -15,13 +34,20 @@ pub const LIBRARY_NAME: &str = if cfg!(windows) {
 /// `exe_dir/LIBRARY_NAME` when there is a folder, then `LIBRARY_NAME`.
 #[must_use]
 pub fn library_candidates(exe_dir: Option<&Path>) -> Vec<PathBuf> {
-    todo!()
+    exe_dir
+        .map(|dir| dir.join(LIBRARY_NAME))
+        .into_iter()
+        .chain([PathBuf::from(LIBRARY_NAME)])
+        .collect()
 }
 
 /// What to install, naming [`LIBRARY_NAME`].
 #[must_use]
 pub fn missing_library_text() -> String {
-    todo!()
+    format!(
+        "no PDFium library: put {LIBRARY_NAME} beside the draw executable \
+         or install it where the system looks for libraries"
+    )
 }
 
 /// What the worker thread answers.
@@ -46,49 +72,256 @@ pub enum PdfAnswer {
 /// What a user of the worker thread asks it for.
 #[derive(Debug)]
 enum PdfCommand {
-    Open { doc: PdfId, path: PathBuf },
+    Open {
+        doc: PdfId,
+        path: PathBuf,
+        candidates: Vec<PathBuf>,
+        answers: Sender<PdfAnswer>,
+    },
     Draw(PdfJob),
     Close(PdfId),
 }
+
+/// The worker thread of the process, or why it did not start.
+static THREAD: OnceLock<Result<Sender<PdfCommand>, String>> = OnceLock::new();
 
 /// One user of the worker thread of the process.
 #[derive(Debug)]
 pub struct PdfWorker {
     /// The places to look for the library, in order.
     candidates: Vec<PathBuf>,
-    /// Where the commands go; `None` until the first opening.
-    sender: Option<Sender<PdfCommand>>,
+    /// Where the thread puts the answers to this user.
+    answers: Sender<PdfAnswer>,
     /// Where the answers come from.
-    receiver: Option<Receiver<PdfAnswer>>,
+    receiver: Receiver<PdfAnswer>,
 }
 
 impl PdfWorker {
     /// A user that looks for the library in `candidates`. Starts no thread.
     #[must_use]
     pub fn new(candidates: Vec<PathBuf>) -> Self {
-        todo!()
+        let (answers, receiver) = mpsc::channel();
+        Self {
+            candidates,
+            answers,
+            receiver,
+        }
     }
 
     /// Asks to open the file `path` as the document `doc`.
     pub fn open(&self, doc: PdfId, path: PathBuf) {
-        todo!()
+        let sent = match THREAD.get_or_init(start_thread) {
+            Ok(thread) => thread
+                .send(PdfCommand::Open {
+                    doc,
+                    path,
+                    candidates: self.candidates.clone(),
+                    answers: self.answers.clone(),
+                })
+                .map_err(|_| "the PDF thread stopped".to_owned()),
+            Err(reason) => Err(reason.clone()),
+        };
+        if let Err(reason) = sent {
+            let open = PdfOpen::Failed(PdfFailure::Other(reason));
+            // The receiver lives as long as `self`, so this cannot fail.
+            let _ = self.answers.send(PdfAnswer::Opened { doc, open });
+        }
     }
 
     /// Asks for the PNG file of one page.
     pub fn draw(&self, job: PdfJob) {
-        todo!()
+        send(PdfCommand::Draw(job));
     }
 
     /// Closes `doc` and removes the folder of its pages.
     pub fn close(&self, doc: PdfId) {
-        todo!()
+        send(PdfCommand::Close(doc));
     }
 
     /// The next answer, if one is there. Never waits.
     #[must_use]
     pub fn poll(&self) -> Option<PdfAnswer> {
-        todo!()
+        self.receiver.try_recv().ok()
     }
+}
+
+/// Sends a command about a document that the thread may have open.
+fn send(command: PdfCommand) {
+    if let Some(Ok(thread)) = THREAD.get() {
+        // A thread that stopped has no document left to draw or to close.
+        let _ = thread.send(command);
+    }
+}
+
+fn start_thread() -> Result<Sender<PdfCommand>, String> {
+    let (sender, commands) = mpsc::channel();
+    thread::Builder::new()
+        .name("pdfium".to_owned())
+        .spawn(move || serve(&commands))
+        .map_err(|err| format!("the PDF thread did not start: {err}"))?;
+    Ok(sender)
+}
+
+/// A document that the thread has open.
+struct OpenDocument {
+    pdf: PdfDocument<'static>,
+    answers: Sender<PdfAnswer>,
+}
+
+/// The work of the thread: one command at a time, until the process ends.
+fn serve(commands: &Receiver<PdfCommand>) {
+    let mut library = None;
+    let mut documents = HashMap::new();
+    for command in commands {
+        match command {
+            PdfCommand::Open {
+                doc,
+                path,
+                candidates,
+                answers,
+            } => {
+                let open = match load(&mut library, &candidates, &path) {
+                    Ok((pdf, info)) => {
+                        let answers = answers.clone();
+                        documents.insert(doc, OpenDocument { pdf, answers });
+                        PdfOpen::Done(info)
+                    }
+                    Err(failure) => PdfOpen::Failed(failure),
+                };
+                // A user that went away wants no answer.
+                let _ = answers.send(PdfAnswer::Opened { doc, open });
+            }
+            PdfCommand::Draw(job) => {
+                let doc = job.request.doc;
+                if let Some(document) = documents.get(&doc) {
+                    let page = draw_page(&document.pdf, job);
+                    let _ = document.answers.send(PdfAnswer::Page { doc, page });
+                }
+            }
+            PdfCommand::Close(doc) => {
+                if documents.remove(&doc).is_some() {
+                    remove_folder(doc);
+                }
+            }
+        }
+    }
+}
+
+/// The library, loaded from the first of `candidates` that works. It is never
+/// unloaded, so it is looked for only until it is found.
+fn find_library(
+    library: &mut Option<&'static Pdfium>,
+    candidates: &[PathBuf],
+) -> Result<&'static Pdfium, PdfFailure> {
+    if let Some(found) = *library {
+        return Ok(found);
+    }
+    let bindings = candidates
+        .iter()
+        .find_map(|path| Pdfium::bind_to_library(path).ok())
+        .ok_or_else(|| PdfFailure::Other(missing_library_text()))?;
+    let found: &'static Pdfium = Box::leak(Box::new(Pdfium::new(bindings)));
+    *library = Some(found);
+    Ok(found)
+}
+
+fn load(
+    library: &mut Option<&'static Pdfium>,
+    candidates: &[PathBuf],
+    path: &Path,
+) -> Result<(PdfDocument<'static>, PdfInfo), PdfFailure> {
+    let pdfium = find_library(library, candidates)?;
+    // PDFium does not say why a file cannot be read; the system does.
+    File::open(path).map_err(|err| PdfFailure::Other(format!("{}: {err}", path.display())))?;
+    let pdf = pdfium.load_pdf_from_file(path, None).map_err(|err| {
+        let locked = matches!(
+            err,
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)
+        );
+        if locked {
+            PdfFailure::Password
+        } else {
+            PdfFailure::Damaged
+        }
+    })?;
+    let pages: Vec<PdfPageSize> = (0..pdf.pages().len())
+        .map(|index| {
+            let size = pdf
+                .pages()
+                .get(index)
+                .map_or((0.0, 0.0), |page| (page.width().value, page.height().value));
+            PdfPageSize {
+                width: size.0,
+                height: size.1,
+            }
+        })
+        .collect();
+    if pages.is_empty() {
+        return Err(PdfFailure::Damaged);
+    }
+    let name = path.file_name().map_or_else(
+        || "document.pdf".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    Ok((pdf, PdfInfo { name, pages }))
+}
+
+/// Draws one page on white and writes it as a PNG file.
+fn draw_page(pdf: &PdfDocument<'_>, job: PdfJob) -> Result<PathBuf, PdfFailure> {
+    let other = |err: std::io::Error| PdfFailure::Other(err.to_string());
+    let index = job
+        .request
+        .page
+        .try_into()
+        .map_err(|_| PdfFailure::Damaged)?;
+    let page = pdf.pages().get(index).map_err(|_| PdfFailure::Damaged)?;
+    let side = |pixels: u32| i32::try_from(pixels).map_err(|_| PdfFailure::Damaged);
+    let config = PdfRenderConfig::new()
+        .set_fixed_size(side(job.width)?, side(job.height)?)
+        .set_clear_color(PdfColor::WHITE);
+    let bitmap = page
+        .render_with_config(&config)
+        .map_err(|_| PdfFailure::Damaged)?;
+    let png = encode_png(job.width, job.height, &bitmap.as_rgba_bytes())
+        .map_err(|err| PdfFailure::Other(err.to_string()))?;
+    let folder = make_folder(job.request.doc).map_err(other)?;
+    let path = folder.join(job.request.file_name());
+    fs::write(&path, png).map_err(other)?;
+    Ok(path)
+}
+
+/// The folder of the pages of this process.
+fn process_folder() -> PathBuf {
+    std::env::temp_dir().join(format!("draw-pdf-{}", std::process::id()))
+}
+
+/// Makes the folder of the pages of `doc`, which only this user can read.
+fn make_folder(doc: PdfId) -> std::io::Result<PathBuf> {
+    let parent = process_folder();
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    if let Err(err) = builder.create(&parent) {
+        // The temporary folder is shared: a link in this place is refused,
+        // and so is the folder of another user, whose mode cannot be set.
+        if err.kind() != ErrorKind::AlreadyExists || !fs::symlink_metadata(&parent)?.is_dir() {
+            return Err(err);
+        }
+        #[cfg(unix)]
+        fs::set_permissions(&parent, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    }
+    let folder = parent.join(doc.get().to_string());
+    builder.recursive(true).create(&folder)?;
+    Ok(folder)
+}
+
+/// Removes the pages of `doc`.
+fn remove_folder(doc: PdfId) {
+    let parent = process_folder();
+    // What cannot be removed is left to the cleaning of the temporary folder.
+    let _ = fs::remove_dir_all(parent.join(doc.get().to_string()));
+    // Fails, as it should, while another document has its folder there.
+    let _ = fs::remove_dir(parent);
 }
 
 #[cfg(test)]

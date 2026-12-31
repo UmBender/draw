@@ -40,6 +40,8 @@ jobs:
       # wl-copy and Xvfb and fail without them (tests/ci.rs checks the
       # list, T194).
       - run: sudo apt-get update && sudo apt-get install -y sway wtype xclip xdotool xvfb wl-clipboard x11-utils libx11-6 libxi6 libxkbcommon0 libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libwayland-client0 libwayland-egl1
+      # The library that the tests of the pdf feature load (T233).
+      - run: bash scripts/pdfium.sh
       - run: scripts/check.sh
 
   # The gates on Windows (T187, ADR-T187-7): scripts/check.ps1 runs the
@@ -85,6 +87,8 @@ jobs:
           name: dxbc
           path: target/tmp/dxbc
           if-no-files-found: warn
+      # The library that the tests of the pdf feature load (T233).
+      - run: bash scripts/pdfium.sh
       - run: ./scripts/check.ps1
         shell: pwsh
         timeout-minutes: 20

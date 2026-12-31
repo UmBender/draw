@@ -168,7 +168,8 @@ pub fn is_png_path(path: &Path) -> bool {
 /// Whether `path` has the extension of a PDF, in any case.
 #[must_use]
 pub fn is_pdf_path(path: &Path) -> bool {
-    todo!()
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
 }
 
 /// Whether the PDF `path` can be opened (T233).
@@ -177,7 +178,15 @@ pub fn is_pdf_path(path: &Path) -> bool {
 /// The line to tell the person: this build has no `pdf` feature, or the file
 /// cannot be opened for reading.
 pub fn check_pdf(path: &Path) -> Result<(), String> {
-    todo!()
+    let problem = if cfg!(feature = "pdf") {
+        match std::fs::File::open(path) {
+            Ok(_) => return Ok(()),
+            Err(err) => err.to_string(),
+        }
+    } else {
+        "this build of draw cannot open PDF files".to_owned()
+    };
+    Err(format!("{} not opened: {problem}", path.display()))
 }
 
 /// Reads and decodes `path` as a locked [`BackgroundImage`] at world origin

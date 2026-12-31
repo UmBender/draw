@@ -12,7 +12,7 @@ use draw_sys::android::pdf::{
 use draw_sys::platform::Platform;
 
 #[cfg(feature = "pdf")]
-use crate::shell::pdfium::PdfWorker;
+use crate::shell::pdfium::{PdfAnswer, PdfWorker, library_candidates};
 
 /// Name of the stand-in folder in the files folder of draw.
 pub const STAND_IN_DIR: &str = "pdf-pages";
@@ -32,6 +32,9 @@ pub struct PdfSource {
     /// Draws the pages of a PDF file.
     #[cfg(feature = "pdf")]
     worker: PdfWorker,
+    /// The last document that was a PDF file, until another takes its place.
+    #[cfg(feature = "pdf")]
+    file: Option<PdfId>,
 }
 
 impl PdfSource {
@@ -45,15 +48,18 @@ impl PdfSource {
             opening: None,
             pages: Vec::new(),
             #[cfg(feature = "pdf")]
-            worker: PdfWorker::new(Vec::new()),
+            worker: PdfWorker::new(default_library()),
+            #[cfg(feature = "pdf")]
+            file: None,
         }
     }
 
-    /// Replaces the places to look for the PDFium library in.
+    /// Replaces the places to look for the `PDFium` library in.
     #[cfg(feature = "pdf")]
     #[must_use]
-    pub fn with_library(self, candidates: Vec<PathBuf>) -> Self {
-        todo!()
+    pub fn with_library(mut self, candidates: Vec<PathBuf>) -> Self {
+        self.worker = PdfWorker::new(candidates);
+        self
     }
 
     /// Opens the PDF file `path`. How it ends comes from [`PdfSource::poll`].
@@ -62,7 +68,18 @@ impl PdfSource {
     /// [`PdfError::Unsupported`] without the `pdf` feature, [`PdfError::Busy`]
     /// while a document is open.
     pub fn open_path(&mut self, path: &Path) -> Result<PdfId, PdfError> {
-        todo!()
+        #[cfg(feature = "pdf")]
+        {
+            let doc = self.requests.begin_open()?;
+            self.file = Some(doc);
+            self.worker.open(doc, path.to_path_buf());
+            Ok(doc)
+        }
+        #[cfg(not(feature = "pdf"))]
+        {
+            let _ = path;
+            Err(PdfError::Unsupported)
+        }
     }
 
     /// Opens a PDF of the platform, or the stand-in folder where the platform
@@ -76,6 +93,10 @@ impl PdfSource {
             Err(PdfError::Unsupported) if self.folder.is_some() => {
                 let doc = self.requests.begin_open()?;
                 self.opening = Some(doc);
+                #[cfg(feature = "pdf")]
+                {
+                    self.file = None;
+                }
                 Ok(doc)
             }
             answer => answer,
@@ -93,16 +114,61 @@ impl PdfSource {
         request: PdfPageRequest,
     ) -> Result<(), PdfError> {
         match platform.request_pdf_page(request) {
-            Err(PdfError::Unsupported) if self.folder.is_some() => {
+            Err(PdfError::Unsupported) if self.folder.is_some() || self.has_file() => {
                 self.requests.request_page(request)
             }
             answer => answer,
         }
     }
 
-    /// Gives the next event. The stand-in does the work of one page here.
+    /// Gives the next event. The stand-in does the work of one page here; the
+    /// page of a file is only handed to its thread.
     pub fn poll<P: Platform>(&mut self, platform: &mut P) -> Option<PdfEvent> {
-        platform.poll_pdf().or_else(|| self.poll_stand_in())
+        platform.poll_pdf().or_else(|| {
+            if self.has_file() {
+                self.poll_file()
+            } else {
+                self.poll_stand_in()
+            }
+        })
+    }
+
+    /// Whether the document of `requests` is a PDF file.
+    #[cfg_attr(
+        not(feature = "pdf"),
+        expect(clippy::unused_self, reason = "a default build has no PDF file")
+    )]
+    fn has_file(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        {
+            self.file.is_some()
+        }
+        #[cfg(not(feature = "pdf"))]
+        {
+            false
+        }
+    }
+
+    /// Takes the answers of the thread and hands it the next page.
+    fn poll_file(&mut self) -> Option<PdfEvent> {
+        #[cfg(feature = "pdf")]
+        {
+            // An answer about a document that was closed changes nothing.
+            while let Some(answer) = self.worker.poll() {
+                match answer {
+                    PdfAnswer::Opened { doc, open } => {
+                        self.requests.deliver_open(doc.get(), open);
+                    }
+                    PdfAnswer::Page { doc, page } => {
+                        self.requests.deliver_page(doc.get(), page);
+                    }
+                }
+            }
+            if let Some(job) = self.requests.next_page() {
+                self.worker.draw(job);
+            }
+        }
+        self.requests.poll()
     }
 
     /// Ends the opening or draws the next page of the stand-in, if one waits.
@@ -136,6 +202,10 @@ impl PdfSource {
         if self.requests.close(doc) {
             self.opening = None;
             self.pages.clear();
+            #[cfg(feature = "pdf")]
+            if self.file.take().is_some() {
+                self.worker.close(doc);
+            }
         }
     }
 
@@ -145,6 +215,13 @@ impl PdfSource {
     pub fn is_working(&self) -> bool {
         self.requests.is_working()
     }
+}
+
+/// Where the `PDFium` library is looked for.
+#[cfg(feature = "pdf")]
+fn default_library() -> Vec<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    library_candidates(exe.as_deref().and_then(Path::parent))
 }
 
 /// The PNG files of `folder` in order of name, or why there are none.

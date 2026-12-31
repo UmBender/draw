@@ -358,7 +358,27 @@ fn read(args: &[OsString]) -> Result<Options, String> {
     {
         return Err("cannot combine `--background` with a positional PNG file".to_owned());
     }
+    take_pdf(&mut options)?;
     Ok(options)
+}
+
+/// Moves a PDF named as the file to `pdf`: it is only read, so it is never
+/// the file that is saved to (T233).
+fn take_pdf(options: &mut Options) -> Result<(), String> {
+    options.pdf = options
+        .file
+        .take_if(|file| options.from_md.is_none() && crate::shell::file::is_pdf_path(file));
+    if options.pdf.is_none() {
+        return Ok(());
+    }
+    let flag = if options.background.is_some() {
+        "--background"
+    } else if options.launch != Launch::Normal {
+        "--recover"
+    } else {
+        return Ok(());
+    };
+    Err(format!("cannot combine `{flag}` with a PDF file"))
 }
 
 /// The flags that make one message of a study session (ADR-T232-1).

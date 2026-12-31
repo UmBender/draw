@@ -116,7 +116,7 @@ Other files:
 - [x] spec — `docs(T233): …`
 - [x] tests — `test(T233): …`
 - [x] models — `feat(T233): …`
-- [ ] behaviour — `feat(T233): …`
+- [x] behaviour — `feat(T233): …`
 - [ ] quality — `chore(T233): …`
 - [ ] docs — `docs(T233): …`
 
@@ -138,3 +138,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-31 — Existing tests changed on purpose: `GATES` and the step lists of `tests/ci.rs` (two more gates), `runtime_allowed` of `tests/deps.rs`, and `cargo_toml_declares_pdf_feature_off_by_default` of `tests/android.rs`, which pinned `pdf = []`.
 - 2026-12-31 — UNATTENDED CHOICE: `TabletShell::say` stays silent on the desktop, so the messages of a PDF have their own `say_pdf`.
 - 2026-12-31 — Models step done: the crate, the types and the signatures, with `todo!()` bodies. Both configurations of the library tests compile. Left for behaviour: the bodies, and the wiring of `app.rs` and `main.rs`.
+- 2026-12-31 — Behaviour step done, with the gates and `scripts/pdfium.sh` of AC-6. UNATTENDED CHOICE: `pdfium.rs` expects `clippy::format_collect` and `clippy::verbose_bit_mask` in test builds, for two lines of the committed tests, which stay as they are.
+- 2026-12-31 — Not verified: the run of the batch may not execute `scripts/pdfium.sh`, so the script never ran and no test rendered with PDFium (they print `skipped:`). By hand: `bash scripts/pdfium.sh`, then `cargo test -p draw --features pdf --lib -- pdf`, then `cargo run --features pdf -- file.pdf` with the library beside the executable.

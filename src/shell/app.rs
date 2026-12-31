@@ -1289,6 +1289,19 @@ fn start_session(
     (save_path, store, input, kept)
 }
 
+/// The desks of a new window. The PDF of `draw file.pdf` is asked for here,
+/// or the reason it does not open is said (T233).
+fn open_desks(state_dir: Option<&Path>, options: &Options, shell: &mut TabletShell) -> Desks {
+    let mut desks = Desks::new(state_dir, options.session.clone());
+    if let Some(path) = options.pdf.as_deref() {
+        match crate::shell::file::check_pdf(path) {
+            Ok(()) => desks.pdf.open_path(shell, path, Instant::now()),
+            Err(problem) => report_to_terminal_and_log(Level::Error, &problem),
+        }
+    }
+    desks
+}
+
 /// Runs the application until the window is closed, over `platform` and
 /// `gpu`, as `options` say, on `backend` and with the pen mode of `tablet`
 /// (ADR-T94-1, ADR-T154-1). `main` picks the two interpreters.
@@ -1310,7 +1323,7 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut frame = init_cached_frame(options.msaa_samples, options.frame_times, options.renderer);
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
-    let mut desks = Desks::new(state_dir.as_deref(), options.session.clone());
+    let mut desks = open_desks(state_dir.as_deref(), &options, &mut input.tablet_shell);
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
@@ -1787,7 +1800,7 @@ fn open_drawing(
         launch,
         snapshot,
         file,
-        pdf: _,
+        pdf,
         background,
     } = inputs;
     let start = std::mem::take(editor);
@@ -1795,7 +1808,8 @@ fn open_drawing(
     let from_last = starts_from_last(
         &launch,
         snapshot.as_deref(),
-        file.as_deref(),
+        // A PDF was asked for, so the last drawing stays closed (T233).
+        file.as_deref().or(pdf.as_deref()),
         background.as_deref(),
     );
     // What was recovered or loaded is in no drawing file yet.
@@ -2951,7 +2965,7 @@ impl TabletShell {
 
     /// Shows a message about a PDF, also with the tablet interface off (T233).
     pub fn say_pdf(&mut self, message: Message, now: Instant) {
-        todo!()
+        self.messages.show(message, now);
     }
 
     /// Where `pos` lands on the message on the screen, if it does.
@@ -3181,6 +3195,39 @@ fn tap_message(
     true
 }
 
+/// Gives a left press on the message to it. Returns whether it took it.
+fn press_on_message(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    event: &InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    matches!(
+        event,
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } if tap_message(editor, shell, *pos, effects)
+    )
+}
+
+/// Gives every event but a resize to an open chooser of a PDF; `None` when
+/// the event goes on. The window still has to reach the editor.
+fn event_to_chooser(editor: &Editor, shell: &mut TabletShell, event: &InputEvent) -> Option<bool> {
+    let PdfFlow::Choosing(chooser) = &mut shell.pdf else {
+        return None;
+    };
+    if matches!(event, InputEvent::Resize { .. }) {
+        return None;
+    }
+    let (changed, request) = chooser.handle(event, editor.viewport(), shell.insets);
+    if request.is_some() {
+        shell.pdf_answer = request;
+    }
+    Some(changed)
+}
+
 /// Switches the dark paper of the one selected image. Returns whether it did.
 fn toggle_dark_paper(editor: &mut Editor) -> bool {
     let Some(id) = image_edit::selected_image(editor) else {
@@ -3269,8 +3316,14 @@ pub fn dispatch_with_shell(
     event: InputEvent,
     effects: &mut Vec<Effect>,
 ) -> bool {
+    // The desktop interface has no chrome of its own, except that of a PDF
+    // (T233).
     if !shell.enabled {
-        return dispatch(editor, event, effects);
+        if press_on_message(editor, shell, &event, effects) {
+            return true;
+        }
+        return event_to_chooser(editor, shell, &event)
+            .unwrap_or_else(|| dispatch(editor, event, effects));
     }
 
     image_edit::drop_stale(&mut shell.crop, editor);
@@ -3282,24 +3335,12 @@ pub fn dispatch_with_shell(
     shell
         .messages
         .drop_stale(editor.document_revision(), editor.page());
-    if let InputEvent::PointerDown {
-        pos,
-        button: PointerButton::Left,
-        ..
-    } = event
-        && tap_message(editor, shell, pos, effects)
-    {
+    if press_on_message(editor, shell, &event, effects) {
         return true;
     }
 
     // The chooser of a PDF covers the drawings screen and the canvas.
-    if !matches!(event, InputEvent::Resize { .. })
-        && let PdfFlow::Choosing(chooser) = &mut shell.pdf
-    {
-        let (changed, request) = chooser.handle(&event, editor.viewport(), shell.insets);
-        if request.is_some() {
-            shell.pdf_answer = request;
-        }
+    if let Some(changed) = event_to_chooser(editor, shell, &event) {
         return changed;
     }
 
@@ -4354,16 +4395,7 @@ fn draw_tablet_chrome<G: Gpu>(
             );
         }
     }
-    if let Some(message) = tablet_shell.messages.message() {
-        let layout = tablet_ui::layout_message(
-            viewport,
-            tablet_shell.insets,
-            &tablet_shell.ui,
-            editor,
-            message,
-        );
-        tablet_ui::draw_message(ctx, &layout, message);
-    }
+    draw_message(ctx, editor, viewport, tablet_shell);
     if let Some(palette) = editor.palette() {
         command_palette::draw_touch(
             ctx,
@@ -4381,6 +4413,25 @@ fn draw_tablet_chrome<G: Gpu>(
     if let Some(field) = &tablet_shell.renaming {
         let panel = drawings_screen::rename_layout(viewport, tablet_shell.insets);
         drawings_screen::draw_rename(ctx, &panel, field);
+    }
+}
+
+/// Draws the message, if there is one.
+fn draw_message<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    viewport: Vec2,
+    tablet_shell: &TabletShell,
+) {
+    if let Some(message) = tablet_shell.messages.message() {
+        let layout = tablet_ui::layout_message(
+            viewport,
+            tablet_shell.insets,
+            &tablet_shell.ui,
+            editor,
+            message,
+        );
+        tablet_ui::draw_message(ctx, &layout, message);
     }
 }
 
@@ -4460,12 +4511,17 @@ fn draw_overlay<G: Gpu>(
     if tablet_shell.enabled {
         draw_tablet_chrome(ctx, editor, viewport, tablet_shell, previews, page_previews);
     } else {
-        if editor.toolbar_visible() {
-            toolbar::draw(ctx, editor, viewport);
+        if let PdfFlow::Choosing(chooser) = &tablet_shell.pdf {
+            pdf_chooser::draw(ctx, chooser, &previews.pdf, editor, tablet_shell.insets);
+        } else {
+            if editor.toolbar_visible() {
+                toolbar::draw(ctx, editor, viewport);
+            }
+            if let Some(palette) = editor.palette() {
+                command_palette::draw(ctx, palette, viewport);
+            }
         }
-        if let Some(palette) = editor.palette() {
-            command_palette::draw(ctx, palette, viewport);
-        }
+        draw_message(ctx, editor, viewport, tablet_shell);
     }
     if let Some(sheet) = editor.sheet() {
         sheet::draw(ctx, sheet, viewport);

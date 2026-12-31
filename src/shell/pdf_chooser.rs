@@ -603,7 +603,7 @@ impl PdfDesk {
             .message()
             .is_some_and(|message| message.action == Some(MessageAction::StopPdf));
         if stale && !matches!(shell.pdf, PdfFlow::Importing(_)) {
-            shell.say(Message::done("PDF import stopped"), now);
+            shell.say_pdf(Message::done("PDF import stopped"), now);
             changed = true;
         }
         changed
@@ -628,7 +628,10 @@ impl PdfDesk {
     /// Opens the PDF file `path` of the command line (T233). Says why when
     /// it does not start.
     pub fn open_path(&mut self, shell: &mut TabletShell, path: &Path, now: Instant) {
-        todo!()
+        match self.source.open_path(path) {
+            Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
+            Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
+        }
     }
 
     /// Reads page `page` (from 0) of `file` for the session, with no chooser
@@ -765,7 +768,13 @@ impl PdfDesk {
         let PdfFlow::Choosing(chooser) = &shell.pdf else {
             return;
         };
-        let (doc, target, name) = (chooser.doc, chooser.target, chooser.info.name.clone());
+        let (doc, name) = (chooser.doc, chooser.info.name.clone());
+        // With no drawing store there is no other drawing to go to (T233).
+        let target = if store.is_some() {
+            chooser.target
+        } else {
+            PdfTarget::ThisDrawing
+        };
         let (pages, cut) = pages_that_fit(&chooser.chosen(), editor, target);
         if pages.is_empty() {
             if let Some(cut) = cut {
@@ -795,7 +804,7 @@ impl PdfDesk {
         }
         self.ready.clear();
         self.cut = cut;
-        shell.say(Message::pdf_progress(1, pages.len()), now);
+        shell.say_pdf(Message::pdf_progress(1, pages.len()), now);
         shell.pdf = PdfFlow::Importing(PdfImport {
             doc,
             name,
@@ -941,7 +950,7 @@ impl PdfDesk {
             };
             let (done, total) = (import.done, import.pages.len());
             if !full && done < total {
-                shell.say(Message::pdf_progress(done + 1, total), now);
+                shell.say_pdf(Message::pdf_progress(done + 1, total), now);
                 continue;
             }
             let failed: Vec<String> = import
@@ -961,7 +970,7 @@ impl PdfDesk {
             } else if let Some(cut) = cut {
                 fail(shell, &cut, now);
             } else {
-                shell.say(Message::done(format!("Pages added: {added}")), now);
+                shell.say_pdf(Message::done(format!("Pages added: {added}")), now);
             }
         }
         changed
@@ -969,7 +978,7 @@ impl PdfDesk {
 }
 
 fn fail(shell: &mut TabletShell, text: &str, now: Instant) {
-    shell.say(Message::failed(text), now);
+    shell.say_pdf(Message::failed(text), now);
 }
 
 /// Opens a new drawing named after the PDF `name`.
