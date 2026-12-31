@@ -150,7 +150,7 @@ Shell:
 - [x] spec — `docs(T264): …`
 - [x] tests — `test(T264): …`
 - [x] models — `feat(T264): …`
-- [ ] behaviour — `feat(T264): …`
+- [x] behaviour — `feat(T264): …`
 - [ ] quality — `chore(T264): …`
 - [ ] docs — `docs(T264): …`
 
@@ -185,3 +185,12 @@ No tutorial: the task teaches no new Rust idea.
   last in `serve_drawings_and_pdf`; `nativeIncoming`, `openPdfFile` and `convertImage` in the JNI
   code; `IncomingBridge.java`, `PdfBridge.openFile`, `ImageBridge.convertFile`, `DrawActivity` and
   the manifest. For the quality step: a few clippy warnings in the new tests.
+- 2026-12-30 — Behaviour done: all tests pass, and `scripts/android.sh check` and `build` work.
+  A Java id comes from a static counter, so it rises across activities; draw's own addresses are
+  compared after the last `@` of the authority (`0@package.share` names the same provider);
+  `isFull` is checked before a `FileNotFoundException` counts as refused; `openDocument`
+  keeps the copy step and hands over to `openCopy`; `convert` takes the name, and no address
+  means that `original` is there already; `openFile` goes through the UI thread, as `closePdf`;
+  type and name lose their line breaks. Left for the quality step: clippy and the full
+  `scripts/check.sh`. To check by hand on the tablet: a PDF, a photo and a `.draw` from Files and
+  from a chat app, each with draw closed and open; turn the tablet after receiving one.

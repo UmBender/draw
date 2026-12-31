@@ -25,7 +25,27 @@ impl IncomingKind {
     /// type `mime` that the other app gives counts only when there is none.
     #[must_use]
     pub fn of(mime: &str, head: &[u8]) -> Self {
-        todo!("T264: the kind of {mime:?} with {} bytes", head.len())
+        let is = |start: &[u8]| head.starts_with(start);
+        let at = |from: usize, bytes: &[u8]| head.get(from..).is_some_and(|h| h.starts_with(bytes));
+        let image = is(b"\x89PNG\r\n\x1a\n")
+            || is(b"\xff\xd8\xff")
+            || is(b"GIF87a")
+            || is(b"GIF89a")
+            // Two letters are little: the reserved bytes must be 0 too.
+            || (is(b"BM") && at(6, &[0; 4]))
+            || (is(b"RIFF") && at(8, b"WEBP"))
+            || at(4, b"ftyp");
+        let start = &head[..head.len().min(1024)];
+        let mime = mime.to_ascii_lowercase();
+        if image {
+            Self::Image
+        } else if start.windows(5).any(|bytes| bytes == b"%PDF-") || mime == "application/pdf" {
+            Self::Pdf
+        } else if mime.starts_with("image/") {
+            Self::Image
+        } else {
+            Self::Drawing
+        }
     }
 }
 
@@ -59,13 +79,23 @@ impl IncomingFailure {
     /// large, 3 no space, any other keeps `text`.
     #[must_use]
     pub fn from_code(code: i32, text: &str) -> Self {
-        todo!("T264: the failure of code {code} with {text:?}")
+        match code {
+            1 => Self::Refused,
+            2 => Self::TooLarge,
+            3 => Self::NoSpace,
+            _ => Self::Other(text.to_owned()),
+        }
     }
 }
 
 impl fmt::Display for IncomingFailure {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("T264: the reason of {self:?}")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused => f.write_str("the other app gave no file draw can read"),
+            Self::TooLarge => write!(f, "it is larger than {} MB", MAX_INCOMING_BYTES >> 20),
+            Self::NoSpace => f.write_str("there is no space left"),
+            Self::Other(reason) => f.write_str(reason),
+        }
     }
 }
 
@@ -93,12 +123,18 @@ impl IncomingFiles {
     /// Takes the result of `id`. `false`, and nothing is kept, for 0 and for an
     /// id that is not above the newest one.
     pub fn deliver(&mut self, id: u64, incoming: Incoming) -> bool {
-        todo!("T264: {incoming:?} of {id} after {}", self.newest)
+        // 0 is never above the newest.
+        let taken = id > self.newest;
+        if taken {
+            self.newest = id;
+            self.waiting.push_back(incoming);
+        }
+        taken
     }
 
     /// Takes out the oldest result.
     pub fn poll(&mut self) -> Option<Incoming> {
-        todo!("T264: the first of {:?}", self.waiting)
+        self.waiting.pop_front()
     }
 }
 

@@ -364,7 +364,23 @@ pub fn empty_trash(files_dir: &Path, unix_secs: u64) -> usize {
 /// [`DrawingError::Io`] when it cannot be read or written; `files_dir` is then
 /// as it was.
 pub fn import(file: &Path, name: &str, files_dir: &Path) -> Result<PathBuf, DrawingError> {
-    todo!("T264: copy {file:?} as {name:?} into {files_dir:?}")
+    let bytes = fs::read(file).map_err(|err| DrawingError::Io(err.to_string()))?;
+    let text = String::from_utf8(bytes)
+        .ok()
+        .filter(|text| DocFile::parse(text).is_ok())
+        .ok_or_else(|| DrawingError::NotOpened("it is not a draw drawing".to_owned()))?;
+    let stem = name
+        .len()
+        .checked_sub(EXTENSION.len() + 1)
+        .and_then(|at| name.split_at_checked(at))
+        .filter(|(_, end)| end.eq_ignore_ascii_case(".draw"))
+        .map_or(name, |(stem, _)| stem);
+    let name = safe_name(stem).unwrap_or_else(|| "Drawing".to_owned());
+    let path = free_path(files_dir, &name);
+    fs::create_dir_all(files_dir)
+        .and_then(|()| crate::shell::file::write_atomic(&path, &text))
+        .map_err(|err| DrawingError::Io(err.to_string()))?;
+    Ok(path)
 }
 
 #[cfg(test)]

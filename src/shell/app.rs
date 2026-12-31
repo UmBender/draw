@@ -66,6 +66,7 @@ use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
 use crate::shell::hold::HoldSnap;
 use crate::shell::image_edit::{self, CropEdit};
+use crate::shell::incoming::IncomingDesk;
 use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
@@ -1165,22 +1166,26 @@ struct Desks {
     pdf: PdfDesk,
     /// Photos and image files (T259).
     image: ImageDesk,
+    /// Files of other apps (T264).
+    incoming: IncomingDesk,
 }
 
 impl Desks {
-    /// Both keep their files under the folder of the app.
+    /// They keep their files under the folder of the app.
     fn new() -> Self {
         let files = crate::shell::paths::files_dir();
         Self {
             pdf: PdfDesk::new(files.as_deref()),
             image: ImageDesk::new(files.as_deref()),
+            incoming: IncomingDesk::new(),
         }
     }
 }
 
 /// Serves the drawings screen, then moves the PDF flow one turn on: the
 /// desk, the previews of an open chooser and the next turn it needs (T254).
-/// Places the images that were asked for (T259). Returns whether to draw again.
+/// Places the images that were asked for (T259) and takes the files of other
+/// apps (T264). Returns whether to draw again.
 fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
@@ -1206,6 +1211,16 @@ fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
             .step(ctx, chooser.doc, &mut desks.pdf.ready);
     }
     dirty |= desks.image.step(platform, shell, editor, Instant::now());
+    dirty |= desks.incoming.step(
+        platform,
+        &mut desks.pdf,
+        &mut desks.image,
+        shell,
+        store.as_mut(),
+        editor,
+        crate::shell::paths::files_dir().as_deref(),
+        Instant::now(),
+    );
     if desks.pdf.is_working() || desks.image.is_working() {
         platform.schedule_update();
     }

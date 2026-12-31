@@ -240,10 +240,10 @@ const fn what(source: ImageSource) -> &'static str {
 
 /// Says why the image of `source` was not inserted.
 fn fail(shell: &mut TabletShell, source: ImageSource, reason: &str, now: Instant) {
-    let verb = if source == ImageSource::Clipboard {
-        "paste"
-    } else {
-        "insert"
+    let verb = match source {
+        ImageSource::Clipboard => "paste",
+        ImageSource::Received => "open",
+        _ => "insert",
     };
     let text = format!("Could not {verb} the {}: {reason}", what(source));
     shell.say(Message::failed(text), now);
@@ -266,7 +266,7 @@ fn read(outcome: ImageOutcome) -> Option<Result<BackgroundImage, String>> {
 }
 
 /// Puts `image` on the page shown: locked and filling it when the page is empty.
-fn place(
+pub(super) fn place(
     source: ImageSource,
     image: &BackgroundImage,
     shell: &mut TabletShell,
@@ -329,8 +329,7 @@ impl ImageDesk {
         platform: &mut P,
         file: &IncomingFile,
     ) -> Result<(), ImageRequestError> {
-        let _ = platform;
-        todo!("T264: ask {:?} for {file:?}", self.picker)
+        platform.request_image_file(file).map(drop)
     }
 
     /// Takes the image of another app, once, when it is read.
@@ -356,6 +355,9 @@ impl ImageDesk {
         }
         while let Some(result) = self.picker.poll(platform) {
             match read(result.outcome) {
+                Some(Ok(image)) if result.source == ImageSource::Received => {
+                    self.received = Some(image);
+                }
                 Some(Ok(image)) => self.waiting.push_back((result.source, image)),
                 Some(Err(reason)) => {
                     fail(shell, result.source, &reason, now);

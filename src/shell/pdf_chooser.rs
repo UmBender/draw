@@ -608,8 +608,20 @@ impl PdfDesk {
         file: &IncomingFile,
         now: Instant,
     ) {
-        let _ = (platform, now);
-        todo!("T264: open {file:?} over {:?}", shell.pdf)
+        self.stop(platform, shell);
+        match platform.open_pdf_file(file) {
+            Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
+            Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
+        }
+    }
+
+    /// Ends the flow and forgets what the shell asked of it (T264).
+    pub(super) fn stop<P: Platform>(&mut self, platform: &mut P, shell: &mut TabletShell) {
+        self.close_asked(platform, shell);
+        shell.pdf_closing = shell.pdf.stop();
+        self.close_asked(platform, shell);
+        shell.pdf_asked = None;
+        shell.pdf_answer = None;
     }
 
     /// Whether the loop has to come back.
