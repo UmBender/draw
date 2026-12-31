@@ -1,12 +1,12 @@
 ---
 id: T232
 title: Stroke times and session mode
-status: in-progress
+status: review
 wave: 149
 branch: task/T232-stroke-times-and-session-mode
 depends_on: [T228, T229, T243, T254, T264, T283]
 adrs: [ADR-T232-1]
-feature: ""
+feature: "[[Session mode]]"
 tutorial: ""
 tags: [task, core, format, android]
 ---
@@ -138,7 +138,7 @@ the manifest, the options and `--help`. Part 2: the desk, the store, the PDF des
 - [x] behaviour, part 1 — `feat(T232): …`
 - [x] behaviour, part 2 — `feat(T232): …`
 - [x] quality — `chore(T232): …`
-- [ ] docs — `docs(T232): …`
+- [x] docs — `docs(T232): …`
 
 ## Learning path
 
@@ -168,3 +168,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Quality. `scripts/check.sh` is green, and `scripts/android.sh check` and `build` pass. Clippy asked for small changes in the shell and in three tests, whose checks are the same.
 - 2026-12-30 — Measure of AC-5, by the new ignored test `perf_page_turn_from_1000_strokes_is_under_16ms` (1,000 strokes of 60 points, debug build on the PC, an upper bound): the desk adds 46 µs to the turn that changes the page (max 80 µs), so the budget of 16 ms holds. The later turn that takes the picture is 440 ms in that debug build, without the time of the GPU. The loop waits for that turn, so a pen that goes down in it is late.
 - 2026-12-30 — Not measured: the release build, because `cargo test --release --lib` stopped here while compiling `draw`, without an error (probably the memory cap of the batch), and the tablet. For the owner: run `cargo test --release --lib perf_page_turn -- --ignored --nocapture`, and write right after a page turn from a full page on the tablet.
+- 2026-12-31 — Docs: [[Session mode]] written, with the message for whoever writes the study tool; [[Stroke times]] says that a session turns recording on. No tutorial. `scripts/check.sh` is green.
+- 2026-12-31 — For the owner to check on the tablet: a session with draw closed and open, in split screen. `adb shell am start` can send only an `end` or a refused message, because it cannot fill the `ClipData`; a whole `question` needs a small app that lends addresses. On the desktop, the flags of [[Session mode]] run the same session.
