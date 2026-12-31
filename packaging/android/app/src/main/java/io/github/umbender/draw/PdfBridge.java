@@ -67,6 +67,18 @@ final class PdfBridge {
         });
     }
 
+    /** Opens document.pdf of {@code folder}, called {@code name}; from any thread. */
+    void openFile(long doc, String folder, String name) {
+        // Through the UI thread, as closePdf, so that the two keep their order.
+        activity.runOnUiThread(() -> {
+            try {
+                worker.execute(() -> openCopy(doc, name, new File(folder, "document.pdf")));
+            } catch (RejectedExecutionException e) {
+                fail(doc, e);
+            }
+        });
+    }
+
     /** The picker closed: copies and opens the chosen document. UI thread. */
     void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode != OPEN_PDF || pickerFolder == null) {
@@ -132,7 +144,18 @@ final class PdfBridge {
                 }
                 FileBridge.pipe(in, out);
             }
-            String name = FileBridge.displayName(activity, uri).replaceAll("[\\r\\n]+", " ");
+            openCopy(doc, FileBridge.displayName(activity, uri), copy);
+        } catch (Exception | OutOfMemoryError e) {
+            closeRenderer();
+            fail(doc, e);
+        }
+    }
+
+    /** Opens {@code copy}, called {@code title}. Worker thread. */
+    private void openCopy(long doc, String title, File copy) {
+        try {
+            closeRenderer();
+            String name = title.replaceAll("[\\r\\n]+", " ");
             ParcelFileDescriptor file =
                     ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY);
             // Only here a SecurityException means a password: the provider of

@@ -1438,6 +1438,176 @@ fn android_pdf_reports_failures_by_kind() {
     );
 }
 
+/// The values of `attribute` in `xml`, sorted, each once.
+fn xml_values<'a>(xml: &'a str, attribute: &str) -> Vec<&'a str> {
+    let start = format!("{attribute}=\"");
+    let mut values: Vec<&str> = xml
+        .split(start.as_str())
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    values.sort_unstable();
+    values.dedup();
+    values
+}
+
+/// T264 AC-1: PDF and images to view and send, unknown files to view only.
+#[test]
+fn android_manifest_accepts_files() {
+    // Act
+    let manifest = read("packaging/android/app/src/main/AndroidManifest.xml");
+    let filters: Vec<&str> = manifest
+        .split("<intent-filter")
+        .skip(1)
+        .filter_map(|rest| rest.split("</intent-filter>").next())
+        .collect();
+    let with = |action: &str| -> String {
+        let action = format!("\"android.intent.action.{action}\"");
+        let found: Vec<&str> = filters
+            .iter()
+            .copied()
+            .filter(|filter| filter.contains(&action))
+            .collect();
+        assert!(!found.is_empty(), "no filter for {action}");
+        for filter in &found {
+            assert_contains_all(
+                "intent filter",
+                filter,
+                &["\"android.intent.category.DEFAULT\""],
+            );
+        }
+        found.join("\n")
+    };
+    let (view, send) = (with("VIEW"), with("SEND"));
+
+    // Assert
+    assert_eq!(
+        xml_values(&view, "android:mimeType"),
+        ["application/octet-stream", "application/pdf", "image/*"]
+    );
+    assert_eq!(xml_values(&view, "android:scheme"), ["content"]);
+    assert_eq!(
+        xml_values(&send, "android:mimeType"),
+        ["application/pdf", "image/*"]
+    );
+    assert_contains_all(
+        "AndroidManifest.xml",
+        &manifest,
+        &["android:launchMode=\"singleTask\""],
+    );
+    assert_contains_none(
+        "AndroidManifest.xml",
+        &manifest,
+        &["SEND_MULTIPLE", "\"*/*\"", "category.BROWSABLE"],
+    );
+}
+
+/// T264 AC-5: a new intent is taken, and the one of a recreated activity, or
+/// of a start from the recent apps, is not taken again.
+#[test]
+fn android_activity_takes_an_intent_once() {
+    // Act
+    let bridge = java_code("IncomingBridge");
+    let activity = java_code("DrawActivity");
+
+    // Assert
+    assert_in_order(
+        "DrawActivity.onCreate",
+        java_method(&activity, "onCreate"),
+        &["savedInstanceState == null", "incoming.take(getIntent())"],
+    );
+    assert_contains_all(
+        "DrawActivity.onNewIntent",
+        java_method(&activity, "onNewIntent"),
+        &["incoming.take("],
+    );
+    assert_contains_all(
+        "DrawActivity.onDestroy",
+        java_method(&activity, "onDestroy"),
+        &["incoming.close()"],
+    );
+    assert_contains_all(
+        "IncomingBridge.take",
+        java_method(&bridge, "void take"),
+        &["FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY"],
+    );
+}
+
+/// T264 AC-6: only addresses of other apps, copied on a worker to a numbered
+/// file, up to the limit that Rust names.
+#[test]
+fn android_incoming_bridge_limits_the_copy() {
+    // Act
+    let bridge = java_code("IncomingBridge");
+    let activity = java_code("DrawActivity");
+    let module = read("crates/draw-sys/src/android/mod.rs");
+    let module = module.split("\nmod tests {").next().unwrap_or(&module);
+    let jni = read("crates/draw-sys/src/android/jni.rs");
+    let megabytes = draw_sys::android::incoming::MAX_INCOMING_BYTES >> 20;
+
+    // Assert
+    assert_contains_all(
+        "IncomingBridge.java",
+        &bridge,
+        &[
+            &format!("MAX_BYTES = {megabytes}L << 20"),
+            "DONE = 0",
+            "REFUSED = 1",
+            "TOO_LARGE = 2",
+            "NO_SPACE = 3",
+            "FAILED = 4",
+            "Intent.ACTION_VIEW",
+            "Intent.ACTION_SEND",
+            "Intent.EXTRA_STREAM",
+            "\"content\".equals(",
+            "getAuthority()",
+            "getPackageName()",
+            "getCacheDir()",
+            "\"incoming\"",
+            "newSingleThreadExecutor(",
+            "> MAX_BYTES",
+            ".delete()",
+            "ENOSPC",
+            "nativeIncoming(",
+        ],
+    );
+    let take = java_method(&bridge, "void take");
+    assert_contains_all("IncomingBridge.take", take, &["worker.execute("]);
+    assert_contains_none("IncomingBridge.take", take, &["openInputStream("]);
+    assert_contains_none(
+        "IncomingBridge.java",
+        &bridge,
+        &["getLastPathSegment(", "getPath()", "\"file\""],
+    );
+
+    // Assert: both sides of the bridge have the same names.
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &[
+            "IncomingBridge incoming = new IncomingBridge(this)",
+            "native void nativeIncoming(long",
+            "void openPdfFile(long",
+            "void convertImage(long",
+        ],
+    );
+    assert_contains_all("mod.rs", module, &["c\"nativeIncoming\""]);
+    assert_contains_all("jni.rs", &jni, &["c\"openPdfFile\"", "c\"convertImage\""]);
+}
+
+/// T264 AC-5: the loop of the app serves the files that arrive.
+#[test]
+fn app_serves_the_received_files() {
+    let app = read("src/shell/app.rs");
+    let code = app.split("\nmod tests {").next().unwrap_or(&app);
+    assert_contains_all("app.rs", code, &["incoming: IncomingDesk"]);
+    assert_in_order(
+        "serve_drawings_and_pdf",
+        code,
+        &["desks.image.step(", "desks.incoming.step("],
+    );
+}
+
 /// Checks that `text` has every needle, each after the one before it.
 fn assert_in_order(what: &str, text: &str, needles: &[&str]) {
     let mut from = 0;

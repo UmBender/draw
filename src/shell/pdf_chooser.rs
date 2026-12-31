@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Instant;
 
 use draw_gfx::gpu::Gpu;
+use draw_sys::android::incoming::IncomingFile;
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::android::pdf::{PdfError, PdfEvent, PdfId, PdfInfo, PdfPageRequest, PdfScale};
 use draw_sys::platform::Platform;
@@ -61,6 +62,8 @@ pub enum PdfEntry {
     Drawings,
     /// *Add PDF pages* in the drawing menu.
     Canvas,
+    /// Another app gave it to draw (T264).
+    Received,
 }
 
 /// The drawing that gets the pages.
@@ -111,7 +114,7 @@ impl PdfChooser {
     pub fn new(doc: PdfId, info: PdfInfo, entry: PdfEntry) -> Self {
         let ticked = vec![true; info.pages.len()];
         let target = match entry {
-            PdfEntry::Drawings => PdfTarget::NewDrawing,
+            PdfEntry::Drawings | PdfEntry::Received => PdfTarget::NewDrawing,
             PdfEntry::Canvas => PdfTarget::ThisDrawing,
         };
         Self {
@@ -594,6 +597,31 @@ impl PdfDesk {
             changed = true;
         }
         changed
+    }
+
+    /// Opens a PDF of another app: closes an open chooser, then goes on as if
+    /// the person had chosen `file`. Says why when it does not start.
+    pub fn open_file<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        file: &IncomingFile,
+        now: Instant,
+    ) {
+        self.stop(platform, shell);
+        match platform.open_pdf_file(file) {
+            Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
+            Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
+        }
+    }
+
+    /// Ends the flow and forgets what the shell asked of it (T264).
+    pub(super) fn stop<P: Platform>(&mut self, platform: &mut P, shell: &mut TabletShell) {
+        self.close_asked(platform, shell);
+        shell.pdf_closing = shell.pdf.stop();
+        self.close_asked(platform, shell);
+        shell.pdf_asked = None;
+        shell.pdf_answer = None;
     }
 
     /// Whether the loop has to come back.

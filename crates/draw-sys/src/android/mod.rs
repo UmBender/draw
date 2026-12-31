@@ -16,6 +16,7 @@ pub mod egl;
 pub mod ffi;
 pub mod images;
 pub mod ime;
+pub mod incoming;
 pub mod input;
 #[cfg(target_os = "android")]
 pub mod jni;
@@ -30,6 +31,7 @@ use self::images::{
     ImageOutcome, ImageRequestError, ImageRequestId, ImageRequests, ImageResult, ImageSource,
 };
 use self::ime::{ImeEvent, ImeState};
+use self::incoming::{Incoming, IncomingFailure, IncomingFile, IncomingFiles, IncomingKind};
 use self::input::{MotionBatch, MotionDisposition, MotionSample};
 use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, SurfaceAction};
 use self::pdf::{
@@ -102,6 +104,8 @@ pub struct AndroidPlatform {
     file_requests: FileRequests,
     pdf_requests: PdfRequests,
     image_requests: ImageRequests,
+    /// Files of other apps that wait for the shell.
+    incoming: IncomingFiles,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -380,6 +384,38 @@ impl AndroidPlatform {
         }
     }
 
+    /// Takes a result of `IncomingBridge.java` for the copy
+    /// `cache/incoming/<id>` and wakes the shell. The `text` of a finished copy
+    /// is the type, a line break and the name; else it is the reason. The copy
+    /// of a result that is not taken is removed (ADR-T264-1).
+    pub fn deliver_incoming(&mut self, id: u64, code: i32, text: &str) {
+        let Some(paths) = self.paths.as_ref() else {
+            return;
+        };
+        let path = paths.incoming_dir().join(id.to_string());
+        let incoming = if code == 0 {
+            let (mime, name) = text.split_once('\n').unwrap_or((text, ""));
+            read_head(&path)
+                .map(|head| IncomingFile {
+                    kind: IncomingKind::of(mime, &head),
+                    name: name.to_owned(),
+                    path: path.clone(),
+                })
+                .map_err(|err| IncomingFailure::Other(err.to_string()))
+        } else {
+            Err(IncomingFailure::from_code(code, text))
+        };
+        let failed = incoming.is_err();
+        let taken = self.incoming.deliver(id, incoming);
+        if failed || !taken {
+            // Java has removed the copy of a failure already.
+            let _ = fs::remove_file(&path);
+        }
+        if taken {
+            self.schedule_update();
+        }
+    }
+
     /// The folder of the image request `id`; `None` with no storage paths.
     fn image_folder(&self, id: u64) -> Option<PathBuf> {
         self.paths
@@ -395,11 +431,13 @@ impl AndroidPlatform {
     }
 
     /// Makes the folder of the request `id`, the only one in the folder of the
-    /// images, and on Android hands it to `DrawActivity`.
+    /// images, and on Android hands it to `DrawActivity`. The copy `file` of
+    /// another app is moved there.
     fn start_image_request(
         &self,
         id: ImageRequestId,
         source: ImageSource,
+        file: Option<&IncomingFile>,
     ) -> Result<(), ImageRequestError> {
         let Some(paths) = self.paths.as_ref() else {
             return Err(ImageRequestError::Write("no storage folder".to_owned()));
@@ -408,13 +446,18 @@ impl AndroidPlatform {
         let folder = images_dir.join(id.get().to_string());
         // Usually there is nothing to remove; a real problem shows up below.
         let _ = fs::remove_dir_all(&images_dir);
-        fs::create_dir_all(&folder).map_err(|err| ImageRequestError::Write(err.to_string()))?;
+        fs::create_dir_all(&folder)
+            .and_then(|()| file.map_or(Ok(()), |f| fs::rename(&f.path, folder.join("original"))))
+            .map_err(|err| ImageRequestError::Write(err.to_string()))?;
         #[cfg(target_os = "android")]
         {
             let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
             let sent = java
                 .zip(folder.to_str())
-                .is_some_and(|(java, folder)| java.pick_image(id.get(), source.code(), folder));
+                .is_some_and(|(java, folder)| match file {
+                    Some(file) => java.convert_image(id.get(), folder, &file.name),
+                    None => java.pick_image(id.get(), source.code(), folder),
+                });
             if !sent {
                 return Err(ImageRequestError::Launch);
             }
@@ -425,8 +468,8 @@ impl AndroidPlatform {
     }
 
     /// Makes the folder of `doc`, the only one in the folder of the PDF files,
-    /// and on Android opens the picker.
-    fn start_pdf(&self, doc: PdfId) -> Result<(), PdfError> {
+    /// and on Android opens the picker, or `file` of another app, moved there.
+    fn start_pdf(&self, doc: PdfId, file: Option<&IncomingFile>) -> Result<(), PdfError> {
         let Some(paths) = self.paths.as_ref() else {
             return Err(PdfError::Write("no storage folder".to_owned()));
         };
@@ -434,13 +477,20 @@ impl AndroidPlatform {
         let folder = pdf_dir.join(doc.get().to_string());
         // Usually there is nothing to remove; a real problem shows up below.
         let _ = fs::remove_dir_all(&pdf_dir);
-        fs::create_dir_all(&folder).map_err(|err| PdfError::Write(err.to_string()))?;
+        fs::create_dir_all(&folder)
+            .and_then(|()| {
+                file.map_or(Ok(()), |f| fs::rename(&f.path, folder.join("document.pdf")))
+            })
+            .map_err(|err| PdfError::Write(err.to_string()))?;
         #[cfg(target_os = "android")]
         {
             let java = self.runtime.as_ref().and_then(|rt| rt.java.as_ref());
             let sent = java
                 .zip(folder.to_str())
-                .is_some_and(|(java, folder)| java.open_pdf(doc.get(), folder));
+                .is_some_and(|(java, folder)| match file {
+                    Some(file) => java.open_pdf_file(doc.get(), folder, &file.name),
+                    None => java.open_pdf(doc.get(), folder),
+                });
             if !sent {
                 return Err(PdfError::Launch);
             }
@@ -704,7 +754,7 @@ impl Platform for AndroidPlatform {
 
     fn open_pdf(&mut self) -> Result<PdfId, PdfError> {
         let doc = self.pdf_requests.begin_open()?;
-        if let Err(err) = self.start_pdf(doc) {
+        if let Err(err) = self.start_pdf(doc, None) {
             self.pdf_requests.abort(doc);
             self.remove_pdf_folder(doc.get());
             return Err(err);
@@ -742,7 +792,7 @@ impl Platform for AndroidPlatform {
 
     fn request_image(&mut self, source: ImageSource) -> Result<ImageRequestId, ImageRequestError> {
         let id = self.image_requests.begin(source)?;
-        if let Err(err) = self.start_image_request(id, source) {
+        if let Err(err) = self.start_image_request(id, source, None) {
             self.image_requests.abort(id);
             self.remove_image_folder(id.get());
             return Err(err);
@@ -753,6 +803,43 @@ impl Platform for AndroidPlatform {
     fn poll_image(&mut self) -> Option<ImageResult> {
         self.image_requests.poll()
     }
+
+    fn poll_incoming(&mut self) -> Option<Incoming> {
+        self.incoming.poll()
+    }
+
+    fn open_pdf_file(&mut self, file: &IncomingFile) -> Result<PdfId, PdfError> {
+        let doc = self.pdf_requests.begin_open()?;
+        if let Err(err) = self.start_pdf(doc, Some(file)) {
+            self.pdf_requests.abort(doc);
+            self.remove_pdf_folder(doc.get());
+            return Err(err);
+        }
+        Ok(doc)
+    }
+
+    fn request_image_file(
+        &mut self,
+        file: &IncomingFile,
+    ) -> Result<ImageRequestId, ImageRequestError> {
+        let source = ImageSource::Received;
+        let id = self.image_requests.begin(source)?;
+        if let Err(err) = self.start_image_request(id, source, Some(file)) {
+            self.image_requests.abort(id);
+            self.remove_image_folder(id.get());
+            return Err(err);
+        }
+        Ok(id)
+    }
+}
+
+/// The first bytes of the file at `path`, enough to know its kind.
+fn read_head(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut head = Vec::new();
+    fs::File::open(path)?.take(1024).read_to_end(&mut head)?;
+    Ok(head)
 }
 
 #[cfg(target_os = "android")]
@@ -899,6 +986,25 @@ mod native_entry {
         });
     }
 
+    // TEST: incoming_failures_have_a_reason
+    unsafe extern "C" fn incoming_result(
+        env: *mut JNIEnv,
+        _class: JObject,
+        id: i64,
+        code: i32,
+        text: JObject,
+    ) {
+        // TEST: incoming_failures_have_a_reason
+        // SAFETY: called by the Java VM with this thread's `env` and a string.
+        let text = unsafe { jni::read_string(env, text) };
+        push_to_current(NativeCmd::Incoming {
+            // A file with the id 0 is never taken.
+            id: u64::try_from(id).unwrap_or(0),
+            code,
+            text,
+        });
+    }
+
     /// Runs on the worker thread of `ImageBridge.java`, so it touches no state.
     // TEST: target_size_is_limited
     extern "C" fn image_target(_env: *mut JNIEnv, _class: JObject, width: i32, height: i32) -> i64 {
@@ -1010,6 +1116,11 @@ mod native_entry {
                 image_result as *const c_void,
             ),
             row(
+                c"nativeIncoming",
+                c"(JILjava/lang/String;)V",
+                incoming_result as *const c_void,
+            ),
+            row(
                 c"nativeImageTarget",
                 c"(II)J",
                 image_target as *const c_void,
@@ -1032,6 +1143,12 @@ mod native_entry {
         FileResult {
             id: u64,
             outcome: FileOutcome,
+        },
+        /// A file of another app (ADR-T264-1).
+        Incoming {
+            id: u64,
+            code: i32,
+            text: String,
         },
         /// How an image request ended (ADR-T258-1).
         ImageResult {
@@ -1320,6 +1437,9 @@ mod native_entry {
                     }
                     NativeCmd::FileResult { id, outcome } => {
                         self.deliver_file_result(id, outcome);
+                    }
+                    NativeCmd::Incoming { id, code, text } => {
+                        self.deliver_incoming(id, code, &text);
                     }
                     NativeCmd::ImageResult { id, code, text } => {
                         self.deliver_image_result(id, code, &text);
@@ -2467,6 +2587,114 @@ mod tests {
         platform
             .request_image(source)
             .unwrap_or_else(|err| panic!("{source:?} was refused: {err}"))
+    }
+
+    /// Delivers a file of another app with these bytes, as Java does, and
+    /// gives what the shell reads.
+    fn receive(
+        platform: &mut AndroidPlatform,
+        root: &Path,
+        (id, text, bytes): (u64, &str, &[u8]),
+    ) -> incoming::IncomingFile {
+        let folder = root.join("cache").join("incoming");
+        fs::create_dir_all(&folder).unwrap_or_else(|err| panic!("{}: {err}", folder.display()));
+        let path = folder.join(id.to_string());
+        fs::write(&path, bytes).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        platform.update_scheduled = false;
+        platform.deliver_incoming(id, 0, text);
+        assert!(platform.update_scheduled);
+        match platform.poll_incoming() {
+            Some(Ok(file)) => {
+                assert_eq!(file.path, path);
+                file
+            }
+            other => panic!("no file: {other:?}"),
+        }
+    }
+
+    /// T264 AC-2, AC-5, AC-6: the copy becomes the document of a normal
+    /// opening, and an old result leaves no copy.
+    #[test]
+    fn received_pdf_moves_into_the_folder_of_the_document() {
+        // Arrange
+        let root = TempRoot::new("incoming-pdf");
+        let incoming_dir = root.0.join("cache").join("incoming");
+        assert_eq!(TempRoot::paths(&root.0).incoming_dir(), incoming_dir);
+        let mut platform = platform_in(&root.0);
+        assert_eq!(platform.poll_incoming(), None);
+
+        // Act: the content decides, and the name is kept as it came.
+        let text = "application/octet-stream\n../Lesson 1.pdf";
+        let file = receive(&mut platform, &root.0, (7, text, b"%PDF-1.7\n"));
+        assert_eq!(file.kind, incoming::IncomingKind::Pdf);
+        assert_eq!(file.name, "../Lesson 1.pdf");
+        let doc = platform
+            .open_pdf_file(&file)
+            .unwrap_or_else(|err| panic!("the opening was refused: {err}"));
+
+        // Assert: moved, not copied.
+        let folder = root.0.join("cache").join("pdf").join(doc.get().to_string());
+        assert_eq!(names_in(&folder), ["document.pdf"]);
+        assert_eq!(
+            fs::read(folder.join("document.pdf")).ok().as_deref(),
+            Some(b"%PDF-1.7\n".as_slice())
+        );
+        assert_eq!(names_in(&incoming_dir), [] as [String; 0]);
+
+        // Act, Assert: one document at a time, for this way in too.
+        let second = receive(&mut platform, &root.0, (8, text, b"%PDF-1.7\n"));
+        assert_eq!(platform.open_pdf_file(&second), Err(PdfError::Busy));
+        assert_eq!(names_in(&folder), ["document.pdf"]);
+
+        // Act, Assert: a result that is not taken has its copy removed.
+        write_file(&incoming_dir.join("3"));
+        platform.deliver_incoming(3, 0, text);
+        assert!(!incoming_dir.join("3").exists());
+        assert_eq!(platform.poll_incoming(), None);
+
+        // Act, Assert: a copy that failed has its reason.
+        platform.deliver_incoming(9, 2, "");
+        assert_eq!(
+            platform.poll_incoming(),
+            Some(Err(incoming::IncomingFailure::TooLarge))
+        );
+    }
+
+    /// T264 AC-3: the copy becomes the original of a normal image request.
+    #[test]
+    fn received_image_moves_into_the_folder_of_the_request() {
+        // Arrange
+        let root = TempRoot::new("incoming-image");
+        let mut platform = platform_in(&root.0);
+        let file = receive(&mut platform, &root.0, (1, "image/png\nIMG_1.png", b"png"));
+        assert_eq!(file.kind, incoming::IncomingKind::Image);
+        assert_eq!(file.name, "IMG_1.png");
+
+        // Act
+        let id = platform
+            .request_image_file(&file)
+            .unwrap_or_else(|err| panic!("the request was refused: {err}"));
+
+        // Assert
+        let folder = root.0.join("cache").join("images");
+        let folder = folder.join(id.get().to_string());
+        assert_eq!(names_in(&folder), ["original"]);
+        assert!(!file.path.exists());
+
+        // Act: a second file while the first is converted stays where it is.
+        let second = receive(&mut platform, &root.0, (2, "image/png\nIMG_2.png", b"png"));
+        assert_eq!(
+            platform.request_image_file(&second),
+            Err(ImageRequestError::Busy)
+        );
+        assert!(second.path.exists());
+
+        // Act, Assert: the result says where it came from.
+        write_file(&folder.join("image.png"));
+        platform.deliver_image_result(id.get(), 0, "IMG_1.png");
+        let source = platform.poll_image().map(|result| result.source);
+        assert_eq!(source, Some(ImageSource::Received));
+        assert_eq!(ImageSource::Received.code(), 4);
     }
 
     /// T258 AC-2: Rust makes the folder of a request; the original goes when

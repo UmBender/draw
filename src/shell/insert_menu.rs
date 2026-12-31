@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use draw_core::machine::Effect;
 use draw_sys::android::clipboard::{ClipInfo, ClipKind};
-use draw_sys::android::images::{ImageOutcome, ImageSource};
+use draw_sys::android::images::{ImageOutcome, ImageRequestError, ImageSource};
+use draw_sys::android::incoming::IncomingFile;
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::platform::Platform;
 
@@ -233,16 +234,16 @@ pub fn is_empty_page(editor: &Editor) -> bool {
 const fn what(source: ImageSource) -> &'static str {
     match source {
         ImageSource::Photos | ImageSource::Camera => "photo",
-        ImageSource::File | ImageSource::Clipboard => "image",
+        ImageSource::File | ImageSource::Clipboard | ImageSource::Received => "image",
     }
 }
 
 /// Says why the image of `source` was not inserted.
 fn fail(shell: &mut TabletShell, source: ImageSource, reason: &str, now: Instant) {
-    let verb = if source == ImageSource::Clipboard {
-        "paste"
-    } else {
-        "insert"
+    let verb = match source {
+        ImageSource::Clipboard => "paste",
+        ImageSource::Received => "open",
+        ImageSource::Photos | ImageSource::File | ImageSource::Camera => "insert",
     };
     let text = format!("Could not {verb} the {}: {reason}", what(source));
     shell.say(Message::failed(text), now);
@@ -265,7 +266,7 @@ fn read(outcome: ImageOutcome) -> Option<Result<BackgroundImage, String>> {
 }
 
 /// Puts `image` on the page shown: locked and filling it when the page is empty.
-fn place(
+pub(super) fn place(
     source: ImageSource,
     image: &BackgroundImage,
     shell: &mut TabletShell,
@@ -302,6 +303,8 @@ pub struct ImageDesk {
     picker: ImagePicker,
     /// Read images that wait for their place.
     waiting: VecDeque<(ImageSource, BackgroundImage)>,
+    /// The image of another app that waits for its new drawing (T264).
+    received: Option<BackgroundImage>,
 }
 
 impl ImageDesk {
@@ -311,7 +314,27 @@ impl ImageDesk {
         Self {
             picker: ImagePicker::new(files_dir),
             waiting: VecDeque::new(),
+            received: None,
         }
+    }
+
+    /// Asks for the image of another app. It does not go to the open page:
+    /// [`ImageDesk::take_received`] gives it when it is read.
+    ///
+    /// # Errors
+    /// The reason the request did not start; with [`ImageRequestError::Busy`]
+    /// `file` is still there.
+    pub fn open_file<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        file: &IncomingFile,
+    ) -> Result<(), ImageRequestError> {
+        platform.request_image_file(file).map(drop)
+    }
+
+    /// Takes the image of another app, once, when it is read.
+    pub fn take_received(&mut self) -> Option<BackgroundImage> {
+        self.received.take()
     }
 
     /// Takes the request of `shell`, reads the results and places what waits.
@@ -332,6 +355,9 @@ impl ImageDesk {
         }
         while let Some(result) = self.picker.poll(platform) {
             match read(result.outcome) {
+                Some(Ok(image)) if result.source == ImageSource::Received => {
+                    self.received = Some(image);
+                }
                 Some(Ok(image)) => self.waiting.push_back((result.source, image)),
                 Some(Err(reason)) => {
                     fail(shell, result.source, &reason, now);

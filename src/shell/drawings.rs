@@ -353,6 +353,36 @@ pub fn empty_trash(files_dir: &Path, unix_secs: u64) -> usize {
         .count()
 }
 
+/// Copies the drawing in `file`, which another app gave to draw as `name`,
+/// into `files_dir` under a free name, and gives its new path (T264). `name` is
+/// not trusted: it loses its extension and goes through [`safe_name`]. What is
+/// written is what was checked, so the file is read once.
+///
+/// # Errors
+///
+/// [`DrawingError::NotOpened`] when `file` is empty or no drawing, and
+/// [`DrawingError::Io`] when it cannot be read or written; `files_dir` is then
+/// as it was.
+pub fn import(file: &Path, name: &str, files_dir: &Path) -> Result<PathBuf, DrawingError> {
+    let bytes = fs::read(file).map_err(|err| DrawingError::Io(err.to_string()))?;
+    let text = String::from_utf8(bytes)
+        .ok()
+        .filter(|text| DocFile::parse(text).is_ok())
+        .ok_or_else(|| DrawingError::NotOpened("it is not a draw drawing".to_owned()))?;
+    let stem = name
+        .len()
+        .checked_sub(EXTENSION.len() + 1)
+        .and_then(|at| name.split_at_checked(at))
+        .filter(|(_, end)| end.eq_ignore_ascii_case(".draw"))
+        .map_or(name, |(stem, _)| stem);
+    let name = safe_name(stem).unwrap_or_else(|| "Drawing".to_owned());
+    let path = free_path(files_dir, &name);
+    fs::create_dir_all(files_dir)
+        .and_then(|()| crate::shell::file::write_atomic(&path, &text))
+        .map_err(|err| DrawingError::Io(err.to_string()))?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -794,6 +824,65 @@ mod tests {
         ] {
             assert_eq!(error.to_string(), line);
         }
+    }
+
+    // ---- drawings of other apps (T264) --------------------------------------
+
+    /// T264 AC-4.
+    #[test]
+    fn import_takes_a_free_safe_name() -> io::Result<()> {
+        // Arrange: the copy is outside the files folder, which has a Graph.
+        let (cache, folder) = (Folder::new("import-from")?, Folder::new("import-to")?);
+        let text = crate::core::editor::Editor::new().file().to_text();
+        let copy = cache.put("7", &text)?;
+        folder.put("Graph.draw", "mine")?;
+
+        // Act, Assert: the name of the file without its extension, made free.
+        let free = free_path(&folder.0, "Graph");
+        assert_eq!(import(&copy, "Graph.draw", &folder.0), Ok(free.clone()));
+        assert_eq!(fs::read_to_string(&free)?, text);
+        assert_eq!(fs::read_to_string(folder.0.join("Graph.draw"))?, "mine");
+        assert_eq!(
+            import(&copy, "Tree", &folder.0),
+            Ok(folder.0.join("Tree.draw"))
+        );
+
+        // Act, Assert: no name leads out of the folder, and none is needed.
+        for name in ["../../evil.draw", "/etc/evil.draw", "a\\b\n.draw", "", ".."] {
+            let before = folder.files()?.len();
+            let path = import(&copy, name, &folder.0).map_err(io::Error::other)?;
+            assert_eq!(path.parent(), Some(folder.0.as_path()), "{name:?}");
+            assert_eq!(path.extension(), Some("draw".as_ref()), "{name:?}");
+            assert_eq!(fs::read_to_string(&path)?, text, "{name:?}");
+            assert_eq!(folder.files()?.len(), before + 1, "{name:?}");
+        }
+        Ok(())
+    }
+
+    /// T264 AC-4.
+    #[test]
+    fn import_refuses_what_is_no_drawing() -> io::Result<()> {
+        let (cache, folder) = (Folder::new("refuse-from")?, Folder::new("refuse-to")?);
+        for bytes in [
+            b"".as_slice(),
+            b"hello",
+            b"\xff\xfe\0\x01",
+            b"draw-file 1\n[pages]\ncurrent x\n",
+        ] {
+            // Act
+            let copy = cache.put("7", bytes)?;
+            let refused = import(&copy, "Graph.draw", &folder.0);
+
+            // Assert
+            let reason = refused.map_err(|error| error.to_string());
+            assert_eq!(reason, Err("it is not a draw drawing".to_owned()));
+            assert!(folder.files()?.is_empty(), "{bytes:?}");
+        }
+
+        // Act, Assert: a copy that is gone.
+        assert!(import(&cache.0.join("gone"), "Graph.draw", &folder.0).is_err());
+        assert_eq!(folder.files()?, [] as [String; 0]);
+        Ok(())
     }
 
     // ---- AC-4 delete --------------------------------------------------------
