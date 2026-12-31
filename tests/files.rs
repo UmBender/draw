@@ -6,12 +6,14 @@ mod common;
 use common::scenes::{self, v};
 use draw::core::background::{BackgroundImage, decode_base64};
 use draw::core::command::{Command, Tool};
+use draw::core::document::ShapeId;
 use draw::core::editor::Editor;
 use draw::core::file::{DocFile, VERSION};
 
 const V1: &str = include_str!("files/v1.draw");
 const V2: &str = include_str!("files/v2.draw");
 const V2_IMAGES: &str = include_str!("files/v2-images.draw");
+const V3_TIMES: &str = include_str!("files/v3-times.draw");
 
 fn load(text: &str) -> Editor {
     let file = DocFile::parse(text).unwrap_or_else(|err| panic!("{err}"));
@@ -26,7 +28,7 @@ fn v1_fixture_loads() {
     let mut ed = load(V1);
 
     // Assert: page 3 is the last one, is current and holds the ellipse.
-    assert_eq!(VERSION, 2);
+    assert_eq!(VERSION, 3);
     assert_eq!(ed.page_count(), 3);
     assert_eq!(ed.page(), 2);
     assert_eq!(ed.document().shapes().count(), 1);
@@ -95,6 +97,69 @@ fn images_fixture_loads_and_saves_the_same_bytes() {
     assert_eq!(ed.file().to_text(), V2_IMAGES);
 }
 
+/// T283 AC-3: page 2 has only the time of erased strokes.
+#[test]
+fn file_with_times_is_version_3() {
+    // Arrange / Act
+    let mut ed = load(V3_TIMES);
+
+    // Assert
+    assert_eq!(ed.file().to_text(), V3_TIMES);
+    assert_eq!((ed.page_count(), ed.page()), (2, 0));
+    let times: Vec<_> = [0, 2, 4]
+        .into_iter()
+        .map(|id| ed.document().stroke_times(ShapeId(id)))
+        .map(|times| times.map(|t| (t.start_ms(), t.duration_ms())))
+        .collect();
+    let expected = [
+        Some((1_798_650_000_000, 850)),
+        Some((1_798_650_001_200, 700)),
+        None,
+    ];
+    assert_eq!(times, expected);
+    assert_eq!(ed.document().erased_ms(), 5_400);
+    ed.apply(Command::GoToPage(1));
+    assert!(ed.document().is_empty());
+    assert_eq!(ed.document().erased_ms(), 700);
+    ed.apply(Command::GoToPage(0));
+    assert_eq!(ed.file().to_text(), V3_TIMES);
+
+    // A drawing made while recording.
+    let mut ed = scenes::editor();
+    ed.set_wall_clock(Some(1_798_650_000_000));
+    scenes::drag(&mut ed, v(10.0, 10.0), v(200.0, 90.0));
+    let text = ed.file().to_text();
+    assert!(text.starts_with("draw-file 3\n"), "{text}");
+    assert!(
+        text.ends_with("\ntime 0 1798650000000 1798650000000\n"),
+        "{text}"
+    );
+    assert_eq!(load(&text).document(), ed.document());
+}
+
+/// T283 AC-3.
+#[test]
+fn file_without_times_does_not_change() {
+    for text in [V1, V2, V2_IMAGES] {
+        assert_eq!(load(text).file().to_text(), text);
+    }
+
+    // Recording alone changes nothing, and neither does the other version.
+    let mut ed = drawn();
+    let before = ed.file().to_text();
+    assert!(before.starts_with("draw-file 1\n"), "{before}");
+    ed.set_wall_clock(Some(1_798_650_000_000));
+    assert_eq!(ed.file().to_text(), before);
+    ed.apply(Command::GoToPage(6));
+    ed.apply(Command::SetTool(Tool::Rect));
+    scenes::drag(&mut ed, v(100.0, 100.0), v(300.0, 200.0));
+    let text = ed.file().to_text();
+    assert!(text.starts_with("draw-file 2\n"), "{text}");
+    for record in ["\ntime ", "\nerased "] {
+        assert!(!text.contains(record), "{text}");
+    }
+}
+
 fn drawn() -> Editor {
     let mut ed = scenes::editor();
     ed.apply(Command::SetTool(Tool::Rect));
@@ -159,7 +224,7 @@ fn version_zero_and_foreign_headers_are_refused() {
 
 #[test]
 fn every_truncation_of_the_fixture_is_handled() {
-    for text in [V1, V2, V2_IMAGES] {
+    for text in [V1, V2, V2_IMAGES, V3_TIMES] {
         for end in 0..text.len() {
             if text.is_char_boundary(end) {
                 // Must not panic; a cut at a section edge may still be valid.

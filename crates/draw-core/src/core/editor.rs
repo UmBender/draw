@@ -14343,4 +14343,333 @@ mod tests {
             Some(expected)
         );
     }
+
+    // ---- T283 stroke times -------------------------------------------------
+
+    /// A pen stroke through `path`, with the clock at `pressed` for the press
+    /// and at `released` for the release, then recording off. Returns the id
+    /// of the topmost shape.
+    fn timed_path(
+        ed: &mut Editor,
+        path: &[Vec2],
+        pressed: Option<u64>,
+        released: Option<u64>,
+    ) -> ShapeId {
+        let (first, last) = (path[0], path[path.len() - 1]);
+        ed.apply(Command::SetTool(Tool::Pen));
+        ed.set_wall_clock(pressed);
+        down(ed, PointerButton::Left, first.x, first.y);
+        for p in path {
+            move_to(ed, p.x, p.y);
+        }
+        ed.set_wall_clock(released);
+        up(ed, PointerButton::Left, last.x, last.y);
+        ed.set_wall_clock(None);
+        ids(ed).last().copied().unwrap_or(ShapeId(u64::MAX))
+    }
+
+    /// [`timed_path`] along a level line at `y`, from x 100 to 300.
+    fn timed_line(ed: &mut Editor, y: f32, start: u64, end: u64) -> ShapeId {
+        let path = [100.0, 200.0, 300.0].map(|x| Vec2::new(x, y));
+        timed_path(ed, &path, Some(start), Some(end))
+    }
+
+    fn times_of(ed: &Editor, id: ShapeId) -> Option<(u64, u64)> {
+        ed.document()
+            .stroke_times(id)
+            .map(|times| (times.start_ms(), times.end_ms()))
+    }
+
+    /// Selects only `id` and removes it.
+    fn delete(ed: &mut Editor, id: ShapeId) {
+        ed.view.selection = vec![id];
+        assert!(ed.apply(Command::DeleteSelection));
+    }
+
+    /// AC-1.
+    #[test]
+    fn stroke_times_only_while_recording() {
+        // Off by default.
+        let mut ed = Editor::new();
+        let path = [Vec2::new(100.0, 50.0), Vec2::new(300.0, 50.0)];
+        ed.apply(Command::SetTool(Tool::Pen));
+        down(&mut ed, PointerButton::Left, 100.0, 50.0);
+        move_to(&mut ed, 300.0, 50.0);
+        up(&mut ed, PointerButton::Left, 300.0, 50.0);
+        let plain = ids(&ed)[0];
+        assert_eq!(times_of(&ed, plain), None);
+
+        // On, then off again.
+        let timed = timed_line(&mut ed, 100.0, 1_000, 1_850);
+        assert_eq!(times_of(&ed, timed), Some((1_000, 1_850)));
+        let later = timed_path(&mut ed, &path, None, None);
+        assert_eq!(times_of(&ed, later), None);
+        assert_eq!(times_of(&ed, plain), None);
+        assert_eq!(ed.document().erased_ms(), 0);
+
+        // A cancelled stroke leaves nothing.
+        ed.set_wall_clock(Some(3_000));
+        down(&mut ed, PointerButton::Left, 100.0, 150.0);
+        move_to(&mut ed, 300.0, 150.0);
+        ed.set_wall_clock(Some(4_000));
+        assert!(ed.apply(Command::Cancel));
+        up(&mut ed, PointerButton::Left, 300.0, 150.0);
+        assert_eq!(ids(&ed), [plain, timed, later]);
+        assert_eq!(ed.document().erased_ms(), 0);
+
+        // Nor do the other tools.
+        for tool in [
+            Tool::Line,
+            Tool::Arrow,
+            Tool::Rect,
+            Tool::Ellipse,
+            Tool::Grid,
+        ] {
+            ed.apply(Command::SetTool(tool));
+            let before = ids(&ed).len();
+            ed.set_wall_clock(Some(5_000));
+            down(&mut ed, PointerButton::Left, 400.0, 300.0);
+            move_to(&mut ed, 560.0, 420.0);
+            ed.set_wall_clock(Some(6_000));
+            up(&mut ed, PointerButton::Left, 560.0, 420.0);
+            let all = ids(&ed);
+            assert_eq!(all.len(), before + 1, "{tool:?}");
+            assert_eq!(times_of(&ed, all[before]), None, "{tool:?}");
+            assert_eq!(ed.document().erased_ms(), 0, "{tool:?}");
+        }
+        assert_eq!(times_of(&ed, timed), Some((1_000, 1_850)));
+    }
+
+    /// AC-1.
+    #[test]
+    fn stroke_times_need_both_ends_and_never_go_back() {
+        use crate::core::document::MAX_TIME_MS;
+        let path = [Vec2::new(100.0, 100.0), Vec2::new(300.0, 100.0)];
+        for (pressed, released, expected) in [
+            (Some(5_000), Some(5_400), Some((5_000, 5_400))),
+            (Some(5_000), Some(5_000), Some((5_000, 5_000))),
+            (Some(5_000), Some(4_000), Some((5_000, 5_000))),
+            (Some(0), Some(MAX_TIME_MS), Some((0, MAX_TIME_MS))),
+            (Some(5_000), None, None),
+            (None, Some(5_000), None),
+            (Some(5_000), Some(MAX_TIME_MS + 1), None),
+            (Some(u64::MAX), Some(u64::MAX), None),
+        ] {
+            // Act
+            let mut ed = Editor::new();
+            let id = timed_path(&mut ed, &path, pressed, released);
+
+            // Assert
+            let what = format!("{pressed:?} {released:?}");
+            assert_eq!(times_of(&ed, id), expected, "{what}");
+            delete(&mut ed, id);
+            let spent = expected.map_or(0, |(start, end)| end - start);
+            assert_eq!(ed.document().erased_ms(), spent, "{what}");
+        }
+    }
+
+    /// AC-2.
+    #[test]
+    fn stroke_times_survive_edits_and_undo() {
+        // Arrange
+        let mut ed = Editor::new();
+        let a = timed_line(&mut ed, 100.0, 1_000, 1_400);
+        let b = timed_line(&mut ed, 200.0, 2_000, 2_900);
+        let kept = |ed: &Editor, what: &str| {
+            assert_eq!(times_of(ed, a), Some((1_000, 1_400)), "{what}");
+            assert_eq!(times_of(ed, b), Some((2_000, 2_900)), "{what}");
+            assert_eq!(ed.document().erased_ms(), 0, "{what}");
+        };
+        kept(&ed, "drawn");
+
+        // Act / Assert
+        let drawn = ed.document().clone();
+        ed.apply(Command::SetTool(Tool::Select));
+        ed.apply(Command::SelectAll);
+        down(&mut ed, PointerButton::Left, 200.0, 100.0);
+        move_to(&mut ed, 230.0, 160.0);
+        up(&mut ed, PointerButton::Left, 230.0, 160.0);
+        assert_ne!(*ed.document(), drawn, "the drag moves them");
+        kept(&ed, "moved");
+        for command in [Command::ScaleUp, Command::WidthUp] {
+            ed.view.selection = vec![a, b];
+            assert!(ed.apply(command), "{command:?}");
+            kept(&ed, "changed");
+        }
+        ed.view.selection = vec![b];
+        assert!(ed.apply(Command::SelectionToBottom));
+        assert_eq!(ids(&ed), [b, a]);
+        kept(&ed, "restacked");
+        ed.view.selection = vec![a, b];
+        assert!(ed.apply(Command::LockSelection));
+        kept(&ed, "locked");
+
+        // Undo to the empty page and redo to the end.
+        while ed.apply(Command::Undo) {}
+        assert!(ed.document().is_empty());
+        assert_eq!(times_of(&ed, a), None);
+        assert_eq!(ed.document().erased_ms(), 1_300, "undone writing counts");
+        while ed.apply(Command::Redo) {}
+        assert_eq!(ids(&ed), [b, a]);
+        kept(&ed, "redone");
+    }
+
+    /// AC-2.
+    #[test]
+    fn copies_have_no_stroke_times() {
+        // Arrange
+        let mut ed = Editor::new();
+        let a = timed_line(&mut ed, 100.0, 1_000, 1_400);
+        let only_a = |ed: &Editor, count: usize, what: &str| {
+            let all = ids(ed);
+            assert_eq!(all.len(), count, "{what}");
+            for id in all {
+                let expected = (id == a).then_some((1_000, 1_400));
+                assert_eq!(times_of(ed, id), expected, "{what}");
+            }
+        };
+
+        // Act / Assert: duplicate, copy and paste.
+        ed.view.selection = vec![a];
+        assert!(ed.apply(Command::Duplicate));
+        only_a(&ed, 2, "duplicated");
+        ed.view.selection = vec![a];
+        ed.apply(Command::Copy);
+        assert!(ed.apply(Command::Paste));
+        only_a(&ed, 3, "pasted");
+        assert_eq!(ed.document().erased_ms(), 0);
+
+        // After a cut the time stays in the total, and is not in the paste.
+        ed.view.selection = vec![a];
+        assert!(ed.apply(Command::Cut));
+        assert_eq!(ed.document().erased_ms(), 400);
+        assert!(ed.apply(Command::Paste));
+        only_a(&ed, 3, "cut and pasted");
+        assert!(!ids(&ed).contains(&a));
+        assert_eq!(ed.document().erased_ms(), 400);
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.apply(Command::Undo));
+        only_a(&ed, 3, "cut undone");
+        assert_eq!(ed.document().erased_ms(), 0);
+
+        // A duplicated page starts from nothing.
+        let b = timed_line(&mut ed, 200.0, 2_000, 2_900);
+        delete(&mut ed, b);
+        assert!(act(&mut ed, PageAction::Duplicate, None));
+        assert_eq!((ed.page(), ids(&ed).len()), (1, 3));
+        assert!(ids(&ed).iter().all(|&id| times_of(&ed, id).is_none()));
+        assert_eq!(ed.document().erased_ms(), 0);
+        go(&mut ed, 0);
+        only_a(&ed, 3, "the page it came from");
+        assert_eq!(ed.document().erased_ms(), 900);
+
+        // A deleted page takes its times along, and undo brings them back.
+        assert!(act(&mut ed, PageAction::Delete, None));
+        assert_eq!(ed.document().erased_ms(), 0);
+        assert!(ed.apply(Command::Undo));
+        only_a(&ed, 3, "page brought back");
+        assert_eq!(ed.document().erased_ms(), 900);
+    }
+
+    /// AC-4.
+    #[test]
+    fn erased_strokes_leave_their_writing_time() {
+        use crate::core::document::MAX_TIME_MS;
+        // Arrange
+        let mut ed = Editor::new();
+        let a = timed_line(&mut ed, 100.0, 1_000, 1_400);
+        let b = timed_line(&mut ed, 200.0, 2_000, 2_900);
+        let path = [Vec2::new(100.0, 300.0), Vec2::new(300.0, 300.0)];
+        let untimed = timed_path(&mut ed, &path, None, None);
+
+        // Act / Assert: the eraser over the first one.
+        ed.apply(Command::SetTool(Tool::Eraser));
+        down(&mut ed, PointerButton::Left, 200.0, 60.0);
+        move_to(&mut ed, 200.0, 100.0);
+        move_to(&mut ed, 200.0, 140.0);
+        up(&mut ed, PointerButton::Left, 200.0, 140.0);
+        assert_eq!(ids(&ed), [b, untimed]);
+        assert_eq!(times_of(&ed, a), None);
+        assert_eq!(times_of(&ed, b), Some((2_000, 2_900)));
+        assert_eq!(ed.document().erased_ms(), 400);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(times_of(&ed, a), Some((1_000, 1_400)));
+        assert_eq!(ed.document().erased_ms(), 0);
+        assert!(ed.apply(Command::Redo));
+        assert_eq!(ed.document().erased_ms(), 400);
+
+        // The rest, and each page has its own total.
+        assert!(ed.apply(Command::ClearAll));
+        assert_eq!(ed.document().erased_ms(), 1_300);
+        go(&mut ed, 1);
+        assert_eq!(ed.document().erased_ms(), 0);
+        let other = timed_line(&mut ed, 100.0, 10, 60);
+        delete(&mut ed, other);
+        assert_eq!(ed.document().erased_ms(), 50);
+        go(&mut ed, 0);
+        assert_eq!(ed.document().erased_ms(), 1_300);
+
+        // The total stops at the largest time.
+        let mut ed = Editor::new();
+        for y in [100.0, 200.0] {
+            timed_line(&mut ed, y, 0, MAX_TIME_MS);
+        }
+        assert!(ed.apply(Command::ClearAll));
+        assert_eq!(ed.document().erased_ms(), MAX_TIME_MS);
+
+        // A scribble that erases was written too. Its events are about 9 px
+        // apart, as those of a pen.
+        let mut ed = Editor::new();
+        let drawn = [Vec2::new(340.0, 350.0), Vec2::new(440.0, 430.0)];
+        let line = timed_path(&mut ed, &drawn, Some(1_000), Some(1_400));
+        let turns: Vec<Vec2> = (0..=12)
+            .map(|i| {
+                let dx = if i % 2 == 0 { 0.0 } else { 180.0 };
+                Vec2::new(300.0 + dx, 300.0 + i as f32 * 15.0)
+            })
+            .collect();
+        let scribble: Vec<Vec2> = turns
+            .windows(2)
+            .flat_map(|w| (0..=20).map(|k| w[0].lerp(w[1], k as f32 / 20.0)))
+            .collect();
+        timed_path(&mut ed, &scribble, Some(2_000), Some(2_700));
+        assert!(ed.document().is_empty());
+        assert_eq!(ed.document().erased_ms(), 1_100);
+        assert!(ed.apply(Command::Undo));
+        let back = ids(&ed);
+        assert_eq!((back.len(), back[0]), (2, line));
+        assert_eq!(times_of(&ed, line), Some((1_000, 1_400)));
+        assert_eq!(times_of(&ed, back[1]), Some((2_000, 2_700)));
+        assert_eq!(ed.document().erased_ms(), 0);
+    }
+
+    /// AC-4.
+    #[test]
+    fn recognized_stroke_leaves_its_writing_time() {
+        // Arrange
+        let mut ed = Editor::new();
+        let circle: Vec<Vec2> = (0..=48)
+            .map(|i| {
+                let angle = i as f32 / 48.0 * std::f32::consts::TAU;
+                Vec2::new(400.0 + 100.0 * angle.cos(), 300.0 + 100.0 * angle.sin())
+            })
+            .collect();
+        let id = timed_path(&mut ed, &circle, Some(1_000), Some(1_600));
+        assert_eq!(times_of(&ed, id), Some((1_000, 1_600)));
+
+        // Act
+        assert!(ed.apply(Command::RecognizeShape));
+
+        // Assert: the same id now names a shape without times.
+        assert_eq!(ids(&ed), [id]);
+        let shape = ed.document().get(id);
+        assert!(matches!(shape, Some(Shape::Ellipse { .. })), "{shape:?}");
+        assert_eq!(times_of(&ed, id), None);
+        assert_eq!(ed.document().erased_ms(), 600);
+        assert!(ed.apply(Command::Undo));
+        assert_eq!(times_of(&ed, id), Some((1_000, 1_600)));
+        assert_eq!(ed.document().erased_ms(), 0);
+        assert!(ed.apply(Command::Redo));
+        assert_eq!(ed.document().erased_ms(), 600);
+    }
 }

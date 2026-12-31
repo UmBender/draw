@@ -81,7 +81,7 @@ In `file.rs` `VERSION = 3`; in `snapshot.rs` `VERSION = 5`, with a flag of the `
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T283): …`
-- [ ] tests — `test(T283): …`
+- [x] tests — `test(T283): …`
 - [ ] models — `feat(T283): …`
 - [ ] behaviour — `feat(T283): …`
 - [ ] quality — `chore(T283): …`
@@ -99,4 +99,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — UNATTENDED CHOICE: defaults of the plan used: a copy has no times, one erased total per page, a stroke turned into a shape gives its time to that total, snapshots get a new version only with times.
 - 2026-12-30 — UNATTENDED CHOICE: an undone stroke counts as erased until it is redone, and the time of a scribble that erases counts too.
 - 2026-12-30 — The plan says what happens to a stroke cut in parts by the eraser. The eraser of today removes whole strokes only, so there is no such case.
+- 2026-12-30 — Tests written, never run: they fail to compile only for the names of *Types and signatures*. `tests/files.rs` now asserts file version 3, and `version_is_four` became `version_is_five`. The two shell tests need no change.
+- 2026-12-30 — For the next steps: a page with only an erased total is not blank for a save (page 2 of the fixture), and `has_times` is true for a total alone.
 - 2026-12-30 — The shell does not call `set_wall_clock` in this task: turning recording on belongs to T232.

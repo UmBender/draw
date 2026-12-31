@@ -2309,4 +2309,96 @@ mod tests {
         assert_eq!(doc.apply(&non_finite), Err(ApplyError::NonFiniteBackground));
         assert_eq!(doc.background(), None);
     }
+
+    /// T283 AC-1 and AC-4.
+    #[test]
+    fn stroke_times_stay_in_range() {
+        // A pair of times.
+        for (start, end, expected) in [
+            (0, 0, Some((0, 0, 0))),
+            (1_000, 1_850, Some((1_000, 1_850, 850))),
+            (1_850, 1_000, Some((1_850, 1_850, 0))),
+            (
+                MAX_TIME_MS,
+                MAX_TIME_MS,
+                Some((MAX_TIME_MS, MAX_TIME_MS, 0)),
+            ),
+            (0, MAX_TIME_MS + 1, None),
+            (MAX_TIME_MS + 1, 0, None),
+            (u64::MAX, u64::MAX, None),
+        ] {
+            let times = StrokeTimes::new(start, end);
+            assert_eq!(
+                times.map(|t| (t.start_ms(), t.end_ms(), t.duration_ms())),
+                expected,
+                "{start} {end}"
+            );
+        }
+
+        // Arrange: two strokes and a line, all with an entry.
+        let times = |start, end| {
+            StrokeTimes::new(start, end).unwrap_or_else(|| panic!("{start} {end} in range"))
+        };
+        let stroke = |y: f32| Shape::Stroke {
+            points: vec![Vec2::new(0.0, y), Vec2::new(50.0, y)],
+            widths: None,
+            style: Style {
+                color: ColorId::INK,
+                width: 1.0,
+            },
+        };
+        let (mut doc, line_ids) = doc_with(1);
+        let tx = tx_insert(&mut doc, [stroke(10.0), stroke(20.0)]);
+        assert_eq!(doc.apply(&tx), Ok(()));
+        let ids: Vec<ShapeId> = doc.shapes().map(|(id, _)| id).collect();
+        assert!(!doc.has_times());
+        let (plain, bytes) = (doc.clone(), doc.heap_bytes());
+        doc.record_times(line_ids[0], times(0, 7));
+        doc.record_times(ids[1], times(100, 200));
+        doc.record_times(ids[2], times(300, 600));
+
+        // Assert: only a stroke has times; the rest is erased time.
+        assert!(doc.has_times() && doc.heap_bytes() > bytes);
+        assert_ne!(doc, plain, "times count in equality");
+        assert_eq!(doc.stroke_times(ids[0]), None);
+        assert_eq!(doc.stroke_times(ids[1]), Some(times(100, 200)));
+        assert_eq!(doc.stroke_times(ShapeId(99)), None);
+        assert_eq!(doc.erased_ms(), 7);
+        let tx = tx_remove(&doc, &[ids[2]]);
+        assert_eq!(doc.apply(&tx), Ok(()));
+        assert_eq!((doc.stroke_times(ids[2]), doc.erased_ms()), (None, 307));
+
+        // Settled, the total is a number and the entries behind it are gone.
+        let mut settled = doc.clone();
+        settled.settle_times();
+        assert_eq!(settled.erased_ms(), 307);
+        assert_eq!(settled.stroke_times(ids[1]), Some(times(100, 200)));
+        let again = {
+            let mut again = settled.clone();
+            again.settle_times();
+            again
+        };
+        assert_eq!(again, settled);
+        assert_eq!(settled.apply(&tx.inverse()), Ok(()));
+        assert_eq!(settled.stroke_times(ids[2]), None);
+        assert_eq!(settled.erased_ms(), 307);
+
+        // The number counts as times, and never passes the largest time.
+        let mut full = doc.clone();
+        full.record_times(ShapeId(50), times(0, MAX_TIME_MS));
+        assert_eq!(full.erased_ms(), MAX_TIME_MS);
+        full.settle_times();
+        full.record_times(ShapeId(51), times(0, MAX_TIME_MS));
+        assert_eq!(full.erased_ms(), MAX_TIME_MS);
+        let tx = tx_clear(&full);
+        assert_eq!(full.apply(&tx), Ok(()));
+        full.settle_times();
+        assert!(full.has_times());
+        assert_eq!(full.erased_ms(), MAX_TIME_MS);
+
+        // A duplicated page starts from nothing.
+        doc.clear_times();
+        assert!(!doc.has_times());
+        assert_eq!((doc.stroke_times(ids[1]), doc.erased_ms()), (None, 0));
+    }
 }
