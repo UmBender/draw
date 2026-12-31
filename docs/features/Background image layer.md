@@ -182,7 +182,7 @@ memory.
 
 ## Limits
 
-- PNG only — PDF pages are handled separately (T233).
+- PNG only — the pages of a PDF become PNG images first ([[PDF lists]]).
 - At most one background image per page, up to `8192` px per side and
   `16_777_216` total pixels.
 - No interactive UI yet to move, scale, unlock or swap the background after

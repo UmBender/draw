@@ -65,7 +65,7 @@ All notable changes to draw are listed here. The format follows
   all shapes, saved inline in `.draw` files (version 1) and snapshots, and
   included in PNG and SVG exports.
 - Android build, packaging, and CI infrastructure: `aarch64-linux-android`
-  `cdylib` target, dormant `pdf` feature gate, Gradle `NativeActivity`
+  `cdylib` target, Gradle `NativeActivity`
   project in `packaging/android/`, `scripts/android.sh` (`check`, `build`,
   `install`, `log`), and an `android` CI job uploading the debug APK.
 - Android `Platform` backend in `crates/draw-sys/src/android/`: zero-dep
@@ -133,6 +133,27 @@ All notable changes to draw are listed here. The format follows
   it to other apps. `Ctrl` moves and deletes by words.
 - Tablet: selected text has handles at its ends and a bar with **Cut**,
   **Copy**, **Paste** and **Select all**; a double tap selects a word.
+- On Android, draw is offered when a PDF, an image or a `.draw` file is
+  opened in another app, and when a PDF or an image is shared: a PDF opens
+  the page chooser, an image starts a drawing, and a `.draw` is copied into
+  the drawings.
+- On Android, holding a finger still on the canvas opens a menu there:
+  **Paste here**, **Select all**, **Insert image** and, on a locked shape or
+  image, unlock only that one.
+- Tablet: **All commands** is one list by group, with a search field that
+  opens the soft keyboard when tapped. Shortcuts show only with a keyboard
+  attached.
+- Tablet: **Gestures** in the drawing menu lists what the pen and the
+  fingers do, with the present settings.
+- A study tool can open draw beside itself and name a question: draw turns
+  to the page of that question and gives the drawing and a picture of the
+  page back while it stays open. On Linux and Windows the flags `--session`,
+  `--session-document`, `--question` and `--session-picture` do the same.
+- In such a session the drawing keeps when each pen stroke started and
+  ended, and the writing time of the erased ones.
+- On Linux and Windows, `draw file.pdf` opens the pages of a PDF to write on,
+  in a build with the `pdf` feature and with the PDFium library installed.
+  The packages have neither.
 
 ### Changed
 
@@ -146,8 +167,8 @@ All notable changes to draw are listed here. The format follows
   one, and the first `Ctrl+S` writes it; before, it was refused.
 - Drawings with more than six pages, blank pages at the end, images as
   objects or dark paper are saved as `.draw` file version 2, which older
-  builds refuse with a message. Every other drawing is still written as
-  version 1.
+  builds refuse with a message. A drawing with stroke times is version 3,
+  which they refuse too. Every other drawing is still written as version 1.
 - Only the images of the pages near the current one are kept uncompressed,
   so drawings with dozens of page images use much less memory.
 

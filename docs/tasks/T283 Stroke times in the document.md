@@ -1,12 +1,12 @@
 ---
 id: T283
 title: Stroke times in the document
-status: review
+status: done
 wave: 148
 branch: task/T283-stroke-times-in-the-document
 depends_on: [T249, T255]
 adrs: [ADR-T283-1]
-feature: "Stroke times"
+feature: "[[Stroke times]]"
 tutorial: ""
 tags: [task, core, format]
 ---

@@ -854,8 +854,8 @@ flowchart TD
 | [[T229 Android platform]] | done | T227 | `task/T229-android-platform` |
 | [[T230 Touch and pen input on Android]] | done | T229, T226 | `task/T230-touch-and-pen-input-on-android` |
 | [[T231 Touch interface]] | done | T230, T226 | `task/T231-touch-interface` |
-| [[T232 Stroke times and session mode]] | ready | T228, T229, T243, T254, T264, T283 | `task/T232-stroke-times-and-session-mode` |
-| [[T233 PDF pages as backgrounds]] | ready | T228, T227, T254 | `task/T233-pdf-pages-as-backgrounds` |
+| [[T232 Stroke times and session mode]] | done | T228, T229, T243, T254, T264, T283 | `task/T232-stroke-times-and-session-mode` |
+| [[T233 PDF pages as backgrounds]] | done | T228, T227, T254 | `task/T233-pdf-pages-as-backgrounds` |
 | [[T234 Android rotation and EGL surface resize]] | done | T229, T230, T231 | `task/T234-android-rotation-and-egl-surface-resize` |
 | [[T235 Tablet UI icons and prototype visual parity]] | done | T231 | `task/T235-tablet-ui-icons-and-prototype-parity` |
 | [[T236 Android soft keyboard and TeX accessory bar]] | done | T229, T231 | `task/T236-android-soft-keyboard-and-tex-bar` |
@@ -885,10 +885,10 @@ flowchart TD
 | [[T260 Settings that are remembered]] | done | T259 | `task/T260-settings-that-are-remembered` |
 | [[T261 System clipboard on Android]] | done | T259 | `task/T261-system-clipboard-on-android` |
 | [[T262 Tool options on a second tap]] | done | T259 | `task/T262-tool-options-on-a-second-tap` |
-| [[T263 Canvas menu on a long press]] | ready | T261 | `task/T263-canvas-menu-on-a-long-press` |
-| [[T264 Open and receive files from other apps]] | ready | T259 | `task/T264-open-and-receive-files-from-other-apps` |
-| [[T265 Command list for touch]] | ready | T259 | `task/T265-command-list-for-touch` |
-| [[T266 Gesture guide]] | ready | T263, T260 | `task/T266-gesture-guide` |
+| [[T263 Canvas menu on a long press]] | done | T261 | `task/T263-canvas-menu-on-a-long-press` |
+| [[T264 Open and receive files from other apps]] | done | T259 | `task/T264-open-and-receive-files-from-other-apps` |
+| [[T265 Command list for touch]] | done | T259 | `task/T265-command-list-for-touch` |
+| [[T266 Gesture guide]] | done | T263, T260 | `task/T266-gesture-guide` |
 | [[T267 Eraser area follows the speed]] | done | T230 | `task/T267-eraser-area-follows-the-speed` |
 | [[T268 Scribble to erase]] | done | T117, T267 | `task/T268-scribble-to-erase` |
 | [[T269 Study and exam interview]] | done | T254 | `task/T269-study-and-exam-interview` |
@@ -905,4 +905,4 @@ flowchart TD
 | [[T280 Undo and redo while typing]] | done | T279 | `task/T280-undo-and-redo-while-typing` |
 | [[T281 Select words and lines by clicks]] | done | T280 | `task/T281-select-words-and-lines-by-clicks` |
 | [[T282 Select text by touch]] | done | T281 | `task/T282-select-text-by-touch` |
-| [[T283 Stroke times in the document]] | ready | T249, T255 | `task/T283-stroke-times-in-the-document` |
+| [[T283 Stroke times in the document]] | done | T249, T255 | `task/T283-stroke-times-in-the-document` |

@@ -323,8 +323,8 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 - The number of pages on a card can be low for a drawing with blank pages
   between used ones: a version 1 file says only how many pages are written
   ([[ADR-T249-1 Any number of pages and the smallest version that holds them]]).
-- The **Pages** panel does not pick pages of a PDF yet
-  ([[T233 PDF pages as backgrounds]]).
+- The **Pages** panel does not pick pages of a PDF: use **PDF** in **+** or
+  **Add PDF pages** in the drawing menu ([[PDF lists]]).
 - The open drawing is saved on its own, without **Save**, 2 s after the last
   change and when the app is paused, and it opens again at the next start
   ([[ADR-T240-1 The open drawing is always in a file]]). A pan or zoom alone is

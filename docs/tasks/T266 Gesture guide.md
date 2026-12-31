@@ -1,12 +1,12 @@
 ---
 id: T266
 title: Gesture guide
-status: review
+status: done
 wave: 136
 branch: task/T266-gesture-guide
 depends_on: [T263, T260]
 adrs: []
-feature: "Touch interface"
+feature: "[[Touch interface]]"
 tutorial: ""
 tags: [task, android, ui]
 ---

@@ -1,12 +1,12 @@
 ---
 id: T263
 title: Canvas menu on a long press
-status: review
+status: done
 wave: 133
 branch: task/T263-canvas-menu-on-a-long-press
 depends_on: [T261]
 adrs: [ADR-T263-1]
-feature: "Touch interface"
+feature: "[[Touch interface]]"
 tutorial: ""
 tags: [task, android, ui]
 ---

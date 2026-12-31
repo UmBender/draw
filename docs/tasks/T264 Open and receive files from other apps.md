@@ -1,7 +1,7 @@
 ---
 id: T264
 title: Open and receive files from other apps
-status: review
+status: done
 wave: 134
 branch: task/T264-open-and-receive-files-from-other-apps
 depends_on: [T259]

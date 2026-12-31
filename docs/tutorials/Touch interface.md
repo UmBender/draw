@@ -123,12 +123,14 @@ Design choices are recorded in
 
 ### 3. Touch-friendly command palette (`src/shell/command_palette.rs`)
 
-- `PaletteCategory` filters `CommandPalette` matches using `keymap::topic_of`.
+- `PaletteCategory` groups `CommandPalette` matches using `keymap::topic_of`,
+  each group under its heading; a group with no match shows none.
   The settings are not here: they have their own panel
   (`src/shell/settings.rs`).
-- `touch_layout` fits the modal sheet strictly inside `safe_rect` with `48 dp`
-  category chips and a clipped list of `TOUCH_ROW_DP`
-  (`48.0`) command rows offset by `TouchPaletteState::scroll_px`.
+- `touch_layout` fits the modal sheet strictly inside `safe_rect` with a `48 dp`
+  search field and a clipped list of `TOUCH_HEADING_DP` (`32.0`) headings and
+  `TOUCH_ROW_DP` (`48.0`) command rows offset by `TouchPaletteState::scroll_px`.
+  A press on the field opens the soft keyboard; the list opens without it.
 - `route_touch_palette` ignores all non-pointer events (`TouchPaletteRoute::Ignored`)
   so keyboard navigation is untouched, distinguishes a vertical finger scroll
   (`> TOUCH_DRAG_THRESHOLD_DP = 8.0`) from a stationary row tap, clamps

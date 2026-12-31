@@ -252,3 +252,8 @@ bottom, at integration time. Rules: [[Decision Protocol]].
 | 241 | [[ADR-T280-1 An open text has its own undo steps]] | accepted | decision | T37-1, T74-1, T278-1, T279-1 | amends T29-2 |
 | 242 | [[ADR-T281-1 The shell counts clicks and the gesture keeps what they select]] | accepted | decision | 0003, T275-1, T278-1 | — |
 | 243 | [[ADR-T282-1 The shell grabs an end of the text selection]] | accepted | decision | 0003, T278-1, T281-1 | — |
+| 244 | [[ADR-T264-1 Files from other apps are copied and judged by content]] | accepted | decision | 0014, T240-1, T253-1, T258-1 | — |
+| 245 | [[ADR-T283-1 Stroke times beside the shapes]] | accepted | decision | 0003, T74-1, T108-1, T249-1 | amends T74-1, T108-1, T249-1 |
+| 246 | [[ADR-T232-1 A session is a queue of messages and a heading names each page]] | accepted | decision | T264-1, T243-1, T283-1 | — |
+| 247 | [[ADR-T233-1 PDFium draws the PDF pages of the desktop behind a feature]] | accepted | decision | 0014, T227-1, T253-1 | amends 0014, T253-1 |
+| 248 | [[ADR-T263-1 Finger hold timer]] | accepted | decision | T230-1, T275-1 | — |

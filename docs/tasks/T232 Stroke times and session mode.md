@@ -1,7 +1,7 @@
 ---
 id: T232
 title: Stroke times and session mode
-status: review
+status: done
 wave: 149
 branch: task/T232-stroke-times-and-session-mode
 depends_on: [T228, T229, T243, T254, T264, T283]
@@ -170,3 +170,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Not measured: the release build, because `cargo test --release --lib` stopped here while compiling `draw`, without an error (probably the memory cap of the batch), and the tablet. For the owner: run `cargo test --release --lib perf_page_turn -- --ignored --nocapture`, and write right after a page turn from a full page on the tablet.
 - 2026-12-31 — Docs: [[Session mode]] written, with the message for whoever writes the study tool; [[Stroke times]] says that a session turns recording on. No tutorial. `scripts/check.sh` is green.
 - 2026-12-31 — For the owner to check on the tablet: a session with draw closed and open, in split screen. `adb shell am start` can send only an `end` or a refused message, because it cannot fill the `ClipData`; a whole `question` needs a small app that lends addresses. On the desktop, the flags of [[Session mode]] run the same session.
+- 2026-12-31 — Integrated. Pending: the answer of the owner on AC-5 (the picture is drawn on the main thread, in a later turn than the page change), the measure in a release build, and the checks on the tablet above.
