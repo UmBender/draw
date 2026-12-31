@@ -38,6 +38,7 @@ use self::lifecycle::{AppCmd, LifecycleEffects, LifecycleState, SafeInsets, Surf
 use self::pdf::{
     PdfError, PdfEvent, PdfFailure, PdfId, PdfJob, PdfOpen, PdfPageRequest, PdfRequests,
 };
+use self::session::{SessionError, SessionMessage, SessionQueue};
 use self::storage::{
     AndroidPaths, FileOutcome, FileRequest, FileRequestError, FileRequestId, FileRequests,
     FileResult, SafQueue,
@@ -107,6 +108,10 @@ pub struct AndroidPlatform {
     image_requests: ImageRequests,
     /// Files of other apps that wait for the shell.
     incoming: IncomingFiles,
+    /// Messages of a study session that wait for the shell.
+    sessions: SessionQueue,
+    /// The number of the newest message that was taken.
+    last_session: u64,
     #[cfg(target_os = "android")]
     runtime: Option<Box<native_entry::NativeRuntime>>,
 }
@@ -415,6 +420,22 @@ impl AndroidPlatform {
         if taken {
             self.schedule_update();
         }
+    }
+
+    /// Takes a message of `SessionBridge.java` and wakes the shell. Its PDF is
+    /// the copy `cache/incoming/<id>`, with `pdf_outcome` and `pdf_text` as in
+    /// [`AndroidPlatform::deliver_incoming`], or -1 when none was lent. The
+    /// copy stays only when the message needs it, and a message that is not
+    /// newer than the last one is dropped (ADR-T232-1).
+    pub fn deliver_session(
+        &mut self,
+        id: u64,
+        version: i32,
+        pdf_outcome: i32,
+        pdf_text: &str,
+        fields: &str,
+    ) {
+        todo!("T232 behaviour")
     }
 
     /// The folder of the image request `id`; `None` with no storage paths.
@@ -807,6 +828,10 @@ impl Platform for AndroidPlatform {
 
     fn poll_incoming(&mut self) -> Option<Incoming> {
         self.incoming.poll()
+    }
+
+    fn poll_session(&mut self) -> Option<Result<SessionMessage, SessionError>> {
+        self.sessions.pop()
     }
 
     fn open_pdf_file(&mut self, file: &IncomingFile) -> Result<PdfId, PdfError> {

@@ -9,6 +9,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use draw_sys::android::session::SessionMessage;
+
 use crate::shell::app::DEFAULT_MSAA_SAMPLES;
 use crate::shell::autosave::Launch;
 use crate::shell::backend::Backend;
@@ -108,6 +110,9 @@ pub struct Options {
     /// Whether to enable the adaptive tablet touch interface (`--tablet-ui`,
     /// T231, ADR-T231-1).
     pub tablet_ui: bool,
+    /// The study session to start (`--session`, `--session-document`,
+    /// `--question`, `--session-picture`, ADR-T232-1).
+    pub session: Option<SessionMessage>,
 }
 
 impl Default for Options {
@@ -131,6 +136,7 @@ impl Default for Options {
             background: None,
             detach: false,
             tablet_ui: false,
+            session: None,
         }
     }
 }

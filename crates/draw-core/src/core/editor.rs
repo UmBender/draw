@@ -1971,6 +1971,27 @@ impl Editor {
         })
     }
 
+    /// Turns to a page that has `heading`, locked, as its first shape, over
+    /// `image` when there is one, seen through `camera`: the only page of a
+    /// blank drawing, or else a new last page. Not an undo step. Returns the
+    /// page, or `None` with nothing changed when the drawing is full or the
+    /// heading is blank (T232, ADR-T232-1).
+    pub fn add_headed_page(
+        &mut self,
+        heading: &str,
+        image: Option<BackgroundImage>,
+        camera: Camera,
+    ) -> Option<usize> {
+        todo!("T232 behaviour")
+    }
+
+    /// The first page that has a locked text equal to `heading`; the page
+    /// shown stays (T232).
+    #[must_use]
+    pub fn page_with_heading(&self, heading: &str) -> Option<usize> {
+        todo!("T232 behaviour")
+    }
+
     /// Shows the active page's background image as dark paper, or as it is,
     /// as an undoable edit (ADR-T252-1). Returns whether that changed.
     pub fn set_dark_paper(&mut self, dark: bool) -> bool {

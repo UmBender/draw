@@ -2,6 +2,201 @@
 //! command line may ask, how a message is judged, and the queue that gives
 //! each of them once.
 
+use std::collections::VecDeque;
+use std::fmt;
+use std::path::PathBuf;
+
+use super::incoming::Incoming;
+
+/// The version of the messages that draw understands.
+pub const SESSION_VERSION: i32 = 1;
+
+/// Longest id of a session, in bytes.
+pub const MAX_SESSION_ID_BYTES: usize = 64;
+
+/// Longest reference of a question, in characters.
+pub const MAX_REFERENCE_CHARS: usize = 120;
+
+/// Longest address, in bytes.
+pub const MAX_ADDRESS_BYTES: usize = 2048;
+
+/// A place that a session writes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    /// A `content:` address that another app lends.
+    Content(String),
+    /// A file, from the command line.
+    File(PathBuf),
+}
+
+impl Address {
+    /// The address `text` of another app.
+    ///
+    /// # Errors
+    /// [`SessionError::Address`] when it is not a `content:` address with an
+    /// authority, or is longer than [`MAX_ADDRESS_BYTES`].
+    pub fn content(text: &str) -> Result<Self, SessionError> {
+        todo!("T232 behaviour")
+    }
+}
+
+/// The page of a lent PDF that a question is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LentPage {
+    /// The copy of the PDF, or why there is none.
+    pub file: Incoming,
+    /// The page, from 0.
+    pub page: usize,
+}
+
+/// A question to turn to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// What the study tool calls it: the heading of its page.
+    pub reference: String,
+    /// Where the document is written.
+    pub document: Address,
+    /// Where the picture of its page is written.
+    pub picture: Address,
+    /// The page of a PDF to write on, or `None` for a blank page.
+    pub sheet: Option<LentPage>,
+}
+
+/// What a message asks of its session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionStep {
+    /// Starts the session, or goes on with it.
+    Start {
+        /// Where the document is written.
+        document: Address,
+    },
+    /// Turns to a question, and starts the session when it is not running.
+    Question(Question),
+    /// Ends the session.
+    End,
+}
+
+/// A message that was read and judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMessage {
+    /// The id of the session.
+    pub id: String,
+    /// What it asks.
+    pub step: SessionStep,
+}
+
+/// Why a message is refused: the end of *Could not start the session: …*.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionError {
+    /// A version other than [`SESSION_VERSION`].
+    Version(i32),
+    /// Not a start, a question or an end.
+    Kind,
+    /// The id of the session is not valid.
+    Id,
+    /// The reference of the question is not valid.
+    Reference,
+    /// An address is missing or not valid.
+    Address,
+    /// The page of the PDF is missing or not valid.
+    Page,
+    /// The message does not have its six fields.
+    Malformed,
+}
+
+impl fmt::Display for SessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Version(version) => {
+                write!(
+                    f,
+                    "this draw does not know version {version} of the messages"
+                )
+            }
+            Self::Kind => f.write_str("the message is of an unknown kind"),
+            Self::Id => f.write_str("the id of the session is not valid"),
+            Self::Reference => f.write_str("the reference of the question is not valid"),
+            Self::Address => f.write_str("an address to write to is not valid"),
+            Self::Page => f.write_str("the page of the PDF is not valid"),
+            Self::Malformed => f.write_str("the message is damaged"),
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+/// Reads a message. `fields` is six lines: kind, session, question, page,
+/// document and picture. `pdf` is the copy of the lent PDF, if one was lent.
+///
+/// # Errors
+/// The first thing that is wrong, the version before all others.
+pub fn parse(
+    version: i32,
+    fields: &str,
+    pdf: Option<Incoming>,
+) -> Result<SessionMessage, SessionError> {
+    todo!("T232 behaviour")
+}
+
+/// Judges the id of a session: 1 to [`MAX_SESSION_ID_BYTES`] of
+/// `A-Z a-z 0-9 . _ -`.
+///
+/// # Errors
+/// [`SessionError::Id`].
+pub fn session_id(text: &str) -> Result<String, SessionError> {
+    todo!("T232 behaviour")
+}
+
+/// Judges the reference of a question, and takes the spaces around it away:
+/// 1 to [`MAX_REFERENCE_CHARS`] characters, none of them a control character.
+///
+/// # Errors
+/// [`SessionError::Reference`].
+pub fn reference(text: &str) -> Result<String, SessionError> {
+    todo!("T232 behaviour")
+}
+
+/// The messages that wait for the shell, oldest first.
+#[derive(Debug, Default)]
+pub struct SessionQueue {
+    waiting: VecDeque<Result<SessionMessage, SessionError>>,
+}
+
+impl SessionQueue {
+    /// Adds a message. A question replaces the one right before it when both
+    /// are of the same session; the PDF copy of the replaced one is removed.
+    pub fn push(&mut self, message: Result<SessionMessage, SessionError>) {
+        todo!("T232 behaviour")
+    }
+
+    /// Takes the oldest message.
+    pub fn pop(&mut self) -> Option<Result<SessionMessage, SessionError>> {
+        self.waiting.pop_front()
+    }
+}
+
+/// A file to copy to an address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressWrite {
+    /// The whole file, in a folder of draw.
+    pub from: PathBuf,
+    /// Where it goes.
+    pub to: Address,
+}
+
+/// Tells the writes to addresses apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AddressWriteId(pub u64);
+
+/// How a write to an address ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressResult {
+    /// The write.
+    pub id: AddressWriteId,
+    /// Why it failed, when it did.
+    pub result: Result<(), String>,
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

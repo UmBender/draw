@@ -69,6 +69,8 @@ pub struct DrawingStore {
     failure: Option<String>,
     /// How many writes failed since the start.
     failed_writes: u32,
+    /// How many drawings were opened since the start.
+    opened: u64,
 }
 
 impl DrawingStore {
@@ -96,6 +98,7 @@ impl DrawingStore {
             writer: None,
             failure: None,
             failed_writes: 0,
+            opened: 0,
         }
     }
 
@@ -220,6 +223,13 @@ impl DrawingStore {
         self.path.as_deref()
     }
 
+    /// Goes up each time another drawing is opened, and not when the open one
+    /// gets a file or another name (T232).
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        self.opened
+    }
+
     /// Why the last write failed, until one succeeds.
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
@@ -325,6 +335,7 @@ impl DrawingStore {
             }
         };
         editor.apply_file(file);
+        self.opened += 1;
         self.path = to.map(Path::to_path_buf);
         self.seen_revision = Some(editor.document_revision());
         self.due = None;

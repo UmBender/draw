@@ -134,7 +134,7 @@ the manifest, the options and `--help`. Part 2: the desk, the store, the PDF des
 - [x] spec — `docs(T232): …`
 - [x] tests, part 1 — `test(T232): …`
 - [x] tests, part 2 — `test(T232): …`
-- [ ] models — `feat(T232): …`
+- [x] models — `feat(T232): …`
 - [ ] behaviour, part 1 — `feat(T232): …`
 - [ ] behaviour, part 2 — `feat(T232): …`
 - [ ] quality — `chore(T232): …`
@@ -159,3 +159,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — UNATTENDED CHOICE: when the drawing of a session was deleted, the next message of that session starts a new one, without a failure. The spec did not say.
 - 2026-12-30 — UNATTENDED CHOICE: a failed write waits for the next page change, pause or end; it is not repeated by itself. `is_working` is false until then.
 - 2026-12-30 — Renamed: `bad_session_message_is_refused` is in `android::session`, not `android::storage`.
+- 2026-12-30 — Models. Every type and signature of the spec is there; the bodies that are left are `todo!("T232 behaviour")`, and nothing calls them yet. `DrawingStore::opened` counts already. The private types of `SessionDesk` (`Running`, `Due`, `Writing`) are a first design: part 2 may change them. The compiler warns about unused code until the behaviour.
+- 2026-12-30 — Fixed a test that did not compile: `page_change_writes_document_and_picture` gave `&Vec<u8>` where the helper takes `&[u8]`. The check is the same.
+- 2026-12-30 — Left for behaviour, part 1: `write_address` and `poll_address` of `AndroidPlatform`, the two native methods, Java, the manifest, `--help`. For part 2: the calls in `app.rs`, `PdfFlow::Lending` in `PdfDesk::step`, and holding received files while a page is lent.

@@ -2,6 +2,158 @@
 //! the document and a picture of each page to the addresses that the tool
 //! lends (T232, ADR-T232-1).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::session::{
+    Address, AddressWrite, AddressWriteId, Question, SessionMessage, SessionQueue,
+};
+use draw_sys::platform::Platform;
+
+use crate::core::editor::Editor;
+use crate::core::snapshot_image::ImagePlan;
+use crate::shell::app::TabletShell;
+use crate::shell::drawing_store::DrawingStore;
+use crate::shell::pdf_chooser::PdfDesk;
+use crate::shell::render_ctx::RenderCtx;
+
+/// Most pixels of the picture of a page.
+pub const MAX_PICTURE_PIXELS: u64 = 4_000_000;
+
+/// The file of the state folder with the id of the last session and, on the
+/// next line, the path of its drawing.
+const STATE_FILE: &str = "last-session";
+
+/// The size of the picture of a page that `plan` shows: the same shape, never
+/// larger than the plan, and at most [`MAX_PICTURE_PIXELS`].
+#[must_use]
+pub fn picture_size(plan: &ImagePlan) -> (u32, u32) {
+    todo!("T232 behaviour")
+}
+
+/// The session that runs.
+#[derive(Debug)]
+struct Running {
+    id: String,
+    /// [`DrawingStore::opened`] while the drawing of the session is open.
+    opened: u64,
+    /// The file of its drawing, once there is one. It follows a new name.
+    drawing: Option<PathBuf>,
+    /// The newest address for the document.
+    document: Address,
+    /// The address for the picture of each question, by reference.
+    pictures: BTreeMap<String, Address>,
+    /// The reference of the page shown at the last turn; `None` on a page
+    /// that is not of a question.
+    shown: Option<String>,
+}
+
+/// What has to be written.
+#[derive(Debug, Default)]
+struct Due {
+    document: bool,
+    /// The references of the pages whose picture is due.
+    pictures: BTreeSet<String>,
+}
+
+/// Where the one write that runs stands.
+#[derive(Debug)]
+enum Stage {
+    /// The PNG, the text and the private files are being made; files of the
+    /// desktop are written there too.
+    Making(JoinHandle<Result<Vec<AddressWrite>, String>>),
+    /// The platform copies the private files to their addresses.
+    Copying(Vec<AddressWriteId>),
+}
+
+/// The one write that runs.
+#[derive(Debug)]
+struct Writing {
+    stage: Stage,
+    /// What it writes: it is due again when the write fails.
+    what: Due,
+}
+
+/// What the loop keeps to serve a study session.
+#[derive(Debug)]
+pub struct SessionDesk {
+    state_file: Option<PathBuf>,
+    /// Messages that wait for the pen.
+    queue: SessionQueue,
+    running: Option<Running>,
+    /// The question that waits for its page of a PDF.
+    lending: Option<Question>,
+    /// Waits for a turn with the pen up.
+    due: Due,
+    /// Failed, and waits for the next page change, pause or end.
+    failed: Due,
+    writing: Option<Writing>,
+    /// draw is being paused: the next step writes at once.
+    paused: bool,
+}
+
+impl SessionDesk {
+    /// A desk with no session, which keeps the last one in `state_dir`.
+    #[must_use]
+    pub fn new(state_dir: Option<&Path>) -> Self {
+        Self {
+            state_file: state_dir.map(|dir| dir.join(STATE_FILE)),
+            queue: SessionQueue::default(),
+            running: None,
+            lending: None,
+            due: Due::default(),
+            failed: Due::default(),
+            writing: None,
+            paused: false,
+        }
+    }
+
+    /// Adds a message of the command line.
+    pub fn push(&mut self, message: SessionMessage) {
+        self.queue.push(Ok(message));
+    }
+
+    /// `now_ms` while a session runs and its drawing is the open one, for
+    /// [`Editor::set_wall_clock`]; else `None`.
+    #[must_use]
+    pub fn clock(&self, store: Option<&DrawingStore>, now_ms: u64) -> Option<u64> {
+        todo!("T232 behaviour")
+    }
+
+    /// Takes the messages that arrived and writes what is due; `true` to draw
+    /// again. It runs after the other desks. A picture has `samples` samples.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step<P: Platform, G: Gpu>(
+        &mut self,
+        platform: &mut P,
+        ctx: &mut RenderCtx<G>,
+        pdf: &mut PdfDesk,
+        shell: &mut TabletShell,
+        store: Option<&mut DrawingStore>,
+        editor: &mut Editor,
+        files_dir: Option<&Path>,
+        samples: u8,
+        now: Instant,
+    ) -> bool {
+        todo!("T232 behaviour")
+    }
+
+    /// Says that draw is being paused: the next step writes the open page at
+    /// once, without waiting for the pen.
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    /// Whether the loop has to come back.
+    #[must_use]
+    pub fn is_working(&self) -> bool {
+        todo!("T232 behaviour")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, VecDeque};
@@ -830,7 +982,7 @@ mod tests {
         assert!(rig.editor.apply(Command::Page(PageAction::Delete, Some(0))));
         rig.drain();
         let written = rig.written();
-        let copy = rig.opened(must(written.get("document"), "document"));
+        let copy = rig.opened(must(written.get("document"), "document").as_slice());
         assert!(copy.page_with_heading("2").is_some());
     }
 

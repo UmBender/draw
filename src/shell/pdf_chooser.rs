@@ -326,6 +326,8 @@ pub enum PdfFlow {
     Choosing(PdfChooser),
     /// The pages are being added.
     Importing(PdfImport),
+    /// One page, from 0, is on its way to the session (T232).
+    Lending(PdfId, usize),
 }
 
 impl PdfFlow {
@@ -333,7 +335,7 @@ impl PdfFlow {
     pub fn stop(&mut self) -> Option<PdfId> {
         match std::mem::take(self) {
             Self::Idle => None,
-            Self::Opening(doc, _) => Some(doc),
+            Self::Opening(doc, _) | Self::Lending(doc, _) => Some(doc),
             Self::Choosing(chooser) => Some(chooser.doc),
             Self::Importing(import) => Some(import.doc),
         }
@@ -531,6 +533,8 @@ pub struct PdfDesk {
     waiting: VecDeque<(PdfId, usize, Option<BackgroundImage>)>,
     /// Said when the import ends: not all chosen pages fit.
     cut: Option<String>,
+    /// The page that the session asked for, or why there is none.
+    lent: Option<Result<BackgroundImage, String>>,
 }
 
 impl PdfDesk {
@@ -544,6 +548,7 @@ impl PdfDesk {
             pending: 0,
             waiting: VecDeque::new(),
             cut: None,
+            lent: None,
         }
     }
 
@@ -613,6 +618,28 @@ impl PdfDesk {
             Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
             Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
         }
+    }
+
+    /// Reads page `page` (from 0) of `file` for the session, with no chooser
+    /// and no previews. It arrives in [`PdfDesk::take_lent`], and the document
+    /// is closed then (T232).
+    ///
+    /// # Errors
+    /// The reason the opening did not start.
+    pub fn lend<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        file: &IncomingFile,
+        page: usize,
+    ) -> Result<(), PdfError> {
+        todo!("T232 behaviour")
+    }
+
+    /// Takes the page that [`PdfDesk::lend`] asked for, once, or why it could
+    /// not be had.
+    pub fn take_lent(&mut self) -> Option<Result<BackgroundImage, String>> {
+        self.lent.take()
     }
 
     /// Ends the flow and forgets what the shell asked of it (T264).
