@@ -76,7 +76,7 @@ pub fn topmost(editor: &Editor, shell: &TabletShell, touching: bool) -> BackLaye
     let cropping = shell.crop.as_ref().is_some_and(CropEdit::is_dragging);
     if editor.active_gesture().is_some() || shell.ui.dragging_grip || cropping || touching {
         BackLayer::Gesture
-    } else if matches!(shell.pdf, PdfFlow::Choosing(_)) {
+    } else if matches!(shell.pdf, PdfFlow::Choosing(_)) || shell.canvas_menu.is_some() {
         BackLayer::Menu
     } else if let Some(screen) = &shell.drawings {
         // It covers the canvas and everything on it.
@@ -153,6 +153,7 @@ pub fn back(
         BackLayer::Menu if matches!(shell.pdf, PdfFlow::Choosing(_)) => {
             shell.pdf_closing = shell.pdf.stop();
         }
+        BackLayer::Menu if shell.canvas_menu.is_some() => shell.canvas_menu = None,
         BackLayer::SubMenu | BackLayer::Menu if shell.pages.is_some() => {
             if !shell.pages.as_mut().is_some_and(PagesPanel::close_top) {
                 shell.pages = None;

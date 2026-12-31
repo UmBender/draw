@@ -291,7 +291,19 @@ impl TouchRouter {
     /// can (T263).
     #[must_use]
     pub fn menu_hold_deadline_ms(&self) -> Option<u64> {
-        todo!("T263: menu hold deadline")
+        let [finger] = self.fingers.as_slice() else {
+            return None;
+        };
+        let still = match self.finger_mode {
+            FingerMode::Pending => true,
+            FingerMode::Drawing { .. } => finger.max_travel <= self.config.tap_slop_dp,
+            FingerMode::Idle
+            | FingerMode::Panning { .. }
+            | FingerMode::Pinching { .. }
+            | FingerMode::Suppressed => false,
+        };
+        (still && !finger.menu_spent)
+            .then(|| finger.down_ms.saturating_add(self.config.menu_hold_ms))
     }
 
     /// At or after the deadline asks `can_open` once; when it agrees, cancels
@@ -306,7 +318,42 @@ impl TouchRouter {
     where
         F: FnOnce(Vec2) -> bool,
     {
-        todo!("T263: menu hold at {now_ms}")
+        if self
+            .menu_hold_deadline_ms()
+            .is_none_or(|deadline| now_ms < deadline)
+        {
+            return false;
+        }
+        let Some(finger) = self.fingers.first_mut() else {
+            return false;
+        };
+        finger.menu_spent = true;
+        let pos = finger.pos;
+        if !can_open(pos) {
+            return false;
+        }
+        if matches!(self.finger_mode, FingerMode::Drawing { .. }) {
+            out.push(TouchAction::Command(Command::Cancel));
+        }
+        out.push(TouchAction::OpenCanvasMenu { pos });
+        if let Some(cohort) = &mut self.tap_cohort {
+            cohort.disqualified = true;
+        }
+        self.finger_mode = FingerMode::Suppressed;
+        true
+    }
+
+    /// No finger now down can open the canvas menu any more (T263).
+    fn spend_menu_hold(&mut self) {
+        for finger in &mut self.fingers {
+            finger.menu_spent = true;
+        }
+    }
+
+    /// Ignores a contact until it lifts; a resting hand opens no menu (T263).
+    fn reject(&mut self, pointer_id: i32) {
+        self.rejected_pointers.insert(pointer_id);
+        self.spend_menu_hold();
     }
 
     /// Checks whether the hold-at-end shape recognition dwell timer has matured
@@ -383,6 +430,7 @@ impl TouchRouter {
 
         match phase {
             TouchPhase::HoverEnter | TouchPhase::HoverMove => {
+                self.spend_menu_hold();
                 self.hover = Some(HoverCursor {
                     pos,
                     eraser: is_eraser,
@@ -553,7 +601,7 @@ impl TouchRouter {
             | TouchPhase::HoverEnter
             | TouchPhase::HoverMove
             | TouchPhase::HoverExit => {
-                self.rejected_pointers.insert(sample.pointer_id);
+                self.reject(sample.pointer_id);
             }
         }
     }
@@ -605,21 +653,21 @@ impl TouchRouter {
             }
             TouchPhase::Down => {
                 if self.in_pen_suppression(sample.time_ms) || self.is_palm_contact(&sample) {
-                    self.rejected_pointers.insert(sample.pointer_id);
+                    self.reject(sample.pointer_id);
                     if let Some(cohort) = &mut self.tap_cohort {
                         cohort.disqualified = true;
                     }
                     return;
                 }
                 if self.finger_mode == FingerMode::Suppressed {
-                    self.rejected_pointers.insert(sample.pointer_id);
+                    self.reject(sample.pointer_id);
                     return;
                 }
                 self.on_finger_down(sample.pointer_id, pos, sample.time_ms, out);
             }
             TouchPhase::Move => {
                 if self.is_palm_contact(&sample) {
-                    self.rejected_pointers.insert(sample.pointer_id);
+                    self.reject(sample.pointer_id);
                     if let Some(cohort) = &mut self.tap_cohort {
                         cohort.disqualified = true;
                     }
@@ -679,8 +727,11 @@ impl TouchRouter {
             pos,
             max_travel: 0.0,
             down_ms: time_ms,
-            menu_spent: false,
+            menu_spent: !self.rejected_pointers.is_empty(),
         });
+        if self.fingers.len() > 1 {
+            self.spend_menu_hold();
+        }
 
         match &mut self.tap_cohort {
             Some(cohort) => {

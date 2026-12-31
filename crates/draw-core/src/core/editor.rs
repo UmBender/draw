@@ -1784,23 +1784,7 @@ impl Editor {
     /// only it, as one undo step. Returns `false`, with nothing recorded, for
     /// an unlocked or missing id (T263).
     pub fn unlock_shape(&mut self, id: ShapeId) -> bool {
-        todo!("T263: unlock {id:?}")
-    }
-
-    /// Pastes like [`Command::Paste`], with the joint bounds of the copies
-    /// centred at the world point `at`; the cursor does not change. Returns
-    /// `false` with nothing copied or a non-finite `at` (T263).
-    pub fn paste_at(&mut self, at: Vec2) -> bool {
-        todo!("T263: paste at {at:?}")
-    }
-
-    /// Unlocks one locked image, takes the Select tool and selects only it,
-    /// as one undo step. Returns `false`, with nothing recorded, when nothing
-    /// changes.
-    pub fn unlock_image(&mut self, id: ShapeId) -> bool {
-        let locked_image =
-            matches!(self.doc.get(id), Some(Shape::Image { .. })) && self.doc.is_locked(id);
-        if !locked_image {
+        if self.doc.get(id).is_none() || !self.doc.is_locked(id) {
             return false;
         }
         self.apply(Command::SetTool(Tool::Select));
@@ -1813,6 +1797,30 @@ impl Editor {
             self.view.selection = vec![id];
         }
         unlocked
+    }
+
+    /// Pastes like [`Command::Paste`], with the joint bounds of the copies
+    /// centred at the world point `at`; the cursor does not change. Returns
+    /// `false` with nothing copied or a non-finite `at` (T263).
+    pub fn paste_at(&mut self, at: Vec2) -> bool {
+        let shapes = self.clipboard.shapes().to_vec();
+        let Some(bounds) = shapes.iter().map(Shape::bounds).reduce(|a, b| a.union(&b)) else {
+            return false;
+        };
+        if self.tools.text.edit.is_some() || !at.is_finite() {
+            return false;
+        }
+        let delta = at - bounds.center();
+        self.track_document(true, |ed| {
+            ed.run_edit(|ctx| clipboard::insert_copies(ctx, shapes, delta))
+        })
+    }
+
+    /// Unlocks one locked image, takes the Select tool and selects only it,
+    /// as one undo step. Returns `false`, with nothing recorded, when nothing
+    /// changes.
+    pub fn unlock_image(&mut self, id: ShapeId) -> bool {
+        matches!(self.doc.get(id), Some(Shape::Image { .. })) && self.unlock_shape(id)
     }
 
     /// Whether something was copied.

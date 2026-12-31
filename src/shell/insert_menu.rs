@@ -264,10 +264,12 @@ fn read(outcome: ImageOutcome) -> Option<Result<BackgroundImage, String>> {
     }
 }
 
-/// Puts `image` on the page shown: locked and filling it when the page is empty.
+/// Puts `image` on the page shown: locked and filling it when the page is empty,
+/// else centred at the world point `at`, if there is one (T263).
 fn place(
     source: ImageSource,
     image: &BackgroundImage,
+    at: Option<Vec2>,
     shell: &mut TabletShell,
     editor: &mut Editor,
     now: Instant,
@@ -276,6 +278,13 @@ fn place(
     let free = free_view(editor.viewport(), shell.insets, shell.ui.dock_edge);
     let bounds = image.bounds();
     let id = image_box(bounds.max - bounds.min, editor.camera(), free, empty)
+        .map(|usual| match at {
+            Some(at) if !empty => {
+                let half = (usual.max - usual.min) * 0.5;
+                Aabb::from_corners(at - half, at + half)
+            }
+            _ => usual,
+        })
         .and_then(|bounds| editor.insert_image(image, bounds, empty));
     match id {
         None => fail(shell, source, "there is no room", now),
@@ -301,7 +310,9 @@ pub struct ImageDesk {
     /// The requests to the system.
     picker: ImagePicker,
     /// Read images that wait for their place.
-    waiting: VecDeque<(ImageSource, BackgroundImage)>,
+    waiting: VecDeque<(ImageSource, BackgroundImage, Option<Vec2>)>,
+    /// The world point of the request in flight (T263).
+    at: Option<Vec2>,
 }
 
 impl ImageDesk {
@@ -311,6 +322,7 @@ impl ImageDesk {
         Self {
             picker: ImagePicker::new(files_dir),
             waiting: VecDeque::new(),
+            at: None,
         }
     }
 
@@ -324,15 +336,24 @@ impl ImageDesk {
         now: Instant,
     ) -> bool {
         let mut changed = false;
-        if let Some(source) = shell.image_asked.take()
-            && let Err(error) = self.picker.request(platform, source)
-        {
-            fail(shell, source, &error.to_string(), now);
-            changed = true;
+        if let Some(source) = shell.image_asked.take() {
+            let at = shell.image_at.take();
+            match self.picker.request(platform, source) {
+                Ok(_) => self.at = at,
+                Err(error) => {
+                    fail(shell, source, &error.to_string(), now);
+                    changed = true;
+                }
+            }
         }
         while let Some(result) = self.picker.poll(platform) {
+            let at = if result.source == ImageSource::Clipboard {
+                self.at.take()
+            } else {
+                None
+            };
             match read(result.outcome) {
-                Some(Ok(image)) => self.waiting.push_back((result.source, image)),
+                Some(Ok(image)) => self.waiting.push_back((result.source, image, at)),
                 Some(Err(reason)) => {
                     fail(shell, result.source, &reason, now);
                     changed = true;
@@ -345,10 +366,10 @@ impl ImageDesk {
             && shell.crop.is_none()
             && shell.drawings.is_none()
         {
-            let Some((source, image)) = self.waiting.pop_front() else {
+            let Some((source, image, at)) = self.waiting.pop_front() else {
                 break;
             };
-            place(source, &image, shell, editor, now);
+            place(source, &image, at, shell, editor, now);
             changed = true;
         }
         changed

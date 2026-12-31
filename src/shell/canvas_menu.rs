@@ -3,15 +3,30 @@
 use draw_core::machine::Effect;
 use draw_gfx::gpu::Gpu;
 use draw_sys::android::clipboard::ClipInfo;
+use draw_sys::android::images::ImageSource;
 
+use crate::core::command::{Command, Tool};
 use crate::core::document::ShapeId;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
-use crate::shell::app::TabletShell;
+use crate::core::input::{InputEvent, Key, PointerButton};
+use crate::core::shape::Shape;
+use crate::core::tools::select;
+use crate::shell::app::{TabletShell, apply_editor};
 use crate::shell::insert_menu::PasteKind;
+use crate::shell::pdf_chooser::PdfFlow;
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::{self, ActivePopover, SelectionSubPopover};
 use crate::shell::ui_shapes::Icon;
+
+/// Width of the menu, when the safe area is that wide.
+const WIDTH_DP: f32 = 270.0;
+/// Height of a row.
+const ROW_DP: f32 = 56.0;
+/// Room around the rows.
+const PADDING_DP: f32 = 8.0;
+/// Room between the finger and the menu.
+const FINGER_GAP_DP: f32 = 8.0;
 
 /// A row of the canvas menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,19 +47,30 @@ impl CanvasMenuItem {
     /// The words of the row.
     #[must_use]
     pub fn label(self) -> &'static str {
-        todo!("T263: label of {self:?}")
+        match self {
+            Self::UnlockShape => "Unlock this shape",
+            Self::UnlockImage => "Unlock this image",
+            Self::Paste => "Paste here",
+            Self::SelectAll => "Select all",
+            Self::InsertImage => "Insert image",
+        }
     }
 
     /// The icon of the row.
     #[must_use]
     pub fn icon(self) -> Icon {
-        todo!("T263: icon of {self:?}")
+        match self {
+            Self::UnlockShape | Self::UnlockImage => Icon::Unlock,
+            Self::Paste => Icon::Paste,
+            Self::SelectAll => Icon::SelectAll,
+            Self::InsertImage => Icon::Photo,
+        }
     }
 
     /// Whether a tap on the row does something; only *Paste here* can be dim.
     #[must_use]
     pub fn is_enabled(self, paste: PasteKind) -> bool {
-        todo!("T263: {self:?} with {paste:?}")
+        self != Self::Paste || !matches!(paste, PasteKind::Other | PasteKind::Nothing)
     }
 }
 
@@ -72,13 +98,42 @@ impl CanvasMenu {
     /// The menu for a finger at `at`, with the clipboard not yet described.
     #[must_use]
     pub fn open(editor: &Editor, at: Vec2) -> Self {
-        todo!("T263: menu at {at:?} over {} shapes", editor.document().len())
+        let camera = editor.camera();
+        let point = camera.screen_to_world(at);
+        let tolerance = camera.world_len(select::HIT_TOLERANCE_PX);
+        let doc = editor.document();
+        let locked = doc
+            .topmost_where(|shape| shape.hit(point, tolerance))
+            .filter(|&id| doc.is_locked(id))
+            .map(|id| LockedShape {
+                id,
+                image: doc.get(id).is_some_and(Shape::is_image),
+            });
+        Self {
+            at,
+            locked,
+            clip: None,
+        }
     }
 
     /// The rows, from the top.
     #[must_use]
     pub fn items(&self) -> Vec<CanvasMenuItem> {
-        todo!("T263: rows of {self:?}")
+        let unlock = self.locked.map(|locked| {
+            if locked.image {
+                CanvasMenuItem::UnlockImage
+            } else {
+                CanvasMenuItem::UnlockShape
+            }
+        });
+        unlock
+            .into_iter()
+            .chain([
+                CanvasMenuItem::Paste,
+                CanvasMenuItem::SelectAll,
+                CanvasMenuItem::InsertImage,
+            ])
+            .collect()
     }
 }
 
@@ -95,18 +150,72 @@ pub struct CanvasMenuLayout {
 /// `safe`.
 #[must_use]
 pub fn layout(menu: &CanvasMenu, safe: Aabb) -> CanvasMenuLayout {
-    todo!("T263: layout of {menu:?} in {safe:?}")
+    let items = menu.items();
+    let width = WIDTH_DP.min(safe.width());
+    let rows_height = items.iter().fold(0.0, |height: f32, _| height + ROW_DP);
+    let height = rows_height + 2.0 * PADDING_DP;
+
+    let below = menu.at.y + FINGER_GAP_DP;
+    let top = if below + height <= safe.max.y {
+        below
+    } else {
+        menu.at.y - FINGER_GAP_DP - height
+    };
+    // Not `clamp`: a safe area smaller than the menu keeps its top-left corner.
+    let min = Vec2::new(
+        (menu.at.x - width * 0.5)
+            .min(safe.max.x - width)
+            .max(safe.min.x),
+        top.min(safe.max.y - height).max(safe.min.y),
+    );
+
+    let mut row_top = min.y + PADDING_DP;
+    let rows = items
+        .into_iter()
+        .map(|item| {
+            let row = Aabb::from_corners(
+                Vec2::new(min.x + PADDING_DP, row_top),
+                Vec2::new(min.x + width - PADDING_DP, row_top + ROW_DP),
+            );
+            row_top += ROW_DP;
+            (item, row)
+        })
+        .collect();
+    CanvasMenuLayout {
+        frame: Aabb::from_corners(min, min + Vec2::new(width, height)),
+        rows,
+    }
 }
 
 /// Whether a finger resting at `pos` may open the menu: nothing else is open,
 /// and it is neither on the interface (`touching`) nor on a handle.
 #[must_use]
 pub fn may_open(editor: &Editor, shell: &TabletShell, pos: Vec2, touching: bool) -> bool {
-    todo!(
-        "T263: may open at {pos:?}, {touching}, {} {}",
-        editor.document().len(),
-        shell.enabled
-    )
+    let shell_free = shell.enabled
+        && !touching
+        && shell.canvas_menu.is_none()
+        && shell.crop.is_none()
+        && shell.pages.is_none()
+        && shell.drawings.is_none()
+        && shell.renaming.is_none()
+        && !shell.settings_open
+        && !matches!(shell.pdf, PdfFlow::Choosing(_))
+        && shell.ui.popover == ActivePopover::None
+        && shell.ui.selection_popover == SelectionSubPopover::None;
+    shell_free
+        && editor.palette().is_none()
+        && editor.sheet().is_none()
+        && editor.text_edit().is_none()
+        && !on_handle(editor, pos)
+}
+
+/// Whether `pos` is on a resize handle of the selection. A finger that draws
+/// with the Select tool already holds it, so the gesture is not asked.
+fn on_handle(editor: &Editor, pos: Vec2) -> bool {
+    let radius = tablet_ui::HANDLE_HIT_DP * 0.5;
+    editor.tool() == Tool::Select
+        && select::handle_centers(editor.document(), editor.selection(), editor.camera())
+            .is_some_and(|handles| handles.iter().any(|&h| (h - pos).length() <= radius))
 }
 
 /// Gives `event` to the open menu. `Some(redraw)` when the menu took it,
@@ -117,17 +226,83 @@ pub fn handle(
     event: &InputEvent,
     effects: &mut Vec<Effect>,
 ) -> Option<bool> {
-    todo!(
-        "T263: {event:?} with {:?}, {} {}",
-        shell.canvas_menu,
-        editor.document().len(),
-        effects.len()
-    )
+    let menu = shell.canvas_menu?;
+    match event {
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } => Some(press(editor, shell, &menu, *pos, effects)),
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerMove { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. } => Some(false),
+        InputEvent::KeyDown {
+            key: Key::Escape, ..
+        } => {
+            shell.canvas_menu = None;
+            Some(true)
+        }
+        InputEvent::KeyDown { .. } | InputEvent::Resize { .. } => {
+            shell.canvas_menu = None;
+            None
+        }
+        InputEvent::KeyUp { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_) => None,
+    }
+}
+
+/// Serves a tap at `pos` with `menu` open. Returns whether to draw again.
+fn press(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    menu: &CanvasMenu,
+    pos: Vec2,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let found = layout(menu, tablet_ui::safe_rect(editor.viewport(), shell.insets));
+    let Some(&(item, _)) = found.rows.iter().find(|(_, row)| row.contains(pos)) else {
+        if found.frame.contains(pos) {
+            return false;
+        }
+        shell.canvas_menu = None;
+        return true;
+    };
+    if !item.is_enabled(shell.ui.paste_kind_of(menu.clip, editor)) {
+        return false;
+    }
+    shell.canvas_menu = None;
+    match item {
+        CanvasMenuItem::UnlockShape | CanvasMenuItem::UnlockImage => {
+            if let Some(locked) = menu.locked {
+                editor.unlock_shape(locked.id);
+            }
+        }
+        CanvasMenuItem::Paste => {
+            apply_editor(editor, Command::SetTool(Tool::Select), effects);
+            shell.paste_asked = true;
+            shell.paste_at = Some(editor.camera().screen_to_world(menu.at));
+        }
+        CanvasMenuItem::SelectAll => {
+            apply_editor(editor, Command::SetTool(Tool::Select), effects);
+            apply_editor(editor, Command::SelectAll, effects);
+        }
+        CanvasMenuItem::InsertImage => shell.image_asked = Some(ImageSource::Photos),
+    }
+    true
 }
 
 /// Draws the open menu over the rest of the interface.
 pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, menu: &CanvasMenu, safe: Aabb, paste: PasteKind) {
-    todo!("T263: draw {menu:?} in {safe:?} with {paste:?}")
+    let found = layout(menu, safe);
+    tablet_ui::draw_menu_panel(ctx, found.frame);
+    for (item, row) in found.rows {
+        let enabled = item.is_enabled(paste);
+        tablet_ui::draw_icon_row(ctx, item.icon(), item.label(), "", enabled, row);
+    }
 }
 
 #[cfg(test)]

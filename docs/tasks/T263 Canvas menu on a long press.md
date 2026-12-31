@@ -172,7 +172,7 @@ Paste goes where the finger is; *Unlock* frees only that shape.
 - [x] spec — `docs(T263): …`
 - [x] tests — `test(T263): …`
 - [x] models — `feat(T263): …`
-- [ ] behaviour — `feat(T263): …`
+- [x] behaviour — `feat(T263): …`
 - [ ] quality — `chore(T263): …`
 - [ ] docs — `docs(T263): …`
 
