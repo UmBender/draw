@@ -596,36 +596,39 @@ mod tests {
         let doc = PdfRequests::new()
             .begin_open()
             .unwrap_or_else(|err| panic!("document: {err}"));
-        let open: [(&str, &dyn Fn(&mut TabletShell)); 7] = [
-            ("pages", &|shell| {
-                let (insets, hand) = (shell.insets, shell.ui.handedness);
-                shell.pages = Some(PagesPanel::open(&editor, VIEW, insets, hand));
-            }),
-            ("chooser", &|shell| {
-                let info = PdfInfo {
-                    name: "Lista.pdf".to_owned(),
-                    pages: Vec::new(),
-                };
-                let chooser = PdfChooser::new(doc, info, PdfEntry::Drawings);
-                shell.pdf = PdfFlow::Choosing(chooser);
-            }),
-            ("menu", &|shell| shell.canvas_menu = Some(menu)),
-            ("popover", &|shell| shell.ui.popover = ActivePopover::Insert),
-            ("settings", &|shell| shell.settings_open = true),
-            ("drawings", &|shell| {
-                shell.drawings = Some(DrawingsScreen::new(Path::new("no-such-folder"), None));
-            }),
-            ("rename", &|shell| {
-                shell.renaming = Some(RenameField {
-                    path: PathBuf::from("A.draw"),
-                    text: "A".to_owned(),
-                    error: None,
-                });
-            }),
+        let open = [
+            "pages", "chooser", "menu", "popover", "settings", "drawings", "rename",
         ];
-        for (name, set) in open {
+        for name in open {
             let mut shell = TabletShell::new(true);
-            set(&mut shell);
+            match name {
+                "pages" => {
+                    let (insets, hand) = (shell.insets, shell.ui.handedness);
+                    shell.pages = Some(PagesPanel::open(&editor, VIEW, insets, hand));
+                }
+                "chooser" => {
+                    let info = PdfInfo {
+                        name: "Lista.pdf".to_owned(),
+                        pages: Vec::new(),
+                    };
+                    let chooser = PdfChooser::new(doc, info, PdfEntry::Drawings);
+                    shell.pdf = PdfFlow::Choosing(chooser);
+                }
+                "menu" => shell.canvas_menu = Some(menu),
+                "popover" => shell.ui.popover = ActivePopover::Insert,
+                "settings" => shell.settings_open = true,
+                "drawings" => {
+                    shell.drawings = Some(DrawingsScreen::new(Path::new("no-such-folder"), None));
+                }
+                "rename" => {
+                    shell.renaming = Some(RenameField {
+                        path: PathBuf::from("A.draw"),
+                        text: "A".to_owned(),
+                        error: None,
+                    });
+                }
+                _ => panic!("no set-up for {name}"),
+            }
             assert!(!may_open(&editor, &shell, EMPTY, false), "{name}");
         }
 
