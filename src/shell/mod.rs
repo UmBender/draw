@@ -41,6 +41,7 @@ pub mod recording;
 pub mod render;
 pub mod render_ctx;
 pub mod retained;
+pub mod session;
 pub mod settings;
 pub mod sheet;
 pub mod tablet;

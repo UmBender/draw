@@ -1687,6 +1687,31 @@ mod tests {
         Ok(())
     }
 
+    /// T232 AC-1: tells another drawing from another name of the same one.
+    #[test]
+    fn opened_counts_each_drawing_and_no_rename() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("opened")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let first = store.opened();
+
+        // Act, Assert: the same drawing, whatever its name.
+        assert_eq!(store.switch(&mut ed, Some(&a)), Ok(()));
+        assert_eq!(store.rename_open(&ed, "Other"), Ok(()));
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(store.opened(), first);
+
+        // Act, Assert: a drawing that does not open leaves this one open.
+        assert!(store.switch(&mut ed, Some(&a)).is_err());
+        assert_eq!(store.opened(), first);
+
+        // Act, Assert
+        assert_eq!(store.switch(&mut ed, None), Ok(()));
+        assert!(store.opened() > first);
+        Ok(())
+    }
+
     #[test]
     fn switch_to_the_open_drawing_keeps_the_undo() -> io::Result<()> {
         // Arrange

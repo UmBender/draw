@@ -1,0 +1,1075 @@
+//! The session with a study tool: turns to the page of a question, and writes
+//! the document and a picture of each page to the addresses that the tool
+//! lends (T232, ADR-T232-1).
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, VecDeque};
+    use std::fs;
+    use std::future::Future;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use draw_sys::android::incoming::{IncomingFailure, IncomingFile, IncomingKind};
+    use draw_sys::android::pdf::{
+        PdfError, PdfEvent, PdfFailure, PdfId, PdfInfo, PdfOpen, PdfPageRequest, PdfPageSize,
+        PdfRequests, PdfScale,
+    };
+    use draw_sys::android::session::{
+        Address, AddressResult, AddressWrite, AddressWriteId, LentPage, Question, SessionError,
+        SessionMessage, SessionQueue, SessionStep,
+    };
+    use draw_sys::android::storage::FileRequestError;
+    use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
+
+    use super::{MAX_PICTURE_PIXELS, SessionDesk, picture_size};
+    use crate::core::background::BackgroundImage;
+    use crate::core::command::{Command, PageAction, Tool};
+    use crate::core::editor::{Editor, PAGE_LIMIT};
+    use crate::core::geom::{Aabb, Vec2};
+    use crate::core::input::{InputEvent, Modifiers, PointerButton};
+    use crate::shell::app::TabletShell;
+    use crate::shell::drawing_store::DrawingStore;
+    use crate::shell::export::encode_png;
+    use crate::shell::file::{self, Opened};
+    use crate::shell::message::MessageKind;
+    use crate::shell::page_image::{self, Content};
+    use crate::shell::pdf_chooser::{PdfDesk, PdfFlow, PdfImport};
+    use crate::shell::recording::{GpuCall, RecordingGpu};
+    use crate::shell::render_ctx::RenderCtx;
+
+    const VIEW: Vec2 = Vec2::new(1280.0, 800.0);
+    const NOW_MS: u64 = 1_798_650_000_000;
+    const TREE: &str = "content://study/";
+
+    fn must<T>(value: Option<T>, what: &str) -> T {
+        value.unwrap_or_else(|| panic!("no {what}"))
+    }
+
+    fn write_file(path: &Path, bytes: &[u8]) {
+        fs::write(path, bytes).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    }
+
+    fn content(name: &str) -> Address {
+        Address::Content(format!("{TREE}{name}"))
+    }
+
+    fn message(id: &str, step: SessionStep) -> SessionMessage {
+        SessionMessage {
+            id: id.to_owned(),
+            step,
+        }
+    }
+
+    fn start(id: &str) -> SessionMessage {
+        let document = content("document");
+        message(id, SessionStep::Start { document })
+    }
+
+    fn end(id: &str) -> SessionMessage {
+        message(id, SessionStep::End)
+    }
+
+    /// Question `about`, with the addresses `document` and `picture-{about}`.
+    fn question_at(id: &str, about: &str, address: impl Fn(&str) -> Address) -> SessionMessage {
+        message(
+            id,
+            SessionStep::Question(Question {
+                reference: about.to_owned(),
+                document: address("document"),
+                picture: address(&format!("picture-{about}")),
+                sheet: None,
+            }),
+        )
+    }
+
+    fn question(id: &str, about: &str) -> SessionMessage {
+        question_at(id, about, content)
+    }
+
+    /// Question `about` of session `a`, on page `page` (from 0) of `file`.
+    fn question_on(
+        about: &str,
+        file: Result<IncomingFile, IncomingFailure>,
+        page: usize,
+    ) -> SessionMessage {
+        let mut message = question("a", about);
+        if let SessionStep::Question(question) = &mut message.step {
+            question.sheet = Some(LentPage { file, page });
+        }
+        message
+    }
+
+    fn info(pages: usize) -> PdfInfo {
+        let a4 = PdfPageSize {
+            width: 595.0,
+            height: 842.0,
+        };
+        PdfInfo {
+            name: "List.pdf".to_owned(),
+            pages: vec![a4; pages],
+        }
+    }
+
+    fn event(kind: &str, x: f32, y: f32) -> InputEvent {
+        let (pos, button, mods) = (Vec2::new(x, y), PointerButton::Left, Modifiers::NONE);
+        match kind {
+            "down" => InputEvent::PointerDown { pos, button, mods },
+            "move" => InputEvent::PointerMove { pos, mods },
+            _ => InputEvent::PointerUp { pos, button, mods },
+        }
+    }
+
+    /// The study tool and Android, as the test wants them.
+    #[derive(Default)]
+    struct FakePlatform {
+        sessions: SessionQueue,
+        pdf: PdfRequests,
+        pdf_opens: usize,
+        pdf_refused: bool,
+        /// Each write to an address: its name and the bytes.
+        writes: Vec<(String, Vec<u8>)>,
+        results: VecDeque<AddressResult>,
+        /// Why writes fail after they were taken.
+        failure: Option<String>,
+        /// Writes are not taken at all.
+        refuses_writes: bool,
+        ids: u64,
+    }
+
+    impl Platform for FakePlatform {
+        fn poll(&mut self, _out: &mut Vec<RawEvent>) {}
+
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: VIEW.x,
+                height: VIEW.y,
+                scale: 1.0,
+            }
+        }
+
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+
+        fn set_clipboard_text(&mut self, _text: &str) {}
+
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+
+        fn schedule_update(&mut self) {}
+
+        fn next_frame(&mut self) -> impl Future<Output = ()> {
+            std::future::ready(())
+        }
+
+        fn open_pdf_file(&mut self, _file: &IncomingFile) -> Result<PdfId, PdfError> {
+            self.pdf_opens += 1;
+            if self.pdf_refused {
+                return Err(PdfError::Busy);
+            }
+            self.pdf.begin_open()
+        }
+
+        fn request_pdf_page(&mut self, request: PdfPageRequest) -> Result<(), PdfError> {
+            self.pdf.request_page(request)
+        }
+
+        fn poll_pdf(&mut self) -> Option<PdfEvent> {
+            self.pdf.poll()
+        }
+
+        fn close_pdf(&mut self, doc: PdfId) {
+            self.pdf.close(doc);
+        }
+
+        fn poll_session(&mut self) -> Option<Result<SessionMessage, SessionError>> {
+            self.sessions.pop()
+        }
+
+        fn write_address(
+            &mut self,
+            write: AddressWrite,
+        ) -> Result<AddressWriteId, FileRequestError> {
+            if self.refuses_writes {
+                return Err(FileRequestError::Unsupported);
+            }
+            let Address::Content(to) = &write.to else {
+                panic!("a file needs no help of Android: {write:?}");
+            };
+            let name = must(to.strip_prefix(TREE), "address of the test").to_owned();
+            // The whole file is there before Android is asked to copy it.
+            let bytes = fs::read(&write.from).unwrap_or_else(|err| panic!("{write:?}: {err}"));
+            self.writes.push((name, bytes));
+            self.ids += 1;
+            self.results.push_back(AddressResult {
+                id: AddressWriteId(self.ids),
+                result: self.failure.clone().map_or(Ok(()), Err),
+            });
+            Ok(AddressWriteId(self.ids))
+        }
+
+        fn poll_address(&mut self) -> Option<AddressResult> {
+            self.results.pop_front()
+        }
+    }
+
+    /// The loop of the app over a real folder, with `A` (one stroke) open.
+    struct Rig {
+        root: PathBuf,
+        platform: FakePlatform,
+        ctx: RenderCtx<RecordingGpu>,
+        desk: SessionDesk,
+        pdf: PdfDesk,
+        shell: TabletShell,
+        store: DrawingStore,
+        editor: Editor,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl Rig {
+        fn new(test: &str) -> Self {
+            let name = format!("draw-session-desk-{}-{test}", std::process::id());
+            let root = std::env::temp_dir().join(name);
+            let _ = fs::remove_dir_all(&root);
+            for dir in ["files", "state", "out"] {
+                let dir = root.join(dir);
+                fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+            }
+            let (files, state) = (root.join("files"), root.join("state"));
+            let mut editor = Editor::new();
+            editor.handle(InputEvent::Resize { size: VIEW });
+            let store = DrawingStore::new(Some(files.clone()), Some(state.clone()), None, &editor);
+            let mut rig = Self {
+                platform: FakePlatform::default(),
+                ctx: RenderCtx::new(RecordingGpu::new()),
+                desk: SessionDesk::new(Some(&state)),
+                pdf: PdfDesk::new(Some(&files)),
+                shell: TabletShell::new(true),
+                store,
+                editor,
+                root,
+            };
+            rig.draw();
+            write_file(&rig.a(), rig.editor.file().to_text().as_bytes());
+            rig.editor.apply_file(Editor::new().file());
+            rig.open_a();
+            rig
+        }
+
+        fn a(&self) -> PathBuf {
+            self.root.join("files").join("A.draw")
+        }
+
+        fn open_a(&mut self) {
+            let a = self.a();
+            assert_eq!(self.store.switch(&mut self.editor, Some(&a)), Ok(()));
+        }
+
+        /// draw was closed and is open again, with no drawing.
+        fn restart(&mut self) {
+            self.store.flush(&self.editor);
+            self.step();
+            let (files, state) = (self.root.join("files"), self.root.join("state"));
+            self.editor = Editor::new();
+            self.editor.handle(InputEvent::Resize { size: VIEW });
+            self.store = DrawingStore::new(Some(files), Some(state.clone()), None, &self.editor);
+            self.desk = SessionDesk::new(Some(&state));
+            self.shell = TabletShell::new(true);
+        }
+
+        fn clock(&self) -> Option<u64> {
+            self.desk.clock(Some(&self.store), NOW_MS)
+        }
+
+        /// One turn, with the desks in the order of the app.
+        fn step(&mut self) -> bool {
+            let (files, now) = (self.root.join("files"), Instant::now());
+            self.pdf.step(
+                &mut self.platform,
+                &mut self.shell,
+                Some(&mut self.store),
+                &mut self.editor,
+                Some(&files),
+                now,
+            );
+            self.desk.step(
+                &mut self.platform,
+                &mut self.ctx,
+                &mut self.pdf,
+                &mut self.shell,
+                Some(&mut self.store),
+                &mut self.editor,
+                Some(&files),
+                4,
+                now,
+            )
+        }
+
+        /// Steps until `done`: files are made on another thread.
+        fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+            for _ in 0..5_000 {
+                self.step();
+                if done(self) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("never: {what}");
+        }
+
+        /// Steps until everything that waits is written. The pen is up.
+        fn drain(&mut self) {
+            self.until("all is written", |rig| !rig.desk.is_working());
+        }
+
+        /// Steps for long enough that a write would have finished.
+        fn wait(&mut self) {
+            for _ in 0..40 {
+                self.step();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        /// The message arrives, and one turn runs.
+        fn send(&mut self, message: SessionMessage) -> bool {
+            self.platform.sessions.push(Ok(message));
+            self.step()
+        }
+
+        fn press(&mut self) {
+            self.editor.set_wall_clock(self.clock());
+            self.editor.apply(Command::SetTool(Tool::Pen));
+            self.editor.handle(event("down", 320.0, 320.0));
+            self.editor.handle(event("move", 400.0, 380.0));
+            assert!(self.editor.active_gesture().is_some());
+        }
+
+        fn release(&mut self) {
+            self.editor.set_wall_clock(self.clock());
+            self.editor.handle(event("move", 500.0, 360.0));
+            self.editor.handle(event("up", 500.0, 360.0));
+            assert!(self.editor.active_gesture().is_none());
+        }
+
+        /// Draws a stroke; the answer is whether it has times.
+        fn draw(&mut self) -> bool {
+            let len = self.editor.document().len();
+            self.press();
+            self.release();
+            let doc = self.editor.document();
+            assert_eq!(doc.len(), len + 1);
+            let (id, _) = must(doc.shapes().last(), "stroke");
+            doc.stroke_times(id).is_some()
+        }
+
+        fn path(&self) -> PathBuf {
+            must(self.store.path(), "file of the drawing").to_path_buf()
+        }
+
+        /// The page shown, how many there are, and the page of `about`.
+        fn pages(&self, about: &str) -> (usize, usize, Option<usize>) {
+            let ed = &self.editor;
+            (ed.page(), ed.page_count(), ed.page_with_heading(about))
+        }
+
+        fn failed(&self) -> bool {
+            let message = self.shell.messages.message();
+            message.is_some_and(|message| message.kind == MessageKind::Failed)
+        }
+
+        /// What was written to the addresses since the last call, by name.
+        fn written(&mut self) -> BTreeMap<String, Vec<u8>> {
+            self.platform.writes.drain(..).collect()
+        }
+
+        fn written_names(&mut self) -> Vec<String> {
+            self.written().into_keys().collect()
+        }
+
+        fn read_backs(&self) -> usize {
+            let calls = self.ctx.gpu().calls().iter();
+            calls
+                .filter(|call| matches!(call, GpuCall::ReadTexture { .. }))
+                .count()
+        }
+
+        /// The drawing in `bytes`, opened as any drawing.
+        fn opened(&self, bytes: &[u8]) -> Editor {
+            let path = self.root.join("check.draw");
+            write_file(&path, bytes);
+            let Opened::Loaded(loaded) = file::open(&path) else {
+                panic!("the document does not open");
+            };
+            let mut editor = Editor::new();
+            editor.apply_file(*loaded);
+            editor
+        }
+
+        /// Checks that `png` is the picture of page `page`.
+        fn assert_picture(&self, png: &[u8], page: usize) {
+            let plan = page_image::content_box(&self.editor, Content::Page(page))
+                .and_then(page_image::plan);
+            let (width, height) = picture_size(&must(plan, "plan"));
+            let image = BackgroundImage::from_png(png.to_vec(), Vec2::new(0.0, 0.0), 1.0)
+                .unwrap_or_else(|err| panic!("{err}"));
+            let bounds = image.bounds();
+            assert_eq!(
+                (bounds.max.x, bounds.max.y),
+                (width as f32, height as f32),
+                "page {page}"
+            );
+        }
+
+        /// The copy of a PDF that another app lent.
+        fn lent_pdf(&self) -> IncomingFile {
+            let path = self.root.join("lent");
+            write_file(&path, b"%PDF-1.7\n");
+            IncomingFile {
+                kind: IncomingKind::Pdf,
+                name: "List.pdf".to_owned(),
+                path,
+            }
+        }
+
+        /// The document of the lent PDF, which is being opened.
+        fn lending(&self) -> PdfId {
+            match self.shell.pdf {
+                PdfFlow::Lending(doc, _) => doc,
+                ref flow => panic!("not lending: {flow:?}"),
+            }
+        }
+
+        fn open_pdf(&mut self, open: PdfOpen) {
+            let doc = self.lending();
+            assert!(self.platform.pdf.deliver_open(doc.get(), open));
+            self.step();
+        }
+
+        /// Ends the one request for a page, and returns it.
+        fn page_of_pdf(&mut self, works: bool) -> PdfPageRequest {
+            let request = must(self.platform.pdf.next_page(), "request").request;
+            let path = self.root.join("page.png");
+            let png = encode_png(60, 85, &[200; 60 * 85 * 4]).unwrap_or_else(|e| panic!("{e}"));
+            write_file(&path, &png);
+            let page = if works {
+                Ok(path)
+            } else {
+                Err(PdfFailure::Damaged)
+            };
+            assert!(self.platform.pdf.deliver_page(request.doc.get(), page));
+            request
+        }
+    }
+
+    // ---- AC-1 ----------------------------------------------------------------
+
+    /// T232 AC-1.
+    #[test]
+    fn session_turns_stroke_times_on_and_off() {
+        // Arrange: without a session nothing has times.
+        let mut rig = Rig::new("times");
+        rig.step();
+        assert_eq!(rig.clock(), None);
+        assert!(!rig.draw());
+
+        // Act, Assert: on from the start.
+        assert!(rig.send(start("a")));
+        assert_eq!(rig.clock(), Some(NOW_MS));
+        assert_eq!(rig.desk.clock(None, NOW_MS), None, "no drawing has a file");
+        assert!(rig.editor.document().is_empty(), "a drawing of its own");
+        assert!(rig.draw());
+
+        // Act, Assert: the end of another session says and does nothing.
+        rig.send(end("b"));
+        assert_eq!(rig.clock(), Some(NOW_MS));
+        assert!(!rig.failed());
+
+        // Act, Assert: off at the end, and the drawing stays open.
+        rig.send(end("a"));
+        assert_eq!(rig.clock(), None);
+        assert!(!rig.draw());
+        assert_eq!(rig.editor.document().len(), 2);
+        rig.drain();
+        assert!(!rig.failed());
+    }
+
+    /// T232 AC-1: the same id is the same drawing.
+    #[test]
+    fn session_goes_on_in_its_drawing() {
+        // Arrange
+        let mut rig = Rig::new("goes-on");
+        rig.send(start("a"));
+        rig.draw();
+        rig.store.flush(&rig.editor);
+        rig.step();
+        let first = rig.path();
+        assert_ne!(first, rig.a());
+        assert_eq!(first.parent(), rig.a().parent(), "an ordinary drawing");
+
+        // Act, Assert: started again while it is open.
+        rig.send(start("a"));
+        assert_eq!((rig.path(), rig.editor.document().len()), (first, 1));
+
+        // Act, Assert: a new name, and draw closed in between.
+        assert_eq!(rig.store.rename_open(&rig.editor, "Mine"), Ok(()));
+        let renamed = rig.path();
+        rig.step();
+        assert_eq!(rig.clock(), Some(NOW_MS), "still the one of the session");
+        rig.restart();
+        assert_eq!(rig.clock(), None);
+        rig.send(start("a"));
+        assert_eq!(rig.path(), renamed);
+        assert_eq!(rig.editor.document().len(), 1);
+        assert_eq!(rig.clock(), Some(NOW_MS));
+        let state = fs::read_to_string(rig.root.join("state").join("last-session"));
+        let state = state.unwrap_or_else(|err| panic!("{err}"));
+        let lines: Vec<&str> = state.lines().collect();
+        assert_eq!(lines, ["a", &*renamed.to_string_lossy()]);
+
+        // Act, Assert: a drawing that is gone is not a reason to refuse.
+        rig.restart();
+        fs::remove_file(&renamed).unwrap_or_else(|err| panic!("{err}"));
+        rig.send(question("a", "1"));
+        assert_eq!(rig.pages("1"), (0, 1, Some(0)));
+        assert_eq!(rig.clock(), Some(NOW_MS));
+
+        // Act, Assert: another id is another drawing.
+        rig.store.flush(&rig.editor);
+        rig.step();
+        let of_a = rig.path();
+        rig.send(start("b"));
+        assert!(rig.editor.document().is_empty());
+        rig.draw();
+        rig.store.flush(&rig.editor);
+        assert_ne!(rig.path(), of_a);
+    }
+
+    /// T232 AC-1: the times and the writes are for the drawing of the session.
+    #[test]
+    fn session_rests_while_another_drawing_is_open() {
+        // Arrange
+        let mut rig = Rig::new("rests");
+        rig.send(question("a", "1"));
+        rig.draw();
+        rig.store.flush(&rig.editor);
+        rig.drain();
+        let of_session = rig.path();
+        rig.written();
+
+        // Act: the user opens A, turns its pages and leaves draw.
+        rig.open_a();
+        assert_eq!(rig.clock(), None, "before any turn");
+        rig.step();
+        assert!(!rig.draw());
+        rig.editor.apply(Command::GoToPage(1));
+        rig.wait();
+        rig.desk.pause();
+        rig.wait();
+
+        // Assert
+        assert_eq!(rig.clock(), None);
+        assert!(rig.written().is_empty());
+
+        // Act, Assert: the next question brings the drawing back.
+        rig.send(question("a", "1"));
+        assert_eq!(rig.path(), of_session);
+        assert_eq!(rig.pages("1"), (0, 1, Some(0)));
+        assert_eq!(rig.clock(), Some(NOW_MS));
+        assert_eq!(rig.editor.document().len(), 2);
+    }
+
+    // ---- AC-2 ----------------------------------------------------------------
+
+    /// T232 AC-2: the page never turns under the pen.
+    #[test]
+    fn question_waits_for_the_pen() {
+        // Arrange
+        let mut rig = Rig::new("waits");
+        rig.send(question("a", "1"));
+
+        // Act, Assert
+        rig.press();
+        rig.send(question("a", "2"));
+        rig.wait();
+        assert_eq!(rig.pages("2"), (0, 1, None));
+        rig.release();
+        assert_eq!(rig.editor.document().len(), 2, "the stroke is on its page");
+        assert!(rig.step());
+        assert_eq!(rig.pages("2"), (1, 2, Some(1)));
+
+        // Act, Assert: a PDF import holds it too.
+        let doc = rig.platform.pdf.begin_open();
+        rig.shell.pdf = PdfFlow::Importing(PdfImport {
+            doc: doc.unwrap_or_else(|err| panic!("{err}")),
+            name: "List.pdf".to_owned(),
+            pages: vec![0],
+            done: 0,
+            failed: Vec::new(),
+            next_at: 2,
+        });
+        rig.send(question("a", "3"));
+        rig.wait();
+        assert_eq!(rig.pages("3"), (1, 2, None));
+        rig.shell.pdf_closing = rig.shell.pdf.stop();
+        rig.step();
+        assert_eq!(rig.pages("3"), (2, 3, Some(2)));
+    }
+
+    /// T232 AC-2: the questions passed over get no page.
+    #[test]
+    fn last_waiting_question_wins() {
+        // Arrange
+        let mut rig = Rig::new("last-wins");
+        rig.send(question("a", "1"));
+        rig.press();
+
+        // Act: some arrive one by one, some together.
+        rig.send(question("a", "2"));
+        rig.send(question("a", "3"));
+        rig.platform.sessions.push(Ok(question("a", "4")));
+        rig.send(question("a", "5"));
+        rig.release();
+        rig.step();
+
+        // Assert
+        assert_eq!(rig.pages("5"), (1, 2, Some(1)));
+        for passed in ["2", "3", "4"] {
+            assert_eq!(rig.editor.page_with_heading(passed), None, "{passed}");
+        }
+
+        // Act, Assert: an end between two questions keeps its place.
+        rig.press();
+        rig.send(question("a", "6"));
+        rig.send(end("a"));
+        rig.release();
+        rig.until("the end", |rig| rig.clock().is_none());
+        assert_eq!(rig.pages("6"), (2, 3, Some(2)));
+    }
+
+    /// T232 AC-2: the system may have ended draw since the start.
+    #[test]
+    fn question_starts_its_session() {
+        // Arrange
+        let mut rig = Rig::new("starts");
+
+        // Act, Assert: with no session at all.
+        assert!(rig.send(question("a", "1")));
+        assert_eq!(rig.pages("1"), (0, 1, Some(0)));
+        assert_eq!(rig.clock(), Some(NOW_MS));
+        assert!(rig.draw());
+
+        // Act, Assert: after draw was closed, through the flags of the desktop.
+        rig.restart();
+        rig.desk.push(question("a", "2"));
+        rig.step();
+        assert_eq!(rig.pages("2"), (1, 2, Some(1)));
+        assert_eq!(rig.editor.page_with_heading("1"), Some(0));
+        assert_eq!(rig.clock(), Some(NOW_MS));
+    }
+
+    // ---- AC-3 ----------------------------------------------------------------
+
+    /// T232 AC-3.
+    #[test]
+    fn question_has_one_page() {
+        // Arrange
+        let mut rig = Rig::new("one-page");
+        rig.send(question("a", "1"));
+        rig.send(question("a", "2"));
+        assert_eq!(rig.pages("2"), (1, 2, Some(1)));
+
+        // Act, Assert: back, also after the pages changed places.
+        rig.send(question("a", "1"));
+        assert_eq!(rig.pages("1"), (0, 2, Some(0)));
+        let earlier = Command::Page(PageAction::MoveEarlier, Some(1));
+        assert!(rig.editor.apply(earlier));
+        rig.send(question("a", "2"));
+        assert_eq!(rig.pages("2"), (0, 2, Some(0)));
+        rig.send(question("a", "1"));
+        assert_eq!(rig.pages("1"), (1, 2, Some(1)));
+
+        // Act, Assert: a question that has its page does not need the PDF.
+        let pdf = rig.lent_pdf();
+        rig.send(question_on("2", Ok(pdf.clone()), 0));
+        assert_eq!(rig.pages("2"), (0, 2, Some(0)));
+        assert_eq!(rig.platform.pdf_opens, 0);
+        assert!(!pdf.path.exists(), "the copy stays behind");
+        assert!(!rig.failed());
+
+        // Act, Assert: no room for another one.
+        rig.editor.apply(Command::GoToPage(PAGE_LIMIT - 1));
+        rig.editor.apply(Command::GoToPage(1));
+        rig.drain();
+        assert!(!rig.failed());
+        rig.send(question("a", "3"));
+        assert_eq!(rig.pages("3"), (1, PAGE_LIMIT, None));
+        assert!(rig.failed());
+    }
+
+    /// T232 AC-3: only the page that was named, without the chooser.
+    #[test]
+    fn question_opens_the_page_of_the_pdf() {
+        // Arrange
+        let mut rig = Rig::new("pdf");
+        rig.send(question("a", "1"));
+        let pdf = rig.lent_pdf();
+
+        // Act
+        rig.send(question_on("2", Ok(pdf.clone()), 2));
+        rig.open_pdf(PdfOpen::Done(info(5)));
+        assert!(matches!(rig.shell.pdf, PdfFlow::Lending(_, 2)));
+        let request = rig.page_of_pdf(true);
+        rig.until("the page", |rig| {
+            rig.editor.page_with_heading("2").is_some()
+        });
+
+        // Assert
+        assert_eq!((request.page, request.scale), (2, PdfScale::Page));
+        assert!(rig.platform.pdf.next_page().is_none(), "no previews");
+        assert_eq!(rig.pages("2"), (1, 2, Some(1)));
+        let image = must(rig.editor.background(), "page of the PDF");
+        assert_eq!(image.source().map(|source| source.page), Some(3));
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        assert!(rig.platform.pdf.begin_open().is_ok(), "the PDF is closed");
+        assert!(!pdf.path.exists(), "the copy stays behind");
+        assert!(!rig.failed());
+    }
+
+    /// T232 AC-3: the question matters more than its PDF.
+    #[test]
+    fn question_without_its_pdf_gets_a_blank_page() {
+        for trouble in ["copy", "refused", "damaged", "no such page", "page"] {
+            // Arrange
+            let mut rig = Rig::new(&format!("no-pdf-{}", trouble.replace(' ', "-")));
+            rig.send(question("a", "1"));
+            rig.platform.pdf_refused = trouble == "refused";
+            let pdf = rig.lent_pdf();
+            let file = if trouble == "copy" {
+                Err(IncomingFailure::NoSpace)
+            } else {
+                Ok(pdf.clone())
+            };
+
+            // Act
+            rig.send(question_on("2", file, 2));
+            match trouble {
+                "damaged" => rig.open_pdf(PdfOpen::Failed(PdfFailure::Damaged)),
+                "no such page" => rig.open_pdf(PdfOpen::Done(info(2))),
+                "page" => {
+                    rig.open_pdf(PdfOpen::Done(info(5)));
+                    rig.page_of_pdf(false);
+                }
+                _ => {}
+            }
+            rig.until(trouble, |rig| rig.editor.page_with_heading("2").is_some());
+
+            // Assert
+            assert_eq!(rig.pages("2"), (1, 2, Some(1)), "{trouble}");
+            assert!(rig.editor.background().is_none(), "{trouble}");
+            assert!(rig.failed(), "{trouble}");
+            assert_eq!(rig.shell.pdf, PdfFlow::Idle, "{trouble}");
+            if trouble != "copy" {
+                assert!(!pdf.path.exists(), "{trouble}");
+            }
+        }
+    }
+
+    // ---- AC-4 ----------------------------------------------------------------
+
+    /// T232 AC-4: whoever turns the page, the one that was left is written.
+    #[test]
+    fn page_change_writes_document_and_picture() {
+        // Arrange
+        let mut rig = Rig::new("page-change");
+        rig.send(question("a", "1"));
+        rig.draw();
+        rig.wait();
+        assert!(rig.written().is_empty(), "no page of the session was left");
+
+        // Act: the second question brings a new address for the document.
+        let mut second = question("a", "2");
+        if let SessionStep::Question(question) = &mut second.step {
+            question.document = content("newer");
+        }
+        rig.send(second);
+        rig.drain();
+
+        // Assert
+        let written = rig.written();
+        let names: Vec<&String> = written.keys().collect();
+        assert_eq!(names, ["newer", "picture-1"]);
+        rig.assert_picture(&written["picture-1"], 0);
+        let mut copy = rig.opened(&written["newer"]);
+        assert_eq!(copy.page_with_heading("1"), Some(0));
+        copy.apply(Command::GoToPage(0));
+        let doc = copy.document();
+        assert_eq!(doc.len(), 2);
+        assert!(doc.shapes().any(|(id, _)| doc.stroke_times(id).is_some()));
+
+        // Act, Assert: the user turns the pages.
+        rig.editor.apply(Command::GoToPage(0));
+        rig.drain();
+        assert_eq!(rig.written_names(), ["newer", "picture-2"]);
+        rig.editor.apply(Command::GoToPage(2));
+        rig.drain();
+        assert_eq!(rig.written_names(), ["newer", "picture-1"]);
+
+        // Act, Assert: a page of the user has no picture to give.
+        rig.draw();
+        rig.editor.apply(Command::GoToPage(0));
+        rig.drain();
+        assert_eq!(rig.written_names(), ["newer"]);
+
+        // Act, Assert: nor has a page that is gone when its turn comes.
+        rig.send(question("a", "2"));
+        assert!(rig.editor.apply(Command::Page(PageAction::Delete, Some(0))));
+        rig.drain();
+        let written = rig.written();
+        let copy = rig.opened(must(written.get("document"), "document"));
+        assert!(copy.page_with_heading("2").is_some());
+    }
+
+    /// T232 AC-4, AC-7: with files in place of addresses. A pause does not wait
+    /// for the pen: Android may end draw right after it.
+    #[test]
+    fn pause_and_end_write_the_open_page() {
+        // Arrange
+        let mut rig = Rig::new("pause-end");
+        let out = rig.root.join("out");
+        let files = [out.join("document"), out.join("picture-1")];
+        let both = |_: &Rig| files.iter().all(|file| file.exists());
+        let remove = || {
+            for file in &files {
+                fs::remove_file(file).unwrap_or_else(|err| panic!("{err}"));
+            }
+        };
+        let read = |at: usize| fs::read(&files[at]).unwrap_or_else(|err| panic!("{err}"));
+        rig.send(question_at("a", "1", |name| Address::File(out.join(name))));
+        rig.draw();
+        rig.press();
+        rig.wait();
+        assert!(!files[0].exists() && !files[1].exists());
+        assert_eq!(rig.read_backs(), 0);
+
+        // Act
+        rig.desk.pause();
+        rig.step();
+
+        // Assert
+        assert_eq!(rig.read_backs(), 1, "taken at once");
+        rig.until("the files of the pause", both);
+        rig.release();
+        rig.drain();
+        assert_eq!(rig.opened(&read(0)).page_with_heading("1"), Some(0));
+        assert!(read(1).starts_with(b"\x89PNG"));
+
+        // Act, Assert: once for each pause.
+        remove();
+        rig.wait();
+        assert!(!files[0].exists() && !files[1].exists());
+
+        // Act, Assert: the end writes too, and then it is over.
+        rig.send(end("a"));
+        assert_eq!(rig.clock(), None);
+        rig.drain();
+        assert_eq!(rig.opened(&read(0)).document().len(), 3);
+        rig.assert_picture(&read(1), 0);
+        remove();
+        rig.desk.pause();
+        rig.wait();
+        assert!(!files[0].exists() && !files[1].exists());
+        assert!(rig.platform.writes.is_empty() && !rig.failed());
+    }
+
+    /// T232 AC-4: a failure loses nothing.
+    #[test]
+    fn failed_write_is_tried_again() {
+        for way in ["fails", "refused", "no folder"] {
+            // Arrange
+            let mut rig = Rig::new(&format!("retry-{}", way.replace(' ', "-")));
+            let folder = rig.root.join("out").join("later");
+            let address = |name: &str| match way {
+                "no folder" => Address::File(folder.join(name)),
+                _ => content(name),
+            };
+            rig.platform.failure = (way == "fails").then(|| "no space".to_owned());
+            rig.platform.refuses_writes = way == "refused";
+            rig.send(question_at("a", "1", address));
+            rig.draw();
+
+            // Act
+            rig.send(question_at("a", "2", address));
+            rig.drain();
+
+            // Assert: said once, and not tried again before the next write.
+            assert!(rig.failed(), "{way}");
+            assert_eq!(rig.pages("1"), (1, 2, Some(0)), "{way}");
+            assert_eq!(rig.editor.page_document(0).map(|doc| doc.len()), Some(2));
+            rig.written();
+            rig.wait();
+            assert!(rig.written().is_empty(), "{way}");
+
+            // Act: it works again, and draw is paused on the second page.
+            rig.platform.failure = None;
+            rig.platform.refuses_writes = false;
+            fs::create_dir_all(&folder).unwrap_or_else(|err| panic!("{err}"));
+            rig.desk.pause();
+            rig.drain();
+
+            // Assert: the picture that failed goes with the others.
+            let mut names = rig.written_names();
+            if way == "no folder" {
+                assert!(names.is_empty());
+                names = ["document", "picture-1", "picture-2"]
+                    .into_iter()
+                    .filter(|name| folder.join(name).exists())
+                    .map(str::to_owned)
+                    .collect();
+            }
+            assert_eq!(names, ["document", "picture-1", "picture-2"], "{way}");
+        }
+    }
+
+    // ---- AC-5 ----------------------------------------------------------------
+
+    /// T232 AC-5: the new page comes first, and the pen before the picture.
+    #[test]
+    fn page_turn_does_not_wait_for_the_picture() {
+        // Arrange
+        let mut rig = Rig::new("no-wait");
+        rig.send(question("a", "1"));
+        rig.draw();
+        rig.drain();
+        rig.ctx.gpu_mut().take_calls();
+
+        // Act, Assert: the turn that changes the page draws nothing itself.
+        assert!(rig.send(question("a", "2")));
+        assert_eq!(rig.pages("2"), (1, 2, Some(1)));
+        assert_eq!(rig.ctx.gpu().calls().len(), 0);
+        assert!(rig.desk.is_working(), "the loop has to come back");
+
+        // Act, Assert: the user writes on the new page at once.
+        rig.press();
+        rig.wait();
+        assert_eq!(rig.ctx.gpu().calls().len(), 0);
+        rig.release();
+        rig.step();
+        assert_eq!(rig.read_backs(), 1);
+        for call in rig.ctx.gpu().calls() {
+            if let GpuCall::CreateTarget { desc, .. } = call {
+                let pixels = u64::from(desc.width) * u64::from(desc.height);
+                assert!(pixels <= MAX_PICTURE_PIXELS);
+            }
+        }
+        rig.drain();
+        assert_eq!(rig.read_backs(), 1, "one page was left");
+        assert_eq!(rig.written_names(), ["document", "picture-1"]);
+    }
+
+    /// T232 AC-5.
+    #[test]
+    fn picture_size_is_bounded() {
+        assert_eq!(MAX_PICTURE_PIXELS, 4_000_000);
+        for (width, height) in [
+            (100.0, 50.0),
+            (900.0, 900.0),
+            (3_000.0, 4_000.0),
+            (90_000.0, 60_000.0),
+            (1_000_000.0, 1.0),
+            (1.0, 1_000_000.0),
+        ] {
+            let bounds = Aabb {
+                min: Vec2::new(0.0, 0.0),
+                max: Vec2::new(width, height),
+            };
+            let plan = must(page_image::plan(bounds), "plan");
+            let (w, h) = picture_size(&plan);
+            let what = format!("{width} x {height}: {w} x {h} of {:?}", plan.size);
+
+            assert!(w >= 1 && h >= 1, "{what}");
+            assert!(u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS, "{what}");
+            assert!(w <= plan.size.0 && h <= plan.size.1, "{what}");
+            if u64::from(plan.size.0) * u64::from(plan.size.1) <= MAX_PICTURE_PIXELS {
+                assert_eq!((w, h), plan.size, "{what}");
+            } else {
+                // The same shape, and not smaller than it has to be.
+                let ratio = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
+                assert!((ratio((w, h)) / ratio(plan.size) - 1.0).abs() < 0.01);
+                let pixels = u64::from(w) * u64::from(h);
+                assert!(pixels > MAX_PICTURE_PIXELS * 9 / 10, "{what}");
+            }
+        }
+    }
+
+    // ---- AC-6 ----------------------------------------------------------------
+
+    /// T232 AC-6: a message of another app never costs a drawing.
+    #[test]
+    fn session_saves_the_open_drawing_first() {
+        // Arrange: a stroke of A that is not on disk.
+        let mut rig = Rig::new("saves-first");
+        rig.draw();
+        let on_disk = |rig: &Rig| {
+            let bytes = fs::read(rig.a()).unwrap_or_else(|err| panic!("{err}"));
+            rig.opened(&bytes).document().len()
+        };
+        assert_eq!(on_disk(&rig), 1);
+
+        // Act, Assert: a refused message says why and changes nothing.
+        rig.platform.sessions.push(Err(SessionError::Kind));
+        assert!(rig.step());
+        assert!(rig.failed());
+        let text = rig.shell.messages.message().map(|said| said.text.clone());
+        let text = must(text, "message");
+        assert!(text.starts_with("Could not start the session: "), "{text}");
+        assert_eq!((rig.path(), rig.clock()), (rig.a(), None));
+        assert_eq!((on_disk(&rig), rig.editor.document().len()), (1, 2));
+
+        // Act, Assert: a session saves it.
+        rig.send(start("a"));
+        assert_eq!(on_disk(&rig), 2);
+        assert_eq!(rig.clock(), Some(NOW_MS));
+
+        // Act, Assert: when it cannot be saved, it stays.
+        let mut rig = Rig::new("saves-first-fails");
+        rig.draw();
+        let files = rig.root.join("files");
+        fs::remove_dir_all(&files).unwrap_or_else(|err| panic!("{err}"));
+        write_file(&files, b"");
+        for message in [start("a"), question("a", "1")] {
+            rig.send(message);
+            assert!(rig.failed());
+            assert_eq!((rig.path(), rig.clock()), (rig.a(), None));
+            assert_eq!(rig.editor.document().len(), 2);
+            assert_eq!(rig.pages("1"), (0, 1, None));
+        }
+    }
+
+    // ---- Wiring --------------------------------------------------------------
+
+    /// T232 AC-1, AC-4, AC-7: the loop of the app runs the desk.
+    #[test]
+    fn app_runs_the_session() {
+        let app = include_str!("app.rs");
+        let code = app.split("\nmod tests {").next().unwrap_or(app);
+
+        for call in [
+            "session: SessionDesk",
+            "SessionDesk::new(",
+            ".session.push(",
+            ".session.clock(",
+            ".set_wall_clock(",
+            ".session.pause()",
+            ".session.is_working()",
+        ] {
+            assert!(code.contains(call), "app.rs does not have {call}");
+        }
+        let at = |call: &str| must(code.find(call), call);
+        assert!(at("desks.incoming.step(") < at("desks.session.step("));
+    }
+}

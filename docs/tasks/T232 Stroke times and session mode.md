@@ -133,7 +133,7 @@ the manifest, the options and `--help`. Part 2: the desk, the store, the PDF des
 
 - [x] spec — `docs(T232): …`
 - [x] tests, part 1 — `test(T232): …`
-- [ ] tests, part 2 — `test(T232): …`
+- [x] tests, part 2 — `test(T232): …`
 - [ ] models — `feat(T232): …`
 - [ ] behaviour, part 1 — `feat(T232): …`
 - [ ] behaviour, part 2 — `feat(T232): …`
@@ -155,4 +155,7 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — UNATTENDED CHOICE: no flag lends a PDF, because the desktop opens none before [[T233 PDF pages as backgrounds]].
 - 2026-12-30 — Tests, part 1. Two more than the spec names, both in `draw-sys`: `session_queue_keeps_the_last_question` and `session_message_reaches_the_shell_once`. The second one names `AndroidPlatform::deliver_session(id: u64, version: i32, pdf_outcome: i32, pdf_text: &str, fields: &str)`. The activity method for `write` is `writeAddress`.
 - 2026-12-30 — UNATTENDED CHOICE: `SessionBridge` and `IncomingBridge` share the folder `cache/incoming`, so they share one counter and one limit, both in `IncomingBridge`. Its clean-up of leftovers must not remove a copy of a session.
+- 2026-12-30 — Tests, part 2. Two more than the spec names: `opened_counts_each_drawing_and_no_rename` (store) and `app_runs_the_session` (wiring: `desks.session`). The tests build an `AddressWriteId`, so its field is public. Not compiled yet: the types come in the models step, and a test that does not compile is fixed there with a line here.
+- 2026-12-30 — UNATTENDED CHOICE: when the drawing of a session was deleted, the next message of that session starts a new one, without a failure. The spec did not say.
+- 2026-12-30 — UNATTENDED CHOICE: a failed write waits for the next page change, pause or end; it is not repeated by itself. `is_working` is false until then.
 - 2026-12-30 — Renamed: `bad_session_message_is_refused` is in `android::session`, not `android::storage`.
