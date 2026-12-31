@@ -1,12 +1,12 @@
 ---
 id: T264
 title: Open and receive files from other apps
-status: in-progress
+status: review
 wave: 134
 branch: task/T264-open-and-receive-files-from-other-apps
 depends_on: [T259]
 adrs: [ADR-T264-1]
-feature: ""
+feature: "[[Touch interface]]"
 tutorial: ""
 tags: [task, android, ui]
 ---
@@ -152,7 +152,7 @@ Shell:
 - [x] models — `feat(T264): …`
 - [x] behaviour — `feat(T264): …`
 - [x] quality — `chore(T264): …`
-- [ ] docs — `docs(T264): …`
+- [x] docs — `docs(T264): …`
 
 ## Learning path
 
@@ -197,3 +197,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Quality done: `scripts/check.sh` and `scripts/android.sh check` are green. The clippy
   fixes in the tests of this task change how an assertion is written, not what it checks. No Java
   changed, so the build of the behaviour step still holds.
+- 2026-12-30 — Docs done: [[Touch interface]] says how to open a file from another app, how it
+  works and its limits. No tutorial. Not proved here: the manual checks on the tablet, listed in
+  the entry of the behaviour step.

@@ -1,7 +1,7 @@
 ---
 title: Touch interface
 task: "[[T231 Touch interface]]"
-adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]", "[[ADR-T262-1 Tool options in dock popovers]]", "[[ADR-T282-1 The shell grabs an end of the text selection]]"]
+adrs: ["[[ADR-T231-1 Adaptive tablet touch interface and overlay routing]]", "[[ADR-T234-1 Android rotation and EGL surface resize]]", "[[ADR-T236-1 Android IME bridge and TeX accessory bar]]", "[[ADR-T247-1 The drawings screen is a layer of the tablet shell]]", "[[ADR-T257-1 Cropping is a mode of the shell]]", "[[ADR-T260-1 Settings file and panel]]", "[[ADR-T261-1 The clipboard is described first and read on paste]]", "[[ADR-T262-1 Tool options in dock popovers]]", "[[ADR-T264-1 Files from other apps are copied and judged by content]]", "[[ADR-T282-1 The shell grabs an end of the text selection]]"]
 tutorial: "[[Touch interface]]"
 shortcuts: []
 tags: [feature]
@@ -38,6 +38,7 @@ desktop UI unchanged when tablet mode is off.
 | Bring in a photo, an image or PDF pages | Tap **+** on the dock, just before **Export**: **Photo** (gallery), **Take a photo**, **Image file** (PNG, JPEG, WebP, HEIF), **PDF** (choose which pages; *This drawing* is ticked) or **Paste** (the row says what there is: *Copied shapes*, *Text* or *Image*; disabled with nothing to paste) |
 | Paste from another app (Android) | Copy text or an image there, then tap **Paste** in **+** or in the `⋯` of the selection bar, or press `Ctrl+V`. The newest copy wins, from `draw` or from the other app. Text becomes a text shape in the middle of the view; an image arrives like one from **+**. With a text open, **Paste** puts text at the cursor |
 | Copy to another app (Android) | **Copy** or **Cut** also gives other apps the text of the selected text shapes, one per line. For a picture of the selection, tap `⋯` and then **Image**; for the page or the screen, use **Copy image** in **Export** |
+| Open a file from another app (Android) | In the other app, open a PDF, an image or a `.draw` file and choose `draw`; a PDF or an image can also be shared to it. A **PDF** opens the page chooser with *New drawing* ticked; an **image** starts a new drawing, locked on its first page, with the pen ready; a **`.draw`** is copied into the drawings of `draw` and opened, and the file of the other app never changes. The open drawing is saved first |
 | Write on a photo | On an empty page (no shape, no background) the image fills the view, locked, with the pen ready; **Move it** in the message unlocks and selects it. On a page in use it arrives selected, a third of the view wide, or as tall as the view if it would not fit. One **Undo** removes it |
 | Act on the current selection | Select one or more shapes to show the floating **selection bar** (`Duplicate`, `Copy`, `Cut`, `Colour`, `Lock`, `Delete`, and `⋯` overflow for Paste, Image (copies a picture of the selection), Select All, Z-order, Align, and Distribute) |
 | Resize a selection with finger or stylus | Drag any corner resize handle (enlarged `48 dp` hit area with `18 dp` visual handles in tablet mode). The opposite corner stays, an image keeps its proportions, and one drag is one undo. A finger takes the corners of a selected image also when `Finger draws` is off |
@@ -162,6 +163,18 @@ desktop UI unchanged when tablet mode is off.
   crop or Drawings screen is in the way; then `Editor::insert_image` adds it,
   locked or selected, as one undo step. A failure says why in a message, and
   cancelling says nothing.
+- **Files from other apps (`IncomingBridge.java`,
+  `crates/draw-sys/src/android/incoming.rs`, `src/shell/incoming.rs`):** the
+  bridge takes only `content:` addresses that are not of `draw` itself, and
+  copies the file off the main thread to `cache/incoming/<number>`, up to
+  256 MiB. `IncomingKind::of` finds the kind from the first bytes, and uses the
+  type the other app gave only when they say nothing. `IncomingDesk` waits for a
+  gesture and for a running PDF import, closes what is open over the canvas,
+  saves the open drawing and hands the file to `PdfDesk`, `ImageDesk` or
+  `drawings::import`, which parses a drawing before it writes it under a free
+  name. When the open drawing cannot be saved, it stays open and a message says
+  so. Each file arrives once, also when the tablet is turned
+  ([[ADR-T264-1 Files from other apps are copied and judged by content]]).
 - **System clipboard (`crates/draw-sys/src/android/clipboard.rs`,
   `ClipboardBridge.java`, `src/shell/app.rs`):** `Platform::clip_info` gives the
   kind, the owner and the time stamp of the clip from its description only, so
@@ -257,6 +270,14 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 - The image picker is Android's. On desktop with `--tablet-ui` the three image
   rows take the PNG files of `image-files` in the files folder, one after
   another.
+- Other apps give one file at a time. Android does not know `.draw`, so `draw`
+  is also offered for other files of unknown type; opening one gives a message
+  and changes nothing. An app that calls a `.draw` something else, such as
+  text, does not offer `draw`, and a `.draw` can be opened but not shared to it.
+- A file larger than 256 MB is refused. A new drawing made from an image has the
+  dated name, not the name of the image.
+- Receiving files from other apps can only be fully verified on the tablet. On
+  desktop a file is still opened from the command line only.
 - In a window under 404 dp wide the dock has no **+**; **Add PDF pages** stays
   in the drawing menu, the images are not reachable there.
 - Pages are not reordered by dragging; use **Move earlier** and **Move later**.
