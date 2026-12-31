@@ -161,7 +161,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &GuideLayout);
 
 - [x] spec — `docs(T266): …`
 - [x] tests — `test(T266): …`
-- [ ] models — `feat(T266): …`
+- [x] models — `feat(T266): …`
 - [ ] behaviour — `feat(T266): …`
 - [ ] quality — `chore(T266): …`
 - [ ] docs — `docs(T266): …`

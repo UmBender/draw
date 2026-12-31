@@ -65,6 +65,7 @@ use crate::shell::eraser_pace::{self, EraserPace};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
+use crate::shell::gesture_guide::GestureGuide;
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
 use crate::shell::hold::HoldSnap;
 use crate::shell::image_edit::{self, CropEdit};
@@ -2846,6 +2847,8 @@ pub struct TabletShell {
     pub renaming: Option<RenameField>,
     /// Whether the settings panel is open (T260).
     pub settings_open: bool,
+    /// The gesture guide, while it is open (T266).
+    pub gesture_guide: Option<GestureGuide>,
     /// The panel of pages, while it is open (T251).
     pub pages: Option<PagesPanel>,
     /// *All drawings* was asked for, until the loop does it (T248).
@@ -3014,6 +3017,7 @@ impl TabletShell {
             open_drawing: OpenDrawing::default(),
             renaming: None,
             settings_open: false,
+            gesture_guide: None,
             pages: None,
             drawings_asked: false,
             list_stale: false,
@@ -3027,6 +3031,13 @@ impl TabletShell {
             paste_at: None,
             image_at: None,
         }
+    }
+
+    /// Whether one finger works with the tool in use instead of moving the
+    /// page.
+    #[must_use]
+    pub fn finger_acts(&self, editor: &Editor) -> bool {
+        todo!()
     }
 
     /// Shows a result message; nothing when the tablet interface is off.

@@ -1,6 +1,107 @@
 //! The gesture guide of the tablet interface: what the pen and the fingers do
 //! (T266).
 
+use draw_core::machine::Effect;
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::lifecycle::SafeInsets;
+
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::shell::app::TabletShell;
+use crate::shell::render_ctx::RenderCtx;
+
+/// What the rows depend on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuideFacts {
+    /// One finger works with the tool in use instead of moving the page.
+    pub finger_acts: bool,
+    /// The device has a Back key or gesture.
+    pub back: bool,
+}
+
+impl GuideFacts {
+    /// The facts of the present settings, on this device.
+    #[must_use]
+    pub fn of(editor: &Editor, shell: &TabletShell) -> Self {
+        todo!()
+    }
+}
+
+/// One gesture and what it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuideRow {
+    /// The gesture.
+    pub title: &'static str,
+    /// What it does.
+    pub text: &'static str,
+}
+
+/// The rows of the guide, in order; *Back* only with `facts.back`.
+#[must_use]
+pub fn rows(facts: GuideFacts) -> Vec<GuideRow> {
+    todo!()
+}
+
+/// The open guide. `Default` is at the top with no finger down.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GestureGuide {
+    /// How far the rows are scrolled, in dp.
+    pub scroll: f32,
+    /// The finger that is down on the rows.
+    press: Option<Press>,
+}
+
+/// A finger down on the rows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Press {
+    /// Where it landed.
+    origin: Vec2,
+    /// The scroll at that moment.
+    scroll: f32,
+    /// Whether it has travelled far enough to scroll.
+    dragging: bool,
+}
+
+/// Where the parts of the panel are, in dp.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuideLayout {
+    /// The panel.
+    pub frame: Aabb,
+    /// The title.
+    pub title: Aabb,
+    /// Where the rows show.
+    pub clip: Aabb,
+    /// The rows that meet `clip`, already scrolled; their rectangles are not
+    /// cut.
+    pub rows: Vec<(GuideRow, Aabb)>,
+    /// The farthest the rows scroll.
+    pub max_scroll: f32,
+    /// The *Done* button.
+    pub done: Aabb,
+}
+
+/// The panel centred in the safe area of `viewport`, scrolled by `scroll`.
+#[must_use]
+pub fn layout(viewport: Vec2, insets: SafeInsets, facts: GuideFacts, scroll: f32) -> GuideLayout {
+    todo!()
+}
+
+/// Commits an open text, closes the popover and opens the guide.
+pub fn open(editor: &mut Editor, shell: &mut TabletShell, effects: &mut Vec<Effect>) -> bool {
+    todo!()
+}
+
+/// Gives `event` to the open guide. Returns whether the view needs a redraw.
+pub fn handle(editor: &Editor, shell: &mut TabletShell, event: &InputEvent) -> bool {
+    todo!()
+}
+
+/// Draws the guide.
+pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &GuideLayout) {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use draw_sys::android::lifecycle::SafeInsets;

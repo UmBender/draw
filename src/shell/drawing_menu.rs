@@ -11,6 +11,7 @@ use crate::core::input::{InputEvent, Key, PointerButton};
 use crate::shell::app::{TabletShell, apply_and_report, open_palette};
 use crate::shell::drawing_store::{DrawingStore, LOOP_WAIT};
 use crate::shell::drawings_screen::{RenameField, ScreenRequest, rename_layout};
+use crate::shell::gesture_guide;
 use crate::shell::settings;
 use crate::shell::tablet_ui::{ActivePopover, DockControl, DockControlKind};
 use crate::shell::ui_shapes::Icon;
@@ -75,6 +76,8 @@ pub enum DrawingMenuAction {
     FitToScreen,
     /// Open the settings.
     Settings,
+    /// Open the gesture guide (T266).
+    Gestures,
     /// Open the command list.
     AllCommands,
     /// Write the drawing again.
@@ -83,7 +86,7 @@ pub enum DrawingMenuAction {
 
 impl DrawingMenuAction {
     /// The rows of the menu, in order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Rename,
         Self::New,
         Self::AllDrawings,
@@ -91,6 +94,7 @@ impl DrawingMenuAction {
         Self::Duplicate,
         Self::FitToScreen,
         Self::Settings,
+        Self::Gestures,
         Self::AllCommands,
     ];
 
@@ -106,6 +110,7 @@ impl DrawingMenuAction {
             Self::Duplicate => "Duplicate",
             Self::FitToScreen => "Fit to screen",
             Self::Settings => "Settings",
+            Self::Gestures => "Gestures",
             Self::AllCommands => "All commands",
             Self::TryAgain => "Try again",
         }
@@ -122,6 +127,7 @@ impl DrawingMenuAction {
             Self::Duplicate => Icon::Duplicate,
             Self::FitToScreen => Icon::FitView,
             Self::Settings => Icon::Settings,
+            Self::Gestures => Icon::Hand,
             Self::AllCommands => Icon::Commands,
             Self::TryAgain => Icon::Redo,
         }
@@ -219,6 +225,9 @@ pub fn choose(
         }
         DrawingMenuAction::Settings => {
             settings::open(editor, shell, effects);
+        }
+        DrawingMenuAction::Gestures => {
+            gesture_guide::open(editor, shell, effects);
         }
         DrawingMenuAction::AllCommands => {
             open_palette(editor, shell, effects);
