@@ -530,6 +530,7 @@ mod tests {
             (Action::Duplicate, "Duplicate", Icon::Duplicate),
             (Action::FitToScreen, "Fit to screen", Icon::FitView),
             (Action::Settings, "Settings", Icon::Settings),
+            (Action::Gestures, "Gestures", Icon::Hand),
             (Action::AllCommands, "All commands", Icon::Commands),
         ];
         assert_eq!(Action::ALL, rows.map(|(action, _, _)| action));
@@ -541,9 +542,9 @@ mod tests {
 
         // Act, Assert: one column, or two when the window is too low.
         for (width, height, menu) in [
-            (1440.0, 868.0, (330.0, 416.0)),
-            (540.0, 876.0, (330.0, 416.0)),
-            (300.0, 876.0, (300.0, 416.0)),
+            (1440.0, 868.0, (330.0, 464.0)),
+            (540.0, 876.0, (330.0, 464.0)),
+            (300.0, 876.0, (300.0, 464.0)),
             (900.0, 360.0, (330.0, 272.0)),
         ] {
             for save_failed in [false, true] {
@@ -585,7 +586,7 @@ mod tests {
             };
             let dock = layout_dock(viewport, insets, &ui, &editor);
             let menu = must(layout_popover(&dock, &ui, &editor), "menu");
-            assert_eq!(menu.controls.len(), 8);
+            assert_eq!(menu.controls.len(), 9);
             assert!(inside(safe_rect(viewport, insets), menu.frame));
             for control in &menu.controls {
                 assert!(inside(menu.frame, control.rect), "{control:?}");

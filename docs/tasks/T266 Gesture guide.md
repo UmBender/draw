@@ -37,7 +37,7 @@ The screens to follow are in `docs/proposals/tablet-flows-prototype.html`
   - `shell::drawing_menu::tests::menu_lists_the_drawing_actions` (updated) — *Gestures* between *Settings* and *All commands*
   - `shell::back::tests::back_closes_the_gesture_guide`
   - `shell::app` tests: `gesture_guide_takes_every_touch` — finger and pen taps reach the guide and never the canvas
-  - `shell::canvas_menu::tests::never_opens_over_something_open` (extended) and the test in `src/shell/incoming.rs` of what an arriving file closes (extended)
+  - `shell::canvas_menu::tests::never_opens_over_something_open` (extended) and `shell::app` tests: `received_file_waits_for_the_gesture` (extended), what an arriving file closes
 - **AC-2** — **True.** The list is built from the present settings, so that it matches what a finger does now.
   *Tests:*
   - `shell::gesture_guide::tests::guide_follows_the_finger_setting` — the row changes with `finger_draws`, and with the Text tool, where one finger acts as the pen whatever the setting
@@ -160,7 +160,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &GuideLayout);
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T266): …`
-- [ ] tests — `test(T266): …`
+- [x] tests — `test(T266): …`
 - [ ] models — `feat(T266): …`
 - [ ] behaviour — `feat(T266): …`
 - [ ] quality — `chore(T266): …`
@@ -176,4 +176,5 @@ No tutorial: the panel repeats the pattern of the settings (T260).
 - 2026-12-31 — UNATTENDED CHOICE: eleven rows. The ten of the prototype, plus the scribble (T268). The words of rows 2, 3, 4, 6, 9 and 10 changed to what the code does: the hold and the scribble need the pen tool, the eraser end erases too, and Text and Select have no options.
 - 2026-12-31 — UNATTENDED CHOICE: the guide covers the gestures on the canvas and the tool buttons. Those inside an open text or on a selection (handles, double tap) are left out: they are not in the prototype and belong to their own bars.
 - 2026-12-31 — UNATTENDED CHOICE: *Gestures* uses the existing hand icon, as in the prototype. No ADR: the panel follows [[ADR-T260-1 Settings file and panel]].
+- 2026-12-31 — Tests. The crate does not compile until the models step, so they were read against the contract but never compiled or run. A test that does not compile, or that contradicts a criterion, may be fixed with a line here; none may be weakened. Updated on purpose: `menu_lists_the_drawing_actions` (nine rows, 464 high). The test of an arriving file is `received_file_waits_for_the_gesture` in `app.rs`.
 - 2026-12-31 — Files owned widened to `app.rs`, `canvas_menu.rs` and `incoming.rs`: they hold the state of the shell and what looks at open panels.

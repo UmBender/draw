@@ -508,6 +508,25 @@ mod tests {
         assert_eq!(rig.topmost(), BackLayer::Selection);
     }
 
+    /// T266 AC-1.
+    #[test]
+    fn back_closes_the_gesture_guide() {
+        use crate::shell::gesture_guide::GestureGuide;
+
+        // Arrange: the guide over a selection.
+        let mut rig = Rig::new();
+        rig.select_all();
+        let selected = rig.open();
+        rig.shell.gesture_guide = Some(GestureGuide::default());
+        assert_eq!(rig.topmost(), BackLayer::Menu);
+
+        // Act, Assert: only the guide closes.
+        assert_eq!(rig.back(), BackOutcome::Closed);
+        assert_eq!(rig.shell.gesture_guide, None);
+        assert_eq!(rig.open(), selected);
+        assert_eq!(rig.topmost(), BackLayer::Selection);
+    }
+
     /// T262 AC-4.
     #[test]
     fn back_closes_the_tool_options() {

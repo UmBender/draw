@@ -321,6 +321,7 @@ mod tests {
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
     use crate::shell::app::TabletShell;
     use crate::shell::drawings_screen::{DrawingsScreen, RenameField};
+    use crate::shell::gesture_guide::GestureGuide;
     use crate::shell::image_edit::{CropEdit, testkit::editor_with_image};
     use crate::shell::insert_menu::PasteKind;
     use crate::shell::pages_panel::PagesPanel;
@@ -597,7 +598,7 @@ mod tests {
             .begin_open()
             .unwrap_or_else(|err| panic!("document: {err}"));
         let open = [
-            "pages", "chooser", "menu", "popover", "settings", "drawings", "rename",
+            "pages", "chooser", "menu", "popover", "settings", "guide", "drawings", "rename",
         ];
         for name in open {
             let mut shell = TabletShell::new(true);
@@ -617,6 +618,7 @@ mod tests {
                 "menu" => shell.canvas_menu = Some(menu),
                 "popover" => shell.ui.popover = ActivePopover::Insert,
                 "settings" => shell.settings_open = true,
+                "guide" => shell.gesture_guide = Some(GestureGuide::default()),
                 "drawings" => {
                     shell.drawings = Some(DrawingsScreen::new(Path::new("no-such-folder"), None));
                 }
