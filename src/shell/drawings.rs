@@ -796,6 +796,65 @@ mod tests {
         }
     }
 
+    // ---- drawings of other apps (T264) --------------------------------------
+
+    /// T264 AC-4.
+    #[test]
+    fn import_takes_a_free_safe_name() -> io::Result<()> {
+        // Arrange: the copy is outside the files folder, which has a Graph.
+        let (cache, folder) = (Folder::new("import-from")?, Folder::new("import-to")?);
+        let text = crate::core::editor::Editor::new().file().to_text();
+        let copy = cache.put("7", &text)?;
+        folder.put("Graph.draw", "mine")?;
+
+        // Act, Assert: the name of the file without its extension, made free.
+        let free = free_path(&folder.0, "Graph");
+        assert_eq!(import(&copy, "Graph.draw", &folder.0), Ok(free.clone()));
+        assert_eq!(fs::read_to_string(&free)?, text);
+        assert_eq!(fs::read_to_string(folder.0.join("Graph.draw"))?, "mine");
+        assert_eq!(
+            import(&copy, "Tree", &folder.0),
+            Ok(folder.0.join("Tree.draw"))
+        );
+
+        // Act, Assert: no name leads out of the folder, and none is needed.
+        for name in ["../../evil.draw", "/etc/evil.draw", "a\\b\n.draw", "", ".."] {
+            let before = folder.files()?.len();
+            let path = import(&copy, name, &folder.0).map_err(io::Error::other)?;
+            assert_eq!(path.parent(), Some(folder.0.as_path()), "{name:?}");
+            assert_eq!(path.extension(), Some("draw".as_ref()), "{name:?}");
+            assert_eq!(fs::read_to_string(&path)?, text, "{name:?}");
+            assert_eq!(folder.files()?.len(), before + 1, "{name:?}");
+        }
+        Ok(())
+    }
+
+    /// T264 AC-4.
+    #[test]
+    fn import_refuses_what_is_no_drawing() -> io::Result<()> {
+        let (cache, folder) = (Folder::new("refuse-from")?, Folder::new("refuse-to")?);
+        for bytes in [
+            b"".as_slice(),
+            b"hello",
+            b"\xff\xfe\0\x01",
+            b"draw-file 1\n[pages]\ncurrent x\n",
+        ] {
+            // Act
+            let copy = cache.put("7", bytes)?;
+            let refused = import(&copy, "Graph.draw", &folder.0);
+
+            // Assert
+            let reason = refused.map_err(|error| error.to_string());
+            assert_eq!(reason, Err("it is not a draw drawing".to_owned()));
+            assert!(folder.files()?.is_empty(), "{bytes:?}");
+        }
+
+        // Act, Assert: a copy that is gone.
+        assert!(import(&cache.0.join("gone"), "Graph.draw", &folder.0).is_err());
+        assert!(folder.files()?.is_empty());
+        Ok(())
+    }
+
     // ---- AC-4 delete --------------------------------------------------------
 
     #[test]

@@ -148,7 +148,7 @@ Shell:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T264): …`
-- [ ] tests — `test(T264): …`
+- [x] tests — `test(T264): …`
 - [ ] models — `feat(T264): …`
 - [ ] behaviour — `feat(T264): …`
 - [ ] quality — `chore(T264): …`
@@ -174,3 +174,6 @@ No tutorial: the task teaches no new Rust idea.
   `.draw` of its own folder as a blank drawing.
 - 2026-12-30 — UNATTENDED CHOICE: a file that arrives during a PDF import waits for its end; an
   open page chooser closes.
+- 2026-12-30 — Tests written. Added `app_serves_the_received_files` (tests/android.rs) for the
+  wiring of AC-5. The tests also fix two details: `import` drops the extension of the name before
+  `safe_name`, and the copy is removed when the open drawing cannot be saved, for every kind.

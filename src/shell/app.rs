@@ -9515,6 +9515,411 @@ mod tests {
         }
     }
 
+    // ---- files of other apps (T264) -------------------------------------------
+
+    use crate::shell::incoming::IncomingDesk;
+    use draw_sys::android::images as sys_images;
+    use draw_sys::android::incoming::{Incoming, IncomingFailure, IncomingFile, IncomingKind};
+    use draw_sys::android::pdf as sys_pdf;
+
+    /// A platform whose files, documents and images the test gives.
+    struct ReceivePlatform {
+        incoming: std::collections::VecDeque<Incoming>,
+        pdf: sys_pdf::PdfRequests,
+        images: sys_images::ImageRequests,
+        opened: Vec<PathBuf>,
+        closed: Vec<PdfId>,
+    }
+
+    impl Platform for ReceivePlatform {
+        fn poll(&mut self, _out: &mut Vec<RawEvent>) {}
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: 1280.0,
+                height: 800.0,
+                scale: 1.0,
+            }
+        }
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+        fn set_clipboard_text(&mut self, _text: &str) {}
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+        fn schedule_update(&mut self) {}
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+        fn poll_incoming(&mut self) -> Option<Incoming> {
+            self.incoming.pop_front()
+        }
+        fn open_pdf_file(&mut self, file: &IncomingFile) -> Result<PdfId, sys_pdf::PdfError> {
+            let doc = self.pdf.begin_open()?;
+            self.opened.push(file.path.clone());
+            Ok(doc)
+        }
+        fn poll_pdf(&mut self) -> Option<sys_pdf::PdfEvent> {
+            self.pdf.poll()
+        }
+        fn close_pdf(&mut self, doc: PdfId) {
+            self.closed.push(doc);
+            self.pdf.close(doc);
+        }
+        fn request_image_file(
+            &mut self,
+            _file: &IncomingFile,
+        ) -> Result<sys_images::ImageRequestId, sys_images::ImageRequestError> {
+            self.images.begin(sys_images::ImageSource::Received)
+        }
+        fn poll_image(&mut self) -> Option<sys_images::ImageResult> {
+            self.images.poll()
+        }
+    }
+
+    /// The three desks over a files folder whose `A.draw` is open.
+    struct ReceiveRig {
+        root: PathBuf,
+        files: PathBuf,
+        platform: ReceivePlatform,
+        pdf: PdfDesk,
+        image: ImageDesk,
+        incoming: IncomingDesk,
+        shell: TabletShell,
+        store: DrawingStore,
+        editor: Editor,
+    }
+
+    impl Drop for ReceiveRig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl ReceiveRig {
+        /// `A.draw` has one saved rectangle and one that is not saved yet.
+        fn new(test: &str) -> Self {
+            let name = format!("draw-receive-{}-{test}", std::process::id());
+            let root = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&root);
+            let files = root.join("files");
+            must(std::fs::create_dir_all(&files).ok(), "files folder");
+            let mut editor = Editor::new();
+            let size = Vec2::new(1280.0, 800.0);
+            editor.handle(InputEvent::Resize { size });
+            Self::start_rect(&mut editor);
+            Self::release(&mut editor);
+            let a = files.join("A.draw");
+            must(std::fs::write(&a, editor.file().to_text()).ok(), "A");
+            let mut store = DrawingStore::new(Some(files.clone()), None, None, &editor);
+            must(store.switch(&mut editor, Some(&a)).ok(), "open A");
+            Self::start_rect(&mut editor);
+            Self::release(&mut editor);
+            assert_eq!(editor.document().len(), 2);
+            Self {
+                platform: ReceivePlatform {
+                    incoming: std::collections::VecDeque::new(),
+                    pdf: sys_pdf::PdfRequests::new(),
+                    images: sys_images::ImageRequests::new(),
+                    opened: Vec::new(),
+                    closed: Vec::new(),
+                },
+                pdf: PdfDesk::new(Some(&files)),
+                image: ImageDesk::new(Some(&files)),
+                incoming: IncomingDesk::new(),
+                shell: TabletShell::new(true),
+                root,
+                files,
+                store,
+                editor,
+            }
+        }
+
+        fn start_rect(editor: &mut Editor) {
+            editor.apply(crate::core::command::Command::SetTool(Tool::Rect));
+            let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+            let pos = Vec2::new(320.0, 320.0);
+            editor.handle(InputEvent::PointerDown { pos, button, mods });
+            let pos = Vec2::new(500.0, 460.0);
+            editor.handle(InputEvent::PointerMove { pos, mods });
+        }
+
+        fn release(editor: &mut Editor) {
+            editor.handle(InputEvent::PointerUp {
+                pos: Vec2::new(500.0, 460.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            });
+        }
+
+        /// Some turns of the loop, in the order of the app.
+        fn settle(&mut self) {
+            for _ in 0..4 {
+                let (files, now) = (Some(self.files.as_path()), Instant::now());
+                let (platform, shell) = (&mut self.platform, &mut self.shell);
+                let (store, editor) = (&mut self.store, &mut self.editor);
+                self.pdf
+                    .step(platform, shell, Some(&mut *store), editor, files, now);
+                self.image.step(platform, shell, editor, now);
+                let (pdf, image) = (&mut self.pdf, &mut self.image);
+                self.incoming
+                    .step(platform, pdf, image, shell, Some(store), editor, files, now);
+            }
+        }
+
+        /// Another app hands over a file; its copy is at the path given back.
+        fn receive(&mut self, kind: IncomingKind, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.root.join("copy");
+            must(std::fs::write(&path, bytes).ok(), "copy");
+            self.platform.incoming.push_back(Ok(IncomingFile {
+                kind,
+                name: name.to_owned(),
+                path: path.clone(),
+            }));
+            path
+        }
+
+        fn finish_image(&mut self, bytes: &[u8]) {
+            let path = self.root.join("image.png");
+            must(std::fs::write(&path, bytes).ok(), "image");
+            let id = must(self.platform.images.pending(), "image request").get();
+            let name = "photo.jpg".to_owned();
+            let image = sys_images::PickedImage { name, path };
+            let done = sys_images::ImageOutcome::Done(image);
+            assert!(self.platform.images.deliver(id, done));
+            self.settle();
+        }
+
+        fn open_name(&self) -> String {
+            self.store.path().map(drawings::name_of).unwrap_or_default()
+        }
+
+        fn saved_a(&self) -> String {
+            std::fs::read_to_string(self.files.join("A.draw")).unwrap_or_default()
+        }
+
+        fn message(&self) -> String {
+            let message = self.shell.messages.message();
+            message.map(|m| m.text.clone()).unwrap_or_default()
+        }
+
+        fn file_count(&self) -> usize {
+            std::fs::read_dir(&self.files).map_or(0, Iterator::count)
+        }
+    }
+
+    fn blank_drawing() -> String {
+        Editor::new().file().to_text()
+    }
+
+    /// T264 AC-2.
+    #[test]
+    fn received_pdf_opens_the_chooser() {
+        // Act: over the drawings screen.
+        let mut rig = ReceiveRig::new("pdf");
+        rig.shell.drawings = Some(DrawingsScreen::new(Path::new("no-such-folder"), None));
+        let copy = rig.receive(IncomingKind::Pdf, "Lesson.pdf", b"%PDF-1.7");
+        rig.settle();
+
+        // Assert
+        let PdfFlow::Opening(doc, PdfEntry::Received) = rig.shell.pdf else {
+            panic!("not opening: {:?}", rig.shell.pdf);
+        };
+        assert_eq!(rig.platform.opened, [copy]);
+        assert!(rig.shell.drawings.is_none());
+        let info = sys_pdf::PdfInfo {
+            name: "Lesson".to_owned(),
+            pages: vec![sys_pdf::PdfPageSize {
+                width: 595.0,
+                height: 842.0,
+            }],
+        };
+        let open = sys_pdf::PdfOpen::Done(info);
+        assert!(rig.platform.pdf.deliver_open(doc.get(), open));
+        rig.settle();
+        let PdfFlow::Choosing(chooser) = &rig.shell.pdf else {
+            panic!("no chooser: {:?}", rig.shell.pdf);
+        };
+        assert_eq!(chooser.target, pdf_chooser::PdfTarget::NewDrawing);
+
+        // Act, Assert: the next one closes the open chooser.
+        rig.receive(IncomingKind::Pdf, "Two.pdf", b"%PDF-1.7");
+        rig.settle();
+        assert!(rig.platform.closed.contains(&doc));
+        let PdfFlow::Opening(next, PdfEntry::Received) = rig.shell.pdf else {
+            panic!("not opening: {:?}", rig.shell.pdf);
+        };
+        assert_ne!(next, doc);
+
+        // Act, Assert: a damaged one says so.
+        let damaged = sys_pdf::PdfOpen::from_code(4, "");
+        assert!(rig.platform.pdf.deliver_open(next.get(), damaged));
+        rig.settle();
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        assert!(rig.message().starts_with("Could not open the PDF: "));
+        assert_eq!(rig.open_name(), "A");
+    }
+
+    /// T264 AC-3.
+    #[test]
+    fn received_photo_starts_a_drawing() {
+        // Act
+        let mut rig = ReceiveRig::new("photo");
+        let before = rig.editor.file().to_text();
+        rig.receive(IncomingKind::Image, "photo.jpg", b"jpg");
+        rig.settle();
+        let png = crate::shell::export::encode_png(4, 3, &[200; 48]);
+        rig.finish_image(&must(png.ok(), "PNG"));
+
+        // Assert
+        let shapes: Vec<_> = rig.editor.document().shapes().collect();
+        let [(id, Shape::Image { .. })] = shapes[..] else {
+            panic!("not one image: {shapes:?}");
+        };
+        assert!(rig.editor.document().is_locked(id));
+        assert_eq!((rig.editor.page(), rig.editor.tool()), (0, Tool::Pen));
+        assert_ne!(rig.open_name(), "A");
+        assert_eq!(rig.saved_a(), before);
+    }
+
+    /// T264 AC-3.
+    #[test]
+    fn received_damaged_photo_keeps_the_open_drawing() {
+        let mut rig = ReceiveRig::new("bad-photo");
+        let before = rig.editor.file().to_text();
+        rig.receive(IncomingKind::Image, "photo.jpg", b"jpg");
+        rig.settle();
+        rig.finish_image(b"no image");
+        assert!(rig.message().starts_with("Could not open the image: "));
+        assert_eq!(rig.open_name(), "A");
+        assert_eq!(rig.editor.file().to_text(), before);
+        assert_eq!(rig.file_count(), 1);
+    }
+
+    /// T264 AC-4.
+    #[test]
+    fn received_drawing_is_copied_first() {
+        let mut rig = ReceiveRig::new("drawing");
+        let text = blank_drawing();
+        let copy = rig.receive(IncomingKind::Drawing, "Graph.draw", text.as_bytes());
+        rig.settle();
+        assert_eq!(
+            rig.store.path(),
+            Some(rig.files.join("Graph.draw").as_path())
+        );
+        let written = std::fs::read_to_string(rig.files.join("Graph.draw"));
+        assert_eq!(written.ok(), Some(text));
+        assert_eq!(rig.editor.document().len(), 0);
+        assert!(!copy.exists());
+    }
+
+    /// T264 AC-4.
+    #[test]
+    fn received_damaged_drawing_leaves_nothing() {
+        let mut rig = ReceiveRig::new("bad-drawing");
+        let before = rig.editor.file().to_text();
+        for bytes in [b"".as_slice(), b"hello", b"\xff\xfe\0"] {
+            let copy = rig.receive(IncomingKind::Drawing, "Graph.draw", bytes);
+            rig.settle();
+            let text = "Could not open the file: it is not a draw drawing";
+            assert_eq!(rig.message(), text);
+            assert!(!copy.exists());
+            assert_eq!((rig.open_name().as_str(), rig.file_count()), ("A", 1));
+            assert_eq!(rig.editor.file().to_text(), before);
+        }
+
+        // A copy that failed in Java.
+        let failed = Err(IncomingFailure::TooLarge);
+        rig.platform.incoming.push_back(failed);
+        rig.settle();
+        let text = "Could not open the file: it is larger than 256 MB";
+        assert_eq!(rig.message(), text);
+    }
+
+    /// T264 AC-5.
+    #[test]
+    fn received_file_waits_for_the_gesture() {
+        // Act, Assert: a gesture holds it.
+        let mut rig = ReceiveRig::new("gesture");
+        ReceiveRig::start_rect(&mut rig.editor);
+        rig.receive(IncomingKind::Drawing, "B.draw", blank_drawing().as_bytes());
+        rig.settle();
+        assert_eq!(rig.open_name(), "A");
+        assert!(rig.editor.active_gesture().is_some());
+        ReceiveRig::release(&mut rig.editor);
+        rig.settle();
+        assert_eq!(rig.open_name(), "B");
+
+        // Act, Assert: a running import holds it.
+        let doc = must(sys_pdf::PdfRequests::new().begin_open().ok(), "document");
+        rig.shell.pdf = PdfFlow::Importing(pdf_chooser::PdfImport {
+            doc,
+            name: "Lesson".to_owned(),
+            pages: vec![0],
+            done: 0,
+            failed: Vec::new(),
+            next_at: 0,
+        });
+        rig.receive(IncomingKind::Drawing, "C.draw", blank_drawing().as_bytes());
+        rig.settle();
+        assert_eq!(rig.open_name(), "B");
+
+        // Act, Assert: an open text and a menu do not.
+        rig.shell.pdf = PdfFlow::Idle;
+        rig.shell.ui.popover = ActivePopover::Insert;
+        rig.editor
+            .apply(crate::core::command::Command::SetTool(Tool::Text));
+        let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+        let pos = Vec2::new(600.0, 400.0);
+        rig.editor
+            .handle(InputEvent::PointerDown { pos, button, mods });
+        rig.editor
+            .handle(InputEvent::PointerUp { pos, button, mods });
+        assert!(rig.editor.text_edit().is_some());
+        rig.settle();
+        assert_eq!(rig.open_name(), "C");
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+    }
+
+    /// T264 AC-5.
+    #[test]
+    fn received_file_saves_the_open_drawing_first() {
+        let mut rig = ReceiveRig::new("save-first");
+        let before = rig.editor.file().to_text();
+        assert_ne!(rig.saved_a(), before);
+        rig.receive(IncomingKind::Drawing, "B.draw", blank_drawing().as_bytes());
+        rig.settle();
+        assert_eq!(rig.open_name(), "B");
+        assert_eq!(rig.saved_a(), before);
+    }
+
+    /// T264 AC-5.
+    #[test]
+    fn received_file_stays_out_when_the_save_fails() {
+        let kinds = [
+            IncomingKind::Pdf,
+            IncomingKind::Image,
+            IncomingKind::Drawing,
+        ];
+        for kind in kinds {
+            // Arrange: a file is where the files folder was.
+            let mut rig = ReceiveRig::new("save-fails");
+            must(std::fs::remove_dir_all(&rig.files).ok(), "removal");
+            must(std::fs::write(&rig.files, "x").ok(), "block");
+
+            // Act
+            let copy = rig.receive(kind, "B", blank_drawing().as_bytes());
+            rig.settle();
+
+            // Assert
+            assert!(rig.message().starts_with("Could not open the file: "));
+            assert_eq!(rig.open_name(), "A");
+            assert_eq!(rig.editor.document().len(), 2);
+            assert!(rig.platform.opened.is_empty());
+            assert_eq!(rig.platform.images.pending(), None);
+            assert!(!copy.exists());
+        }
+    }
+
     // ---- drawings screen (T247) ----------------------------------------------
 
     use crate::shell::drawings::DrawingEntry;
