@@ -1780,6 +1780,20 @@ impl Editor {
         })
     }
 
+    /// Unlocks one locked shape of any kind, takes the Select tool and selects
+    /// only it, as one undo step. Returns `false`, with nothing recorded, for
+    /// an unlocked or missing id (T263).
+    pub fn unlock_shape(&mut self, id: ShapeId) -> bool {
+        todo!("T263: unlock {id:?}")
+    }
+
+    /// Pastes like [`Command::Paste`], with the joint bounds of the copies
+    /// centred at the world point `at`; the cursor does not change. Returns
+    /// `false` with nothing copied or a non-finite `at` (T263).
+    pub fn paste_at(&mut self, at: Vec2) -> bool {
+        todo!("T263: paste at {at:?}")
+    }
+
     /// Unlocks one locked image, takes the Select tool and selects only it,
     /// as one undo step. Returns `false`, with nothing recorded, when nothing
     /// changes.

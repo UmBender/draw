@@ -50,6 +50,7 @@ use crate::core::tools::text::TextEdit;
 use crate::shell::autosave::{self, Autosaver, Launch};
 use crate::shell::back;
 use crate::shell::backend::{self, Backend};
+use crate::shell::canvas_menu::CanvasMenu;
 use crate::shell::clicks::{ClickRow, ROW_SLOP_PX};
 use crate::shell::command_palette::{self, TouchPaletteRoute, TouchPaletteState};
 use crate::shell::diag::event::{Event, FrameKind};
@@ -692,6 +693,8 @@ struct InputState {
     touch_router: TouchRouter,
     /// Finger pointer id currently captured by the tablet touch UI.
     ui_finger_id: Option<i32>,
+    /// The time of the last touch sample and when it was read (T263).
+    touch_clock: Option<(u64, Instant)>,
     /// Times a mouse or pen that rests at the end of a stroke (T275).
     hold: HoldSnap,
     /// Counts the clicks of a mouse or of a desktop pen (T281).
@@ -735,6 +738,7 @@ impl Default for InputState {
             touch_actions: Vec::new(),
             touch_router: TouchRouter::new(TouchConfig::default()),
             ui_finger_id: None,
+            touch_clock: None,
             hold: HoldSnap::default(),
             clicks: ClickRow::default(),
             touch_clicks: ClickRow::default(),
@@ -778,6 +782,18 @@ fn snap_held_stroke(editor: &mut Editor, state: &mut InputState, now: Instant) -
 /// The sooner of two waits for the sleeping loop, or the one there is.
 fn earliest_wake(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
     a.into_iter().chain(b).min()
+}
+
+/// How long the sleeping loop may wait before the canvas menu is due; zero
+/// when it is, `None` with no finger that can open it (T263).
+fn menu_wake_in(state: &InputState, now: Instant) -> Option<Duration> {
+    todo!("T263: menu wake of {:?} at {now:?}", state.touch_clock)
+}
+
+/// Opens the canvas menu of a finger that rested until `now` (T263). Returns
+/// whether it did.
+fn open_held_menu(editor: &mut Editor, state: &mut InputState, now: Instant) -> bool {
+    todo!("T263: open the held menu at {now:?}")
 }
 
 /// Routes a single-finger [`TouchSample`] directly to the adaptive tablet UI
@@ -1005,6 +1021,7 @@ fn apply_touch_action(editor: &mut Editor, state: &mut InputState, action: Touch
             state.pending_pulses.push(pos);
             true
         }
+        TouchAction::OpenCanvasMenu { .. } => false,
     }
 }
 
@@ -2731,6 +2748,12 @@ pub struct TabletShell {
     pub pdf_closing: Option<PdfId>,
     /// What the chooser asked for, until the loop does it (T254).
     pub pdf_answer: Option<ChooserRequest>,
+    /// The canvas menu, while it is open (T263).
+    pub canvas_menu: Option<CanvasMenu>,
+    /// The world point of the *Paste here* that waits (T263).
+    pub paste_at: Option<Vec2>,
+    /// The world point the next pasted image is centred at (T263).
+    pub image_at: Option<Vec2>,
 }
 
 /// An export handed to the platform, until its result arrives (T244).
@@ -2883,6 +2906,9 @@ impl TabletShell {
             image_asked: None,
             pdf_closing: None,
             pdf_answer: None,
+            canvas_menu: None,
+            paste_at: None,
+            image_at: None,
         }
     }
 
@@ -4627,6 +4653,8 @@ pub fn dispatch_touch_actions(
             TouchAction::ShapeRecognizedFeedback { pos } => {
                 overlay.trigger_pulse(*pos, now);
             }
+            // The replayed gestures hold no finger still (T263).
+            TouchAction::OpenCanvasMenu { .. } => {}
         }
     }
 }

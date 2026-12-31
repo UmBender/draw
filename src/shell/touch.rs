@@ -32,6 +32,9 @@ pub const DEFAULT_HOLD_DWELL_MS: u64 = 350;
 pub const DEFAULT_HOLD_RADIUS_DP: f32 = 8.0;
 /// Default minimum stroke travel in logical dp before hold-at-end recognition arms (T230, G4).
 pub const DEFAULT_HOLD_MIN_TRAVEL_DP: f32 = 12.0;
+/// Default time in milliseconds a still finger rests before the canvas menu
+/// opens (T263).
+pub const DEFAULT_MENU_HOLD_MS: u64 = 500;
 
 /// Tunable thresholds and mode flags for [`TouchRouter`] (T230, ADR-T230-1).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +64,9 @@ pub struct TouchConfig {
     pub hold_radius_dp: f32,
     /// Minimum stroke travel in logical dp required to arm hold-at-end recognition (G4).
     pub hold_min_travel_dp: f32,
+    /// Time in milliseconds one still finger rests before the canvas menu
+    /// opens (T263).
+    pub menu_hold_ms: u64,
 }
 
 impl Default for TouchConfig {
@@ -77,6 +83,7 @@ impl Default for TouchConfig {
             hold_dwell_ms: DEFAULT_HOLD_DWELL_MS,
             hold_radius_dp: DEFAULT_HOLD_RADIUS_DP,
             hold_min_travel_dp: DEFAULT_HOLD_MIN_TRAVEL_DP,
+            menu_hold_ms: DEFAULT_MENU_HOLD_MS,
         }
     }
 }
@@ -118,6 +125,11 @@ pub enum TouchAction {
         /// Logical canvas coordinates of the held stroke endpoint.
         pos: Vec2,
     },
+    /// One finger rested on the canvas: open the menu there (T263).
+    OpenCanvasMenu {
+        /// Logical position of the finger.
+        pos: Vec2,
+    },
 }
 
 /// Active stylus contact tracked by [`TouchRouter`].
@@ -141,6 +153,10 @@ struct ActiveFinger {
     start_pos: Vec2,
     pos: Vec2,
     max_travel: f32,
+    /// When the finger landed.
+    down_ms: u64,
+    /// The finger can no longer open the canvas menu (T263).
+    menu_spent: bool,
 }
 
 /// Active multi-finger cohort for 2-finger Undo / 3-finger Redo detection (G2).
@@ -269,6 +285,28 @@ impl TouchRouter {
             return None;
         }
         Some(pen.hold_since_ms.saturating_add(self.config.hold_dwell_ms))
+    }
+
+    /// When the one finger down would open the canvas menu, while it still
+    /// can (T263).
+    #[must_use]
+    pub fn menu_hold_deadline_ms(&self) -> Option<u64> {
+        todo!("T263: menu hold deadline")
+    }
+
+    /// At or after the deadline asks `can_open` once; when it agrees, cancels
+    /// a finger stroke, emits [`TouchAction::OpenCanvasMenu`], silences the
+    /// finger until it lifts and returns `true` (T263).
+    pub fn tick_menu_hold<F>(
+        &mut self,
+        now_ms: u64,
+        can_open: F,
+        out: &mut Vec<TouchAction>,
+    ) -> bool
+    where
+        F: FnOnce(Vec2) -> bool,
+    {
+        todo!("T263: menu hold at {now_ms}")
     }
 
     /// Checks whether the hold-at-end shape recognition dwell timer has matured
@@ -640,6 +678,8 @@ impl TouchRouter {
             start_pos: pos,
             pos,
             max_travel: 0.0,
+            down_ms: time_ms,
+            menu_spent: false,
         });
 
         match &mut self.tap_cohort {

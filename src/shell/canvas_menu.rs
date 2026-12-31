@@ -1,5 +1,135 @@
 //! The menu that a resting finger opens on the canvas (T263).
 
+use draw_core::machine::Effect;
+use draw_gfx::gpu::Gpu;
+use draw_sys::android::clipboard::ClipInfo;
+
+use crate::core::document::ShapeId;
+use crate::core::editor::Editor;
+use crate::core::geom::{Aabb, Vec2};
+use crate::core::input::InputEvent;
+use crate::shell::app::TabletShell;
+use crate::shell::insert_menu::PasteKind;
+use crate::shell::render_ctx::RenderCtx;
+use crate::shell::ui_shapes::Icon;
+
+/// A row of the canvas menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanvasMenuItem {
+    /// Frees the locked shape under the finger.
+    UnlockShape,
+    /// Frees the locked image under the finger.
+    UnlockImage,
+    /// Pastes with its centre at the finger.
+    Paste,
+    /// Selects everything, with the Select tool.
+    SelectAll,
+    /// Asks for an image of the photos.
+    InsertImage,
+}
+
+impl CanvasMenuItem {
+    /// The words of the row.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        todo!("T263: label of {self:?}")
+    }
+
+    /// The icon of the row.
+    #[must_use]
+    pub fn icon(self) -> Icon {
+        todo!("T263: icon of {self:?}")
+    }
+
+    /// Whether a tap on the row does something; only *Paste here* can be dim.
+    #[must_use]
+    pub fn is_enabled(self, paste: PasteKind) -> bool {
+        todo!("T263: {self:?} with {paste:?}")
+    }
+}
+
+/// The locked shape under the finger that opened the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockedShape {
+    /// The shape to free.
+    pub id: ShapeId,
+    /// Whether it is an image, for the words of the row.
+    pub image: bool,
+}
+
+/// The open canvas menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CanvasMenu {
+    /// Where the finger was, in logical pixels.
+    pub at: Vec2,
+    /// The locked shape there, if it is the topmost one.
+    pub locked: Option<LockedShape>,
+    /// What the clipboard holds, once the platform said so.
+    pub clip: Option<ClipInfo>,
+}
+
+impl CanvasMenu {
+    /// The menu for a finger at `at`, with the clipboard not yet described.
+    #[must_use]
+    pub fn open(editor: &Editor, at: Vec2) -> Self {
+        todo!("T263: menu at {at:?} over {} shapes", editor.document().len())
+    }
+
+    /// The rows, from the top.
+    #[must_use]
+    pub fn items(&self) -> Vec<CanvasMenuItem> {
+        todo!("T263: rows of {self:?}")
+    }
+}
+
+/// Where the menu and its rows are, in logical pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasMenuLayout {
+    /// The panel, padding included.
+    pub frame: Aabb,
+    /// Each row with its rectangle, from the top.
+    pub rows: Vec<(CanvasMenuItem, Aabb)>,
+}
+
+/// Places `menu` below its finger, or above when it does not fit, inside
+/// `safe`.
+#[must_use]
+pub fn layout(menu: &CanvasMenu, safe: Aabb) -> CanvasMenuLayout {
+    todo!("T263: layout of {menu:?} in {safe:?}")
+}
+
+/// Whether a finger resting at `pos` may open the menu: nothing else is open,
+/// and it is neither on the interface (`touching`) nor on a handle.
+#[must_use]
+pub fn may_open(editor: &Editor, shell: &TabletShell, pos: Vec2, touching: bool) -> bool {
+    todo!(
+        "T263: may open at {pos:?}, {touching}, {} {}",
+        editor.document().len(),
+        shell.enabled
+    )
+}
+
+/// Gives `event` to the open menu. `Some(redraw)` when the menu took it,
+/// `None` when the event goes on.
+pub fn handle(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    event: &InputEvent,
+    effects: &mut Vec<Effect>,
+) -> Option<bool> {
+    todo!(
+        "T263: {event:?} with {:?}, {} {}",
+        shell.canvas_menu,
+        editor.document().len(),
+        effects.len()
+    )
+}
+
+/// Draws the open menu over the rest of the interface.
+pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, menu: &CanvasMenu, safe: Aabb, paste: PasteKind) {
+    todo!("T263: draw {menu:?} in {safe:?} with {paste:?}")
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
