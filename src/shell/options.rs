@@ -516,6 +516,52 @@ mod tests {
         assert_eq!(b.e2e.frame, Some(PathBuf::from("/tmp/eq.ppm")));
     }
 
+    /// T233 AC-2: a PDF is never the file that `Ctrl+S` writes.
+    #[test]
+    fn pdf_argument_is_a_document_to_choose_from() {
+        assert_eq!(Options::default().pdf, None);
+        for name in ["list.pdf", "dir/List 3.PDF", "a.Pdf"] {
+            let Parsed::Run(options) = parsed(&["--tablet-ui", name, "--detach"]) else {
+                panic!("refused {name}");
+            };
+            assert_eq!(options.pdf, Some(PathBuf::from(name)));
+            assert_eq!(options.file, None);
+        }
+
+        for name in ["notes.draw", "sheet.png", "pdf", "list.pdf.draw"] {
+            let Parsed::Run(options) = parsed(&[name]) else {
+                panic!("refused {name}");
+            };
+            assert_eq!(options.pdf, None);
+            assert_eq!(options.file, Some(PathBuf::from(name)));
+        }
+
+        // The second word of `--from-md` stays the output file.
+        let Parsed::Run(options) = parsed(&["--from-md", "notes.md", "out.pdf"]) else {
+            panic!("refused --from-md");
+        };
+        assert_eq!(options.pdf, None);
+        assert_eq!(options.file, Some(PathBuf::from("out.pdf")));
+    }
+
+    #[test]
+    fn pdf_argument_refuses_background_and_recover() {
+        for (flag, args) in [
+            (
+                "--background",
+                &["--background", "sheet.png", "list.pdf"][..],
+            ),
+            ("--background", &["list.PDF", "--background=sheet.png"]),
+            ("--recover", &["list.pdf", "--recover"]),
+            ("--recover", &["--recover", "prev", "list.pdf"]),
+        ] {
+            let Parsed::Refused(text) = parsed(args) else {
+                panic!("accepted {args:?}");
+            };
+            assert!(text.contains(flag) && text.contains("PDF"), "{text}");
+        }
+    }
+
     #[test]
     fn options_parse_accepts_background_flag_and_equals_form() {
         assert_eq!(Options::default().background, None);

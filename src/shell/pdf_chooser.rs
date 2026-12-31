@@ -1683,6 +1683,54 @@ mod tests {
         }
     }
 
+    /// T233 AC-2: the desktop interface has no store and no tablet interface.
+    #[test]
+    fn pdf_pages_go_to_the_open_drawing_without_a_store() {
+        // Arrange: a blank drawing, as after `draw file.pdf`.
+        let mut rig = Rig::new("no-store");
+        rig.shell = TabletShell::new(false);
+        rig.editor = Editor::new();
+        rig.editor.handle(InputEvent::Resize { size: VIEW });
+        rig.choosing(PdfEntry::Received, 2);
+
+        // Act: the chooser takes the tap with the tablet interface off.
+        let found = layout(rig.chooser(), VIEW, rig.shell.insets);
+        rig.tap(found.confirm.center());
+        assert_eq!(rig.shell.pdf_answer, Some(ChooserRequest::Confirm));
+        rig.desk.step(
+            &mut rig.platform,
+            &mut rig.shell,
+            None,
+            &mut rig.editor,
+            None,
+            Instant::now(),
+        );
+
+        // Assert
+        assert!(matches!(rig.shell.pdf, PdfFlow::Importing(_)));
+        assert_eq!(rig.text().1, Message::pdf_progress(1, 2).text);
+        rig.arrive(1);
+        rig.arrive(2);
+        assert_eq!(sources(&rig.editor), [1, 2]);
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        let expected = (MessageKind::Done, "Pages added: 2".to_owned());
+        assert_eq!(rig.text(), expected);
+        assert_eq!(rig.editor.document().len(), 0, "a tap drew on the canvas");
+    }
+
+    /// T233 AC-2: a PDF that cannot start says why and leaves no flow.
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn pdf_path_without_the_feature_is_a_message() {
+        let mut rig = Rig::new("no-feature");
+        rig.shell = TabletShell::new(false);
+        let path = rig.files.join("Lista.pdf");
+        rig.desk.open_path(&mut rig.shell, &path, Instant::now());
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        let expected = format!("Could not open the PDF: {}", PdfError::Unsupported);
+        assert_eq!(rig.text(), (MessageKind::Failed, expected));
+    }
+
     #[test]
     fn pages_go_after_the_current_page() {
         // Act, Assert: the page with a shape stays, the PDF comes after it.

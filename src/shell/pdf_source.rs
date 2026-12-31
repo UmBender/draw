@@ -444,6 +444,28 @@ mod tests {
         assert!(!nowhere.is_working());
     }
 
+    /// T233 AC-3: a default build reads no PDF, and the folder never stands in
+    /// for a file that was named.
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn pdf_file_without_the_feature_is_unsupported() {
+        // Arrange
+        let files = TempFiles::new("no-feature");
+        files.stand_in(&[("01.png", png(200, 200))]);
+        let path = files.0.join("Lista.pdf");
+        fs::write(&path, b"%PDF-1.4\n").unwrap_or_else(|err| panic!("{err}"));
+        let mut platform = PdfPlatform::default();
+
+        for folder in [None, Some(files.0.as_path())] {
+            // Act, Assert
+            let mut source = PdfSource::new(folder);
+            assert_eq!(source.open_path(&path), Err(PdfError::Unsupported));
+            assert!(!source.is_working());
+            assert_eq!(source.poll(&mut platform), None);
+            assert_eq!(source.open(&mut platform).is_ok(), folder.is_some());
+        }
+    }
+
     /// T253 AC-6: the folder is only for a platform that has no PDF.
     #[test]
     fn platform_goes_before_the_folder() {

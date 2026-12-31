@@ -440,6 +440,42 @@ mod tests {
         assert_eq!(save_target(&Opened::Missing, Some(path)), None);
     }
 
+    /// T233 AC-2: a default build says that it cannot open a PDF.
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn pdf_without_the_feature_is_refused() {
+        assert!(is_pdf_path(Path::new("dir/List 3.PDF")));
+        assert!(!is_pdf_path(Path::new("list.pdf.draw")));
+        assert!(!is_pdf_path(Path::new("pdf")));
+
+        let path = temp_dir("pdf-off").join("list.pdf");
+        std::fs::write(&path, b"%PDF-1.4\n").unwrap_or_else(|err| panic!("{err}"));
+        let expected = format!(
+            "{} not opened: this build of draw cannot open PDF files",
+            path.display()
+        );
+        assert_eq!(check_pdf(&path), Err(expected));
+    }
+
+    /// T233 AC-2: with the feature, only a file that cannot be read is refused.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn pdf_with_the_feature_is_checked() {
+        assert!(is_pdf_path(Path::new("dir/List 3.PDF")));
+        assert!(!is_pdf_path(Path::new("list.pdf.draw")));
+
+        let dir = temp_dir("pdf-on");
+        let path = dir.join("list.pdf");
+        std::fs::write(&path, b"%PDF-1.4\n").unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(check_pdf(&path), Ok(()));
+
+        let missing = dir.join("missing.pdf");
+        let text = check_pdf(&missing).err().unwrap_or_default();
+        let start = format!("{} not opened: ", missing.display());
+        assert!(text.starts_with(&start), "{text}");
+        assert!(!missing.exists());
+    }
+
     #[test]
     fn open_png_argument_refuses_missing_or_corrupt_png() {
         // Arrange

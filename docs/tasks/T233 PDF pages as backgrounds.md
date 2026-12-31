@@ -40,7 +40,7 @@ Decisions: [[ADR-T233-1 PDFium draws the PDF pages of the desktop behind a featu
   - A build without the feature says `<path> not opened: this build of draw cannot open PDF files` on the terminal and in the log, and starts blank. With `--detach` it says so and ends with code 1, as for other bad files.
   - Without a store (desktop interface) the pages go to the open drawing; with one, to a new drawing as in T254. The chooser and its messages are drawn and take input with the tablet interface off.
 
-  *Tests:* `shell::options::tests::pdf_argument_is_a_document_to_choose_from`, `shell::options::tests::pdf_argument_refuses_background_and_recover`, `shell::file::tests::pdf_without_the_feature_is_refused` (default build), `shell::file::tests::pdf_with_the_feature_is_checked` (feature), `shell::pdf_chooser::tests::pdf_pages_go_to_the_open_drawing_without_a_store`, `shell::app::tests::pdf_argument_keeps_the_save_target_empty`
+  *Tests:* `shell::options::tests::pdf_argument_is_a_document_to_choose_from`, `shell::options::tests::pdf_argument_refuses_background_and_recover`, `shell::file::tests::pdf_without_the_feature_is_refused` (default build), `shell::file::tests::pdf_with_the_feature_is_checked` (feature), `shell::pdf_chooser::tests::pdf_pages_go_to_the_open_drawing_without_a_store`, `shell::pdf_chooser::tests::pdf_path_without_the_feature_is_a_message` (default build), `shell::app::tests::pdf_argument_keeps_the_save_target_empty`, `shell::app::tests::pdf_chooser_and_messages_show_without_the_tablet_interface`, `shell::app::tests::pdf_message_takes_the_press_without_the_tablet_interface`
 - **AC-3** — **Pages.** The pages come through `PdfSource` with the sizes and the order of ADR-T253-1, rendered on a worker thread: previews 240 wide, pages at 200 dpi, large pages before previews that wait, on white. `Opened` has the file name of the PDF. Closing removes the folder of the document and leaves the PDF as it was.
   *Tests:* `shell::pdfium::tests::pages_come_as_png_at_the_asked_size`, `shell::pdf_source::tests::pdf_file_without_the_feature_is_unsupported` (default build)
 - **AC-4** — **Library.** `library_candidates` gives the full path beside the executable and then the bare name. When none loads, the opening fails with `missing_library_text()`, which names the library file, and a later opening with the right place works.
@@ -89,7 +89,10 @@ Other files:
 - `options.rs`: `pub pdf: Option<PathBuf>` in `Options`.
 - `pdf_source.rs`: `pub fn open_path(&mut self, path: &Path) -> Result<PdfId, PdfError>`, `Unsupported` without the feature, `Busy` while a document is open. It serves the file through the `requests` that exist; `request_page`, `poll`, `close` and `is_working` cover it, also with no stand-in folder. With the feature, `pub fn with_library(self, candidates: Vec<PathBuf>) -> Self` replaces the places to look in, for tests; the default is `library_candidates` of the folder of `current_exe`.
 - `pdf_chooser.rs`: `pub fn open_path(&mut self, shell: &mut TabletShell, path: &Path, now: Instant)` in `PdfDesk`, which starts `PdfFlow::Opening(doc, PdfEntry::Received)` or says `Could not open the PDF: <error>`. `confirm` uses `PdfTarget::ThisDrawing` when `store` is `None`.
-- `app.rs`: `StartupInputs` gets `pdf`; a PDF counts as a file in the test for the last drawing. `run` calls `check_pdf`, reports its error, or calls `PdfDesk::open_path` once before the first turn.
+- `app.rs`: `StartupInputs` gets `pdf`; a PDF counts as a file in the test for the last drawing. `run` calls `check_pdf`, reports its error, or calls `PdfDesk::open_path` once before the first turn. With the tablet interface off:
+  - `TabletShell` gets `pub fn say_pdf(&mut self, message: Message, now: Instant)`, which shows the message always. Every `shell.say` of `pdf_chooser.rs`, `fail` included, becomes `say_pdf`. `say` keeps doing nothing on the desktop (`desktop_shows_no_message`).
+  - `draw_overlay`: while `PdfFlow::Choosing`, only `pdf_chooser::draw`, no toolbar and no palette; then the message, if there is one, with the code of `draw_tablet_chrome`.
+  - `dispatch_with_shell`: before `dispatch`, a left press goes to `tap_message`, then every event but `Resize` goes to an open chooser, with the code the tablet interface has.
 - `main.rs`: `--detach` checks `options.pdf` with `check_pdf`; the usage line of `--help` reads `[FILE.draw | IMAGE.png | FILE.pdf]`.
 
 ## Out of scope
@@ -103,7 +106,7 @@ Other files:
 - `src/shell/pdf_source.rs`, `src/shell/pdf_chooser.rs`
 - `src/shell/options.rs`, `src/shell/file.rs`, `src/main.rs`, `src/shell/app.rs` (wiring)
 - `Cargo.toml`, `Cargo.lock`
-- `tests/deps.rs`, `tests/ci.rs`
+- `tests/deps.rs`, `tests/ci.rs`, `tests/android.rs` (the `pdf` feature line)
 - `scripts/check.sh`, `scripts/check.ps1`, `scripts/pdfium.sh` (new), `.github/workflows/ci.yml`
 - `docs/features/PDF lists.md`
 - the ADR this task writes
@@ -111,7 +114,7 @@ Other files:
 ## Subtasks (one commit each)
 
 - [x] spec — `docs(T233): …`
-- [ ] tests — `test(T233): …`
+- [x] tests — `test(T233): …`
 - [ ] models — `feat(T233): …`
 - [ ] behaviour — `feat(T233): …`
 - [ ] quality — `chore(T233): …`
@@ -129,4 +132,8 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-31 — UNATTENDED CHOICE: `draw file.pdf` is the only way in, the feature is off, the packages do not ship the library, and one worker thread owns it (defaults of the plan).
 - 2026-12-31 — UNATTENDED CHOICE: without a drawing store the pages go to the open drawing, because `new_drawing` in `pdf_chooser.rs` refuses to work without one.
 - 2026-12-31 — UNATTENDED CHOICE: a PDF with `--recover` or `--background` is refused; the page images live in the temporary folder.
+- 2026-12-31 — Tests step, not committed yet. Written, never compiled: `pdfium.rs`, `pdf_source.rs`, `pdf_chooser.rs`, `options.rs`, `file.rs`. Left: the module line in `mod.rs`; `app.rs` (`pdf_argument_keeps_the_save_target_empty` through `open_drawing`, also with a `last-drawing` in the state folder; a test of `draw_overlay` that the chooser and the messages show with the tablet interface off: today only `draw_tablet_chrome` draws them); `deps.rs`; `ci.rs` (`GATES` is fmt, clippy x3, test x2, doc, test; the literal lists and `steps[3]` move too).
 - 2026-12-31 — For the tests step: `GATES` in `tests/ci.rs` and `runtime_allowed` in `tests/deps.rs` change with AC-6 and AC-1. Tests that draw with the library use `target/pdfium/`. Not checked yet: that the frame draws the chooser and the messages with the tablet interface off (`app.rs`, near `pdf_chooser::draw`), and the function names of `pdfium-render`, whose source could not be read with the allowed commands.
+- 2026-12-31 — Tests step done; it replaces what the two lines above call left. The default build of the library tests fails only for the names of *Types and signatures*. Never compiled: `pdfium.rs` and `pdf_with_the_feature_is_checked`, which need the crate. Not run: `tests/ci.rs`, `tests/deps.rs`, `tests/android.rs`.
+- 2026-12-31 — Existing tests changed on purpose: `GATES` and the step lists of `tests/ci.rs` (two more gates), `runtime_allowed` of `tests/deps.rs`, and `cargo_toml_declares_pdf_feature_off_by_default` of `tests/android.rs`, which pinned `pdf = []`.
+- 2026-12-31 — UNATTENDED CHOICE: `TabletShell::say` stays silent on the desktop, so the messages of a PDF have their own `say_pdf`.

@@ -603,9 +603,12 @@ const FAKE_SYSTEMCTL: &str = r#"#!/usr/bin/env bash
 "#;
 
 /// The `cargo` subcommands of `check.sh --fuzz`, in order: the second
-/// `clippy` is the Windows one (T187).
+/// `clippy` is the Windows one (T187), the third and the second `test` are
+/// those of the `pdf` feature (T233).
 #[cfg(target_os = "linux")]
-const GATES: [&str; 6] = ["fmt", "clippy", "clippy", "test", "doc", "test"];
+const GATES: [&str; 8] = [
+    "fmt", "clippy", "clippy", "clippy", "test", "test", "doc", "test",
+];
 
 /// A sysroot for the fake `rustc`, with the Windows target's library
 /// directory when `windows` (T187).
@@ -760,7 +763,7 @@ fn check_sh_says_how_to_install_the_windows_target() {
     assert_eq!(run.code, Some(0), "{}", run.output);
     assert_eq!(
         subcommands(&run),
-        ["fmt", "clippy", "test", "doc", "test"],
+        ["fmt", "clippy", "clippy", "test", "test", "doc", "test"],
         "{:?}",
         run.steps
     );
@@ -796,9 +799,12 @@ fn gates_stop_when_the_tests_fail() {
 
     // Assert
     assert_ne!(run.code, Some(0), "{}", run.output);
-    assert_eq!(subcommands(&run), ["fmt", "clippy", "clippy", "test"]);
+    assert_eq!(
+        subcommands(&run),
+        ["fmt", "clippy", "clippy", "clippy", "test"]
+    );
     assert!(
-        arguments(&run.steps[3]).contains("--no-fail-fast"),
+        arguments(&run.steps[4]).contains("--no-fail-fast"),
         "{:?}",
         run.steps
     );
@@ -813,7 +819,10 @@ fn gates_stop_when_the_compile_fail_tests_fail() {
     // Assert
     assert_ne!(run.code, Some(0), "{}", run.output);
     assert!(run.output.contains("==> compile-fail"), "{}", run.output);
-    assert_eq!(subcommands(&run), ["fmt", "clippy", "clippy", "test"]);
+    assert_eq!(
+        subcommands(&run),
+        ["fmt", "clippy", "clippy", "clippy", "test", "test"]
+    );
 }
 
 #[test]
@@ -1309,6 +1318,86 @@ fn ci_windows_gates_have_a_time_limit() {
     // Assert
     assert_eq!(values(&step, "timeout-minutes"), ["20"], "{step:?}");
     assert_eq!(values(&windows, "timeout-minutes").first(), Some(&"60"));
+}
+
+/// T233 AC-6: both check scripts lint and test the `pdf` feature, each right
+/// after its plain gate, and both CI jobs get the library before the gates.
+#[test]
+fn pdf_feature_is_in_the_gates() {
+    // Arrange
+    let sh = sh_gates(&read("scripts/check.sh"));
+    let ps1 = ps1_gates(&read("scripts/check.ps1"));
+    let ci = read(CI);
+
+    for (gates, clippy) in [(&sh, "clippy-windows"), (&ps1, "clippy")] {
+        for (before, name, command) in [
+            (
+                clippy,
+                "clippy-pdf",
+                "cargo clippy -p draw --features pdf --all-targets -- -D warnings",
+            ),
+            (
+                "tests",
+                "tests-pdf",
+                "cargo test -p draw --features pdf --lib -- pdf",
+            ),
+        ] {
+            // Act
+            let at = gates.iter().position(|gate| gate.name == name);
+
+            // Assert
+            let at = at.unwrap_or_else(|| panic!("no {name}: {gates:?}"));
+            assert_eq!(gates[at].command, command);
+            assert!(gates[at].env.is_empty(), "{:?}", gates[at]);
+            assert_eq!(gates[at - 1].name, before);
+        }
+    }
+    for (name, check) in [
+        ("gates", "scripts/check.sh"),
+        ("windows", "./scripts/check.ps1"),
+    ] {
+        let steps = job(&ci, name);
+        let runs = values(&steps, "run");
+        let place = |wanted: &str| runs.iter().position(|run| *run == wanted);
+        let library = place("bash scripts/pdfium.sh");
+        assert!(library.is_some() && library < place(check), "{runs:?}");
+    }
+}
+
+/// T233 AC-6: `pdfium.sh` takes the pinned archive of its system and checks
+/// it before it unpacks it.
+#[test]
+fn pdfium_script_checks_the_sha256() {
+    // Arrange, Act
+    let script = read("scripts/pdfium.sh");
+    let code: Vec<&str> = script
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    let first = |wanted: &str| code.iter().position(|line| line.contains(wanted));
+
+    // Assert
+    assert!(script.starts_with("#!/usr/bin/env bash\n"));
+    for wanted in [
+        "set -euo pipefail",
+        "https://github.com/bblanchon/pdfium-binaries/releases/download/",
+        "chromium/8244",
+        "pdfium-linux-x64.tgz",
+        "ad5d71bf468039425f6022ddcb1e4e30059dba4f5b72c65a22cd1f9b4d9aff44",
+        "pdfium-win-x64.tgz",
+        "10b05c6add7e0cdc5d675321b794215356c3ec48bff410c673d62a83538b798b",
+        "libpdfium.so",
+        "pdfium.dll",
+        "target/pdfium",
+    ] {
+        assert!(first(wanted).is_some(), "{wanted} missing");
+    }
+    let (download, check, unpack) = (first("curl "), first("sha256sum"), first("tar "));
+    assert!(
+        download.is_some() && download < check && check < unpack,
+        "curl {download:?}, sha256sum {check:?}, tar {unpack:?}"
+    );
 }
 
 /// T187 AC-6: `check.ps1` runs the gates of `check.sh`, in the same order,

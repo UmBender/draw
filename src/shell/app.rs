@@ -6946,6 +6946,125 @@ mod tests {
         assert_eq!(loaded, Some(editor));
     }
 
+    // T233: `draw file.pdf`.
+
+    /// T233 AC-2: `Ctrl+S` never writes over the PDF, and a PDF counts as
+    /// something to open instead of the last drawing.
+    #[test]
+    fn pdf_argument_keeps_the_save_target_empty() {
+        // Arrange: an empty file is the last drawing.
+        let state =
+            std::env::temp_dir().join(format!("draw-app-pdf-argument-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap_or_else(|err| panic!("{err}"));
+        let last = state.join("last.draw");
+        let pointer = state.join(crate::shell::drawing_store::LAST_FILE);
+        for (path, text) in [
+            (&last, String::new()),
+            (&pointer, last.display().to_string()),
+        ] {
+            std::fs::write(path, text).unwrap_or_else(|err| panic!("{err}"));
+        }
+        let start = |pdf: Option<PathBuf>, tablet_ui: bool| {
+            let options = Options {
+                pdf,
+                ..Options::default()
+            };
+            let mut editor = Editor::new();
+            let inputs = StartupInputs::of(&options);
+            let (save_path, store) = open_drawing(&mut editor, inputs, tablet_ui, Some(&state));
+            assert_eq!(editor.document().len(), 0);
+            let open = store.map(|store| store.path().map(Path::to_path_buf));
+            (save_path, open)
+        };
+        let pdf = Some(state.join("Lista.pdf"));
+
+        // Act, Assert: the tablet interface opens the last drawing only
+        // without a PDF.
+        assert_eq!(start(None, true), (None, Some(Some(last))));
+        assert_eq!(start(pdf.clone(), true), (None, Some(None)));
+        assert_eq!(start(pdf, false), (None, None));
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// T233 AC-2: the desktop interface draws the chooser alone, as the
+    /// tablet interface does, and the messages of a PDF.
+    #[test]
+    fn pdf_chooser_and_messages_show_without_the_tablet_interface() {
+        use crate::shell::recording::RecordingGpu;
+        use draw_sys::android::pdf::{PdfInfo, PdfPageSize, PdfRequests};
+
+        // Arrange
+        let size = Vec2::new(1000.0, 700.0);
+        let drawn = |shell: &TabletShell| {
+            let mut ctx = RenderCtx::new(RecordingGpu::new());
+            ctx.sync_window(WindowMetrics {
+                width: size.x,
+                height: size.y,
+                scale: 1.0,
+            });
+            let mut editor = Editor::new();
+            editor.handle(InputEvent::Resize { size });
+            let mut frame = CachedFrame::new(1, false);
+            let _ = frame.present(&mut ctx, &editor, size, 1.0, true, &[], shell);
+            ctx.gpu_mut().take_calls()
+        };
+        let doc = must(PdfRequests::new().begin_open().ok(), "document");
+        let choosing = |enabled: bool| {
+            let page = PdfPageSize {
+                width: 595.0,
+                height: 842.0,
+            };
+            let info = PdfInfo {
+                name: "Lista.pdf".to_owned(),
+                pages: vec![page; 2],
+            };
+            let mut shell = TabletShell::new(enabled);
+            let chooser = pdf_chooser::PdfChooser::new(doc, info, PdfEntry::Received);
+            shell.pdf = PdfFlow::Choosing(chooser);
+            shell
+        };
+        let blank = drawn(&TabletShell::new(false));
+
+        // Act, Assert: the chooser.
+        let desktop = drawn(&choosing(false));
+        assert!(desktop != blank, "the chooser is not drawn");
+        assert!(desktop == drawn(&choosing(true)), "not only the chooser");
+
+        // Act, Assert: a message.
+        let mut shell = TabletShell::new(false);
+        shell.say_pdf(Message::done("Pages added: 2"), Instant::now());
+        assert!(drawn(&shell) != blank, "the message is not drawn");
+    }
+
+    /// T233 AC-2: the button of a PDF message works in the desktop interface.
+    #[test]
+    fn pdf_message_takes_the_press_without_the_tablet_interface() {
+        // Arrange
+        let mut rig = ImeRig::new(false);
+        let requests = draw_sys::android::pdf::PdfRequests::new().begin_open();
+        let doc = must(requests.ok(), "document");
+        let shell = &mut rig.state.tablet_shell;
+        shell.pdf = PdfFlow::Importing(pdf_chooser::PdfImport {
+            doc,
+            name: "Lista".to_owned(),
+            pages: vec![0, 1],
+            done: 0,
+            failed: Vec::new(),
+            next_at: 0,
+        });
+        shell.say_pdf(Message::pdf_progress(1, 2), Instant::now());
+
+        // Act
+        let (button, _) = message_spots(&rig);
+        tap_at(&mut rig, button);
+
+        // Assert
+        assert_eq!(rig.state.tablet_shell.pdf, PdfFlow::Idle);
+        assert_eq!(rig.state.tablet_shell.pdf_closing, Some(doc));
+        assert_eq!(rig.editor.document().len(), 0);
+    }
+
     // T230: Android touch/pen overlay and dispatch.
 
     #[test]

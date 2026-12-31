@@ -35,6 +35,8 @@ pub mod pages_panel;
 pub mod paths;
 pub mod pdf_chooser;
 pub mod pdf_source;
+#[cfg(feature = "pdf")]
+pub mod pdfium;
 #[cfg(any(target_os = "linux", windows))]
 pub mod preflight;
 pub mod recording;
