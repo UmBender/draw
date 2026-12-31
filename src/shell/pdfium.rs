@@ -246,14 +246,11 @@ fn load(
     })?;
     let pages: Vec<PdfPageSize> = (0..pdf.pages().len())
         .map(|index| {
-            let size = pdf
+            let (width, height) = pdf
                 .pages()
                 .get(index)
                 .map_or((0.0, 0.0), |page| (page.width().value, page.height().value));
-            PdfPageSize {
-                width: size.0,
-                height: size.1,
-            }
+            PdfPageSize { width, height }
         })
         .collect();
     if pages.is_empty() {
