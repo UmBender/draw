@@ -51,7 +51,8 @@ impl IncomingDesk {
         files_dir: Option<&Path>,
         now: Instant,
     ) -> bool {
-        if is_held(shell, editor) {
+        // The page that a session waits for is not given up for a file (T232).
+        if is_held(shell, editor) || matches!(shell.pdf, PdfFlow::Lending(..)) {
             return false;
         }
         // An image that was read goes before the next file.
@@ -121,7 +122,7 @@ impl IncomingDesk {
 }
 
 /// Whether a file has to wait: a gesture or a PDF import is not finished.
-fn is_held(shell: &TabletShell, editor: &Editor) -> bool {
+pub(super) fn is_held(shell: &TabletShell, editor: &Editor) -> bool {
     editor.active_gesture().is_some()
         || shell.ui.dragging_grip
         || shell.crop.as_ref().is_some_and(CropEdit::is_dragging)
@@ -130,7 +131,7 @@ fn is_held(shell: &TabletShell, editor: &Editor) -> bool {
 
 /// Closes what is open over the canvas. The text that is being edited stays:
 /// [`DrawingStore::save_open`] finishes it.
-fn close_layers<P: Platform>(
+pub(super) fn close_layers<P: Platform>(
     platform: &mut P,
     pdf: &mut PdfDesk,
     shell: &mut TabletShell,

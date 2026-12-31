@@ -239,6 +239,7 @@ pub struct JavaActivity {
     pick_image: *mut c_void,
     open_pdf_file: *mut c_void,
     convert_image: *mut c_void,
+    write_address: *mut c_void,
     clip_info: *mut c_void,
     clip_text: *mut c_void,
     set_clip_text: *mut c_void,
@@ -282,6 +283,7 @@ impl JavaActivity {
             pick_image: null_mut(),
             open_pdf_file: null_mut(),
             convert_image: null_mut(),
+            write_address: null_mut(),
             clip_info: null_mut(),
             clip_text: null_mut(),
             set_clip_text: null_mut(),
@@ -300,6 +302,7 @@ impl JavaActivity {
         let file_and_name = c"(JLjava/lang/String;Ljava/lang/String;)V";
         java.open_pdf_file = java.method(c"openPdfFile", file_and_name)?;
         java.convert_image = java.method(c"convertImage", file_and_name)?;
+        java.write_address = java.method(c"writeAddress", file_and_name)?;
         java.clip_info = java.method(c"clipInfo", c"()Ljava/lang/String;")?;
         java.clip_text = java.method(c"clipText", c"()Ljava/lang/String;")?;
         java.set_clip_text = java.method(c"setClipText", c"(Ljava/lang/String;)V")?;
@@ -513,6 +516,14 @@ impl JavaActivity {
     #[must_use]
     pub fn convert_image(&self, id: u64, folder: &str, name: &str) -> bool {
         self.call_with_file(self.convert_image, id, folder, name)
+    }
+
+    /// Asks the activity to copy the file `from` to the address `to` of
+    /// another app. Returns whether it accepted; the result comes later
+    /// through `nativeSessionWritten`.
+    #[must_use]
+    pub fn write_address(&self, id: u64, from: &str, to: &str) -> bool {
+        self.call_with_file(self.write_address, id, from, to)
     }
 
     /// Asks the activity for an image of the source `source`, to be written in

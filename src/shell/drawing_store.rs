@@ -69,6 +69,8 @@ pub struct DrawingStore {
     failure: Option<String>,
     /// How many writes failed since the start.
     failed_writes: u32,
+    /// How many drawings were opened since the start.
+    opened: u64,
 }
 
 impl DrawingStore {
@@ -96,6 +98,7 @@ impl DrawingStore {
             writer: None,
             failure: None,
             failed_writes: 0,
+            opened: 0,
         }
     }
 
@@ -220,6 +223,13 @@ impl DrawingStore {
         self.path.as_deref()
     }
 
+    /// Goes up each time another drawing is opened, and not when the open one
+    /// gets a file or another name (T232).
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        self.opened
+    }
+
     /// Why the last write failed, until one succeeds.
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
@@ -325,6 +335,7 @@ impl DrawingStore {
             }
         };
         editor.apply_file(file);
+        self.opened += 1;
         self.path = to.map(Path::to_path_buf);
         self.seen_revision = Some(editor.document_revision());
         self.due = None;
@@ -1684,6 +1695,31 @@ mod tests {
         draw_line(&mut ed);
         store.flush(&ed);
         assert_eq!(fs::read_to_string(&empty)?, text(&ed));
+        Ok(())
+    }
+
+    /// T232 AC-1: tells another drawing from another name of the same one.
+    #[test]
+    fn opened_counts_each_drawing_and_no_rename() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("opened")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let first = store.opened();
+
+        // Act, Assert: the same drawing, whatever its name.
+        assert_eq!(store.switch(&mut ed, Some(&a)), Ok(()));
+        assert_eq!(store.rename_open(&ed, "Other"), Ok(()));
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(store.opened(), first);
+
+        // Act, Assert: a drawing that does not open leaves this one open.
+        assert!(store.switch(&mut ed, Some(&a)).is_err());
+        assert_eq!(store.opened(), first);
+
+        // Act, Assert
+        assert_eq!(store.switch(&mut ed, None), Ok(()));
+        assert!(store.opened() > first);
         Ok(())
     }
 

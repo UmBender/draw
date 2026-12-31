@@ -326,6 +326,8 @@ pub enum PdfFlow {
     Choosing(PdfChooser),
     /// The pages are being added.
     Importing(PdfImport),
+    /// One page, from 0, is on its way to the session (T232).
+    Lending(PdfId, usize),
 }
 
 impl PdfFlow {
@@ -333,7 +335,7 @@ impl PdfFlow {
     pub fn stop(&mut self) -> Option<PdfId> {
         match std::mem::take(self) {
             Self::Idle => None,
-            Self::Opening(doc, _) => Some(doc),
+            Self::Opening(doc, _) | Self::Lending(doc, _) => Some(doc),
             Self::Choosing(chooser) => Some(chooser.doc),
             Self::Importing(import) => Some(import.doc),
         }
@@ -531,6 +533,10 @@ pub struct PdfDesk {
     waiting: VecDeque<(PdfId, usize, Option<BackgroundImage>)>,
     /// Said when the import ends: not all chosen pages fit.
     cut: Option<String>,
+    /// The page that the session asked for, or why there is none.
+    lent: Option<Result<BackgroundImage, String>>,
+    /// The name of the PDF that is lent.
+    lent_name: String,
 }
 
 impl PdfDesk {
@@ -544,6 +550,8 @@ impl PdfDesk {
             pending: 0,
             waiting: VecDeque::new(),
             cut: None,
+            lent: None,
+            lent_name: String::new(),
         }
     }
 
@@ -583,9 +591,11 @@ impl PdfDesk {
             None => {}
         }
         while let Some(event) = self.source.poll(platform) {
-            changed |= self.take_event(platform, shell, event, now);
+            changed |= self.take_lending_event(platform, shell, &event)
+                || self.take_event(platform, shell, event, now);
         }
         changed |= self.take_done(shell);
+        self.place_lent(platform, shell);
         changed |= self.place_waiting(platform, shell, editor, now);
         // The progress goes away with the import, however it ended.
         let stale = shell
@@ -613,6 +623,98 @@ impl PdfDesk {
             Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
             Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
         }
+    }
+
+    /// Reads page `page` (from 0) of `file` for the session, with no chooser
+    /// and no previews. It arrives in [`PdfDesk::take_lent`], and the document
+    /// is closed then (T232).
+    ///
+    /// # Errors
+    /// The reason the opening did not start.
+    pub fn lend<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        file: &IncomingFile,
+        page: usize,
+    ) -> Result<(), PdfError> {
+        self.stop(platform, shell);
+        self.lent = None;
+        let doc = platform.open_pdf_file(file)?;
+        shell.pdf = PdfFlow::Lending(doc, page);
+        Ok(())
+    }
+
+    /// Ends [`PdfFlow::Lending`] with `lent`, and closes the document.
+    fn end_lending<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        lent: Result<BackgroundImage, String>,
+    ) {
+        self.lent = Some(lent);
+        if let Some(doc) = shell.pdf.stop() {
+            self.close(platform, doc);
+        }
+    }
+
+    /// Takes what happened to the PDF of the session; `false` when `event` is
+    /// not about it.
+    fn take_lending_event<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        event: &PdfEvent,
+    ) -> bool {
+        let PdfFlow::Lending(lending, page) = shell.pdf else {
+            return false;
+        };
+        let failure = match event {
+            PdfEvent::Opened { doc, info } if *doc == lending => {
+                self.lent_name.clone_from(&info.name);
+                let request = PdfPageRequest {
+                    doc: lending,
+                    page,
+                    scale: PdfScale::Page,
+                };
+                if page >= info.pages.len() {
+                    format!("it has no page {}", page + 1)
+                } else if let Err(error) = self.source.request_page(platform, request) {
+                    error.to_string()
+                } else {
+                    return true;
+                }
+            }
+            PdfEvent::OpenCancelled { doc } if *doc == lending => "it was closed".to_owned(),
+            PdfEvent::OpenFailed { doc, failure } if *doc == lending => failure.to_string(),
+            PdfEvent::Opened { .. }
+            | PdfEvent::OpenCancelled { .. }
+            | PdfEvent::OpenFailed { .. }
+            | PdfEvent::PageReady { .. }
+            | PdfEvent::PageFailed { .. } => return false,
+        };
+        self.end_lending(platform, shell, Err(failure));
+        true
+    }
+
+    /// Hands over the page of the session when it was read.
+    fn place_lent<P: Platform>(&mut self, platform: &mut P, shell: &mut TabletShell) {
+        let PdfFlow::Lending(lending, page) = shell.pdf else {
+            return;
+        };
+        while let Some((doc, _, image)) = self.waiting.pop_front() {
+            if doc == lending {
+                let lent = image.ok_or_else(|| format!("page {} cannot be read", page + 1));
+                self.end_lending(platform, shell, lent);
+                return;
+            }
+        }
+    }
+
+    /// Takes the page that [`PdfDesk::lend`] asked for, once, or why it could
+    /// not be had.
+    pub fn take_lent(&mut self) -> Option<Result<BackgroundImage, String>> {
+        self.lent.take()
     }
 
     /// Ends the flow and forgets what the shell asked of it (T264).
@@ -752,6 +854,9 @@ impl PdfDesk {
             (PdfFlow::Choosing(chooser), PdfScale::Preview) if chooser.doc == doc => String::new(),
             (PdfFlow::Importing(import), PdfScale::Page) if import.doc == doc => {
                 import.name.clone()
+            }
+            (PdfFlow::Lending(lending, _), PdfScale::Page) if *lending == doc => {
+                self.lent_name.clone()
             }
             _ => return,
         };

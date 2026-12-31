@@ -9,6 +9,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use draw_sys::android::session::{self, Address, Question, SessionMessage, SessionStep};
+
 use crate::shell::app::DEFAULT_MSAA_SAMPLES;
 use crate::shell::autosave::Launch;
 use crate::shell::backend::Backend;
@@ -108,6 +110,9 @@ pub struct Options {
     /// Whether to enable the adaptive tablet touch interface (`--tablet-ui`,
     /// T231, ADR-T231-1).
     pub tablet_ui: bool,
+    /// The study session to start (`--session`, `--session-document`,
+    /// `--question`, `--session-picture`, ADR-T232-1).
+    pub session: Option<SessionMessage>,
 }
 
 impl Default for Options {
@@ -131,6 +136,7 @@ impl Default for Options {
             background: None,
             detach: false,
             tablet_ui: false,
+            session: None,
         }
     }
 }
@@ -256,6 +262,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
     // What `--recover` and the file argument read: the words that are
     // neither a flag nor a flag's value.
     let mut rest: Vec<OsString> = Vec::new();
+    let mut session = SessionFlags::default();
     let mut words = args.iter().peekable();
     while let Some(arg) = words.next() {
         let text = arg.to_string_lossy();
@@ -275,27 +282,16 @@ fn read(args: &[OsString]) -> Result<Options, String> {
             None => (flag, None),
         };
         match name {
-            "frame-times" | "skip-preflight" => {
+            "frame-times" | "skip-preflight" | "detach" | "tablet-ui" => {
                 if inline.is_some() {
                     return Err(format!("`--{name}` takes no value"));
                 }
-                if name == "frame-times" {
-                    options.frame_times = true;
-                } else {
-                    options.skip_preflight = true;
+                match name {
+                    "frame-times" => options.frame_times = true,
+                    "skip-preflight" => options.skip_preflight = true,
+                    "detach" => options.detach = true,
+                    _ => options.tablet_ui = true,
                 }
-            }
-            "detach" => {
-                if inline.is_some() {
-                    return Err("`--detach` takes no value".to_owned());
-                }
-                options.detach = true;
-            }
-            "tablet-ui" => {
-                if inline.is_some() {
-                    return Err("`--tablet-ui` takes no value".to_owned());
-                }
-                options.tablet_ui = true;
             }
             "recover" => {
                 rest.push(OsString::from("--recover"));
@@ -330,6 +326,12 @@ fn read(args: &[OsString]) -> Result<Options, String> {
                     .ok_or_else(|| format!("`--{name}` needs a value"))?;
                 apply(&mut options, name, &value)?;
             }
+            "session" | "session-document" | "question" | "session-picture" => {
+                let value = inline
+                    .or_else(|| words.next().cloned())
+                    .ok_or_else(|| format!("`--{name}` needs a value"))?;
+                session.set(name, &value)?;
+            }
             _ => return Err(format!("unknown option `--{flag}`")),
         }
     }
@@ -341,6 +343,7 @@ fn read(args: &[OsString]) -> Result<Options, String> {
             "`--trace-export` takes a dump file and an output file and nothing else".to_owned(),
         );
     }
+    session.start(&mut options, &rest)?;
     options.launch = Launch::from_args(rest.iter().cloned());
     options.file = crate::shell::file::path_from_args(rest);
     if options.background.is_some()
@@ -352,6 +355,68 @@ fn read(args: &[OsString]) -> Result<Options, String> {
         return Err("cannot combine `--background` with a positional PNG file".to_owned());
     }
     Ok(options)
+}
+
+/// The flags that make one message of a study session (ADR-T232-1).
+#[derive(Debug, Default)]
+struct SessionFlags {
+    id: Option<String>,
+    document: Option<PathBuf>,
+    reference: Option<String>,
+    picture: Option<PathBuf>,
+}
+
+impl SessionFlags {
+    /// Sets the flag `name` from `value`, or says why the value is not valid.
+    fn set(&mut self, name: &str, value: &OsString) -> Result<(), String> {
+        let text = value.to_string_lossy();
+        let bad = |error: session::SessionError| format!("`--{name}`: {error}");
+        match name {
+            "session" => self.id = Some(session::session_id(&text).map_err(bad)?),
+            "question" => self.reference = Some(session::reference(&text).map_err(bad)?),
+            "session-document" => self.document = Some(PathBuf::from(value)),
+            _ => self.picture = Some(PathBuf::from(value)),
+        }
+        Ok(())
+    }
+
+    /// Puts the message in `options`, with the tablet interface, or says why
+    /// it does not go with them or with the words in `rest`.
+    fn start(self, options: &mut Options, rest: &[OsString]) -> Result<(), String> {
+        options.session = self.message()?;
+        if options.session.is_none() {
+            return Ok(());
+        }
+        if !rest.is_empty() || options.background.is_some() || options.snapshot.is_some() {
+            return Err(
+                "`--session` opens its own drawing: it takes no file, `--recover`, \
+                 `--background` or `--snapshot`"
+                    .to_owned(),
+            );
+        }
+        options.tablet_ui = true;
+        Ok(())
+    }
+
+    /// The message, `None` without any flag, or why the flags are not whole.
+    fn message(self) -> Result<Option<SessionMessage>, String> {
+        let (id, document) = match (self.id, self.document) {
+            (Some(id), Some(document)) => (id, Address::File(document)),
+            (None, None) if self.reference.is_none() && self.picture.is_none() => return Ok(None),
+            _ => return Err("a session needs `--session` and `--session-document`".to_owned()),
+        };
+        let step = match (self.reference, self.picture) {
+            (Some(reference), Some(picture)) => SessionStep::Question(Question {
+                reference,
+                document,
+                picture: Address::File(picture),
+                sheet: None,
+            }),
+            (None, None) => SessionStep::Start { document },
+            _ => return Err("`--question` and `--session-picture` go together".to_owned()),
+        };
+        Ok(Some(SessionMessage { id, step }))
+    }
 }
 
 /// Sets the option `name` from `value`, or says why the value is not valid.
@@ -483,6 +548,82 @@ mod tests {
             parsed(&["--background=a.png", "B.PNG"]),
             Parsed::Refused(_)
         ));
+    }
+
+    /// T232 AC-7: the flags are the message of the study tool, with files in
+    /// place of addresses.
+    #[test]
+    fn session_flags_parse() {
+        use draw_sys::android::session::{Address, Question, SessionMessage, SessionStep};
+
+        const START: [&str; 4] = ["--session", "list-1", "--session-document", "out/a.draw"];
+        const QUESTION: [&str; 4] = ["--question", " 12 b ", "--session-picture", "out/12.png"];
+        let file = |path: &str| Address::File(PathBuf::from(path));
+        let with = |more: &[&str]| parsed(&[&START[..], more].concat());
+
+        // Act, Assert: without the flags there is no session.
+        assert_eq!(Options::default().session, None);
+
+        // Act, Assert: the start alone.
+        let Parsed::Run(start) = with(&[]) else {
+            panic!("refused the start");
+        };
+        assert_eq!(
+            start.session,
+            Some(SessionMessage {
+                id: "list-1".to_owned(),
+                step: SessionStep::Start {
+                    document: file("out/a.draw"),
+                },
+            })
+        );
+        assert!(start.tablet_ui);
+        assert_eq!(start.file, None);
+
+        // Act, Assert: at a question, in any order and with `=`.
+        let expected = Some(SessionMessage {
+            id: "list-1".to_owned(),
+            step: SessionStep::Question(Question {
+                reference: "12 b".to_owned(),
+                document: file("out/a.draw"),
+                picture: file("out/12.png"),
+                sheet: None,
+            }),
+        });
+        let equals = [
+            "--session-picture=out/12.png",
+            "--question=12 b",
+            "--session-document=out/a.draw",
+            "--session=list-1",
+        ];
+        for found in [with(&QUESTION), parsed(&equals)] {
+            let Parsed::Run(options) = found else {
+                panic!("refused the question: {found:?}");
+            };
+            assert_eq!(options.session, expected);
+            assert!(options.tablet_ui);
+        }
+
+        // Act, Assert: a pair that is not whole, a value that is not valid, or
+        // another thing to open. The message names a flag.
+        for refused in [
+            parsed(&START[..2]),
+            parsed(&START[2..]),
+            parsed(&START[..1]),
+            parsed(&QUESTION),
+            with(&QUESTION[..2]),
+            with(&QUESTION[2..]),
+            parsed(&["--session", "../a", "--session-document", "a.draw"]),
+            with(&["--question", " ", "--session-picture", "a.png"]),
+            with(&["notes.draw"]),
+            with(&["--background", "sheet.png"]),
+            with(&["--snapshot", "a.snap"]),
+        ] {
+            assert!(
+                matches!(&refused, Parsed::Refused(why) if why.contains("--session") || why.contains("--question")),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]

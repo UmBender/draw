@@ -15,6 +15,7 @@ use draw_sys::android::input::{
     MotionBatch, ToolType, TouchPhase, TouchSample, decode_motion_batch,
 };
 use draw_sys::android::lifecycle::SafeInsets;
+use draw_sys::android::session::SessionMessage;
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 #[cfg(target_os = "linux")]
 use draw_sys::signal::{FatalSignal, QuitSignal};
@@ -86,6 +87,7 @@ use crate::shell::render::{
 };
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
+use crate::shell::session::SessionDesk;
 use crate::shell::settings::{self, SettingsFile};
 use crate::shell::sheet;
 use crate::shell::tablet;
@@ -725,6 +727,8 @@ struct InputState {
     ime_sync: ImeSync,
     /// World caret and bar top of the last view lift (T236).
     lift_key: Option<(Vec2, f32)>,
+    /// draw is being paused: the session writes its page (T232).
+    pause_asked: bool,
 }
 
 impl Default for InputState {
@@ -751,6 +755,7 @@ impl Default for InputState {
             save_watch: SaveWatch::default(),
             ime_sync: ImeSync::default(),
             lift_key: None,
+            pause_asked: false,
         }
     }
 }
@@ -1168,17 +1173,33 @@ struct Desks {
     image: ImageDesk,
     /// Files of other apps (T264).
     incoming: IncomingDesk,
+    /// The session with a study tool (T232).
+    session: SessionDesk,
 }
 
 impl Desks {
-    /// They keep their files under the folder of the app.
-    fn new() -> Self {
+    /// They keep their files under the folder of the app. `asked` is the
+    /// session of the command line.
+    fn new(state_dir: Option<&Path>, asked: Option<SessionMessage>) -> Self {
         let files = crate::shell::paths::files_dir();
-        Self {
+        let mut desks = Self {
             pdf: PdfDesk::new(files.as_deref()),
             image: ImageDesk::new(files.as_deref()),
             incoming: IncomingDesk::new(),
+            session: SessionDesk::new(state_dir),
+        };
+        if let Some(message) = asked {
+            desks.session.push(message);
         }
+        desks
+    }
+
+    /// Gives `editor` the time while a session runs in the open drawing.
+    fn set_clock(&self, store: Option<&DrawingStore>, editor: &mut Editor) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
+        editor.set_wall_clock(self.session.clock(store, now_ms));
     }
 }
 
@@ -1190,11 +1211,15 @@ fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
     desks: &mut Desks,
-    shell: &mut TabletShell,
+    input: &mut InputState,
     store: &mut Option<DrawingStore>,
     editor: &mut Editor,
     frame: &mut CachedFrame<G>,
 ) -> bool {
+    if std::mem::take(&mut input.pause_asked) {
+        desks.session.pause();
+    }
+    let shell = &mut input.tablet_shell;
     let mut dirty = serve_drawings(shell, store, editor);
     dirty |= desks.pdf.step(
         platform,
@@ -1221,7 +1246,18 @@ fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
         crate::shell::paths::files_dir().as_deref(),
         Instant::now(),
     );
-    if desks.pdf.is_working() || desks.image.is_working() {
+    dirty |= desks.session.step(
+        platform,
+        ctx,
+        &mut desks.pdf,
+        shell,
+        store.as_mut(),
+        editor,
+        crate::shell::paths::files_dir().as_deref(),
+        u8::try_from(frame.samples.max(1)).unwrap_or(u8::MAX),
+        Instant::now(),
+    );
+    if desks.pdf.is_working() || desks.image.is_working() || desks.session.is_working() {
         platform.schedule_update();
     }
     dirty
@@ -1274,13 +1310,14 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut frame = init_cached_frame(options.msaa_samples, options.frame_times, options.renderer);
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
-    let mut desks = Desks::new();
+    let mut desks = Desks::new(state_dir.as_deref(), options.session.clone());
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
     let mut output = Presenter::default();
     output.pace(&mut platform, ctx.gpu());
     loop {
+        desks.set_clock(store.as_ref(), &mut editor);
         let mut gathered = turn_input(
             &mut platform,
             &mut collector,
@@ -1311,7 +1348,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut platform,
             &mut ctx,
             &mut desks,
-            &mut input.tablet_shell,
+            &mut input,
             &mut store,
             &mut editor,
             &mut frame,
@@ -1373,6 +1410,7 @@ fn sync_touch_overlay<P: Platform, G: Gpu>(
     editor: &Editor,
 ) -> bool {
     if platform.take_flush_autosave() {
+        input.pause_asked = true;
         autosaver.flush(editor);
         if let Some(store) = store {
             store.flush(editor);

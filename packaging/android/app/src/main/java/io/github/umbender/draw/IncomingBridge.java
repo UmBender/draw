@@ -35,6 +35,9 @@ final class IncomingBridge {
     /** Of the process, so that an id still rises when the activity is made again. */
     private static final AtomicLong LAST_ID = new AtomicLong();
 
+    /** Whether this process has removed the leftovers; guarded by the class. */
+    private static boolean prepared;
+
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
@@ -53,9 +56,9 @@ final class IncomingBridge {
         if (!view && !Intent.ACTION_SEND.equals(intent.getAction())) {
             return;
         }
-        long id = LAST_ID.incrementAndGet();
+        long id = nextId();
         try {
-            worker.execute(() -> receive(id, intent, view));
+            worker.execute(() -> read(id, intent, view));
         } catch (RejectedExecutionException e) {
             // The activity ended, and nobody waits for the file.
         }
@@ -66,29 +69,56 @@ final class IncomingBridge {
         worker.shutdown();
     }
 
+    /** The next number of the folder, for {@link SessionBridge} too. */
+    static long nextId() {
+        return LAST_ID.incrementAndGet();
+    }
+
     /** Worker thread. */
-    private void receive(long id, Intent intent, boolean view) {
-        File folder = new File(activity.getCacheDir(), "incoming");
+    private void read(long id, Intent intent, boolean view) {
+        Copy copy;
+        try {
+            Uri uri = view ? intent.getData() : intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            copy = receive(activity, id, uri, intent.getType());
+        } catch (ClassCastException e) {
+            copy = new Copy(REFUSED, "");
+        } catch (RuntimeException e) {
+            copy = new Copy(FAILED, reason(e));
+        }
+        DrawActivity.nativeIncoming(id, copy.outcome, copy.text);
+    }
+
+    /** How the copy of one file ended, as nativeIncoming gives it to Rust. */
+    static final class Copy {
+        final int outcome;
+        final String text;
+
+        private Copy(int outcome, String text) {
+            this.outcome = outcome;
+            this.text = text;
+        }
+    }
+
+    /**
+     * Copies {@code uri} to cache/incoming/{@code id}. The type {@code intentType}
+     * counts when the other app gives none for the address. Worker thread.
+     */
+    static Copy receive(Activity context, long id, Uri uri, String intentType) {
+        File folder = new File(context.getCacheDir(), "incoming");
         File copy = new File(folder, Long.toString(id));
         int outcome = FAILED;
         String text = "";
         try {
-            if (id == 1) {
-                removeLeftovers(folder);
-            }
-            Uri uri = view ? intent.getData() : intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (uri == null || !isForeign(uri)) {
+            prepare(folder);
+            if (uri == null || !isForeign(context, uri)) {
                 outcome = REFUSED;
             } else {
-                String type = activity.getContentResolver().getType(uri);
+                String type = context.getContentResolver().getType(uri);
                 if (type == null) {
-                    type = intent.getType();
+                    type = intentType;
                 }
-                text = oneLine(type) + "\n" + oneLine(FileBridge.displayName(activity, uri));
-                if (!folder.isDirectory() && !folder.mkdirs()) {
-                    throw new IOException("the cache folder cannot be made");
-                }
-                outcome = copy(uri, copy) ? DONE : TOO_LARGE;
+                text = oneLine(type) + "\n" + oneLine(FileBridge.displayName(context, uri));
+                outcome = copy(context, uri, copy) ? DONE : TOO_LARGE;
             }
         } catch (Exception e) {
             // A full disk can also come as a file that was not found.
@@ -100,33 +130,37 @@ final class IncomingBridge {
                 outcome = REFUSED;
             } else {
                 outcome = FAILED;
-                text = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                text = reason(e);
             }
         }
         if (outcome != DONE) {
             copy.delete();
         }
-        DrawActivity.nativeIncoming(id, outcome, text);
+        return new Copy(outcome, text);
+    }
+
+    private static String reason(Exception e) {
+        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
     }
 
     /**
      * Whether {@code uri} is a content address of another app. One of draw
      * itself would let another app read the private files of draw through it.
      */
-    private boolean isForeign(Uri uri) {
+    static boolean isForeign(Activity context, Uri uri) {
         String authority = uri.getAuthority();
         if (!"content".equals(uri.getScheme()) || authority == null) {
             return false;
         }
         // "0@name" is the provider "name" of the user 0.
         String provider = authority.substring(authority.lastIndexOf('@') + 1);
-        String own = activity.getPackageName();
+        String own = context.getPackageName();
         return !provider.equals(own) && !provider.startsWith(own + ".");
     }
 
     /** Returns false, with a part of the file written, when it is too large. */
-    private boolean copy(Uri uri, File target) throws IOException {
-        try (InputStream in = activity.getContentResolver().openInputStream(uri);
+    private static boolean copy(Activity context, Uri uri, File target) throws IOException {
+        try (InputStream in = context.getContentResolver().openInputStream(uri);
                 OutputStream out = new FileOutputStream(target)) {
             if (in == null) {
                 throw new FileNotFoundException();
@@ -146,13 +180,20 @@ final class IncomingBridge {
         }
     }
 
-    /** Removes the copies of a process that ended before it used them. */
-    private static void removeLeftovers(File folder) {
-        File[] files = folder.listFiles();
+    /**
+     * Makes the folder. The first call of the process removes the copies of one
+     * that ended before it used them; no copy starts before that is done.
+     */
+    private static synchronized void prepare(File folder) throws IOException {
+        File[] files = prepared ? null : folder.listFiles();
+        prepared = true;
         if (files != null) {
             for (File file : files) {
                 file.delete();
             }
+        }
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            throw new IOException("the cache folder cannot be made");
         }
     }
 

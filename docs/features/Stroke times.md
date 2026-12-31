@@ -18,9 +18,8 @@ times is saved with the same bytes as before.
 
 ## How to use
 
-There is nothing to press yet: no command, flag or setting turns recording on.
-That comes with [[T232 Stroke times and session mode]]. For now this is an
-interface of `draw-core`:
+There is nothing to press: a study session turns recording on for its drawing,
+and its end turns it off ([[Session mode]]). In `draw-core`:
 
 | Action | Call |
 |--------|------|

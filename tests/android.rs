@@ -1595,6 +1595,130 @@ fn android_incoming_bridge_limits_the_copy() {
     assert_contains_all("jni.rs", &jni, &["c\"openPdfFile\"", "c\"convertImage\""]);
 }
 
+/// T232 AC-6: one action of draw's own. Without a type or an address in the
+/// filter, no other app shows draw for it by accident.
+#[test]
+fn android_manifest_accepts_sessions() {
+    // Act
+    let manifest = read("packaging/android/app/src/main/AndroidManifest.xml");
+    let filters: Vec<&str> = manifest
+        .split("<intent-filter")
+        .skip(1)
+        .filter_map(|rest| rest.split("</intent-filter>").next())
+        .filter(|filter| filter.contains("\"io.github.umbender.draw.action.SESSION\""))
+        .collect();
+
+    // Assert
+    let [filter] = filters.as_slice() else {
+        panic!("{} filters for a session", filters.len());
+    };
+    assert_contains_all(
+        "session filter",
+        filter,
+        &["\"android.intent.category.DEFAULT\""],
+    );
+    assert_contains_none("session filter", filter, &["<data", "BROWSABLE"]);
+    assert_eq!(filter.matches("<action").count(), 1);
+}
+
+/// T232 AC-4, AC-6: a message is taken once and read on a worker, addresses
+/// of draw itself are refused, and the files are written on a worker.
+#[test]
+fn android_session_bridge_checks_and_writes() {
+    // Act
+    let bridge = java_code("SessionBridge");
+    let activity = java_code("DrawActivity");
+    let module = read("crates/draw-sys/src/android/mod.rs");
+    let module = module.split("\nmod tests {").next().unwrap_or(&module);
+    let jni = read("crates/draw-sys/src/android/jni.rs");
+
+    // Assert: the message, as the feature note gives it.
+    assert_contains_all(
+        "SessionBridge.java",
+        &bridge,
+        &[
+            "\"io.github.umbender.draw.action.SESSION\"",
+            "\"version\"",
+            "\"kind\"",
+            "\"session\"",
+            "\"question\"",
+            "\"page\"",
+            "getClipData()",
+            "isForeign(",
+            "newSingleThreadExecutor(",
+            "openOutputStream(",
+            "\"wt\"",
+            "nativeSession(",
+            "nativeSessionWritten(",
+        ],
+    );
+    // Extras of another app can fail to unpack: never on the UI thread.
+    let take = java_method(&bridge, "void take");
+    assert_contains_all(
+        "SessionBridge.take",
+        take,
+        &["FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY", ".execute("],
+    );
+    assert_contains_none(
+        "SessionBridge.take",
+        take,
+        &["getStringExtra(", "getIntExtra(", "getClipData("],
+    );
+    let write = java_method(&bridge, "void write");
+    assert_contains_all("SessionBridge.write", write, &[".execute("]);
+    assert_contains_none("SessionBridge.write", write, &["openOutputStream("]);
+    // What was asked before the end is still written.
+    let close = java_method(&bridge, "void close");
+    assert_contains_all("SessionBridge.close", close, &[".shutdown()"]);
+    // One limit and one row of numbers for the folder that both bridges use.
+    assert_contains_all("SessionBridge.java", &bridge, &["IncomingBridge"]);
+    assert_contains_none(
+        "SessionBridge.java",
+        &bridge,
+        &[
+            "L << 20",
+            "new AtomicLong(",
+            "shutdownNow(",
+            "takePersistableUriPermission(",
+        ],
+    );
+
+    // Assert: once for each intent.
+    assert_in_order(
+        "DrawActivity.onCreate",
+        java_method(&activity, "onCreate"),
+        &["savedInstanceState == null", "sessions.take(getIntent())"],
+    );
+    assert_contains_all(
+        "DrawActivity.onNewIntent",
+        java_method(&activity, "onNewIntent"),
+        &["sessions.take("],
+    );
+    assert_contains_all(
+        "DrawActivity.onDestroy",
+        java_method(&activity, "onDestroy"),
+        &["sessions.close()"],
+    );
+
+    // Assert: both sides of the bridge have the same names.
+    assert_contains_all(
+        "DrawActivity.java",
+        &activity,
+        &[
+            "SessionBridge sessions = new SessionBridge(this",
+            "native void nativeSession(long",
+            "native void nativeSessionWritten(long",
+            "void writeAddress(long",
+        ],
+    );
+    assert_contains_all(
+        "mod.rs",
+        module,
+        &["c\"nativeSession\"", "c\"nativeSessionWritten\""],
+    );
+    assert_contains_all("jni.rs", &jni, &["c\"writeAddress\""]);
+}
+
 /// T264 AC-5: the loop of the app serves the files that arrive.
 #[test]
 fn app_serves_the_received_files() {
