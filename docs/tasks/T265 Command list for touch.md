@@ -1,12 +1,12 @@
 ---
 id: T265
 title: Command list for touch
-status: in-progress
+status: review
 wave: 135
 branch: task/T265-command-list-for-touch
 depends_on: [T259]
 adrs: []
-feature: ""
+feature: "[[Touch interface]]"
 tutorial: ""
 tags: [task, android, ui]
 ---
@@ -127,7 +127,7 @@ Everything phase 2 has to create. Names and signatures are fixed.
 - [x] models — `feat(T265): …`
 - [x] behaviour — `feat(T265): …`
 - [x] quality — `chore(T265): …`
-- [ ] docs — `docs(T265): …`
+- [x] docs — `docs(T265): …`
 
 ## Learning path
 
@@ -148,3 +148,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-31 — RESOLVED, the block of 2026-12-30: the owner authorised fixing the three defects of the committed tests, and nothing wider. (1) [app] `list_over_an_open_text_hides_the_keyboard_until_it_closes` now ends by checking that no text is open, that the document holds the text and that `ime_calls` stays `[true, false]`: opening the list commits the open text, and the editor stays as it is. The known fact and the last sentence of the *Design* bullet on `sync_ime` are corrected. (2) [list] `search_opens_the_keyboard_on_tap` uses `f32::midpoint`. (3) [back] `back_closes_the_keyboard_then_the_list` uses `CommandPalette::query` in place of the closure. (2) and (3) change only the form.
 - 2026-12-31 — Behaviour done, restored unchanged from the stash `batch-T265-2026-12-30`, which stays as a backup: do not apply it again. `cargo test --workspace` and clippy (Linux and Windows) are green. Left for quality: `cargo fmt` (one expression in `dispatch_touch_palette`), the rest of `scripts/check.sh` and `scripts/android.sh check`; the comment in `sync_ime` still says that an open text can be under the list.
 - 2026-12-31 — Quality done: `cargo fmt`, the comment in `sync_ime` corrected, `scripts/check.sh` and `scripts/android.sh check` green. The latter checks the Rust code only: `DrawActivity.java` is not compiled by it. Left: docs.
+- 2026-12-31 — Docs done: [[Touch interface]] describes the grouped list, its keyboard and the shortcuts. To check by hand on the tablet: build the app (the Java of `DrawActivity` is not compiled by the gates), search with the soft keyboard and Back twice, and attach and remove a Bluetooth keyboard with the list open.

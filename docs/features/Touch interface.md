@@ -47,7 +47,9 @@ desktop UI unchanged when tablet mode is off.
 | Read what an action did | A message at the bottom reports a failed save, a cleared or deleted page, PNG and SVG exports and the *Undone* / *Redone* finger gestures; its button, when there is one, is **Undo** or **Try again**. An export from the panel says where it went or why it failed; a cancelled one says nothing |
 | Open the drawing menu | Tap the name of the drawing at the start of the dock (an icon in split screen, on a side dock and where there is no room): **Rename** (the row with the name), **New drawing**, **All drawings**, **Duplicate** (needs a file; the open drawing stays open), **Fit to screen**, **Settings** and **All commands**. Under the name it says *Saved*, or why it is not saved, with **Try again**; there is no Save button |
 | Change the settings | **Settings** in the drawing menu: **A finger on the canvas** (*Moves the page* or *Draws*), **Dock position** (*Top*, *Left*, *Right*), **Writing hand** (*Right*, *Left*), **Anti-tremor** (*Off* to *High*), **Dots on the canvas** and **Snap to other shapes**. A tap applies at once; **Done**, a tap outside, `Escape`, `Enter` or **Back** closes the panel. The six are remembered when `draw` closes |
-| Run any command by touch | **All commands** in the drawing menu: filter by category chips (`All`, `Tools`, `Style`, `Edit`, `View`, `Helpers`), drag vertically to scroll `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
+| Run any command by touch | **All commands** in the drawing menu: one list with a heading for each group (**Tools**, **Style**, **Edit**, **View**, **Helpers**), dragged with the finger, with `48 dp` rows (`SaveFile`, `ExportView`, `ExportSvg`, `ClearAll` and `UnlockAll` are commands here); tap outside to dismiss |
+| Search the commands | Tap the search field to open the soft keyboard (the list opens without it) and type: only the groups with a match stay. The list ends above the keyboard. With no keyboard attached, the search key of the soft keyboard only closes it; **Back** closes it and then the list |
+| See the shortcut of a command | Attach a keyboard: the rows show their shortcuts and one is highlighted, which `Enter` runs. With none attached there are no shortcuts and no highlight |
 | Move the dock edge or mirror for left-handed use | Drag the dock grip handle toward the `Top`, `Left`, or `Right` edge, or choose **Dock position** and **Writing hand** in **Settings** |
 | Close what is on top (Android) | Press **Back** or make the Back gesture: each one closes one thing, in this order: keyboard, command list, settings or shortcut sheet, rename field or crop of an image, bar of the selected text, text selection, text block (the text stays), sub-menu, menu, a message's button, selection. On the bare canvas it saves and opens the **Drawings** screen; there it closes the rename field or card menu, then a message, and then `draw` goes to the background |
 | Type text or TeX | With the **Text** tool, tap the canvas or a text block with the pen or a finger (while this tool is active one finger acts like the pen; two still pan and zoom). On Android the soft keyboard opens; tap the canvas again if you dismissed it |
@@ -118,11 +120,20 @@ desktop UI unchanged when tablet mode is off.
   ([[T255 Images as shapes]]).
 - **Touch command palette (`src/shell/command_palette.rs`):** Layers
   `PaletteCategory`, `TouchPaletteState`, `touch_layout`,
-  `route_touch_palette`, and `draw_touch` on top of `CommandPalette`. Vertical
-  finger drags exceeding `8 dp` scroll clamped to `0.0..=max_scroll` without
-  firing a row tap; tapping outside dispatches `Command::Cancel`; all keyboard
-  events return `TouchPaletteRoute::Ignored` so desktop and hardware-keyboard
-  navigation remain unchanged.
+  `route_touch_palette`, and `draw_touch` on top of `CommandPalette`. The
+  commands go under one heading per `PaletteCategory`, and a group with no match
+  shows none. Vertical finger drags exceeding `8 dp` scroll clamped to
+  `0.0..=max_scroll` without firing a row tap; a new query goes back to the top;
+  tapping outside dispatches `Command::Cancel`; all keyboard events return
+  `TouchPaletteRoute::Ignored`, so the editor handles them as on desktop, except
+  `Enter` while searching with no keyboard attached.
+- **Keyboard of the command list (`src/shell/app.rs`,
+  `crates/draw-sys/src/android/`, `DrawActivity.java`):** a press on the search
+  field gives `TouchPaletteRoute::Search`, and `ImeSync` shows the soft keyboard
+  while `searching` is set. `above_keyboard` raises the bottom inset to the
+  height of that keyboard. `Platform::has_hardware_keyboard` is `true` by
+  default; on Android the activity reports it from the configuration, at start
+  and on each change. Attaching a keyboard redraws the list.
 - **Settings (`src/shell/settings.rs`):** the panel is a layer of the tablet
   shell and takes every event but resize while open. The values stay in
   `TabletShell` and `Editor`; once per loop turn `settings::turn` compares them
@@ -221,6 +232,10 @@ See [[ADR-T231-1 Adaptive tablet touch interface and overlay routing]],
 
 ## Limits
 
+- That the app sees a keyboard being attached or removed, and the soft keyboard
+  over the command list, can only be verified on the tablet.
+- With a keyboard attached, the arrows walk the commands in the order of the
+  keymap, so the highlight can jump from one group to another.
 - Images are not rotated. A cropped image keeps the cut parts in the file, so
   cropping does not make it smaller.
 - Only a locked image says that it is locked; other locked shapes stay silent
