@@ -22,6 +22,9 @@ use crate::core::snapshot::{Reader, SnapshotError, Writer};
 pub struct State {
     /// The stroke being drawn, if the button is down.
     stroke: Option<LiveStroke>,
+    /// The present time in milliseconds since 1970 UTC while stroke times
+    /// are recorded. Not in a snapshot (ADR-T283-1).
+    now_ms: Option<u64>,
 }
 
 /// A stroke in progress.
@@ -31,6 +34,8 @@ struct LiveStroke {
     smoother: Smoother,
     /// Style sampled on `Down`, width already in world units.
     style: Style,
+    /// The clock on `Down`. Not in a snapshot (ADR-T283-1).
+    start_ms: Option<u64>,
 }
 
 /// Handles one pointer event of a gesture. Returns whether a redraw is needed.
@@ -128,6 +133,7 @@ fn begin(ctx: &ToolCtx<'_>) -> LiveStroke {
             color: ctx.style.color,
             width: ctx.camera.world_len(ctx.style.width_px),
         },
+        start_ms: None,
     }
 }
 
@@ -150,6 +156,11 @@ fn to_shape(points: Vec<Vec2>, mut widths: Option<Vec<f32>>, style: Style) -> Sh
 }
 
 impl State {
+    /// Sets the present time, or `None` to record no times (ADR-T283-1).
+    pub(crate) fn set_clock(&mut self, now_ms: Option<u64>) {
+        self.now_ms = now_ms;
+    }
+
     /// `pen -` or `pen <style> <smoother>` (snapshots, ADR-T74-1).
     pub(crate) fn write_snapshot(&self, w: &mut Writer) {
         w.record("pen", |l| match &self.stroke {
@@ -171,10 +182,14 @@ impl State {
             Some(LiveStroke {
                 style: t.get()?,
                 smoother: t.get()?,
+                start_ms: None,
             })
         };
         t.end()?;
-        Ok(Self { stroke })
+        Ok(Self {
+            stroke,
+            now_ms: None,
+        })
     }
 }
 

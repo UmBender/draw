@@ -6,7 +6,7 @@
 //! (ADR-0005, ADR-T06-1). The `tx_*` builders create the common transactions.
 
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -57,6 +57,49 @@ pub type IdBuildHasher = BuildHasherDefault<IdHasher>;
 
 /// A set of shape ids with the cheap [`IdHasher`].
 pub type IdSet = HashSet<ShapeId, IdBuildHasher>;
+
+/// The largest time and the largest total of times, in milliseconds: the last
+/// one of the year 9999 (ADR-T283-1).
+pub const MAX_TIME_MS: u64 = 253_402_300_799_999;
+
+/// When a pen stroke was written, in milliseconds since 1970 UTC
+/// (ADR-T283-1). The end is never before the start, and neither is above
+/// [`MAX_TIME_MS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StrokeTimes {
+    /// When the pen went down.
+    start_ms: u64,
+    /// When the pen went up.
+    end_ms: u64,
+}
+
+impl StrokeTimes {
+    /// The times of a stroke, or `None` if one is above [`MAX_TIME_MS`]. An
+    /// end before the start becomes the start: the clock was set back while
+    /// the stroke was written.
+    #[must_use]
+    pub fn new(start_ms: u64, end_ms: u64) -> Option<Self> {
+        todo!("T283 behaviour")
+    }
+
+    /// When the pen went down.
+    #[must_use]
+    pub const fn start_ms(self) -> u64 {
+        self.start_ms
+    }
+
+    /// When the pen went up.
+    #[must_use]
+    pub const fn end_ms(self) -> u64 {
+        self.end_ms
+    }
+
+    /// How long the stroke took to write.
+    #[must_use]
+    pub const fn duration_ms(self) -> u64 {
+        self.end_ms.saturating_sub(self.start_ms)
+    }
+}
 
 /// One reversible change to a [`Document`].
 #[derive(Debug, Clone, PartialEq)]
@@ -265,6 +308,13 @@ pub struct Document {
     /// Optional per-page locked background image drawn behind all shapes
     /// (T228, ADR-T228-1).
     background: Option<BackgroundImage>,
+    /// When each recorded stroke was written. No edit removes an entry: one
+    /// whose id is not a stroke of the document counts as erased
+    /// (ADR-T283-1).
+    times: BTreeMap<ShapeId, StrokeTimes>,
+    /// Writing time of strokes erased before the last save, which have no
+    /// entry in `times`; at most [`MAX_TIME_MS`] (ADR-T283-1).
+    settled_ms: u64,
 }
 
 /// Whether `shape` is a text block that may define macros.
@@ -355,14 +405,17 @@ fn run_length(
     len
 }
 
-/// Same shapes in the same order with the same ids, the same locked ids
-/// and the same next id; the lookup cache does not count.
+/// Same shapes in the same order with the same ids, the same locked ids,
+/// the same next id and the same stroke times; the lookup cache does not
+/// count.
 impl PartialEq for Document {
     fn eq(&self, other: &Self) -> bool {
         self.next_id == other.next_id
             && self.shapes == other.shapes
             && self.locked == other.locked
             && self.background == other.background
+            && self.times == other.times
+            && self.settled_ms == other.settled_ms
     }
 }
 
@@ -405,6 +458,8 @@ impl Document {
             positions: OnceCell::new(),
             macros: MacroTable::default(),
             background: None,
+            times: BTreeMap::new(),
+            settled_ms: 0,
         };
         doc.macros = doc.build_macros();
         set_macros(doc.macros.clone());
@@ -423,6 +478,71 @@ impl Document {
     /// (used for initial CLI load, T228, ADR-T228-1).
     pub(crate) fn set_background_direct(&mut self, background: Option<BackgroundImage>) {
         self.background = background;
+    }
+
+    /// Attaches the stroke times and the settled total read from a snapshot
+    /// or a file. The caller checks that the ids are below the next id and
+    /// that `settled_ms` is at most [`MAX_TIME_MS`] (ADR-T283-1).
+    #[must_use]
+    pub(crate) fn with_times(
+        mut self,
+        times: BTreeMap<ShapeId, StrokeTimes>,
+        settled_ms: u64,
+    ) -> Self {
+        self.times = times;
+        self.settled_ms = settled_ms;
+        self
+    }
+
+    /// Every entry of the table in growing order of the id, those of erased
+    /// strokes too (ADR-T283-1).
+    pub(crate) fn time_entries(&self) -> impl Iterator<Item = (ShapeId, StrokeTimes)> + '_ {
+        self.times.iter().map(|(id, times)| (*id, *times))
+    }
+
+    /// The part of [`Document::erased_ms`] that has no entry in the table
+    /// (ADR-T283-1).
+    pub(crate) fn settled_ms(&self) -> u64 {
+        self.settled_ms
+    }
+
+    /// Keeps when the stroke `id` was written (ADR-T283-1).
+    pub(crate) fn record_times(&mut self, id: ShapeId, times: StrokeTimes) {
+        todo!("T283 behaviour")
+    }
+
+    /// Whether there is any stroke time or erased total to save
+    /// (ADR-T283-1).
+    pub(crate) fn has_times(&self) -> bool {
+        todo!("T283 behaviour")
+    }
+
+    /// Adds the entries of the erased strokes to the settled total and drops
+    /// them, for a save. Undo cannot give them back afterwards, so this is
+    /// for a copy of the document (ADR-T283-1).
+    pub(crate) fn settle_times(&mut self) {
+        todo!("T283 behaviour")
+    }
+
+    /// Forgets every stroke time and the total, for a duplicated page
+    /// (ADR-T283-1).
+    pub(crate) fn clear_times(&mut self) {
+        todo!("T283 behaviour")
+    }
+
+    /// When the stroke `id` was written: `None` if it was not recorded, or
+    /// if `id` is not a stroke of this document now (ADR-T283-1).
+    #[must_use]
+    pub fn stroke_times(&self, id: ShapeId) -> Option<StrokeTimes> {
+        todo!("T283 behaviour")
+    }
+
+    /// Total writing time of the recorded strokes that are no longer here,
+    /// at most [`MAX_TIME_MS`]. Goes over the whole table: not for every
+    /// frame (ADR-T283-1).
+    #[must_use]
+    pub fn erased_ms(&self) -> u64 {
+        todo!("T283 behaviour")
     }
 
     /// The table of the text blocks, bottom of the stacking order first.

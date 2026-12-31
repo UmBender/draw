@@ -2257,6 +2257,13 @@ impl Editor {
         self.clicks = count;
     }
 
+    /// Tells the present time, in milliseconds since 1970 UTC, before a press
+    /// and before a release. Pen strokes keep their times while it is `Some`;
+    /// `None`, the default, records nothing (ADR-T283-1).
+    pub fn set_wall_clock(&mut self, now_ms: Option<u64>) {
+        self.tools.pen.set_clock(now_ms);
+    }
+
     /// Starts a drag that moves `end` of the selection of the open text, as
     /// if a left press had put the caret there (ADR-T282-1). The moves and
     /// the release that follow are those of any drag that selects.
