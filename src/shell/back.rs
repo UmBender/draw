@@ -237,6 +237,7 @@ mod tests {
 
     use super::{BackLayer, BackOutcome, BackTurn, back, leave, serve, topmost};
     use crate::core::command::{Command, Tool};
+    use crate::core::command_palette::CommandPalette;
     use crate::core::editor::Editor;
     use crate::core::geom::Vec2;
     use crate::core::input::{InputEvent, Key, Modifiers, PointerButton};
@@ -693,7 +694,7 @@ mod tests {
             if first == BackLayer::Search {
                 assert_eq!(rig.back(), BackOutcome::Closed);
                 assert!(!rig.shell.palette.searching);
-                assert_eq!(rig.editor.palette().map(|p| p.query()), Some("u"));
+                assert_eq!(rig.editor.palette().map(CommandPalette::query), Some("u"));
                 assert_eq!(rig.topmost(), BackLayer::Menu);
             }
 

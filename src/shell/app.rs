@@ -9523,8 +9523,12 @@ mod tests {
         send(&mut rig, escape);
         rig.frame();
         assert!(rig.editor.palette().is_none());
-        assert_eq!(rig.text(), "a");
-        assert_eq!(rig.platform.ime_calls, [true, false, true]);
+
+        // Opening the list ended the text: the document holds it, and no
+        // keyboard comes back.
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(texts(&rig), ["a"]);
+        assert_eq!(rig.platform.ime_calls, [true, false]);
     }
 
     #[test]

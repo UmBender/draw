@@ -28,7 +28,7 @@ The screens to follow are in `docs/proposals/tablet-flows-prototype.html`
 ## Known facts (2026-12-30)
 
 - The list opens without the soft keyboard today, but no tap can open it: `sync_ime` only looks at an open text and at the two rename fields.
-- An open text can be under the list; its keyboard is then open too.
+- An open text is never under the list: opening the list commits it (`Editor::open_palette` calls `finish_text`), so its keyboard closes and does not come back. Corrected on 2026-12-31.
 - `CommandPalette::rows()` has only the commands with a key. The six `PAGE_COMMANDS` are added by `touch_layout`.
 - `topic_of` gives a command one of five topics: Tools, Style, Edit, View, Helpers. The other topics have no command.
 - The manifest already has `keyboard|keyboardHidden` in `configChanges`, so attaching a keyboard does not restart the activity.
@@ -86,7 +86,7 @@ Everything phase 2 has to create. Names and signatures are fixed.
 - `sync_insets`, inside `if shell.enabled`: `shell.palette.keyboard_attached = platform.has_hardware_keyboard()`; a change makes the frame dirty.
 - `dispatch_touch_palette` and the call of `draw_touch` pass `above_keyboard(shell.insets, shell.ui.ime_bottom_dp)`.
 - `dispatch_touch_palette`: `Search` sets `shell.canvas_pressed` (this makes `ImeSync` ask again) and is dirty. In `Ignored`, `Enter` with `searching && !keyboard_attached` only clears `searching`. An event that changes the query sets `scroll_px` to zero.
-- `sync_ime`: with no palette open, `searching` is cleared. With one open, `editing` is `shell.palette.searching`, whatever is under the list; otherwise it is what it is today.
+- `sync_ime`: with no palette open, `searching` is cleared. With one open, `editing` is `shell.palette.searching`; opening the list has already committed an open text, so closing it does not open the keyboard again. With none open, `editing` is what it is today.
 
 **`src/shell/back.rs`**
 
@@ -145,3 +145,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Test fixed, it did not compile: `desktop_platforms_count_as_having_a_keyboard` in `app.rs` got the missing `use` of `RecordingPlatform`. Its assertion is unchanged.
 - 2026-12-30 — Models done. Left for behaviour: `above_keyboard`, `search_label`, grouped `touch_layout` (headings, highlighted, chords only with a keyboard) and its drawing, the `Search` route, `ImeState` hardware keyboard, the `todo!()` arms in `app.rs` and `back.rs`, `android/mod.rs` and `DrawActivity.java`.
 - 2026-12-30 — BLOCKED (batch): three defects in the committed contract, which the implementation phase may not edit. (1) [app] `list_over_an_open_text_hides_the_keyboard_until_it_closes` cannot pass: opening the list commits the open text (`Editor::open_palette` calls `finish_text`, `crates/draw-core/src/core/editor.rs`), so `rig.text()` after closing panics with `open text`. The known fact "An open text can be under the list" is wrong for this path. (2) clippy `manual_midpoint` in the test at `src/shell/command_palette.rs` (`search_opens_the_keyboard_on_tap`). (3) clippy `redundant_closure_for_method_calls` in the Back test of the search keyboard, `src/shell/back.rs`. Recommended fix: keep the editor as it is (the desktop does the same); change the end of test (1) to assert that no text is open, the document holds it and `ime_calls` stays `[true, false]`, and correct the known fact and the last sentence of the Design bullet on `sync_ime`; in (2) use `f32::midpoint`, in (3) `CommandPalette::query`. The behaviour step is written and in the stash `batch-T265-2026-12-30` (`git stash pop`): with it `cargo test --workspace` fails only test (1) and clippy fails only on (2) and (3) in what it reached. `scripts/check.sh` not run.
+- 2026-12-31 — RESOLVED, the block of 2026-12-30: the owner authorised fixing the three defects of the committed tests, and nothing wider. (1) [app] `list_over_an_open_text_hides_the_keyboard_until_it_closes` now ends by checking that no text is open, that the document holds the text and that `ime_calls` stays `[true, false]`: opening the list commits the open text, and the editor stays as it is. The known fact and the last sentence of the *Design* bullet on `sync_ime` are corrected. (2) [list] `search_opens_the_keyboard_on_tap` uses `f32::midpoint`. (3) [back] `back_closes_the_keyboard_then_the_list` uses `CommandPalette::query` in place of the closure. (2) and (3) change only the form.

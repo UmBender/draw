@@ -1370,7 +1370,7 @@ mod tests {
             // Act, Assert: only the field asks for the keyboard.
             let gap = Vec2::new(
                 layout.search.center().x,
-                (layout.search.max.y + layout.list_clip.min.y) * 0.5,
+                f32::midpoint(layout.search.max.y, layout.list_clip.min.y),
             );
             let heading = must(layout.headings.first(), "heading").rect.center();
             for pos in [gap, heading] {
