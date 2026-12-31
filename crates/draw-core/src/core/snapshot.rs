@@ -21,7 +21,9 @@
 //! of pages with the blank ones; a state that version 3 holds exactly is
 //! still written as version 3 (ADR-T249-1). It also has the images that are
 //! shapes: each different one is an `image-data` record after the header,
-//! and the shapes name it by position (ADR-T255-1).
+//! and the shapes name it by position (ADR-T255-1). Version 5 added the
+//! `time` and `erased` records at the end of a document, and is written only
+//! when there are stroke times (ADR-T283-1).
 //!
 //! [`Editor::snapshot`] captures a state, [`Snapshot::to_text`] writes it,
 //! [`Snapshot::parse`] reads and validates text, and
@@ -29,6 +31,7 @@
 //! text is canonical: one state has exactly one text. Private tool states
 //! write and read their own records through [`Line`] and [`Tokens`].
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::rc::Rc;
 use std::str::FromStr;
@@ -36,7 +39,9 @@ use std::sync::Arc;
 
 use crate::core::background::{BackgroundImage, PageSource, decode_base64, encode_base64};
 use crate::core::command::Tool;
-use crate::core::document::{Document, Edit, IdSet, ShapeId, Transaction};
+use crate::core::document::{
+    Document, Edit, IdSet, MAX_TIME_MS, ShapeId, StrokeTimes, Transaction,
+};
 use crate::core::editor::{Editor, FIXED_PAGES, PAGE_LIMIT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::image::{Crop, ImageData};
@@ -50,7 +55,7 @@ pub const HEADER: &str = "draw-snapshot";
 
 /// The newest version this build reads and writes. Bumped, with an ADR,
 /// whenever the text changes (ADR-T74-1).
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// Oldest version this build still reads: version 2 has no `[pages]`
 /// section, so it loads as a single page (ADR-T116-1).
@@ -407,6 +412,8 @@ pub struct Reader<'a> {
     shape_text: bool,
     /// The flag and the source of a background are allowed (ADR-T252-1).
     background_extras: bool,
+    /// The stroke times of a document are allowed (ADR-T283-1).
+    stroke_times: bool,
     /// The images read, for the shapes that name them (ADR-T255-1).
     images: Rc<[ImageData]>,
 }
@@ -429,6 +436,7 @@ impl<'a> Reader<'a> {
             next: 0,
             shape_text: false,
             background_extras: false,
+            stroke_times: false,
             images: Rc::from([]),
         }
     }
@@ -456,6 +464,11 @@ impl<'a> Reader<'a> {
     /// from now on.
     pub fn set_background_extras(&mut self, on: bool) {
         self.background_extras = on;
+    }
+
+    /// Allows or forbids the stroke times of the documents read from now on.
+    pub(crate) fn set_stroke_times(&mut self, on: bool) {
+        self.stroke_times = on;
     }
 
     /// Allows or forbids text in the shapes read from now on.
@@ -1579,6 +1592,57 @@ pub(crate) fn write_document(w: &mut Writer, doc: &Document) {
             });
         }
     }
+    // Only when strokes were recorded (ADR-T283-1).
+    for (id, times) in doc.time_entries() {
+        w.record("time", |l| {
+            l.put(&id).word(times.start_ms()).word(times.end_ms());
+        });
+    }
+    if doc.settled_ms() > 0 {
+        w.record("erased", |l| {
+            l.word(doc.settled_ms());
+        });
+    }
+}
+
+/// Reads the `time` and `erased` records that come next, if any: the stroke
+/// times by id and the settled total (ADR-T283-1).
+fn read_times(
+    r: &mut Reader<'_>,
+    next_id: u64,
+) -> Result<(BTreeMap<ShapeId, StrokeTimes>, u64), SnapshotError> {
+    let mut times = BTreeMap::new();
+    let mut last: Option<ShapeId> = None;
+    while r.peek_key() == Some("time") {
+        let mut t = r.record("time")?;
+        let id: ShapeId = t.get()?;
+        let start_ms: u64 = t.number("start time")?;
+        let end_ms: u64 = t.number("end time")?;
+        t.end()?;
+        if id.get() >= next_id {
+            return Err(t.error(format!("id {} is not below next-id {next_id}", id.get())));
+        }
+        if last.is_some_and(|last| id <= last) {
+            return Err(t.error(format!("time of id {} out of order", id.get())));
+        }
+        if end_ms < start_ms {
+            return Err(t.error("a stroke that ends before it starts"));
+        }
+        let entry = StrokeTimes::new(start_ms, end_ms)
+            .ok_or_else(|| t.error(format!("time {end_ms} out of range")))?;
+        times.insert(id, entry);
+        last = Some(id);
+    }
+    let mut settled_ms = 0;
+    if r.peek_key() == Some("erased") {
+        let mut t = r.record("erased")?;
+        settled_ms = t.number("erased time")?;
+        t.end()?;
+        if settled_ms > MAX_TIME_MS {
+            return Err(t.error(format!("erased time {settled_ms} out of range")));
+        }
+    }
+    Ok((times, settled_ms))
 }
 
 /// Reads the `[document]` section: ids unique and below `next-id`, locked
@@ -1637,7 +1701,14 @@ pub(crate) fn read_document(r: &mut Reader<'_>) -> Result<Document, SnapshotErro
     } else {
         None
     };
-    Ok(Document::from_parts(shapes, locked, next_id).with_background(background))
+    let (times, settled_ms) = if r.stroke_times {
+        read_times(r, next_id)?
+    } else {
+        (BTreeMap::new(), 0)
+    };
+    Ok(Document::from_parts(shapes, locked, next_id)
+        .with_background(background)
+        .with_times(times, settled_ms))
 }
 
 /// Writes the `[clipboard]` section.

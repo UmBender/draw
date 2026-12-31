@@ -363,17 +363,25 @@ impl Editor {
     }
 
     /// The smallest snapshot version that holds this state exactly
-    /// (ADR-T249-1).
+    /// (ADR-T249-1, ADR-T283-1).
     pub(crate) fn snapshot_version(&self) -> u32 {
         let last_stored = matches!(self.pages.slots.last(), Some(Some(_)));
-        if self.fits_without_total(last_stored)
+        if self.has_times() {
+            snapshot::VERSION
+        } else if self.fits_without_total(last_stored)
             && !self.has_newer_images(true)
             && !self.clipboard.shapes().iter().any(Shape::is_image)
         {
             3
         } else {
-            snapshot::VERSION
+            4
         }
+    }
+
+    /// Whether a page has stroke times or a total of erased ones
+    /// (ADR-T283-1).
+    fn has_times(&self) -> bool {
+        self.doc.has_times() || (self.pages.slots.iter().flatten()).any(|page| page.doc.has_times())
     }
 
     /// Whether a page, or with `edits` an undo or redo entry, has an image
@@ -510,6 +518,7 @@ impl Editor {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn read_snapshot(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
         r.set_background_extras(version >= 4);
+        r.set_stroke_times(version >= 5);
         r.section("editor")?;
         let mut t = r.record("tool")?;
         let tool = t.get()?;
@@ -685,6 +694,12 @@ impl Editor {
                 })
             })
             .collect();
+        // A file has the time of the erased strokes only as a total
+        // (ADR-T283-1).
+        kept.doc.settle_times();
+        for page in kept.pages.slots.iter_mut().flatten() {
+            page.doc.settle_times();
+        }
         DocFile(kept)
     }
 
@@ -729,7 +744,7 @@ impl Editor {
     }
 
     /// The smallest file version that holds this drawing exactly
-    /// (ADR-T249-1).
+    /// (ADR-T249-1, ADR-T283-1).
     pub(crate) fn file_version(&self) -> u32 {
         let last_written = self
             .pages
@@ -737,10 +752,12 @@ impl Editor {
             .last()
             .and_then(Option::as_ref)
             .is_some_and(|page| !page.is_blank());
-        if self.fits_without_total(last_written) && !self.has_newer_images(false) {
+        if self.has_times() {
+            file::VERSION
+        } else if self.fits_without_total(last_written) && !self.has_newer_images(false) {
             1
         } else {
-            file::VERSION
+            2
         }
     }
 
@@ -804,6 +821,7 @@ impl Editor {
     pub(crate) fn read_file(r: &mut Reader<'_>, version: u32) -> Result<Self, SnapshotError> {
         r.set_shape_text(true);
         r.set_background_extras(version >= 2);
+        r.set_stroke_times(version >= 3);
         let head = file::read_pages_head(r, version)?;
         if version >= 2 {
             r.read_images()?;
@@ -968,7 +986,7 @@ impl Editor {
     }
 
     /// The shapes, view and number counter of page `page`, with an empty
-    /// history and no selection; `None` for a blank page.
+    /// history, no selection and no stroke times; `None` for a blank page.
     fn copy_of_page(&self, page: usize) -> Option<Box<Page>> {
         let first = self.style.helpers.first_number();
         let (doc, camera, next_number, stamp) = if page == self.pages.current {
@@ -984,8 +1002,11 @@ impl Editor {
             } = *stored;
             (&stored.doc, camera, next_number, stamp)
         };
+        // Writing is not counted twice (ADR-T283-1).
+        let mut doc = doc.clone();
+        doc.clear_times();
         let copy = Page {
-            doc: doc.clone(),
+            doc,
             camera,
             next_number,
             stamp,

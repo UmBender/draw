@@ -9,7 +9,7 @@
 
 use super::eraser::erasable;
 use super::{Overlay, Phase, Pointer, ToolCtx, ToolView};
-use crate::core::document::{Document, ShapeId, tx_insert, tx_remove};
+use crate::core::document::{Document, ShapeId, StrokeTimes, tx_insert, tx_remove};
 use crate::core::geom::Vec2;
 use crate::core::pressure::width_factor;
 use crate::core::scribble::Scribble;
@@ -51,6 +51,7 @@ pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) ->
         Phase::Down => {
             let mut stroke = begin(ctx);
             stroke.smoother.push_width(world, width);
+            stroke.start_ms = state.now_ms;
             state.stroke = Some(stroke);
             true
         }
@@ -74,12 +75,20 @@ pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) ->
             }
             let covered = scribbled_out(ctx.doc, &shape);
             let tx = tx_insert(ctx.doc, [shape]);
-            if ctx.commit(tx) && !covered.is_empty() {
+            if !ctx.commit(tx) {
+                return true;
+            }
+            let id = ctx.doc.topmost_where(|_| true);
+            // Before a scribble goes: its own writing counts too (ADR-T283-1).
+            let times = (stroke.start_ms.zip(state.now_ms))
+                .and_then(|(start, end)| StrokeTimes::new(start, end));
+            if let Some((id, times)) = id.zip(times) {
+                ctx.doc.record_times(id, times);
+            }
+            if !covered.is_empty() {
                 // A second undo step: the first undo gives the drawings back
                 // and leaves the scribble as ink (ADR-T268-1).
-                let gone: Vec<ShapeId> = (covered.into_iter())
-                    .chain(ctx.doc.topmost_where(|_| true))
-                    .collect();
+                let gone: Vec<ShapeId> = covered.into_iter().chain(id).collect();
                 let tx = tx_remove(ctx.doc, &gone);
                 ctx.commit(tx);
             }

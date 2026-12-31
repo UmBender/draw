@@ -83,7 +83,7 @@ In `file.rs` `VERSION = 3`; in `snapshot.rs` `VERSION = 5`, with a flag of the `
 - [x] spec — `docs(T283): …`
 - [x] tests — `test(T283): …`
 - [x] models — `feat(T283): …`
-- [ ] behaviour — `feat(T283): …`
+- [x] behaviour — `feat(T283): …`
 - [ ] quality — `chore(T283): …`
 - [ ] docs — `docs(T283): …`
 
@@ -103,3 +103,6 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — For the next steps: a page with only an erased total is not blank for a save (page 2 of the fixture), and `has_times` is true for a total alone.
 - 2026-12-30 — The shell does not call `set_wall_clock` in this task: turning recording on belongs to T232.
 - 2026-12-30 — Models written. Left for the behaviour step: the `todo!()` bodies in `document.rs` and `heap_bytes`; in `pen.rs`, the start on `Down` and the entry on `Up`; both `VERSION` constants with `file_version` and `snapshot_version`; the flag of the `Reader` and the `time` and `erased` records (`with_times`, `time_entries` and `settled_ms` are there for them); `settle_times` in `file()`, `clear_times` in a duplicated page, and a page with only a total is not blank.
+- 2026-12-30 — Behaviour written. `Page::is_blank` needed no change: it compares the documents, and the total counts in that. No test was changed.
+- 2026-12-30 — UNATTENDED CHOICE: `erased 0` in a file is accepted, though it is never written: the ADR does not list it as damage.
+- 2026-12-30 — Left for the quality step: clippy, `cargo doc` and `scripts/check.sh`, not run yet. `tests/perf.rs` measured nothing: its 23 tests are ignored in a debug build.

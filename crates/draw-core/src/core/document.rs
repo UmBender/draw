@@ -79,7 +79,10 @@ impl StrokeTimes {
     /// the stroke was written.
     #[must_use]
     pub fn new(start_ms: u64, end_ms: u64) -> Option<Self> {
-        todo!("T283 behaviour")
+        (start_ms.max(end_ms) <= MAX_TIME_MS).then(|| Self {
+            start_ms,
+            end_ms: end_ms.max(start_ms),
+        })
     }
 
     /// When the pen went down.
@@ -426,7 +429,8 @@ impl Document {
         Self::default()
     }
 
-    /// Estimated heap bytes of the shapes and the background.
+    /// Estimated heap bytes of the shapes, the background and the stroke
+    /// times.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
         let shapes: usize = self.shapes.iter().map(|(_, s)| s.heap_bytes()).sum();
@@ -434,6 +438,7 @@ impl Document {
         self.shapes.capacity() * std::mem::size_of::<(ShapeId, Shape)>()
             + shapes
             + background.map_or(0, BackgroundImage::heap_bytes)
+            + self.times.len() * std::mem::size_of::<(ShapeId, StrokeTimes)>()
     }
 
     /// The id [`Document::next_id`] hands out next, without taking it
@@ -508,33 +513,42 @@ impl Document {
 
     /// Keeps when the stroke `id` was written (ADR-T283-1).
     pub(crate) fn record_times(&mut self, id: ShapeId, times: StrokeTimes) {
-        todo!("T283 behaviour")
+        self.times.insert(id, times);
     }
 
     /// Whether there is any stroke time or erased total to save
     /// (ADR-T283-1).
     pub(crate) fn has_times(&self) -> bool {
-        todo!("T283 behaviour")
+        !self.times.is_empty() || self.settled_ms > 0
     }
 
     /// Adds the entries of the erased strokes to the settled total and drops
     /// them, for a save. Undo cannot give them back afterwards, so this is
     /// for a copy of the document (ADR-T283-1).
     pub(crate) fn settle_times(&mut self) {
-        todo!("T283 behaviour")
+        self.settled_ms = self.erased_ms();
+        let mut times = std::mem::take(&mut self.times);
+        times.retain(|id, _| self.has_stroke(*id));
+        self.times = times;
     }
 
     /// Forgets every stroke time and the total, for a duplicated page
     /// (ADR-T283-1).
     pub(crate) fn clear_times(&mut self) {
-        todo!("T283 behaviour")
+        self.times.clear();
+        self.settled_ms = 0;
+    }
+
+    /// Whether `id` is a stroke of this document now.
+    fn has_stroke(&self, id: ShapeId) -> bool {
+        matches!(self.get(id), Some(Shape::Stroke { .. }))
     }
 
     /// When the stroke `id` was written: `None` if it was not recorded, or
     /// if `id` is not a stroke of this document now (ADR-T283-1).
     #[must_use]
     pub fn stroke_times(&self, id: ShapeId) -> Option<StrokeTimes> {
-        todo!("T283 behaviour")
+        self.times.get(&id).copied().filter(|_| self.has_stroke(id))
     }
 
     /// Total writing time of the recorded strokes that are no longer here,
@@ -542,7 +556,12 @@ impl Document {
     /// frame (ADR-T283-1).
     #[must_use]
     pub fn erased_ms(&self) -> u64 {
-        todo!("T283 behaviour")
+        self.times
+            .iter()
+            .filter(|(id, _)| !self.has_stroke(**id))
+            .fold(self.settled_ms, |total, (_, times)| {
+                total.saturating_add(times.duration_ms()).min(MAX_TIME_MS)
+            })
     }
 
     /// The table of the text blocks, bottom of the stacking order first.

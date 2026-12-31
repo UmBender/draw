@@ -10,6 +10,9 @@
 //! before the first page (ADR-T255-1). A drawing that version 1 holds
 //! exactly is still written as version 1, so older builds keep reading it
 //! (ADR-T249-1).
+//!
+//! Version 3 added the stroke times and the writing time of the erased
+//! strokes, and is written only when a page has them (ADR-T283-1).
 
 use std::fmt::Write as _;
 
@@ -20,7 +23,7 @@ use crate::core::snapshot::{self, Reader, SnapshotError, Writer};
 pub const HEADER: &str = "draw-file";
 
 /// The newest version this build reads and writes.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// A validated document file: what [`Editor::file`] captures and
 /// [`DocFile::parse`] accepts. Applying it cannot fail.
