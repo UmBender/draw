@@ -69,6 +69,8 @@ pub struct DrawingStore {
     failure: Option<String>,
     /// How many writes failed since the start.
     failed_writes: u32,
+    /// How many drawings were opened since the start.
+    opened: u64,
 }
 
 impl DrawingStore {
@@ -96,6 +98,7 @@ impl DrawingStore {
             writer: None,
             failure: None,
             failed_writes: 0,
+            opened: 0,
         }
     }
 
@@ -220,6 +223,13 @@ impl DrawingStore {
         self.path.as_deref()
     }
 
+    /// Goes up each time another drawing is opened, and not when the open one
+    /// gets a file or another name (T232).
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        self.opened
+    }
+
     /// Why the last write failed, until one succeeds.
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
@@ -278,13 +288,13 @@ impl DrawingStore {
         }
     }
 
-    /// Saves the open drawing, then opens `to`, or a new blank drawing.
+    /// Finishes an open text and saves the open drawing before another one
+    /// takes its place. A blank drawing with no file has nothing to save.
     ///
     /// # Errors
     ///
-    /// [`DrawingError::NotSaved`] or [`DrawingError::NotOpened`]; the
-    /// editor and the store then keep what they had.
-    pub fn switch(&mut self, editor: &mut Editor, to: Option<&Path>) -> Result<(), DrawingError> {
+    /// [`DrawingError::NotSaved`]; the drawing stays open and unsaved.
+    pub fn save_open(&mut self, editor: &mut Editor) -> Result<(), DrawingError> {
         if editor.text_edit().is_some() {
             editor.handle(InputEvent::KeyDown {
                 key: Key::Escape,
@@ -297,6 +307,17 @@ impl DrawingStore {
         {
             return Err(DrawingError::NotSaved(failure.clone()));
         }
+        Ok(())
+    }
+
+    /// Saves the open drawing, then opens `to`, or a new blank drawing.
+    ///
+    /// # Errors
+    ///
+    /// [`DrawingError::NotSaved`] or [`DrawingError::NotOpened`]; the
+    /// editor and the store then keep what they had.
+    pub fn switch(&mut self, editor: &mut Editor, to: Option<&Path>) -> Result<(), DrawingError> {
+        self.save_open(editor)?;
         if to.is_some() && to == self.path.as_deref() {
             return Ok(());
         }
@@ -314,6 +335,7 @@ impl DrawingStore {
             }
         };
         editor.apply_file(file);
+        self.opened += 1;
         self.path = to.map(Path::to_path_buf);
         self.seen_revision = Some(editor.document_revision());
         self.due = None;
@@ -1673,6 +1695,31 @@ mod tests {
         draw_line(&mut ed);
         store.flush(&ed);
         assert_eq!(fs::read_to_string(&empty)?, text(&ed));
+        Ok(())
+    }
+
+    /// T232 AC-1: tells another drawing from another name of the same one.
+    #[test]
+    fn opened_counts_each_drawing_and_no_rename() -> io::Result<()> {
+        // Arrange
+        let dirs = Dirs::new("opened")?;
+        let (mut ed, mut store, a) = open_a(&dirs)?;
+        let first = store.opened();
+
+        // Act, Assert: the same drawing, whatever its name.
+        assert_eq!(store.switch(&mut ed, Some(&a)), Ok(()));
+        assert_eq!(store.rename_open(&ed, "Other"), Ok(()));
+        draw_line(&mut ed);
+        store.flush(&ed);
+        assert_eq!(store.opened(), first);
+
+        // Act, Assert: a drawing that does not open leaves this one open.
+        assert!(store.switch(&mut ed, Some(&a)).is_err());
+        assert_eq!(store.opened(), first);
+
+        // Act, Assert
+        assert_eq!(store.switch(&mut ed, None), Ok(()));
+        assert!(store.opened() > first);
         Ok(())
     }
 

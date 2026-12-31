@@ -91,7 +91,7 @@ final class ImageBridge {
         if (uri == null) {
             throw new IOException("the clipboard has no image file");
         }
-        worker.execute(() -> convert(id, uri, folder));
+        worker.execute(() -> convert(id, uri, "", folder));
     }
 
     /** The other app closed: converts what it gave. UI thread. */
@@ -110,7 +110,7 @@ final class ImageBridge {
             return;
         }
         try {
-            worker.execute(() -> convert(id, uri, folder));
+            worker.execute(() -> convert(id, uri, "", folder));
         } catch (RejectedExecutionException e) {
             fail(id, e);
         }
@@ -139,13 +139,15 @@ final class ImageBridge {
                 .setType("image/*");
     }
 
-    /** Makes the PNG of {@code uri}, or of the photo for null. Worker thread. */
-    private void convert(long id, Uri uri, File folder) {
+    /**
+     * Makes the PNG of {@code uri}, or for null of the file "original" that is in
+     * {@code folder} already, called {@code name}. Worker thread.
+     */
+    private void convert(long id, Uri uri, String name, File folder) {
         Bitmap decoded = null;
         Bitmap image = null;
         try {
             File original = new File(folder, "original");
-            String name = "";
             if (uri != null) {
                 try (InputStream in = activity.getContentResolver().openInputStream(uri);
                         OutputStream out = new FileOutputStream(original)) {
@@ -207,6 +209,15 @@ final class ImageBridge {
             if (decoded != null) {
                 decoded.recycle();
             }
+        }
+    }
+
+    /** Converts the file "original" of {@code folder}; from any thread. */
+    void convertFile(long id, String folder, String name) {
+        try {
+            worker.execute(() -> convert(id, null, name, new File(folder)));
+        } catch (RejectedExecutionException e) {
+            fail(id, e);
         }
     }
 

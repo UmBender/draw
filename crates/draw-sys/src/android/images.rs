@@ -19,6 +19,8 @@ pub enum ImageSource {
     Camera = 2,
     /// The image of the clipboard (T261).
     Clipboard = 3,
+    /// A file of another app (T264); never asked of `pickImage`.
+    Received = 4,
 }
 
 impl ImageSource {

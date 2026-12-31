@@ -113,6 +113,13 @@ impl AndroidPaths {
     pub fn images_dir(&self) -> PathBuf {
         self.cache_dir().join("images")
     }
+
+    /// Directory for the copies of files that other apps give to draw
+    /// (`<root>/cache/incoming`, ADR-T264-1).
+    #[must_use]
+    pub fn incoming_dir(&self) -> PathBuf {
+        self.cache_dir().join("incoming")
+    }
 }
 
 /// MIME types requested through Android's Storage Access Framework (SAF).

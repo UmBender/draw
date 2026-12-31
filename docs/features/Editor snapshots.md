@@ -1,7 +1,7 @@
 ---
 title: Editor snapshots
 task: "[[T74 Editor snapshots for tests]]"
-adrs: ["[[ADR-T74-1 Line-based editor snapshot format]]", "[[ADR-T107-1 Lock flag kept by the document]]", "[[ADR-T249-1 Any number of pages and the smallest version that holds them]]", "[[ADR-T252-1 Page images are decoded near the current page]]", "[[ADR-T255-1 Images are shapes that share their data]]"]
+adrs: ["[[ADR-T74-1 Line-based editor snapshot format]]", "[[ADR-T107-1 Lock flag kept by the document]]", "[[ADR-T249-1 Any number of pages and the smallest version that holds them]]", "[[ADR-T252-1 Page images are decoded near the current page]]", "[[ADR-T255-1 Images are shapes that share their data]]", "[[ADR-T283-1 Stroke times beside the shapes]]"]
 tutorial: ""
 shortcuts: ["Ctrl+Shift+S"]
 tags: [feature, testing]
@@ -82,7 +82,7 @@ Bug snapshots go in `tests/snapshots/regressions/` (see its README and
 
 T108 ([[ADR-T108-1 The draw file format and its promise]]) adds the file
 a user keeps, in the same text syntax but with a different header,
-`draw-file 1` or `draw-file 2`, and only the document: for every non-empty
+`draw-file 1` to `draw-file 3`, and only the document: for every non-empty
 page its view, number counter and `[document]` (shapes, text, locks), with
 the current page named. No history, selection, clipboard, tools or settings.
 
@@ -100,6 +100,10 @@ is written as version 2: `background-dark` and `background-source` after a
 shapes that name it by position
 ([[ADR-T255-1 Images are shapes that share their data]]).
 
+Version 3 ([[ADR-T283-1 Stroke times beside the shapes]]) adds the records
+`time` and `erased` at the end of `[document]`, and is written only when a page
+has [[Stroke times]].
+
 | Action | How |
 |--------|-----|
 | Save | `Ctrl+S`: to the file named on the command line, else a new `~/Documents/draw/draw-<date>-<time>.draw` (ADR-T205-1) that later presses reuse; written through a temporary file and a rename on a thread; the path is printed and logged |
@@ -108,8 +112,8 @@ shapes that name it by position
 
 `Ctrl+S` does nothing while a text block is open (every key types there):
 finish it first. Compatibility promise: every later build reads version 1
-and up; `tests/files/v1.draw`, `tests/files/v2.draw` and
-`tests/files/v2-images.draw` must keep loading,
+and up; `tests/files/v1.draw`, `tests/files/v2.draw`,
+`tests/files/v2-images.draw` and `tests/files/v3-times.draw` must keep loading,
 and the 2.0.0 refactor (T50) must keep it. Code: `src/core/file.rs`, `src/shell/file.rs`; tests:
 `tests/files.rs` and `file_*` in `tests/fuzz.rs`.
 
@@ -129,6 +133,8 @@ and the 2.0.0 refactor (T50) must keep it. Code: `src/core/file.rs`, `src/shell/
   committed fixtures did not change, and versions 2 and 3 still load. It also
   has the image records of file version 2, with `image-data` before
   `[editor]`, and the edit `set-background-with` in the history.
+- Version 5 (T283) has the `time` and `erased` records of file version 3, and
+  is written only with [[Stroke times]]. Versions 2 to 4 still load.
 - No other compatibility between format versions: a new `VERSION` means
   regenerating fixtures and regression snapshots.
 - A loaded snapshot replaces the old experimental switch and tablet

@@ -24,6 +24,7 @@ pub mod gpu_native;
 pub mod hold;
 pub mod image_edit;
 pub mod image_source;
+pub mod incoming;
 pub mod input_map;
 pub mod insert_menu;
 pub mod message;
@@ -35,12 +36,15 @@ pub mod pages_panel;
 pub mod paths;
 pub mod pdf_chooser;
 pub mod pdf_source;
+#[cfg(feature = "pdf")]
+pub mod pdfium;
 #[cfg(any(target_os = "linux", windows))]
 pub mod preflight;
 pub mod recording;
 pub mod render;
 pub mod render_ctx;
 pub mod retained;
+pub mod session;
 pub mod settings;
 pub mod sheet;
 pub mod tablet;

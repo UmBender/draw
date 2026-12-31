@@ -6,7 +6,7 @@
 //! (ADR-0005, ADR-T06-1). The `tx_*` builders create the common transactions.
 
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -57,6 +57,52 @@ pub type IdBuildHasher = BuildHasherDefault<IdHasher>;
 
 /// A set of shape ids with the cheap [`IdHasher`].
 pub type IdSet = HashSet<ShapeId, IdBuildHasher>;
+
+/// The largest time and the largest total of times, in milliseconds: the last
+/// one of the year 9999 (ADR-T283-1).
+pub const MAX_TIME_MS: u64 = 253_402_300_799_999;
+
+/// When a pen stroke was written, in milliseconds since 1970 UTC
+/// (ADR-T283-1). The end is never before the start, and neither is above
+/// [`MAX_TIME_MS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StrokeTimes {
+    /// When the pen went down.
+    start_ms: u64,
+    /// When the pen went up.
+    end_ms: u64,
+}
+
+impl StrokeTimes {
+    /// The times of a stroke, or `None` if one is above [`MAX_TIME_MS`]. An
+    /// end before the start becomes the start: the clock was set back while
+    /// the stroke was written.
+    #[must_use]
+    pub fn new(start_ms: u64, end_ms: u64) -> Option<Self> {
+        (start_ms.max(end_ms) <= MAX_TIME_MS).then(|| Self {
+            start_ms,
+            end_ms: end_ms.max(start_ms),
+        })
+    }
+
+    /// When the pen went down.
+    #[must_use]
+    pub const fn start_ms(self) -> u64 {
+        self.start_ms
+    }
+
+    /// When the pen went up.
+    #[must_use]
+    pub const fn end_ms(self) -> u64 {
+        self.end_ms
+    }
+
+    /// How long the stroke took to write.
+    #[must_use]
+    pub const fn duration_ms(self) -> u64 {
+        self.end_ms.saturating_sub(self.start_ms)
+    }
+}
 
 /// One reversible change to a [`Document`].
 #[derive(Debug, Clone, PartialEq)]
@@ -265,6 +311,13 @@ pub struct Document {
     /// Optional per-page locked background image drawn behind all shapes
     /// (T228, ADR-T228-1).
     background: Option<BackgroundImage>,
+    /// When each recorded stroke was written. No edit removes an entry: one
+    /// whose id is not a stroke of the document counts as erased
+    /// (ADR-T283-1).
+    times: BTreeMap<ShapeId, StrokeTimes>,
+    /// Writing time of strokes erased before the last save, which have no
+    /// entry in `times`; at most [`MAX_TIME_MS`] (ADR-T283-1).
+    settled_ms: u64,
 }
 
 /// Whether `shape` is a text block that may define macros.
@@ -355,14 +408,17 @@ fn run_length(
     len
 }
 
-/// Same shapes in the same order with the same ids, the same locked ids
-/// and the same next id; the lookup cache does not count.
+/// Same shapes in the same order with the same ids, the same locked ids,
+/// the same next id and the same stroke times; the lookup cache does not
+/// count.
 impl PartialEq for Document {
     fn eq(&self, other: &Self) -> bool {
         self.next_id == other.next_id
             && self.shapes == other.shapes
             && self.locked == other.locked
             && self.background == other.background
+            && self.times == other.times
+            && self.settled_ms == other.settled_ms
     }
 }
 
@@ -373,7 +429,8 @@ impl Document {
         Self::default()
     }
 
-    /// Estimated heap bytes of the shapes and the background.
+    /// Estimated heap bytes of the shapes, the background and the stroke
+    /// times.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
         let shapes: usize = self.shapes.iter().map(|(_, s)| s.heap_bytes()).sum();
@@ -381,6 +438,7 @@ impl Document {
         self.shapes.capacity() * std::mem::size_of::<(ShapeId, Shape)>()
             + shapes
             + background.map_or(0, BackgroundImage::heap_bytes)
+            + self.times.len() * std::mem::size_of::<(ShapeId, StrokeTimes)>()
     }
 
     /// The id [`Document::next_id`] hands out next, without taking it
@@ -405,6 +463,8 @@ impl Document {
             positions: OnceCell::new(),
             macros: MacroTable::default(),
             background: None,
+            times: BTreeMap::new(),
+            settled_ms: 0,
         };
         doc.macros = doc.build_macros();
         set_macros(doc.macros.clone());
@@ -423,6 +483,85 @@ impl Document {
     /// (used for initial CLI load, T228, ADR-T228-1).
     pub(crate) fn set_background_direct(&mut self, background: Option<BackgroundImage>) {
         self.background = background;
+    }
+
+    /// Attaches the stroke times and the settled total read from a snapshot
+    /// or a file. The caller checks that the ids are below the next id and
+    /// that `settled_ms` is at most [`MAX_TIME_MS`] (ADR-T283-1).
+    #[must_use]
+    pub(crate) fn with_times(
+        mut self,
+        times: BTreeMap<ShapeId, StrokeTimes>,
+        settled_ms: u64,
+    ) -> Self {
+        self.times = times;
+        self.settled_ms = settled_ms;
+        self
+    }
+
+    /// Every entry of the table in growing order of the id, those of erased
+    /// strokes too (ADR-T283-1).
+    pub(crate) fn time_entries(&self) -> impl Iterator<Item = (ShapeId, StrokeTimes)> + '_ {
+        self.times.iter().map(|(id, times)| (*id, *times))
+    }
+
+    /// The part of [`Document::erased_ms`] that has no entry in the table
+    /// (ADR-T283-1).
+    pub(crate) fn settled_ms(&self) -> u64 {
+        self.settled_ms
+    }
+
+    /// Keeps when the stroke `id` was written (ADR-T283-1).
+    pub(crate) fn record_times(&mut self, id: ShapeId, times: StrokeTimes) {
+        self.times.insert(id, times);
+    }
+
+    /// Whether there is any stroke time or erased total to save
+    /// (ADR-T283-1).
+    pub(crate) fn has_times(&self) -> bool {
+        !self.times.is_empty() || self.settled_ms > 0
+    }
+
+    /// Adds the entries of the erased strokes to the settled total and drops
+    /// them, for a save. Undo cannot give them back afterwards, so this is
+    /// for a copy of the document (ADR-T283-1).
+    pub(crate) fn settle_times(&mut self) {
+        self.settled_ms = self.erased_ms();
+        let mut times = std::mem::take(&mut self.times);
+        times.retain(|id, _| self.has_stroke(*id));
+        self.times = times;
+    }
+
+    /// Forgets every stroke time and the total, for a duplicated page
+    /// (ADR-T283-1).
+    pub(crate) fn clear_times(&mut self) {
+        self.times.clear();
+        self.settled_ms = 0;
+    }
+
+    /// Whether `id` is a stroke of this document now.
+    fn has_stroke(&self, id: ShapeId) -> bool {
+        matches!(self.get(id), Some(Shape::Stroke { .. }))
+    }
+
+    /// When the stroke `id` was written: `None` if it was not recorded, or
+    /// if `id` is not a stroke of this document now (ADR-T283-1).
+    #[must_use]
+    pub fn stroke_times(&self, id: ShapeId) -> Option<StrokeTimes> {
+        self.times.get(&id).copied().filter(|_| self.has_stroke(id))
+    }
+
+    /// Total writing time of the recorded strokes that are no longer here,
+    /// at most [`MAX_TIME_MS`]. Goes over the whole table: not for every
+    /// frame (ADR-T283-1).
+    #[must_use]
+    pub fn erased_ms(&self) -> u64 {
+        self.times
+            .iter()
+            .filter(|(id, _)| !self.has_stroke(**id))
+            .fold(self.settled_ms, |total, (_, times)| {
+                total.saturating_add(times.duration_ms()).min(MAX_TIME_MS)
+            })
     }
 
     /// The table of the text blocks, bottom of the stacking order first.
@@ -2308,5 +2447,97 @@ mod tests {
         assert_eq!(doc.background(), None);
         assert_eq!(doc.apply(&non_finite), Err(ApplyError::NonFiniteBackground));
         assert_eq!(doc.background(), None);
+    }
+
+    /// T283 AC-1 and AC-4.
+    #[test]
+    fn stroke_times_stay_in_range() {
+        // A pair of times.
+        for (start, end, expected) in [
+            (0, 0, Some((0, 0, 0))),
+            (1_000, 1_850, Some((1_000, 1_850, 850))),
+            (1_850, 1_000, Some((1_850, 1_850, 0))),
+            (
+                MAX_TIME_MS,
+                MAX_TIME_MS,
+                Some((MAX_TIME_MS, MAX_TIME_MS, 0)),
+            ),
+            (0, MAX_TIME_MS + 1, None),
+            (MAX_TIME_MS + 1, 0, None),
+            (u64::MAX, u64::MAX, None),
+        ] {
+            let times = StrokeTimes::new(start, end);
+            assert_eq!(
+                times.map(|t| (t.start_ms(), t.end_ms(), t.duration_ms())),
+                expected,
+                "{start} {end}"
+            );
+        }
+
+        // Arrange: two strokes and a line, all with an entry.
+        let times = |start, end| {
+            StrokeTimes::new(start, end).unwrap_or_else(|| panic!("{start} {end} in range"))
+        };
+        let stroke = |y: f32| Shape::Stroke {
+            points: vec![Vec2::new(0.0, y), Vec2::new(50.0, y)],
+            widths: None,
+            style: Style {
+                color: ColorId::INK,
+                width: 1.0,
+            },
+        };
+        let (mut doc, line_ids) = doc_with(1);
+        let tx = tx_insert(&mut doc, [stroke(10.0), stroke(20.0)]);
+        assert_eq!(doc.apply(&tx), Ok(()));
+        let ids: Vec<ShapeId> = doc.shapes().map(|(id, _)| id).collect();
+        assert!(!doc.has_times());
+        let (plain, bytes) = (doc.clone(), doc.heap_bytes());
+        doc.record_times(line_ids[0], times(0, 7));
+        doc.record_times(ids[1], times(100, 200));
+        doc.record_times(ids[2], times(300, 600));
+
+        // Assert: only a stroke has times; the rest is erased time.
+        assert!(doc.has_times() && doc.heap_bytes() > bytes);
+        assert_ne!(doc, plain, "times count in equality");
+        assert_eq!(doc.stroke_times(ids[0]), None);
+        assert_eq!(doc.stroke_times(ids[1]), Some(times(100, 200)));
+        assert_eq!(doc.stroke_times(ShapeId(99)), None);
+        assert_eq!(doc.erased_ms(), 7);
+        let tx = tx_remove(&doc, &[ids[2]]);
+        assert_eq!(doc.apply(&tx), Ok(()));
+        assert_eq!((doc.stroke_times(ids[2]), doc.erased_ms()), (None, 307));
+
+        // Settled, the total is a number and the entries behind it are gone.
+        let mut settled = doc.clone();
+        settled.settle_times();
+        assert_eq!(settled.erased_ms(), 307);
+        assert_eq!(settled.stroke_times(ids[1]), Some(times(100, 200)));
+        let again = {
+            let mut again = settled.clone();
+            again.settle_times();
+            again
+        };
+        assert_eq!(again, settled);
+        assert_eq!(settled.apply(&tx.inverse()), Ok(()));
+        assert_eq!(settled.stroke_times(ids[2]), None);
+        assert_eq!(settled.erased_ms(), 307);
+
+        // The number counts as times, and never passes the largest time.
+        let mut full = doc.clone();
+        full.record_times(ShapeId(50), times(0, MAX_TIME_MS));
+        assert_eq!(full.erased_ms(), MAX_TIME_MS);
+        full.settle_times();
+        full.record_times(ShapeId(51), times(0, MAX_TIME_MS));
+        assert_eq!(full.erased_ms(), MAX_TIME_MS);
+        let tx = tx_clear(&full);
+        assert_eq!(full.apply(&tx), Ok(()));
+        full.settle_times();
+        assert!(full.has_times());
+        assert_eq!(full.erased_ms(), MAX_TIME_MS);
+
+        // A duplicated page starts from nothing.
+        doc.clear_times();
+        assert!(!doc.has_times());
+        assert_eq!((doc.stroke_times(ids[1]), doc.erased_ms()), (None, 0));
     }
 }

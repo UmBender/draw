@@ -9,7 +9,7 @@
 
 use super::eraser::erasable;
 use super::{Overlay, Phase, Pointer, ToolCtx, ToolView};
-use crate::core::document::{Document, ShapeId, tx_insert, tx_remove};
+use crate::core::document::{Document, ShapeId, StrokeTimes, tx_insert, tx_remove};
 use crate::core::geom::Vec2;
 use crate::core::pressure::width_factor;
 use crate::core::scribble::Scribble;
@@ -22,6 +22,9 @@ use crate::core::snapshot::{Reader, SnapshotError, Writer};
 pub struct State {
     /// The stroke being drawn, if the button is down.
     stroke: Option<LiveStroke>,
+    /// The present time in milliseconds since 1970 UTC while stroke times
+    /// are recorded. Not in a snapshot (ADR-T283-1).
+    now_ms: Option<u64>,
 }
 
 /// A stroke in progress.
@@ -31,6 +34,8 @@ struct LiveStroke {
     smoother: Smoother,
     /// Style sampled on `Down`, width already in world units.
     style: Style,
+    /// The clock on `Down`. Not in a snapshot (ADR-T283-1).
+    start_ms: Option<u64>,
 }
 
 /// Handles one pointer event of a gesture. Returns whether a redraw is needed.
@@ -46,6 +51,7 @@ pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) ->
         Phase::Down => {
             let mut stroke = begin(ctx);
             stroke.smoother.push_width(world, width);
+            stroke.start_ms = state.now_ms;
             state.stroke = Some(stroke);
             true
         }
@@ -69,12 +75,20 @@ pub fn on_pointer(state: &mut State, ctx: &mut ToolCtx<'_>, pointer: Pointer) ->
             }
             let covered = scribbled_out(ctx.doc, &shape);
             let tx = tx_insert(ctx.doc, [shape]);
-            if ctx.commit(tx) && !covered.is_empty() {
+            if !ctx.commit(tx) {
+                return true;
+            }
+            let id = ctx.doc.topmost_where(|_| true);
+            // Before a scribble goes: its own writing counts too (ADR-T283-1).
+            let times = (stroke.start_ms.zip(state.now_ms))
+                .and_then(|(start, end)| StrokeTimes::new(start, end));
+            if let Some((id, times)) = id.zip(times) {
+                ctx.doc.record_times(id, times);
+            }
+            if !covered.is_empty() {
                 // A second undo step: the first undo gives the drawings back
                 // and leaves the scribble as ink (ADR-T268-1).
-                let gone: Vec<ShapeId> = (covered.into_iter())
-                    .chain(ctx.doc.topmost_where(|_| true))
-                    .collect();
+                let gone: Vec<ShapeId> = covered.into_iter().chain(id).collect();
                 let tx = tx_remove(ctx.doc, &gone);
                 ctx.commit(tx);
             }
@@ -128,6 +142,7 @@ fn begin(ctx: &ToolCtx<'_>) -> LiveStroke {
             color: ctx.style.color,
             width: ctx.camera.world_len(ctx.style.width_px),
         },
+        start_ms: None,
     }
 }
 
@@ -150,6 +165,11 @@ fn to_shape(points: Vec<Vec2>, mut widths: Option<Vec<f32>>, style: Style) -> Sh
 }
 
 impl State {
+    /// Sets the present time, or `None` to record no times (ADR-T283-1).
+    pub(crate) fn set_clock(&mut self, now_ms: Option<u64>) {
+        self.now_ms = now_ms;
+    }
+
     /// `pen -` or `pen <style> <smoother>` (snapshots, ADR-T74-1).
     pub(crate) fn write_snapshot(&self, w: &mut Writer) {
         w.record("pen", |l| match &self.stroke {
@@ -171,10 +191,14 @@ impl State {
             Some(LiveStroke {
                 style: t.get()?,
                 smoother: t.get()?,
+                start_ms: None,
             })
         };
         t.end()?;
-        Ok(Self { stroke })
+        Ok(Self {
+            stroke,
+            now_ms: None,
+        })
     }
 }
 

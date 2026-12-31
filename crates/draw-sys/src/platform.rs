@@ -7,7 +7,11 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use crate::android::images::{ImageRequestError, ImageRequestId, ImageResult, ImageSource};
+use crate::android::incoming::{Incoming, IncomingFile};
 use crate::android::pdf::{PdfError, PdfEvent, PdfId, PdfPageRequest};
+use crate::android::session::{
+    AddressResult, AddressWrite, AddressWriteId, SessionError, SessionMessage,
+};
 use crate::android::storage::{FileRequest, FileRequestError, FileRequestId, FileResult};
 
 /// A seat device of a Wayland seat.
@@ -510,6 +514,62 @@ pub trait Platform {
     /// desktop platforms.
     fn poll_image(&mut self) -> Option<ImageResult> {
         None
+    }
+
+    /// Pops the oldest file that another app gave to draw, or why it did not
+    /// arrive (ADR-T264-1); defaults to `None` on desktop platforms. The copy
+    /// belongs to the caller, who opens it with [`Platform::open_pdf_file`] or
+    /// [`Platform::request_image_file`], or removes it.
+    fn poll_incoming(&mut self) -> Option<Incoming> {
+        None
+    }
+
+    /// Pops the oldest message of a study session, or why one was refused
+    /// (ADR-T232-1); defaults to `None` on desktop platforms. The copy of a
+    /// lent PDF belongs to the caller, as with [`Platform::poll_incoming`].
+    fn poll_session(&mut self) -> Option<Result<SessionMessage, SessionError>> {
+        None
+    }
+
+    /// Asks for a file to be copied to an address that another app lends. The
+    /// file has to stay until the result is in [`Platform::poll_address`].
+    ///
+    /// # Errors
+    /// The reason the write did not start; always
+    /// [`FileRequestError::Unsupported`] on desktop platforms.
+    fn write_address(&mut self, _write: AddressWrite) -> Result<AddressWriteId, FileRequestError> {
+        Err(FileRequestError::Unsupported)
+    }
+
+    /// Pops the oldest result of a write to an address; defaults to `None` on
+    /// desktop platforms.
+    fn poll_address(&mut self) -> Option<AddressResult> {
+        None
+    }
+
+    /// Opens a received PDF, as [`Platform::open_pdf`] does with the one the
+    /// person chooses. The copy moves to the files of the document.
+    ///
+    /// # Errors
+    /// The reason the opening did not start; always
+    /// [`PdfError::Unsupported`] on desktop platforms.
+    fn open_pdf_file(&mut self, _file: &IncomingFile) -> Result<PdfId, PdfError> {
+        Err(PdfError::Unsupported)
+    }
+
+    /// Asks for a received image as a PNG file, as
+    /// [`Platform::request_image`] does with one from a source. The copy moves
+    /// to the files of the request; with
+    /// [`ImageRequestError::Busy`] it stays where it is.
+    ///
+    /// # Errors
+    /// The reason the request did not start; always
+    /// [`ImageRequestError::Unsupported`] on desktop platforms.
+    fn request_image_file(
+        &mut self,
+        _file: &IncomingFile,
+    ) -> Result<ImageRequestId, ImageRequestError> {
+        Err(ImageRequestError::Unsupported)
     }
 }
 

@@ -15,6 +15,7 @@ use draw_sys::android::input::{
     MotionBatch, ToolType, TouchPhase, TouchSample, decode_motion_batch,
 };
 use draw_sys::android::lifecycle::SafeInsets;
+use draw_sys::android::session::SessionMessage;
 use draw_sys::platform::{Platform, RawEvent, WindowMetrics};
 #[cfg(target_os = "linux")]
 use draw_sys::signal::{FatalSignal, QuitSignal};
@@ -67,6 +68,7 @@ use crate::shell::file::{self, Opened};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
 use crate::shell::hold::HoldSnap;
 use crate::shell::image_edit::{self, CropEdit};
+use crate::shell::incoming::IncomingDesk;
 use crate::shell::input_map::{
     Collector, PEN_BOUNCE_WINDOW, paste_event, paste_grid_event, wants_clipboard,
     wants_grid_clipboard,
@@ -86,6 +88,7 @@ use crate::shell::render::{
 };
 use crate::shell::render_ctx::RenderCtx;
 use crate::shell::retained::RetainedScene;
+use crate::shell::session::SessionDesk;
 use crate::shell::settings::{self, SettingsFile};
 use crate::shell::sheet;
 use crate::shell::tablet;
@@ -727,6 +730,8 @@ struct InputState {
     ime_sync: ImeSync,
     /// World caret and bar top of the last view lift (T236).
     lift_key: Option<(Vec2, f32)>,
+    /// draw is being paused: the session writes its page (T232).
+    pause_asked: bool,
 }
 
 impl Default for InputState {
@@ -754,6 +759,7 @@ impl Default for InputState {
             save_watch: SaveWatch::default(),
             ime_sync: ImeSync::default(),
             lift_key: None,
+            pause_asked: false,
         }
     }
 }
@@ -1224,31 +1230,55 @@ struct Desks {
     pdf: PdfDesk,
     /// Photos and image files (T259).
     image: ImageDesk,
+    /// Files of other apps (T264).
+    incoming: IncomingDesk,
+    /// The session with a study tool (T232).
+    session: SessionDesk,
 }
 
 impl Desks {
-    /// Both keep their files under the folder of the app.
-    fn new() -> Self {
+    /// They keep their files under the folder of the app. `asked` is the
+    /// session of the command line.
+    fn new(state_dir: Option<&Path>, asked: Option<SessionMessage>) -> Self {
         let files = crate::shell::paths::files_dir();
-        Self {
+        let mut desks = Self {
             pdf: PdfDesk::new(files.as_deref()),
             image: ImageDesk::new(files.as_deref()),
+            incoming: IncomingDesk::new(),
+            session: SessionDesk::new(state_dir),
+        };
+        if let Some(message) = asked {
+            desks.session.push(message);
         }
+        desks
+    }
+
+    /// Gives `editor` the time while a session runs in the open drawing.
+    fn set_clock(&self, store: Option<&DrawingStore>, editor: &mut Editor) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
+        editor.set_wall_clock(self.session.clock(store, now_ms));
     }
 }
 
 /// Serves the drawings screen, then moves the PDF flow one turn on: the
 /// desk, the previews of an open chooser and the next turn it needs (T254).
-/// Places the images that were asked for (T259). Returns whether to draw again.
+/// Places the images that were asked for (T259) and takes the files of other
+/// apps (T264). Returns whether to draw again.
 fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
     platform: &mut P,
     ctx: &mut RenderCtx<G>,
     desks: &mut Desks,
-    shell: &mut TabletShell,
+    input: &mut InputState,
     store: &mut Option<DrawingStore>,
     editor: &mut Editor,
     frame: &mut CachedFrame<G>,
 ) -> bool {
+    if std::mem::take(&mut input.pause_asked) {
+        desks.session.pause();
+    }
+    let shell = &mut input.tablet_shell;
     let mut dirty = serve_drawings(shell, store, editor);
     dirty |= desks.pdf.step(
         platform,
@@ -1265,7 +1295,28 @@ fn serve_drawings_and_pdf<P: Platform, G: Gpu>(
             .step(ctx, chooser.doc, &mut desks.pdf.ready);
     }
     dirty |= desks.image.step(platform, shell, editor, Instant::now());
-    if desks.pdf.is_working() || desks.image.is_working() {
+    dirty |= desks.incoming.step(
+        platform,
+        &mut desks.pdf,
+        &mut desks.image,
+        shell,
+        store.as_mut(),
+        editor,
+        crate::shell::paths::files_dir().as_deref(),
+        Instant::now(),
+    );
+    dirty |= desks.session.step(
+        platform,
+        ctx,
+        &mut desks.pdf,
+        shell,
+        store.as_mut(),
+        editor,
+        crate::shell::paths::files_dir().as_deref(),
+        u8::try_from(frame.samples.max(1)).unwrap_or(u8::MAX),
+        Instant::now(),
+    );
+    if desks.pdf.is_working() || desks.image.is_working() || desks.session.is_working() {
         platform.schedule_update();
     }
     dirty
@@ -1297,6 +1348,19 @@ fn start_session(
     (save_path, store, input, kept)
 }
 
+/// The desks of a new window. The PDF of `draw file.pdf` is asked for here,
+/// or the reason it does not open is said (T233).
+fn open_desks(state_dir: Option<&Path>, options: &Options, shell: &mut TabletShell) -> Desks {
+    let mut desks = Desks::new(state_dir, options.session.clone());
+    if let Some(path) = options.pdf.as_deref() {
+        match crate::shell::file::check_pdf(path) {
+            Ok(()) => desks.pdf.open_path(shell, path, Instant::now()),
+            Err(problem) => report_to_terminal_and_log(Level::Error, &problem),
+        }
+    }
+    desks
+}
+
 /// Runs the application until the window is closed, over `platform` and
 /// `gpu`, as `options` say, on `backend` and with the pen mode of `tablet`
 /// (ADR-T94-1, ADR-T154-1). `main` picks the two interpreters.
@@ -1318,13 +1382,14 @@ pub async fn run<P: Platform, G: Gpu>(
     let mut frame = init_cached_frame(options.msaa_samples, options.frame_times, options.renderer);
     decode_ahead(&mut ctx, &mut frame, tablet_ui);
     let mut recorder = FrameRecorder::new(&editor);
-    let mut desks = Desks::new();
+    let mut desks = open_desks(state_dir.as_deref(), &options, &mut input.tablet_shell);
     let mut export_pending = ViewWanted::default();
     let mut svg_writes: Vec<mpsc::Receiver<Result<PathBuf, ExportError>>> = Vec::new();
     let mut laser = LaserLayer::new();
     let mut output = Presenter::default();
     output.pace(&mut platform, ctx.gpu());
     loop {
+        desks.set_clock(store.as_ref(), &mut editor);
         let mut gathered = turn_input(
             &mut platform,
             &mut collector,
@@ -1355,7 +1420,7 @@ pub async fn run<P: Platform, G: Gpu>(
             &mut platform,
             &mut ctx,
             &mut desks,
-            &mut input.tablet_shell,
+            &mut input,
             &mut store,
             &mut editor,
             &mut frame,
@@ -1417,6 +1482,7 @@ fn sync_touch_overlay<P: Platform, G: Gpu>(
     editor: &Editor,
 ) -> bool {
     if platform.take_flush_autosave() {
+        input.pause_asked = true;
         autosaver.flush(editor);
         if let Some(store) = store {
             store.flush(editor);
@@ -1764,6 +1830,7 @@ struct StartupInputs {
     launch: Launch,
     snapshot: Option<PathBuf>,
     file: Option<PathBuf>,
+    pdf: Option<PathBuf>,
     background: Option<PathBuf>,
 }
 
@@ -1773,6 +1840,7 @@ impl StartupInputs {
             launch: options.launch.clone(),
             snapshot: options.snapshot.clone(),
             file: options.file.clone(),
+            pdf: options.pdf.clone(),
             background: options.background.clone(),
         }
     }
@@ -1791,6 +1859,7 @@ fn open_drawing(
         launch,
         snapshot,
         file,
+        pdf,
         background,
     } = inputs;
     let start = std::mem::take(editor);
@@ -1798,7 +1867,8 @@ fn open_drawing(
     let from_last = starts_from_last(
         &launch,
         snapshot.as_deref(),
-        file.as_deref(),
+        // A PDF was asked for, so the last drawing stays closed (T233).
+        file.as_deref().or(pdf.as_deref()),
         background.as_deref(),
     );
     // What was recovered or loaded is in no drawing file yet.
@@ -2963,6 +3033,11 @@ impl TabletShell {
         }
     }
 
+    /// Shows a message about a PDF, also with the tablet interface off (T233).
+    pub fn say_pdf(&mut self, message: Message, now: Instant) {
+        self.messages.show(message, now);
+    }
+
     /// Where `pos` lands on the message on the screen, if it does.
     fn message_at(&self, editor: &Editor, pos: Vec2) -> Option<MessageTap> {
         let message = self.messages.message()?;
@@ -3190,6 +3265,39 @@ fn tap_message(
     true
 }
 
+/// Gives a left press on the message to it. Returns whether it took it.
+fn press_on_message(
+    editor: &mut Editor,
+    shell: &mut TabletShell,
+    event: &InputEvent,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    matches!(
+        event,
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } if tap_message(editor, shell, *pos, effects)
+    )
+}
+
+/// Gives every event but a resize to an open chooser of a PDF; `None` when
+/// the event goes on. The window still has to reach the editor.
+fn event_to_chooser(editor: &Editor, shell: &mut TabletShell, event: &InputEvent) -> Option<bool> {
+    let PdfFlow::Choosing(chooser) = &mut shell.pdf else {
+        return None;
+    };
+    if matches!(event, InputEvent::Resize { .. }) {
+        return None;
+    }
+    let (changed, request) = chooser.handle(event, editor.viewport(), shell.insets);
+    if request.is_some() {
+        shell.pdf_answer = request;
+    }
+    Some(changed)
+}
+
 /// Switches the dark paper of the one selected image. Returns whether it did.
 fn toggle_dark_paper(editor: &mut Editor) -> bool {
     let Some(id) = image_edit::selected_image(editor) else {
@@ -3278,8 +3386,14 @@ pub fn dispatch_with_shell(
     event: InputEvent,
     effects: &mut Vec<Effect>,
 ) -> bool {
+    // The desktop interface has no chrome of its own, except that of a PDF
+    // (T233).
     if !shell.enabled {
-        return dispatch(editor, event, effects);
+        if press_on_message(editor, shell, &event, effects) {
+            return true;
+        }
+        return event_to_chooser(editor, shell, &event)
+            .unwrap_or_else(|| dispatch(editor, event, effects));
     }
 
     image_edit::drop_stale(&mut shell.crop, editor);
@@ -3295,24 +3409,12 @@ pub fn dispatch_with_shell(
     shell
         .messages
         .drop_stale(editor.document_revision(), editor.page());
-    if let InputEvent::PointerDown {
-        pos,
-        button: PointerButton::Left,
-        ..
-    } = event
-        && tap_message(editor, shell, pos, effects)
-    {
+    if press_on_message(editor, shell, &event, effects) {
         return true;
     }
 
     // The chooser of a PDF covers the drawings screen and the canvas.
-    if !matches!(event, InputEvent::Resize { .. })
-        && let PdfFlow::Choosing(chooser) = &mut shell.pdf
-    {
-        let (changed, request) = chooser.handle(&event, editor.viewport(), shell.insets);
-        if request.is_some() {
-            shell.pdf_answer = request;
-        }
+    if let Some(changed) = event_to_chooser(editor, shell, &event) {
         return changed;
     }
 
@@ -4378,16 +4480,7 @@ fn draw_tablet_chrome<G: Gpu>(
             );
         }
     }
-    if let Some(message) = tablet_shell.messages.message() {
-        let layout = tablet_ui::layout_message(
-            viewport,
-            tablet_shell.insets,
-            &tablet_shell.ui,
-            editor,
-            message,
-        );
-        tablet_ui::draw_message(ctx, &layout, message);
-    }
+    draw_message(ctx, editor, viewport, tablet_shell);
     if let Some(palette) = editor.palette() {
         command_palette::draw_touch(
             ctx,
@@ -4410,6 +4503,25 @@ fn draw_tablet_chrome<G: Gpu>(
         let safe = tablet_ui::safe_rect(viewport, tablet_shell.insets);
         let paste = tablet_shell.ui.paste_kind_of(menu.clip, editor);
         canvas_menu::draw(ctx, menu, safe, paste);
+    }
+}
+
+/// Draws the message, if there is one.
+fn draw_message<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    editor: &Editor,
+    viewport: Vec2,
+    tablet_shell: &TabletShell,
+) {
+    if let Some(message) = tablet_shell.messages.message() {
+        let layout = tablet_ui::layout_message(
+            viewport,
+            tablet_shell.insets,
+            &tablet_shell.ui,
+            editor,
+            message,
+        );
+        tablet_ui::draw_message(ctx, &layout, message);
     }
 }
 
@@ -4489,12 +4601,17 @@ fn draw_overlay<G: Gpu>(
     if tablet_shell.enabled {
         draw_tablet_chrome(ctx, editor, viewport, tablet_shell, previews, page_previews);
     } else {
-        if editor.toolbar_visible() {
-            toolbar::draw(ctx, editor, viewport);
+        if let PdfFlow::Choosing(chooser) = &tablet_shell.pdf {
+            pdf_chooser::draw(ctx, chooser, &previews.pdf, editor, tablet_shell.insets);
+        } else {
+            if editor.toolbar_visible() {
+                toolbar::draw(ctx, editor, viewport);
+            }
+            if let Some(palette) = editor.palette() {
+                command_palette::draw(ctx, palette, viewport);
+            }
         }
-        if let Some(palette) = editor.palette() {
-            command_palette::draw(ctx, palette, viewport);
-        }
+        draw_message(ctx, editor, viewport, tablet_shell);
     }
     if let Some(sheet) = editor.sheet() {
         sheet::draw(ctx, sheet, viewport);
@@ -6983,6 +7100,125 @@ mod tests {
         assert!(error.is_none(), "{error:?}");
         let loaded = snapshot.map(Editor::from_snapshot);
         assert_eq!(loaded, Some(editor));
+    }
+
+    // T233: `draw file.pdf`.
+
+    /// T233 AC-2: `Ctrl+S` never writes over the PDF, and a PDF counts as
+    /// something to open instead of the last drawing.
+    #[test]
+    fn pdf_argument_keeps_the_save_target_empty() {
+        // Arrange: an empty file is the last drawing.
+        let state =
+            std::env::temp_dir().join(format!("draw-app-pdf-argument-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap_or_else(|err| panic!("{err}"));
+        let last = state.join("last.draw");
+        let pointer = state.join(crate::shell::drawing_store::LAST_FILE);
+        for (path, text) in [
+            (&last, String::new()),
+            (&pointer, last.display().to_string()),
+        ] {
+            std::fs::write(path, text).unwrap_or_else(|err| panic!("{err}"));
+        }
+        let start = |pdf: Option<PathBuf>, tablet_ui: bool| {
+            let options = Options {
+                pdf,
+                ..Options::default()
+            };
+            let mut editor = Editor::new();
+            let inputs = StartupInputs::of(&options);
+            let (save_path, store) = open_drawing(&mut editor, inputs, tablet_ui, Some(&state));
+            assert_eq!(editor.document().len(), 0);
+            let open = store.map(|store| store.path().map(Path::to_path_buf));
+            (save_path, open)
+        };
+        let pdf = Some(state.join("Lista.pdf"));
+
+        // Act, Assert: the tablet interface opens the last drawing only
+        // without a PDF.
+        assert_eq!(start(None, true), (None, Some(Some(last))));
+        assert_eq!(start(pdf.clone(), true), (None, Some(None)));
+        assert_eq!(start(pdf, false), (None, None));
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// T233 AC-2: the desktop interface draws the chooser alone, as the
+    /// tablet interface does, and the messages of a PDF.
+    #[test]
+    fn pdf_chooser_and_messages_show_without_the_tablet_interface() {
+        use crate::shell::recording::RecordingGpu;
+        use draw_sys::android::pdf::{PdfInfo, PdfPageSize, PdfRequests};
+
+        // Arrange
+        let size = Vec2::new(1000.0, 700.0);
+        let drawn = |shell: &TabletShell| {
+            let mut ctx = RenderCtx::new(RecordingGpu::new());
+            ctx.sync_window(WindowMetrics {
+                width: size.x,
+                height: size.y,
+                scale: 1.0,
+            });
+            let mut editor = Editor::new();
+            editor.handle(InputEvent::Resize { size });
+            let mut frame = CachedFrame::new(1, false);
+            let _ = frame.present(&mut ctx, &editor, size, 1.0, true, &[], shell);
+            ctx.gpu_mut().take_calls()
+        };
+        let doc = must(PdfRequests::new().begin_open().ok(), "document");
+        let choosing = |enabled: bool| {
+            let page = PdfPageSize {
+                width: 595.0,
+                height: 842.0,
+            };
+            let info = PdfInfo {
+                name: "Lista.pdf".to_owned(),
+                pages: vec![page; 2],
+            };
+            let mut shell = TabletShell::new(enabled);
+            let chooser = pdf_chooser::PdfChooser::new(doc, info, PdfEntry::Received);
+            shell.pdf = PdfFlow::Choosing(chooser);
+            shell
+        };
+        let blank = drawn(&TabletShell::new(false));
+
+        // Act, Assert: the chooser.
+        let desktop = drawn(&choosing(false));
+        assert!(desktop != blank, "the chooser is not drawn");
+        assert!(desktop == drawn(&choosing(true)), "not only the chooser");
+
+        // Act, Assert: a message.
+        let mut shell = TabletShell::new(false);
+        shell.say_pdf(Message::done("Pages added: 2"), Instant::now());
+        assert!(drawn(&shell) != blank, "the message is not drawn");
+    }
+
+    /// T233 AC-2: the button of a PDF message works in the desktop interface.
+    #[test]
+    fn pdf_message_takes_the_press_without_the_tablet_interface() {
+        // Arrange
+        let mut rig = ImeRig::new(false);
+        let requests = draw_sys::android::pdf::PdfRequests::new().begin_open();
+        let doc = must(requests.ok(), "document");
+        let shell = &mut rig.state.tablet_shell;
+        shell.pdf = PdfFlow::Importing(pdf_chooser::PdfImport {
+            doc,
+            name: "Lista".to_owned(),
+            pages: vec![0, 1],
+            done: 0,
+            failed: Vec::new(),
+            next_at: 0,
+        });
+        shell.say_pdf(Message::pdf_progress(1, 2), Instant::now());
+
+        // Act
+        let (button, _) = message_spots(&rig);
+        tap_at(&mut rig, button);
+
+        // Assert
+        assert_eq!(rig.state.tablet_shell.pdf, PdfFlow::Idle);
+        assert_eq!(rig.state.tablet_shell.pdf_closing, Some(doc));
+        assert_eq!(rig.editor.document().len(), 0);
     }
 
     // T230: Android touch/pen overlay and dispatch.
@@ -9616,6 +9852,411 @@ mod tests {
             ".prune(",
         ] {
             assert!(code.contains(call), "app.rs does not use {call}");
+        }
+    }
+
+    // ---- files of other apps (T264) -------------------------------------------
+
+    use crate::shell::incoming::IncomingDesk;
+    use draw_sys::android::images as sys_images;
+    use draw_sys::android::incoming::{Incoming, IncomingFailure, IncomingFile, IncomingKind};
+    use draw_sys::android::pdf as sys_pdf;
+
+    /// A platform whose files, documents and images the test gives.
+    struct ReceivePlatform {
+        incoming: std::collections::VecDeque<Incoming>,
+        pdf: sys_pdf::PdfRequests,
+        images: sys_images::ImageRequests,
+        opened: Vec<PathBuf>,
+        closed: Vec<PdfId>,
+    }
+
+    impl Platform for ReceivePlatform {
+        fn poll(&mut self, _out: &mut Vec<RawEvent>) {}
+        fn window(&mut self) -> WindowMetrics {
+            WindowMetrics {
+                width: 1280.0,
+                height: 800.0,
+                scale: 1.0,
+            }
+        }
+        fn clipboard_text(&mut self) -> Option<String> {
+            None
+        }
+        fn set_clipboard_text(&mut self, _text: &str) {}
+        fn set_clipboard_png(&mut self, _png: &[u8]) {}
+        fn schedule_update(&mut self) {}
+        fn next_frame(&mut self) -> impl std::future::Future<Output = ()> {
+            std::future::ready(())
+        }
+        fn poll_incoming(&mut self) -> Option<Incoming> {
+            self.incoming.pop_front()
+        }
+        fn open_pdf_file(&mut self, file: &IncomingFile) -> Result<PdfId, sys_pdf::PdfError> {
+            let doc = self.pdf.begin_open()?;
+            self.opened.push(file.path.clone());
+            Ok(doc)
+        }
+        fn poll_pdf(&mut self) -> Option<sys_pdf::PdfEvent> {
+            self.pdf.poll()
+        }
+        fn close_pdf(&mut self, doc: PdfId) {
+            self.closed.push(doc);
+            self.pdf.close(doc);
+        }
+        fn request_image_file(
+            &mut self,
+            _file: &IncomingFile,
+        ) -> Result<sys_images::ImageRequestId, sys_images::ImageRequestError> {
+            self.images.begin(sys_images::ImageSource::Received)
+        }
+        fn poll_image(&mut self) -> Option<sys_images::ImageResult> {
+            self.images.poll()
+        }
+    }
+
+    /// The three desks over a files folder whose `A.draw` is open.
+    struct ReceiveRig {
+        root: PathBuf,
+        files: PathBuf,
+        platform: ReceivePlatform,
+        pdf: PdfDesk,
+        image: ImageDesk,
+        incoming: IncomingDesk,
+        shell: TabletShell,
+        store: DrawingStore,
+        editor: Editor,
+    }
+
+    impl Drop for ReceiveRig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl ReceiveRig {
+        /// `A.draw` has one saved rectangle and one that is not saved yet.
+        fn new(test: &str) -> Self {
+            let name = format!("draw-receive-{}-{test}", std::process::id());
+            let root = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&root);
+            let files = root.join("files");
+            must(std::fs::create_dir_all(&files).ok(), "files folder");
+            let mut editor = Editor::new();
+            let size = Vec2::new(1280.0, 800.0);
+            editor.handle(InputEvent::Resize { size });
+            Self::start_rect(&mut editor);
+            Self::release(&mut editor);
+            let a = files.join("A.draw");
+            must(std::fs::write(&a, editor.file().to_text()).ok(), "A");
+            let mut store = DrawingStore::new(Some(files.clone()), None, None, &editor);
+            must(store.switch(&mut editor, Some(&a)).ok(), "open A");
+            Self::start_rect(&mut editor);
+            Self::release(&mut editor);
+            assert_eq!(editor.document().len(), 2);
+            Self {
+                platform: ReceivePlatform {
+                    incoming: std::collections::VecDeque::new(),
+                    pdf: sys_pdf::PdfRequests::new(),
+                    images: sys_images::ImageRequests::new(),
+                    opened: Vec::new(),
+                    closed: Vec::new(),
+                },
+                pdf: PdfDesk::new(Some(&files)),
+                image: ImageDesk::new(Some(&files)),
+                incoming: IncomingDesk::new(),
+                shell: TabletShell::new(true),
+                root,
+                files,
+                store,
+                editor,
+            }
+        }
+
+        fn start_rect(editor: &mut Editor) {
+            editor.apply(crate::core::command::Command::SetTool(Tool::Rect));
+            let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+            let pos = Vec2::new(320.0, 320.0);
+            editor.handle(InputEvent::PointerDown { pos, button, mods });
+            let pos = Vec2::new(500.0, 460.0);
+            editor.handle(InputEvent::PointerMove { pos, mods });
+        }
+
+        fn release(editor: &mut Editor) {
+            editor.handle(InputEvent::PointerUp {
+                pos: Vec2::new(500.0, 460.0),
+                button: PointerButton::Left,
+                mods: Modifiers::NONE,
+            });
+        }
+
+        /// Some turns of the loop, in the order of the app.
+        fn settle(&mut self) {
+            for _ in 0..4 {
+                let (files, now) = (Some(self.files.as_path()), Instant::now());
+                let (platform, shell) = (&mut self.platform, &mut self.shell);
+                let (store, editor) = (&mut self.store, &mut self.editor);
+                self.pdf
+                    .step(platform, shell, Some(&mut *store), editor, files, now);
+                self.image.step(platform, shell, editor, now);
+                let (pdf, image) = (&mut self.pdf, &mut self.image);
+                self.incoming
+                    .step(platform, pdf, image, shell, Some(store), editor, files, now);
+            }
+        }
+
+        /// Another app hands over a file; its copy is at the path given back.
+        fn receive(&mut self, kind: IncomingKind, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.root.join("copy");
+            must(std::fs::write(&path, bytes).ok(), "copy");
+            self.platform.incoming.push_back(Ok(IncomingFile {
+                kind,
+                name: name.to_owned(),
+                path: path.clone(),
+            }));
+            path
+        }
+
+        fn finish_image(&mut self, bytes: &[u8]) {
+            let path = self.root.join("image.png");
+            must(std::fs::write(&path, bytes).ok(), "image");
+            let id = must(self.platform.images.pending(), "image request").get();
+            let name = "photo.jpg".to_owned();
+            let image = sys_images::PickedImage { name, path };
+            let done = sys_images::ImageOutcome::Done(image);
+            assert!(self.platform.images.deliver(id, done));
+            self.settle();
+        }
+
+        fn open_name(&self) -> String {
+            self.store.path().map_or_default(drawings::name_of)
+        }
+
+        fn saved_a(&self) -> String {
+            std::fs::read_to_string(self.files.join("A.draw")).unwrap_or_default()
+        }
+
+        fn message(&self) -> String {
+            let message = self.shell.messages.message();
+            message.map_or_default(|m| m.text.clone())
+        }
+
+        fn file_count(&self) -> usize {
+            std::fs::read_dir(&self.files).map_or(0, Iterator::count)
+        }
+    }
+
+    fn blank_drawing() -> String {
+        Editor::new().file().to_text()
+    }
+
+    /// T264 AC-2.
+    #[test]
+    fn received_pdf_opens_the_chooser() {
+        // Act: over the drawings screen.
+        let mut rig = ReceiveRig::new("pdf");
+        rig.shell.drawings = Some(DrawingsScreen::new(Path::new("no-such-folder"), None));
+        let copy = rig.receive(IncomingKind::Pdf, "Lesson.pdf", b"%PDF-1.7");
+        rig.settle();
+
+        // Assert
+        let PdfFlow::Opening(doc, PdfEntry::Received) = rig.shell.pdf else {
+            panic!("not opening: {:?}", rig.shell.pdf);
+        };
+        assert_eq!(rig.platform.opened, [copy]);
+        assert!(rig.shell.drawings.is_none());
+        let info = sys_pdf::PdfInfo {
+            name: "Lesson".to_owned(),
+            pages: vec![sys_pdf::PdfPageSize {
+                width: 595.0,
+                height: 842.0,
+            }],
+        };
+        let open = sys_pdf::PdfOpen::Done(info);
+        assert!(rig.platform.pdf.deliver_open(doc.get(), open));
+        rig.settle();
+        let PdfFlow::Choosing(chooser) = &rig.shell.pdf else {
+            panic!("no chooser: {:?}", rig.shell.pdf);
+        };
+        assert_eq!(chooser.target, pdf_chooser::PdfTarget::NewDrawing);
+
+        // Act, Assert: the next one closes the open chooser.
+        rig.receive(IncomingKind::Pdf, "Two.pdf", b"%PDF-1.7");
+        rig.settle();
+        assert!(rig.platform.closed.contains(&doc));
+        let PdfFlow::Opening(next, PdfEntry::Received) = rig.shell.pdf else {
+            panic!("not opening: {:?}", rig.shell.pdf);
+        };
+        assert_ne!(next, doc);
+
+        // Act, Assert: a damaged one says so.
+        let damaged = sys_pdf::PdfOpen::from_code(4, "");
+        assert!(rig.platform.pdf.deliver_open(next.get(), damaged));
+        rig.settle();
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        assert!(rig.message().starts_with("Could not open the PDF: "));
+        assert_eq!(rig.open_name(), "A");
+    }
+
+    /// T264 AC-3.
+    #[test]
+    fn received_photo_starts_a_drawing() {
+        // Act
+        let mut rig = ReceiveRig::new("photo");
+        let before = rig.editor.file().to_text();
+        rig.receive(IncomingKind::Image, "photo.jpg", b"jpg");
+        rig.settle();
+        let png = crate::shell::export::encode_png(4, 3, &[200; 48]);
+        rig.finish_image(&must(png.ok(), "PNG"));
+
+        // Assert
+        let shapes: Vec<_> = rig.editor.document().shapes().collect();
+        let [(id, Shape::Image { .. })] = shapes[..] else {
+            panic!("not one image: {shapes:?}");
+        };
+        assert!(rig.editor.document().is_locked(id));
+        assert_eq!((rig.editor.page(), rig.editor.tool()), (0, Tool::Pen));
+        assert_ne!(rig.open_name(), "A");
+        assert_eq!(rig.saved_a(), before);
+    }
+
+    /// T264 AC-3.
+    #[test]
+    fn received_damaged_photo_keeps_the_open_drawing() {
+        let mut rig = ReceiveRig::new("bad-photo");
+        let before = rig.editor.file().to_text();
+        rig.receive(IncomingKind::Image, "photo.jpg", b"jpg");
+        rig.settle();
+        rig.finish_image(b"no image");
+        assert!(rig.message().starts_with("Could not open the image: "));
+        assert_eq!(rig.open_name(), "A");
+        assert_eq!(rig.editor.file().to_text(), before);
+        assert_eq!(rig.file_count(), 1);
+    }
+
+    /// T264 AC-4.
+    #[test]
+    fn received_drawing_is_copied_first() {
+        let mut rig = ReceiveRig::new("drawing");
+        let text = blank_drawing();
+        let copy = rig.receive(IncomingKind::Drawing, "Graph.draw", text.as_bytes());
+        rig.settle();
+        assert_eq!(
+            rig.store.path(),
+            Some(rig.files.join("Graph.draw").as_path())
+        );
+        let written = std::fs::read_to_string(rig.files.join("Graph.draw"));
+        assert_eq!(written.ok(), Some(text));
+        assert_eq!(rig.editor.document().len(), 0);
+        assert!(!copy.exists());
+    }
+
+    /// T264 AC-4.
+    #[test]
+    fn received_damaged_drawing_leaves_nothing() {
+        let mut rig = ReceiveRig::new("bad-drawing");
+        let before = rig.editor.file().to_text();
+        for bytes in [b"".as_slice(), b"hello", b"\xff\xfe\0"] {
+            let copy = rig.receive(IncomingKind::Drawing, "Graph.draw", bytes);
+            rig.settle();
+            let text = "Could not open the file: it is not a draw drawing";
+            assert_eq!(rig.message(), text);
+            assert!(!copy.exists());
+            assert_eq!((rig.open_name().as_str(), rig.file_count()), ("A", 1));
+            assert_eq!(rig.editor.file().to_text(), before);
+        }
+
+        // A copy that failed in Java.
+        let failed = Err(IncomingFailure::TooLarge);
+        rig.platform.incoming.push_back(failed);
+        rig.settle();
+        let text = "Could not open the file: it is larger than 256 MB";
+        assert_eq!(rig.message(), text);
+    }
+
+    /// T264 AC-5.
+    #[test]
+    fn received_file_waits_for_the_gesture() {
+        // Act, Assert: a gesture holds it.
+        let mut rig = ReceiveRig::new("gesture");
+        ReceiveRig::start_rect(&mut rig.editor);
+        rig.receive(IncomingKind::Drawing, "B.draw", blank_drawing().as_bytes());
+        rig.settle();
+        assert_eq!(rig.open_name(), "A");
+        assert!(rig.editor.active_gesture().is_some());
+        ReceiveRig::release(&mut rig.editor);
+        rig.settle();
+        assert_eq!(rig.open_name(), "B");
+
+        // Act, Assert: a running import holds it.
+        let doc = must(sys_pdf::PdfRequests::new().begin_open().ok(), "document");
+        rig.shell.pdf = PdfFlow::Importing(pdf_chooser::PdfImport {
+            doc,
+            name: "Lesson".to_owned(),
+            pages: vec![0],
+            done: 0,
+            failed: Vec::new(),
+            next_at: 0,
+        });
+        rig.receive(IncomingKind::Drawing, "C.draw", blank_drawing().as_bytes());
+        rig.settle();
+        assert_eq!(rig.open_name(), "B");
+
+        // Act, Assert: an open text and a menu do not.
+        rig.shell.pdf = PdfFlow::Idle;
+        rig.shell.ui.popover = ActivePopover::Insert;
+        rig.editor
+            .apply(crate::core::command::Command::SetTool(Tool::Text));
+        let (button, mods) = (PointerButton::Left, Modifiers::NONE);
+        let pos = Vec2::new(600.0, 400.0);
+        rig.editor
+            .handle(InputEvent::PointerDown { pos, button, mods });
+        rig.editor
+            .handle(InputEvent::PointerUp { pos, button, mods });
+        assert!(rig.editor.text_edit().is_some());
+        rig.settle();
+        assert_eq!(rig.open_name(), "C");
+        assert!(rig.editor.text_edit().is_none());
+        assert_eq!(rig.shell.ui.popover, ActivePopover::None);
+    }
+
+    /// T264 AC-5.
+    #[test]
+    fn received_file_saves_the_open_drawing_first() {
+        let mut rig = ReceiveRig::new("save-first");
+        let before = rig.editor.file().to_text();
+        assert_ne!(rig.saved_a(), before);
+        rig.receive(IncomingKind::Drawing, "B.draw", blank_drawing().as_bytes());
+        rig.settle();
+        assert_eq!(rig.open_name(), "B");
+        assert_eq!(rig.saved_a(), before);
+    }
+
+    /// T264 AC-5.
+    #[test]
+    fn received_file_stays_out_when_the_save_fails() {
+        let kinds = [
+            IncomingKind::Pdf,
+            IncomingKind::Image,
+            IncomingKind::Drawing,
+        ];
+        for kind in kinds {
+            // Arrange: a file is where the files folder was.
+            let mut rig = ReceiveRig::new("save-fails");
+            must(std::fs::remove_dir_all(&rig.files).ok(), "removal");
+            must(std::fs::write(&rig.files, "x").ok(), "block");
+
+            // Act
+            let copy = rig.receive(kind, "B", blank_drawing().as_bytes());
+            rig.settle();
+
+            // Assert
+            assert!(rig.message().starts_with("Could not open the file: "));
+            assert_eq!(rig.open_name(), "A");
+            assert_eq!(rig.editor.document().len(), 2);
+            assert_eq!(rig.platform.opened, [] as [PathBuf; 0]);
+            assert_eq!(rig.platform.images.pending(), None);
+            assert!(!copy.exists());
         }
     }
 

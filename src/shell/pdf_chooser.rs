@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Instant;
 
 use draw_gfx::gpu::Gpu;
+use draw_sys::android::incoming::IncomingFile;
 use draw_sys::android::lifecycle::SafeInsets;
 use draw_sys::android::pdf::{PdfError, PdfEvent, PdfId, PdfInfo, PdfPageRequest, PdfScale};
 use draw_sys::platform::Platform;
@@ -61,6 +62,8 @@ pub enum PdfEntry {
     Drawings,
     /// *Add PDF pages* in the drawing menu.
     Canvas,
+    /// Another app gave it to draw (T264).
+    Received,
 }
 
 /// The drawing that gets the pages.
@@ -111,7 +114,7 @@ impl PdfChooser {
     pub fn new(doc: PdfId, info: PdfInfo, entry: PdfEntry) -> Self {
         let ticked = vec![true; info.pages.len()];
         let target = match entry {
-            PdfEntry::Drawings => PdfTarget::NewDrawing,
+            PdfEntry::Drawings | PdfEntry::Received => PdfTarget::NewDrawing,
             PdfEntry::Canvas => PdfTarget::ThisDrawing,
         };
         Self {
@@ -323,6 +326,8 @@ pub enum PdfFlow {
     Choosing(PdfChooser),
     /// The pages are being added.
     Importing(PdfImport),
+    /// One page, from 0, is on its way to the session (T232).
+    Lending(PdfId, usize),
 }
 
 impl PdfFlow {
@@ -330,7 +335,7 @@ impl PdfFlow {
     pub fn stop(&mut self) -> Option<PdfId> {
         match std::mem::take(self) {
             Self::Idle => None,
-            Self::Opening(doc, _) => Some(doc),
+            Self::Opening(doc, _) | Self::Lending(doc, _) => Some(doc),
             Self::Choosing(chooser) => Some(chooser.doc),
             Self::Importing(import) => Some(import.doc),
         }
@@ -528,6 +533,10 @@ pub struct PdfDesk {
     waiting: VecDeque<(PdfId, usize, Option<BackgroundImage>)>,
     /// Said when the import ends: not all chosen pages fit.
     cut: Option<String>,
+    /// The page that the session asked for, or why there is none.
+    lent: Option<Result<BackgroundImage, String>>,
+    /// The name of the PDF that is lent.
+    lent_name: String,
 }
 
 impl PdfDesk {
@@ -541,6 +550,8 @@ impl PdfDesk {
             pending: 0,
             waiting: VecDeque::new(),
             cut: None,
+            lent: None,
+            lent_name: String::new(),
         }
     }
 
@@ -580,9 +591,11 @@ impl PdfDesk {
             None => {}
         }
         while let Some(event) = self.source.poll(platform) {
-            changed |= self.take_event(platform, shell, event, now);
+            changed |= self.take_lending_event(platform, shell, &event)
+                || self.take_event(platform, shell, event, now);
         }
         changed |= self.take_done(shell);
+        self.place_lent(platform, shell);
         changed |= self.place_waiting(platform, shell, editor, now);
         // The progress goes away with the import, however it ended.
         let stale = shell
@@ -590,10 +603,136 @@ impl PdfDesk {
             .message()
             .is_some_and(|message| message.action == Some(MessageAction::StopPdf));
         if stale && !matches!(shell.pdf, PdfFlow::Importing(_)) {
-            shell.say(Message::done("PDF import stopped"), now);
+            shell.say_pdf(Message::done("PDF import stopped"), now);
             changed = true;
         }
         changed
+    }
+
+    /// Opens a PDF of another app: closes an open chooser, then goes on as if
+    /// the person had chosen `file`. Says why when it does not start.
+    pub fn open_file<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        file: &IncomingFile,
+        now: Instant,
+    ) {
+        self.stop(platform, shell);
+        match platform.open_pdf_file(file) {
+            Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
+            Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
+        }
+    }
+
+    /// Opens the PDF file `path` of the command line (T233). Says why when
+    /// it does not start.
+    pub fn open_path(&mut self, shell: &mut TabletShell, path: &Path, now: Instant) {
+        match self.source.open_path(path) {
+            Ok(doc) => shell.pdf = PdfFlow::Opening(doc, PdfEntry::Received),
+            Err(error) => fail(shell, &format!("Could not open the PDF: {error}"), now),
+        }
+    }
+
+    /// Reads page `page` (from 0) of `file` for the session, with no chooser
+    /// and no previews. It arrives in [`PdfDesk::take_lent`], and the document
+    /// is closed then (T232).
+    ///
+    /// # Errors
+    /// The reason the opening did not start.
+    pub fn lend<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        file: &IncomingFile,
+        page: usize,
+    ) -> Result<(), PdfError> {
+        self.stop(platform, shell);
+        self.lent = None;
+        let doc = platform.open_pdf_file(file)?;
+        shell.pdf = PdfFlow::Lending(doc, page);
+        Ok(())
+    }
+
+    /// Ends [`PdfFlow::Lending`] with `lent`, and closes the document.
+    fn end_lending<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        lent: Result<BackgroundImage, String>,
+    ) {
+        self.lent = Some(lent);
+        if let Some(doc) = shell.pdf.stop() {
+            self.close(platform, doc);
+        }
+    }
+
+    /// Takes what happened to the PDF of the session; `false` when `event` is
+    /// not about it.
+    fn take_lending_event<P: Platform>(
+        &mut self,
+        platform: &mut P,
+        shell: &mut TabletShell,
+        event: &PdfEvent,
+    ) -> bool {
+        let PdfFlow::Lending(lending, page) = shell.pdf else {
+            return false;
+        };
+        let failure = match event {
+            PdfEvent::Opened { doc, info } if *doc == lending => {
+                self.lent_name.clone_from(&info.name);
+                let request = PdfPageRequest {
+                    doc: lending,
+                    page,
+                    scale: PdfScale::Page,
+                };
+                if page >= info.pages.len() {
+                    format!("it has no page {}", page + 1)
+                } else if let Err(error) = self.source.request_page(platform, request) {
+                    error.to_string()
+                } else {
+                    return true;
+                }
+            }
+            PdfEvent::OpenCancelled { doc } if *doc == lending => "it was closed".to_owned(),
+            PdfEvent::OpenFailed { doc, failure } if *doc == lending => failure.to_string(),
+            PdfEvent::Opened { .. }
+            | PdfEvent::OpenCancelled { .. }
+            | PdfEvent::OpenFailed { .. }
+            | PdfEvent::PageReady { .. }
+            | PdfEvent::PageFailed { .. } => return false,
+        };
+        self.end_lending(platform, shell, Err(failure));
+        true
+    }
+
+    /// Hands over the page of the session when it was read.
+    fn place_lent<P: Platform>(&mut self, platform: &mut P, shell: &mut TabletShell) {
+        let PdfFlow::Lending(lending, page) = shell.pdf else {
+            return;
+        };
+        while let Some((doc, _, image)) = self.waiting.pop_front() {
+            if doc == lending {
+                let lent = image.ok_or_else(|| format!("page {} cannot be read", page + 1));
+                self.end_lending(platform, shell, lent);
+                return;
+            }
+        }
+    }
+
+    /// Takes the page that [`PdfDesk::lend`] asked for, once, or why it could
+    /// not be had.
+    pub fn take_lent(&mut self) -> Option<Result<BackgroundImage, String>> {
+        self.lent.take()
+    }
+
+    /// Ends the flow and forgets what the shell asked of it (T264).
+    pub(super) fn stop<P: Platform>(&mut self, platform: &mut P, shell: &mut TabletShell) {
+        self.close_asked(platform, shell);
+        shell.pdf_closing = shell.pdf.stop();
+        self.close_asked(platform, shell);
+        shell.pdf_asked = None;
+        shell.pdf_answer = None;
     }
 
     /// Whether the loop has to come back.
@@ -629,7 +768,13 @@ impl PdfDesk {
         let PdfFlow::Choosing(chooser) = &shell.pdf else {
             return;
         };
-        let (doc, target, name) = (chooser.doc, chooser.target, chooser.info.name.clone());
+        let (doc, name) = (chooser.doc, chooser.info.name.clone());
+        // With no drawing store there is no other drawing to go to (T233).
+        let target = if store.is_some() {
+            chooser.target
+        } else {
+            PdfTarget::ThisDrawing
+        };
         let (pages, cut) = pages_that_fit(&chooser.chosen(), editor, target);
         if pages.is_empty() {
             if let Some(cut) = cut {
@@ -659,7 +804,7 @@ impl PdfDesk {
         }
         self.ready.clear();
         self.cut = cut;
-        shell.say(Message::pdf_progress(1, pages.len()), now);
+        shell.say_pdf(Message::pdf_progress(1, pages.len()), now);
         shell.pdf = PdfFlow::Importing(PdfImport {
             doc,
             name,
@@ -724,6 +869,9 @@ impl PdfDesk {
             (PdfFlow::Choosing(chooser), PdfScale::Preview) if chooser.doc == doc => String::new(),
             (PdfFlow::Importing(import), PdfScale::Page) if import.doc == doc => {
                 import.name.clone()
+            }
+            (PdfFlow::Lending(lending, _), PdfScale::Page) if *lending == doc => {
+                self.lent_name.clone()
             }
             _ => return,
         };
@@ -802,7 +950,7 @@ impl PdfDesk {
             };
             let (done, total) = (import.done, import.pages.len());
             if !full && done < total {
-                shell.say(Message::pdf_progress(done + 1, total), now);
+                shell.say_pdf(Message::pdf_progress(done + 1, total), now);
                 continue;
             }
             let failed: Vec<String> = import
@@ -822,7 +970,7 @@ impl PdfDesk {
             } else if let Some(cut) = cut {
                 fail(shell, &cut, now);
             } else {
-                shell.say(Message::done(format!("Pages added: {added}")), now);
+                shell.say_pdf(Message::done(format!("Pages added: {added}")), now);
             }
         }
         changed
@@ -830,7 +978,7 @@ impl PdfDesk {
 }
 
 fn fail(shell: &mut TabletShell, text: &str, now: Instant) {
-    shell.say(Message::failed(text), now);
+    shell.say_pdf(Message::failed(text), now);
 }
 
 /// Opens a new drawing named after the PDF `name`.
@@ -1548,6 +1696,54 @@ mod tests {
             let old = fs::read_to_string(rig.files.join("A.draw"));
             assert_eq!(old.ok(), Some(before));
         }
+    }
+
+    /// T233 AC-2: the desktop interface has no store and no tablet interface.
+    #[test]
+    fn pdf_pages_go_to_the_open_drawing_without_a_store() {
+        // Arrange: a blank drawing, as after `draw file.pdf`.
+        let mut rig = Rig::new("no-store");
+        rig.shell = TabletShell::new(false);
+        rig.editor = Editor::new();
+        rig.editor.handle(InputEvent::Resize { size: VIEW });
+        rig.choosing(PdfEntry::Received, 2);
+
+        // Act: the chooser takes the tap with the tablet interface off.
+        let found = layout(rig.chooser(), VIEW, rig.shell.insets);
+        rig.tap(found.confirm.center());
+        assert_eq!(rig.shell.pdf_answer, Some(ChooserRequest::Confirm));
+        rig.desk.step(
+            &mut rig.platform,
+            &mut rig.shell,
+            None,
+            &mut rig.editor,
+            None,
+            Instant::now(),
+        );
+
+        // Assert
+        assert!(matches!(rig.shell.pdf, PdfFlow::Importing(_)));
+        assert_eq!(rig.text().1, Message::pdf_progress(1, 2).text);
+        rig.arrive(1);
+        rig.arrive(2);
+        assert_eq!(sources(&rig.editor), [1, 2]);
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        let expected = (MessageKind::Done, "Pages added: 2".to_owned());
+        assert_eq!(rig.text(), expected);
+        assert_eq!(rig.editor.document().len(), 0, "a tap drew on the canvas");
+    }
+
+    /// T233 AC-2: a PDF that cannot start says why and leaves no flow.
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn pdf_path_without_the_feature_is_a_message() {
+        let mut rig = Rig::new("no-feature");
+        rig.shell = TabletShell::new(false);
+        let path = rig.files.join("Lista.pdf");
+        rig.desk.open_path(&mut rig.shell, &path, Instant::now());
+        assert_eq!(rig.shell.pdf, PdfFlow::Idle);
+        let expected = format!("Could not open the PDF: {}", PdfError::Unsupported);
+        assert_eq!(rig.text(), (MessageKind::Failed, expected));
     }
 
     #[test]

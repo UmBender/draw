@@ -165,6 +165,30 @@ pub fn is_png_path(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
 }
 
+/// Whether `path` has the extension of a PDF, in any case.
+#[must_use]
+pub fn is_pdf_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
+/// Whether the PDF `path` can be opened (T233).
+///
+/// # Errors
+/// The line to tell the person: this build has no `pdf` feature, or the file
+/// cannot be opened for reading.
+pub fn check_pdf(path: &Path) -> Result<(), String> {
+    let problem = if cfg!(feature = "pdf") {
+        match std::fs::File::open(path) {
+            Ok(_) => return Ok(()),
+            Err(err) => err.to_string(),
+        }
+    } else {
+        "this build of draw cannot open PDF files".to_owned()
+    };
+    Err(format!("{} not opened: {problem}", path.display()))
+}
+
 /// Reads and decodes `path` as a locked [`BackgroundImage`] at world origin
 /// `(0, 0)` and scale `1.0` (T228, ADR-T228-1).
 ///
@@ -438,6 +462,42 @@ mod tests {
 
         // Ctrl+S must never target the source PNG
         assert_eq!(save_target(&Opened::Missing, Some(path)), None);
+    }
+
+    /// T233 AC-2: a default build says that it cannot open a PDF.
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn pdf_without_the_feature_is_refused() {
+        assert!(is_pdf_path(Path::new("dir/List 3.PDF")));
+        assert!(!is_pdf_path(Path::new("list.pdf.draw")));
+        assert!(!is_pdf_path(Path::new("pdf")));
+
+        let path = temp_dir("pdf-off").join("list.pdf");
+        std::fs::write(&path, b"%PDF-1.4\n").unwrap_or_else(|err| panic!("{err}"));
+        let expected = format!(
+            "{} not opened: this build of draw cannot open PDF files",
+            path.display()
+        );
+        assert_eq!(check_pdf(&path), Err(expected));
+    }
+
+    /// T233 AC-2: with the feature, only a file that cannot be read is refused.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn pdf_with_the_feature_is_checked() {
+        assert!(is_pdf_path(Path::new("dir/List 3.PDF")));
+        assert!(!is_pdf_path(Path::new("list.pdf.draw")));
+
+        let dir = temp_dir("pdf-on");
+        let path = dir.join("list.pdf");
+        std::fs::write(&path, b"%PDF-1.4\n").unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(check_pdf(&path), Ok(()));
+
+        let missing = dir.join("missing.pdf");
+        let text = check_pdf(&missing).err().unwrap_or_default();
+        let start = format!("{} not opened: ", missing.display());
+        assert!(text.starts_with(&start), "{text}");
+        assert!(!missing.exists());
     }
 
     #[test]

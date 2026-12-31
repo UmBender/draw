@@ -21,6 +21,8 @@ fn runtime_allowed(krate: &str) -> &'static [&'static str] {
             "draw-core",
             "draw-gfx",
             "draw-sys",
+            // Optional, for the `pdf` feature only (ADR-T233-1).
+            "pdfium-render",
         ],
         "draw-core" => &["fontdue", "png", "ttf-parser", "draw-types"],
         // `draw-sys` gives the GL contexts of the `Gpu` (T145); `draw-core`
@@ -278,6 +280,46 @@ fn windows_crate_only_on_the_windows_target() {
     let crates: Vec<&str> = found.iter().map(|(krate, _)| *krate).collect();
     assert_eq!(crates, WINDOWS_USERS, "{found:?}");
     assert_eq!(found[0].1, found[1].1, "one version: {found:?}");
+}
+
+/// T233 AC-1: `pdfium-render` is an optional dependency of `draw`, pinned,
+/// that only the `pdf` feature turns on, and no default feature does.
+#[test]
+fn pdfium_is_only_behind_the_pdf_feature() {
+    // Arrange, Act
+    let mut lines = Vec::new();
+    let mut users = Vec::new();
+    for krate in CRATES {
+        let path = manifest_path(krate);
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        for dep in read_deps(&text) {
+            if dep.name == "pdfium-render" {
+                users.push((krate, dep.table, dep.target, dep.version));
+            }
+        }
+        for line in text.lines().map(str::trim) {
+            if line.contains("pdfium") && !line.starts_with('#') {
+                lines.push(line.replace(' ', ""));
+            }
+        }
+        if krate == "draw" {
+            assert!(text.lines().any(|line| line.trim() == "default = []"));
+        }
+    }
+
+    // Assert
+    let version = Some("=0.9.8".to_owned());
+    assert_eq!(users, [("draw", "dependencies".to_owned(), None, version)]);
+    assert_eq!(
+        lines,
+        [
+            r#"pdf=["dep:pdfium-render"]"#,
+            concat!(
+                r#"pdfium-render={version="=0.9.8",optional=true,default-features=false,"#,
+                r#"features=["pdfium_latest","thread_safe"]}"#
+            ),
+        ]
+    );
 }
 
 #[test]

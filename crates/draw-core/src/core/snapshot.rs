@@ -21,7 +21,9 @@
 //! of pages with the blank ones; a state that version 3 holds exactly is
 //! still written as version 3 (ADR-T249-1). It also has the images that are
 //! shapes: each different one is an `image-data` record after the header,
-//! and the shapes name it by position (ADR-T255-1).
+//! and the shapes name it by position (ADR-T255-1). Version 5 added the
+//! `time` and `erased` records at the end of a document, and is written only
+//! when there are stroke times (ADR-T283-1).
 //!
 //! [`Editor::snapshot`] captures a state, [`Snapshot::to_text`] writes it,
 //! [`Snapshot::parse`] reads and validates text, and
@@ -29,6 +31,7 @@
 //! text is canonical: one state has exactly one text. Private tool states
 //! write and read their own records through [`Line`] and [`Tokens`].
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::rc::Rc;
 use std::str::FromStr;
@@ -36,7 +39,9 @@ use std::sync::Arc;
 
 use crate::core::background::{BackgroundImage, PageSource, decode_base64, encode_base64};
 use crate::core::command::Tool;
-use crate::core::document::{Document, Edit, IdSet, ShapeId, Transaction};
+use crate::core::document::{
+    Document, Edit, IdSet, MAX_TIME_MS, ShapeId, StrokeTimes, Transaction,
+};
 use crate::core::editor::{Editor, FIXED_PAGES, PAGE_LIMIT};
 use crate::core::geom::{Aabb, Vec2};
 use crate::core::image::{Crop, ImageData};
@@ -50,7 +55,7 @@ pub const HEADER: &str = "draw-snapshot";
 
 /// The newest version this build reads and writes. Bumped, with an ADR,
 /// whenever the text changes (ADR-T74-1).
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// Oldest version this build still reads: version 2 has no `[pages]`
 /// section, so it loads as a single page (ADR-T116-1).
@@ -407,6 +412,8 @@ pub struct Reader<'a> {
     shape_text: bool,
     /// The flag and the source of a background are allowed (ADR-T252-1).
     background_extras: bool,
+    /// The stroke times of a document are allowed (ADR-T283-1).
+    stroke_times: bool,
     /// The images read, for the shapes that name them (ADR-T255-1).
     images: Rc<[ImageData]>,
 }
@@ -429,6 +436,7 @@ impl<'a> Reader<'a> {
             next: 0,
             shape_text: false,
             background_extras: false,
+            stroke_times: false,
             images: Rc::from([]),
         }
     }
@@ -456,6 +464,11 @@ impl<'a> Reader<'a> {
     /// from now on.
     pub fn set_background_extras(&mut self, on: bool) {
         self.background_extras = on;
+    }
+
+    /// Allows or forbids the stroke times of the documents read from now on.
+    pub(crate) fn set_stroke_times(&mut self, on: bool) {
+        self.stroke_times = on;
     }
 
     /// Allows or forbids text in the shapes read from now on.
@@ -1579,6 +1592,57 @@ pub(crate) fn write_document(w: &mut Writer, doc: &Document) {
             });
         }
     }
+    // Only when strokes were recorded (ADR-T283-1).
+    for (id, times) in doc.time_entries() {
+        w.record("time", |l| {
+            l.put(&id).word(times.start_ms()).word(times.end_ms());
+        });
+    }
+    if doc.settled_ms() > 0 {
+        w.record("erased", |l| {
+            l.word(doc.settled_ms());
+        });
+    }
+}
+
+/// Reads the `time` and `erased` records that come next, if any: the stroke
+/// times by id and the settled total (ADR-T283-1).
+fn read_times(
+    r: &mut Reader<'_>,
+    next_id: u64,
+) -> Result<(BTreeMap<ShapeId, StrokeTimes>, u64), SnapshotError> {
+    let mut times = BTreeMap::new();
+    let mut last: Option<ShapeId> = None;
+    while r.peek_key() == Some("time") {
+        let mut t = r.record("time")?;
+        let id: ShapeId = t.get()?;
+        let start_ms: u64 = t.number("start time")?;
+        let end_ms: u64 = t.number("end time")?;
+        t.end()?;
+        if id.get() >= next_id {
+            return Err(t.error(format!("id {} is not below next-id {next_id}", id.get())));
+        }
+        if last.is_some_and(|last| id <= last) {
+            return Err(t.error(format!("time of id {} out of order", id.get())));
+        }
+        if end_ms < start_ms {
+            return Err(t.error("a stroke that ends before it starts"));
+        }
+        let entry = StrokeTimes::new(start_ms, end_ms)
+            .ok_or_else(|| t.error(format!("time {end_ms} out of range")))?;
+        times.insert(id, entry);
+        last = Some(id);
+    }
+    let mut settled_ms = 0;
+    if r.peek_key() == Some("erased") {
+        let mut t = r.record("erased")?;
+        settled_ms = t.number("erased time")?;
+        t.end()?;
+        if settled_ms > MAX_TIME_MS {
+            return Err(t.error(format!("erased time {settled_ms} out of range")));
+        }
+    }
+    Ok((times, settled_ms))
 }
 
 /// Reads the `[document]` section: ids unique and below `next-id`, locked
@@ -1637,7 +1701,14 @@ pub(crate) fn read_document(r: &mut Reader<'_>) -> Result<Document, SnapshotErro
     } else {
         None
     };
-    Ok(Document::from_parts(shapes, locked, next_id).with_background(background))
+    let (times, settled_ms) = if r.stroke_times {
+        read_times(r, next_id)?
+    } else {
+        (BTreeMap::new(), 0)
+    };
+    Ok(Document::from_parts(shapes, locked, next_id)
+        .with_background(background)
+        .with_times(times, settled_ms))
 }
 
 /// Writes the `[clipboard]` section.
@@ -2587,8 +2658,82 @@ mod tests {
     }
 
     #[test]
-    fn version_is_four() {
-        assert_eq!((MIN_VERSION, VERSION), (2, 4));
+    fn version_is_five() {
+        assert_eq!((MIN_VERSION, VERSION), (2, 5));
+    }
+
+    /// T283 AC-2.
+    #[test]
+    fn stroke_times_round_trip_with_the_history() {
+        // Arrange: strokes 0 and 1 with times, and 0 erased.
+        let write = |ed: &mut Editor, y: f32, start: u64, end: u64| {
+            ed.apply(Command::SetTool(Tool::Pen));
+            ed.set_wall_clock(Some(start));
+            down(ed, v(100.0, y));
+            move_to(ed, v(300.0, y));
+            ed.set_wall_clock(Some(end));
+            up(ed, v(300.0, y));
+            ed.set_wall_clock(None);
+        };
+        let times = |ed: &Editor, id: u64| {
+            ed.document()
+                .stroke_times(ShapeId(id))
+                .map(|t| (t.start_ms(), t.end_ms()))
+        };
+        let mut ed = editor();
+        write(&mut ed, 100.0, 1_000, 1_400);
+        assert!(ed.apply(Command::ClearAll));
+        write(&mut ed, 200.0, 2_000, 2_900);
+
+        // Act
+        let text = ed.snapshot().to_text();
+        let mut loaded = round_trip(&ed);
+
+        // Assert: the entry of the erased stroke is there, not a total.
+        assert_eq!(ed.snapshot_version(), 5);
+        assert!(text.starts_with(&format!("{HEADER} 5\n")), "{text}");
+        assert!(
+            text.contains("\ntime 0 1000 1400\ntime 1 2000 2900\n"),
+            "{text}"
+        );
+        assert!(!text.contains("\nerased "), "{text}");
+        assert_eq!(loaded, ed);
+        assert_eq!(loaded.snapshot().to_text(), text);
+        assert_eq!(times(&loaded, 1), Some((2_000, 2_900)));
+        assert_eq!(loaded.document().erased_ms(), 400);
+        assert!(loaded.apply(Command::Undo));
+        assert!(loaded.apply(Command::Undo));
+        assert_eq!(times(&loaded, 0), Some((1_000, 1_400)));
+        assert_eq!(loaded.document().erased_ms(), 900);
+
+        // Version 4 does not have the records.
+        let refused = Snapshot::parse(&edited(&ed, 0, &format!("{HEADER} 4")));
+        let first_time = line_of(&text, "time ") + 1;
+        assert_eq!(refused.err().map(|err| err.line), Some(first_time));
+
+        // Times on another page count too, and so does a total from a file.
+        ed.apply(Command::GoToPage(1));
+        assert_eq!(ed.snapshot_version(), 5);
+        assert_eq!(round_trip(&ed), ed);
+        let mut opened = editor();
+        opened.apply_file(ed.file());
+        opened.apply(Command::GoToPage(0));
+        let text = opened.snapshot().to_text();
+        assert!(text.contains("\ntime 1 2000 2900\nerased 400\n"), "{text}");
+        assert_eq!(round_trip(&opened), opened);
+
+        // The clock and the start of a stroke being drawn are not saved.
+        let mut live = editor();
+        live.set_wall_clock(Some(5_000));
+        down(&mut live, v(100.0, 100.0));
+        move_to(&mut live, v(300.0, 100.0));
+        assert_eq!(live.snapshot_version(), 3);
+        assert!(!live.snapshot().to_text().contains("5000"));
+        let mut loaded = round_trip(&live);
+        loaded.set_wall_clock(Some(6_000));
+        up(&mut loaded, v(300.0, 100.0));
+        assert_eq!(loaded.document().len(), 1);
+        assert_eq!(times(&loaded, 0), None);
     }
 
     /// T249 AC-5: version 3 has no `total`.

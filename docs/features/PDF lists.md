@@ -1,19 +1,20 @@
 ---
 title: PDF lists
 task: "[[T254 Solve a list in PDF]]"
-adrs: ["[[ADR-T254-1 PDF pages join a drawing without an undo step]]"]
+adrs: ["[[ADR-T254-1 PDF pages join a drawing without an undo step]]", "[[ADR-T233-1 PDFium draws the PDF pages of the desktop behind a feature]]"]
 tutorial: ""
 shortcuts: []
-tags: [feature, android]
+tags: [feature, android, desktop]
 ---
 
 # PDF lists
 
 ## What it does
 
-In the tablet interface, a PDF of exercises opens as pages to write on. Each PDF
-page becomes a page of a drawing: a locked background in dark paper, with free
-space around it for the working.
+A PDF of exercises opens as pages to write on. Each PDF page becomes a page of a
+drawing: a locked background in dark paper, with free space around it for the
+working. Android has it in the tablet interface; Linux and Windows have it in a
+build with the `pdf` feature.
 
 ## How to use
 
@@ -35,7 +36,30 @@ the current page when it is blank.
 The pages arrive in order, and the first can be written on while the others
 load. *Stop* keeps the pages that arrived.
 
+## On Linux and Windows
+
+The `pdf` feature is off by default, and the packages do not ship the PDFium
+library.
+
+1. Build with `cargo build --release --features pdf`.
+2. Put `libpdfium.so` (`pdfium.dll` on Windows) beside the `draw` executable, or
+   install it where the system looks for libraries. `bash scripts/pdfium.sh`
+   downloads the version the tests use into `target/pdfium/`.
+3. Run `draw file.pdf`. This is the only way to open a PDF on the desktop.
+
+The same chooser opens, with the tablet interface on or off, and takes the mouse.
+With the tablet interface the chosen pages become a new drawing; without it they
+go to the blank drawing of the start. `Ctrl+S` never writes over the PDF.
+`--recover` and `--background` are refused with a PDF. A build without the
+feature says that it cannot open PDF files and starts blank; with `--detach` it
+ends with code 1.
+
 ## How it works
+
+On the desktop `PdfSource` sends the same requests to `src/shell/pdfium.rs`,
+where one worker thread owns the PDFium library and the open document
+([[ADR-T233-1 PDFium draws the PDF pages of the desktop behind a feature]]). The
+pages are PNG files in the temporary folder, removed when the document closes.
 
 `src/shell/pdf_chooser.rs` holds the flow as a plain value (`PdfFlow`: idle,
 opening, choosing, importing), the chooser's layout and drawing, and the camera
@@ -62,7 +86,10 @@ pages, and a long save goes on while the drawings screen shows.
 ## Limits
 
 - A change in a large drawing is written up to 30 s later, or when draw is left.
-- Android only: the other platforms cannot open a PDF.
+- On Linux and Windows: only with the `pdf` feature and the PDFium library, and
+  only as `draw file.pdf`.
+- A desktop process that ends with a PDF open leaves its page files in the
+  temporary folder.
 - Adding PDF pages is not an undo step, and it empties the undo of page
   operations. Delete unwanted pages in the Pages panel.
 - A drawing has 500 pages at most: the first chosen pages that fit go in, and a
