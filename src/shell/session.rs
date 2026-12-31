@@ -2,23 +2,37 @@
 //! the document and a picture of each page to the addresses that the tool
 //! lends (T232, ADR-T232-1).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::thread::JoinHandle;
+use std::thread::{self, JoinHandle};
 use std::time::Instant;
+use std::{fmt, fs};
 
 use draw_gfx::gpu::Gpu;
 use draw_sys::android::session::{
-    Address, AddressWrite, AddressWriteId, Question, SessionMessage, SessionQueue,
+    Address, AddressResult, AddressWrite, AddressWriteId, LentPage, Question, SessionMessage,
+    SessionQueue, SessionStep,
 };
 use draw_sys::platform::Platform;
 
-use crate::core::editor::Editor;
+use crate::core::background::BackgroundImage;
+use crate::core::camera::Camera;
+use crate::core::command::Command;
+use crate::core::editor::{Editor, PAGE_LIMIT};
+use crate::core::file::DocFile;
+use crate::core::shape::Shape;
 use crate::core::snapshot_image::ImagePlan;
 use crate::shell::app::TabletShell;
 use crate::shell::drawing_store::DrawingStore;
-use crate::shell::pdf_chooser::PdfDesk;
+use crate::shell::export::encode_png;
+use crate::shell::message::Message;
+use crate::shell::page_image::{self, Content, PageImage};
+use crate::shell::pdf_chooser::{PdfDesk, PdfFlow, pdf_page_view};
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::{file, incoming};
+
+/// The folder beside [`STATE_FILE`] for files on their way to an address.
+const FOLDER: &str = "session";
 
 /// Most pixels of the picture of a page.
 pub const MAX_PICTURE_PIXELS: u64 = 4_000_000;
@@ -31,42 +45,97 @@ const STATE_FILE: &str = "last-session";
 /// larger than the plan, and at most [`MAX_PICTURE_PIXELS`].
 #[must_use]
 pub fn picture_size(plan: &ImagePlan) -> (u32, u32) {
-    todo!("T232 behaviour")
+    let (width, height) = plan.size;
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels <= MAX_PICTURE_PIXELS {
+        return plan.size;
+    }
+    let scale = (MAX_PICTURE_PIXELS as f64 / pixels as f64).sqrt();
+    let side = |side: u32| ((f64::from(side) * scale) as u32).max(1);
+    (side(width), side(height))
 }
 
-/// The session that runs.
+/// The drawing of the last session. It stays after the end, so that the same
+/// id goes on in it.
+#[derive(Debug)]
+struct Link {
+    id: String,
+    /// [`DrawingStore::opened`] when it was open; `None` since draw started.
+    opened: Option<u64>,
+    /// Its file, once there is one. It follows a new name.
+    drawing: Option<PathBuf>,
+}
+
+impl Link {
+    fn is_open(&self, store: &DrawingStore) -> bool {
+        self.opened == Some(store.opened())
+            || (self.drawing.is_some() && self.drawing.as_deref() == store.path())
+    }
+}
+
+/// The page of the last turn.
+#[derive(Debug, Default)]
+struct Shown {
+    page: usize,
+    /// The question of the page, when it is of one.
+    about: Option<String>,
+    /// The page, the page count and the revision it was read at.
+    seen: Option<(usize, usize, u64)>,
+}
+
+/// The session that runs, in the drawing of the [`Link`].
 #[derive(Debug)]
 struct Running {
-    id: String,
-    /// [`DrawingStore::opened`] while the drawing of the session is open.
-    opened: u64,
-    /// The file of its drawing, once there is one. It follows a new name.
-    drawing: Option<PathBuf>,
     /// The newest address for the document.
     document: Address,
     /// The address for the picture of each question, by reference.
     pictures: BTreeMap<String, Address>,
-    /// The reference of the page shown at the last turn; `None` on a page
-    /// that is not of a question.
-    shown: Option<String>,
+    shown: Shown,
 }
 
-/// What has to be written.
+/// What has to be written, and where.
 #[derive(Debug, Default)]
 struct Due {
-    document: bool,
-    /// The references of the pages whose picture is due.
-    pictures: BTreeSet<String>,
+    document: Option<Address>,
+    /// The pages whose picture is due, by reference.
+    pictures: BTreeMap<String, Address>,
 }
+
+impl Due {
+    fn is_empty(&self) -> bool {
+        self.document.is_none() && self.pictures.is_empty()
+    }
+
+    /// Adds `older`; what is here already is newer and stays.
+    fn absorb(&mut self, older: Self) {
+        self.document = self.document.take().or(older.document);
+        for (about, address) in older.pictures {
+            self.pictures.entry(about).or_insert(address);
+        }
+    }
+}
+
+/// The drawing and the pictures of one write, ready for the worker.
+#[derive(Debug)]
+struct Taken {
+    what: Due,
+    drawing: DocFile,
+    pictures: Vec<(PageImage, Address)>,
+    /// Why a picture could not be taken.
+    error: Option<String>,
+}
+
+/// What the worker made: the files to copy, and the first error.
+type Made = (Vec<AddressWrite>, Option<String>);
 
 /// Where the one write that runs stands.
 #[derive(Debug)]
 enum Stage {
     /// The PNG, the text and the private files are being made; files of the
     /// desktop are written there too.
-    Making(JoinHandle<Result<Vec<AddressWrite>, String>>),
+    Making(JoinHandle<Made>),
     /// The platform copies the private files to their addresses.
-    Copying(Vec<AddressWriteId>),
+    Copying(Vec<(AddressWriteId, PathBuf)>),
 }
 
 /// The one write that runs.
@@ -75,6 +144,20 @@ struct Writing {
     stage: Stage,
     /// What it writes: it is due again when the write fails.
     what: Due,
+    /// The first thing that went wrong.
+    error: Option<String>,
+}
+
+/// What a step works on.
+struct Turn<'a, P: Platform, G: Gpu> {
+    platform: &'a mut P,
+    ctx: &'a mut RenderCtx<G>,
+    pdf: &'a mut PdfDesk,
+    shell: &'a mut TabletShell,
+    store: &'a mut DrawingStore,
+    editor: &'a mut Editor,
+    samples: u8,
+    now: Instant,
 }
 
 /// What the loop keeps to serve a study session.
@@ -83,9 +166,12 @@ pub struct SessionDesk {
     state_file: Option<PathBuf>,
     /// Messages that wait for the pen.
     queue: SessionQueue,
+    link: Option<Link>,
     running: Option<Running>,
-    /// The question that waits for its page of a PDF.
-    lending: Option<Question>,
+    /// The session and the question that wait for a page of a PDF.
+    lending: Option<(String, Question)>,
+    /// Taken while another write runs.
+    taken: VecDeque<Taken>,
     /// Waits for a turn with the pen up.
     due: Due,
     /// Failed, and waits for the next page change, pause or end.
@@ -99,11 +185,25 @@ impl SessionDesk {
     /// A desk with no session, which keeps the last one in `state_dir`.
     #[must_use]
     pub fn new(state_dir: Option<&Path>) -> Self {
+        let state_file = state_dir.map(|dir| dir.join(STATE_FILE));
+        let kept = state_file
+            .as_ref()
+            .and_then(|file| fs::read_to_string(file).ok());
+        let link = kept
+            .as_deref()
+            .and_then(|kept| kept.split_once('\n'))
+            .map(|(id, path)| Link {
+                id: id.to_owned(),
+                opened: None,
+                drawing: Some(PathBuf::from(path)),
+            });
         Self {
-            state_file: state_dir.map(|dir| dir.join(STATE_FILE)),
+            state_file,
             queue: SessionQueue::default(),
+            link,
             running: None,
             lending: None,
+            taken: VecDeque::new(),
             due: Due::default(),
             failed: Due::default(),
             writing: None,
@@ -120,7 +220,11 @@ impl SessionDesk {
     /// [`Editor::set_wall_clock`]; else `None`.
     #[must_use]
     pub fn clock(&self, store: Option<&DrawingStore>, now_ms: u64) -> Option<u64> {
-        todo!("T232 behaviour")
+        (self.running.is_some() && self.is_open(store?)).then_some(now_ms)
+    }
+
+    fn is_open(&self, store: &DrawingStore) -> bool {
+        self.link.as_ref().is_some_and(|link| link.is_open(store))
     }
 
     /// Takes the messages that arrived and writes what is due; `true` to draw
@@ -138,7 +242,396 @@ impl SessionDesk {
         samples: u8,
         now: Instant,
     ) -> bool {
-        todo!("T232 behaviour")
+        while let Some(message) = platform.poll_session() {
+            self.queue.push(message);
+        }
+        let (Some(store), Some(_)) = (store, files_dir) else {
+            let mut changed = false;
+            while let Some(message) = self.queue.pop() {
+                if let Ok(SessionMessage {
+                    step: SessionStep::Question(question),
+                    ..
+                }) = &message
+                {
+                    discard(question);
+                }
+                refuse(shell, "there is no folder for drawings", now);
+                changed = true;
+            }
+            return changed;
+        };
+        let mut turn = Turn {
+            platform,
+            ctx,
+            pdf,
+            shell,
+            store,
+            editor,
+            samples,
+            now,
+        };
+        self.follow(turn.store);
+        let mut turned = self.observe(&turn);
+        let mut changed = false;
+        if !incoming::is_held(turn.shell, turn.editor) {
+            changed |= self.take_lent(&mut turn);
+            while self.lending.is_none()
+                && let Some(message) = self.queue.pop()
+            {
+                changed = true;
+                match message {
+                    Ok(message) => self.serve(message, &mut turn),
+                    Err(error) => refuse(turn.shell, &error, now),
+                }
+                self.follow(turn.store);
+                turned |= self.observe(&turn);
+            }
+        }
+        let paused = std::mem::take(&mut self.paused);
+        if paused && self.running.is_some() && self.is_open(turn.store) {
+            self.ask_open_page();
+        }
+        self.move_write(&mut turn);
+        let pen_up = turn.editor.active_gesture().is_none();
+        let free = self.writing.is_none() && self.taken.is_empty();
+        if paused || (pen_up && free && !turned) {
+            self.take(&mut turn);
+            self.move_write(&mut turn);
+        }
+        changed
+    }
+
+    /// Keeps the file of the drawing while it is open, in the state folder too.
+    fn follow(&mut self, store: &DrawingStore) {
+        let Some(link) = self.link.as_mut().filter(|link| link.is_open(store)) else {
+            return;
+        };
+        link.opened = Some(store.opened());
+        let Some(path) = store.path() else { return };
+        if link.drawing.as_deref() == Some(path) {
+            return;
+        }
+        link.drawing = Some(path.to_path_buf());
+        if let Some(file) = &self.state_file {
+            let text = format!("{}\n{}", link.id, path.to_string_lossy());
+            // Without it, the session starts a new drawing after draw ends.
+            let _ = file::write_atomic(file, &text);
+        }
+    }
+
+    /// Reads which page is shown; when another one was left, it is due.
+    fn observe<P: Platform, G: Gpu>(&mut self, turn: &Turn<'_, P, G>) -> bool {
+        if !self.is_open(turn.store) {
+            return false;
+        }
+        let Some(running) = &mut self.running else {
+            return false;
+        };
+        let editor = &*turn.editor;
+        let page = editor.page();
+        let seen = Some((page, editor.page_count(), editor.document_revision()));
+        if running.shown.seen == seen {
+            return false;
+        }
+        let doc = editor.document();
+        let about = doc.shapes().find_map(|(id, shape)| match shape {
+            Shape::Text { text, .. } if running.pictures.contains_key(text) => {
+                doc.is_locked(id).then(|| text.clone())
+            }
+            _ => None,
+        });
+        let new = Shown { page, about, seen };
+        let old = std::mem::replace(&mut running.shown, new);
+        // A page of a question may move; any other is known by its place.
+        let left = match &old.about {
+            Some(_) => old.about != running.shown.about,
+            None => old.seen.is_some() && old.page != page,
+        };
+        if left {
+            self.ask(old.about);
+        }
+        left
+    }
+
+    /// Makes the document and the picture of `about` due, and what failed.
+    fn ask(&mut self, about: Option<String>) {
+        let Some(running) = &self.running else { return };
+        self.due.document = Some(running.document.clone());
+        if let Some(about) = about
+            && let Some(address) = running.pictures.get(&about)
+        {
+            self.due.pictures.insert(about, address.clone());
+        }
+        self.due.absorb(std::mem::take(&mut self.failed));
+    }
+
+    fn ask_open_page(&mut self) {
+        let about = self
+            .running
+            .as_ref()
+            .and_then(|run| run.shown.about.clone());
+        self.ask(about);
+    }
+
+    /// Does what `message` asks.
+    fn serve<P: Platform, G: Gpu>(&mut self, message: SessionMessage, turn: &mut Turn<'_, P, G>) {
+        let SessionMessage { id, step } = message;
+        match step {
+            SessionStep::Start { document } => {
+                self.open(&id, &document, turn);
+            }
+            SessionStep::Question(question) => self.turn_to(id, question, turn),
+            SessionStep::End => {
+                let is_this = self.link.as_ref().is_some_and(|link| link.id == id);
+                if is_this && self.running.is_some() {
+                    if self.is_open(turn.store) {
+                        self.ask_open_page();
+                    }
+                    self.running = None;
+                }
+            }
+        }
+    }
+
+    /// Opens the drawing of session `id`, which runs from here on. Says why
+    /// when it cannot, and then nothing changed.
+    fn open<P: Platform, G: Gpu>(
+        &mut self,
+        id: &str,
+        document: &Address,
+        turn: &mut Turn<'_, P, G>,
+    ) -> bool {
+        incoming::close_layers(turn.platform, turn.pdf, turn.shell, turn.editor);
+        let same = self.link.as_ref().is_some_and(|link| link.id == id);
+        if !same && self.is_open(turn.store) {
+            // The other session ends here, before its drawing goes away.
+            if self.running.is_some() {
+                self.ask_open_page();
+            }
+            self.take(turn);
+        }
+        if !(same && self.is_open(turn.store)) {
+            // A drawing that was deleted is started again.
+            let drawing = self
+                .link
+                .as_ref()
+                .filter(|_| same)
+                .and_then(|link| link.drawing.clone())
+                .filter(|path| path.exists());
+            if let Err(error) = turn.store.switch(turn.editor, drawing.as_deref()) {
+                refuse(turn.shell, &error, turn.now);
+                return false;
+            }
+            if !same {
+                self.running = None;
+                self.failed = Due::default();
+            }
+            self.link = Some(Link {
+                id: id.to_owned(),
+                opened: Some(turn.store.opened()),
+                drawing,
+            });
+        }
+        if let Some(running) = &mut self.running {
+            running.document = document.clone();
+        } else {
+            self.running = Some(Running {
+                document: document.clone(),
+                pictures: BTreeMap::new(),
+                shown: Shown::default(),
+            });
+            // The page that is open now is the first one that can be left.
+            self.observe(turn);
+        }
+        true
+    }
+
+    /// Turns to the page of `question`, which it gets when it has none.
+    fn turn_to<P: Platform, G: Gpu>(
+        &mut self,
+        id: String,
+        mut question: Question,
+        turn: &mut Turn<'_, P, G>,
+    ) {
+        if !self.open(&id, &question.document, turn) {
+            discard(&question);
+            return;
+        }
+        if let Some(running) = &mut self.running {
+            let (about, picture) = (question.reference.clone(), question.picture.clone());
+            running.pictures.insert(about, picture);
+            // The open page may be the one of this question.
+            running.shown.seen = running
+                .shown
+                .seen
+                .map(|(page, count, _)| (page, count, u64::MAX));
+        }
+        if let Some(page) = turn.editor.page_with_heading(&question.reference) {
+            discard(&question);
+            turn.editor.apply(Command::GoToPage(page));
+            return;
+        }
+        if turn.editor.page_count() >= PAGE_LIMIT {
+            discard(&question);
+            add_page(&question.reference, None, turn);
+            return;
+        }
+        let Some(LentPage { file, page }) = question.sheet.take() else {
+            add_page(&question.reference, None, turn);
+            return;
+        };
+        let lent = file
+            .map_err(|failure| failure.to_string())
+            .and_then(|file| {
+                let lent = turn.pdf.lend(turn.platform, turn.shell, &file, page);
+                // Still there only when it did not start.
+                let _ = fs::remove_file(&file.path);
+                lent.map_err(|error| error.to_string())
+            });
+        match lent {
+            Ok(()) => self.lending = Some((id, question)),
+            Err(reason) => add_page(&question.reference, Some(Err(reason)), turn),
+        }
+    }
+
+    /// Gives the question that waits its page of the PDF, or a blank one.
+    fn take_lent<P: Platform, G: Gpu>(&mut self, turn: &mut Turn<'_, P, G>) -> bool {
+        let Some((id, question)) = self.lending.take() else {
+            return false;
+        };
+        let lent = match turn.pdf.take_lent() {
+            Some(lent) => lent,
+            None if matches!(turn.shell.pdf, PdfFlow::Lending(..)) => {
+                self.lending = Some((id, question));
+                return false;
+            }
+            None => Err("it was closed".to_owned()),
+        };
+        // Another drawing may have been opened in the meantime.
+        if self.open(&id, &question.document, turn) {
+            add_page(&question.reference, Some(lent), turn);
+        }
+        self.follow(turn.store);
+        true
+    }
+
+    /// Takes the drawing and the pictures that are due from the editor.
+    fn take<P: Platform, G: Gpu>(&mut self, turn: &mut Turn<'_, P, G>) {
+        if self.due.is_empty() {
+            return;
+        }
+        let what = std::mem::take(&mut self.due);
+        if !self.is_open(turn.store) {
+            if self.running.is_some() {
+                self.failed.absorb(what);
+            } else {
+                not_written(turn.shell, "its drawing was closed", turn.now);
+            }
+            return;
+        }
+        let mut error = None;
+        let mut pictures = Vec::new();
+        for (about, address) in &what.pictures {
+            // A page that is gone has no picture.
+            let Some(page) = turn.editor.page_with_heading(about) else {
+                continue;
+            };
+            let plan = page_image::content_box(turn.editor, Content::Page(page))
+                .and_then(page_image::plan);
+            let Some(plan) = plan else { continue };
+            let size = picture_size(&plan);
+            match page_image::thumbnail(turn.ctx, turn.editor, page, size, turn.samples) {
+                Ok(image) => pictures.push((image, address.clone())),
+                Err(failure) => error = Some(failure.to_string()),
+            }
+        }
+        self.taken.push_back(Taken {
+            what,
+            drawing: turn.editor.file(),
+            pictures,
+            error,
+        });
+    }
+
+    /// Moves the write that runs on, and starts the next one.
+    fn move_write<P: Platform, G: Gpu>(&mut self, turn: &mut Turn<'_, P, G>) {
+        if self.writing.is_none()
+            && let Some(taken) = self.taken.pop_front()
+        {
+            let Taken {
+                what,
+                drawing,
+                pictures,
+                error,
+            } = taken;
+            let folder = self
+                .state_file
+                .as_ref()
+                .map(|file| file.with_file_name(FOLDER));
+            let document = what.document.clone();
+            let work = move || make(&drawing, document, pictures, folder.as_deref());
+            let started = thread::Builder::new()
+                .name("session".to_owned())
+                .spawn(work);
+            match started {
+                Ok(worker) => {
+                    let stage = Stage::Making(worker);
+                    self.writing = Some(Writing { stage, what, error });
+                }
+                Err(failure) => {
+                    self.failed.absorb(what);
+                    not_written(turn.shell, &failure, turn.now);
+                }
+            }
+        }
+        let Some(mut writing) = self.writing.take() else {
+            return;
+        };
+        writing.stage = match writing.stage {
+            Stage::Making(worker) if worker.is_finished() => {
+                let (writes, error) = worker
+                    .join()
+                    .unwrap_or_else(|_| (Vec::new(), Some("the writer stopped".to_owned())));
+                writing.error = writing.error.or(error);
+                let mut copies = Vec::new();
+                for write in writes {
+                    let from = write.from.clone();
+                    match turn.platform.write_address(write) {
+                        Ok(id) => copies.push((id, from)),
+                        Err(failure) => {
+                            let _ = fs::remove_file(from);
+                            writing.error.get_or_insert(failure.to_string());
+                        }
+                    }
+                }
+                Stage::Copying(copies)
+            }
+            stage => stage,
+        };
+        if let Stage::Copying(copies) = &mut writing.stage {
+            while let Some(AddressResult { id, result }) = turn.platform.poll_address() {
+                let Some(at) = copies.iter().position(|(copy, _)| *copy == id) else {
+                    continue;
+                };
+                let _ = fs::remove_file(copies.swap_remove(at).1);
+                if let Err(failure) = result {
+                    writing.error.get_or_insert(failure);
+                }
+            }
+            if copies.is_empty() {
+                if let Some(error) = writing.error {
+                    not_written(turn.shell, &error, turn.now);
+                    // What waits already is the next write.
+                    if self.due.is_empty() {
+                        self.failed.absorb(writing.what);
+                    } else {
+                        self.due.absorb(writing.what);
+                    }
+                }
+                return;
+            }
+        }
+        self.writing = Some(writing);
     }
 
     /// Says that draw is being paused: the next step writes the open page at
@@ -150,8 +643,106 @@ impl SessionDesk {
     /// Whether the loop has to come back.
     #[must_use]
     pub fn is_working(&self) -> bool {
-        todo!("T232 behaviour")
+        !self.due.is_empty() || !self.taken.is_empty() || self.writing.is_some()
     }
+}
+
+/// Turns to a new page for the question `about`, on the page of a PDF when
+/// one was lent. Without it the page is blank, and a message says why.
+fn add_page<P: Platform, G: Gpu>(
+    about: &str,
+    lent: Option<Result<BackgroundImage, String>>,
+    turn: &mut Turn<'_, P, G>,
+) {
+    let (image, reason) = match lent {
+        None => (None, None),
+        Some(Ok(image)) => (Some(image), None),
+        Some(Err(reason)) => (None, Some(reason)),
+    };
+    let camera = image.as_ref().map_or_else(Camera::default, |image| {
+        let dock = turn.shell.ui.dock_edge;
+        let viewport = turn.editor.viewport();
+        pdf_page_view(image.bounds(), viewport, turn.shell.insets, dock)
+    });
+    let text = if turn.editor.add_headed_page(about, image, camera).is_none() {
+        "The drawing has no room for more pages".to_owned()
+    } else if let Some(reason) = reason {
+        format!("Could not open the page of the PDF: {reason}")
+    } else {
+        return;
+    };
+    turn.shell.say(Message::failed(text), turn.now);
+}
+
+/// Makes the files of a write on the worker: those with a path go there, and
+/// the others to `folder`, for the platform to copy.
+fn make(
+    drawing: &DocFile,
+    document: Option<Address>,
+    pictures: Vec<(PageImage, Address)>,
+    folder: Option<&Path>,
+) -> Made {
+    let (mut writes, mut error) = (Vec::new(), None);
+    let mut put = |name: String, bytes: &[u8], to: Address| {
+        let done = match &to {
+            Address::File(path) => write_whole(path, bytes),
+            Address::Content(_) => folder
+                .ok_or_else(|| "there is no private folder".to_owned())
+                .and_then(|folder| {
+                    let from = folder.join(name);
+                    fs::create_dir_all(folder)
+                        .and_then(|()| fs::write(&from, bytes))
+                        .map_err(|err| err.to_string())?;
+                    writes.push(AddressWrite { from, to });
+                    Ok(())
+                }),
+        };
+        if let Err(failure) = done {
+            error.get_or_insert(failure);
+        }
+    };
+    if let Some(to) = document {
+        put("document".to_owned(), drawing.to_text().as_bytes(), to);
+    }
+    let mut unmade = None;
+    for (at, (image, to)) in pictures.into_iter().enumerate() {
+        match encode_png(image.size.0, image.size.1, &image.rgba) {
+            Ok(png) => put(format!("picture-{at}"), &png, to),
+            Err(failure) => unmade = Some(failure.to_string()),
+        }
+    }
+    (writes, error.or(unmade))
+}
+
+/// Writes `bytes` beside `path` first, so a reader never sees half a file.
+fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = path.with_file_name(name);
+    fs::write(&temporary, bytes)
+        .and_then(|()| fs::rename(&temporary, path))
+        .map_err(|err| {
+            let _ = fs::remove_file(&temporary);
+            format!("{}: {err}", path.display())
+        })
+}
+
+/// Removes the copy of the PDF that `question` does not need. One that cannot
+/// be removed is in the cache, which the system empties.
+fn discard(question: &Question) {
+    if let Some(LentPage { file: Ok(file), .. }) = &question.sheet {
+        let _ = fs::remove_file(&file.path);
+    }
+}
+
+fn refuse(shell: &mut TabletShell, reason: impl fmt::Display, now: Instant) {
+    let text = format!("Could not start the session: {reason}");
+    shell.say(Message::failed(text), now);
+}
+
+fn not_written(shell: &mut TabletShell, reason: impl fmt::Display, now: Instant) {
+    let text = format!("Could not write for the study tool: {reason}");
+    shell.say(Message::failed(text), now);
 }
 
 #[cfg(test)]
