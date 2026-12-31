@@ -2943,10 +2943,13 @@ fn dispatch_touch_palette(
                 return true;
             }
             // Enter runs the highlighted row inside the editor.
-            let clears = enter && palette
-                .rows()
-                .nth(palette.selected())
-                .is_some_and(|(_, command, _)| command == crate::core::command::Command::ClearAll);
+            let clears = enter
+                && palette
+                    .rows()
+                    .nth(palette.selected())
+                    .is_some_and(|(_, command, _)| {
+                        command == crate::core::command::Command::ClearAll
+                    });
             let query = palette.query().to_owned();
             let before = editor.document_revision();
             let dirty = step_editor(editor, event, effects);
@@ -3569,7 +3572,8 @@ fn sync_ime<P: Platform>(platform: &mut P, editor: &mut Editor, state: &mut Inpu
     let typing = editor.text_edit().is_some()
         || renaming.is_some_and(|s| s.rename.is_some())
         || state.tablet_shell.renaming.is_some();
-    // The list covers what is under it, an open text included.
+    // With the list open only its search field takes the keyboard; an open text
+    // was committed when the list opened.
     let editing = if editor.palette().is_some() {
         state.tablet_shell.palette.searching
     } else {
