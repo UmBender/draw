@@ -1,0 +1,25 @@
+draw-file 3
+[pages]
+current 0
+total 2
+count 2
+[page]
+index 0
+camera 0.0 0.0 1.0
+number 1
+[document]
+next-id 5
+shape 0 stroke 0 3.0 3 20.0 20.0 40.0 30.0 60.0 20.0 -
+shape 2 stroke 0 3.0 2 20.0 60.0 80.0 60.0 -
+shape 4 stroke 0 3.0 2 20.0 90.0 80.0 90.0 -
+locked 2
+time 0 1798650000000 1798650000850
+time 2 1798650001200 1798650001900
+erased 5400
+[page]
+index 1
+camera 0.0 0.0 1.0
+number 1
+[document]
+next-id 1
+erased 700

@@ -10,6 +10,9 @@
 //! before the first page (ADR-T255-1). A drawing that version 1 holds
 //! exactly is still written as version 1, so older builds keep reading it
 //! (ADR-T249-1).
+//!
+//! Version 3 added the stroke times and the writing time of the erased
+//! strokes, and is written only when a page has them (ADR-T283-1).
 
 use std::fmt::Write as _;
 
@@ -20,7 +23,7 @@ use crate::core::snapshot::{self, Reader, SnapshotError, Writer};
 pub const HEADER: &str = "draw-file";
 
 /// The newest version this build reads and writes.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// A validated document file: what [`Editor::file`] captures and
 /// [`DocFile::parse`] accepts. Applying it cannot fail.
@@ -554,6 +557,147 @@ mod tests {
             let error = DocFile::page_count(&head).err();
             assert!(error.is_some(), "{head:?}");
             assert_eq!(error, DocFile::parse(&head).err(), "{head:?}");
+        }
+    }
+
+    // ---- T283 stroke times ---------------------------------------------------
+
+    use crate::core::document::{MAX_TIME_MS, ShapeId, StrokeTimes};
+    use crate::core::input::{InputEvent, Modifiers, PointerButton};
+
+    /// A level pen stroke at `y`, written from `start` to `end`.
+    fn write_stroke(ed: &mut Editor, y: f32, start: u64, end: u64) {
+        let mods = Modifiers::NONE;
+        let button = PointerButton::Left;
+        let (a, b) = (Vec2::new(100.0, y), Vec2::new(300.0, y));
+        ed.set_wall_clock(Some(start));
+        ed.handle(InputEvent::PointerDown {
+            pos: a,
+            button,
+            mods,
+        });
+        ed.handle(InputEvent::PointerMove { pos: b, mods });
+        ed.set_wall_clock(Some(end));
+        ed.handle(InputEvent::PointerUp {
+            pos: b,
+            button,
+            mods,
+        });
+        ed.set_wall_clock(None);
+    }
+
+    /// AC-4.
+    #[test]
+    fn erased_time_is_saved_as_one_number() {
+        // Arrange: stroke 0 is erased before stroke 1 is drawn.
+        let mut ed = Editor::new();
+        write_stroke(&mut ed, 100.0, 1_000, 1_400);
+        ed.apply(Command::ClearAll);
+        write_stroke(&mut ed, 200.0, 2_000, 2_900);
+
+        // Act
+        let text = ed.file().to_text();
+
+        // Assert: the total, and not when the erased stroke was made.
+        assert!(text.ends_with("\ntime 1 2000 2900\nerased 400\n"), "{text}");
+        assert!(!text.contains("1000 1400"), "{text}");
+        assert_eq!(ed.document().erased_ms(), 400);
+        assert!(ed.apply(Command::Undo));
+        assert!(ed.apply(Command::Undo));
+        let first = ed.document().stroke_times(ShapeId(0));
+        let end = first.map(StrokeTimes::end_ms);
+        assert_eq!(end, Some(1_400), "a save keeps undo");
+
+        // Strokes erased after loading add to the number.
+        let mut loaded = reloaded(&text);
+        assert_eq!(loaded.file().to_text(), text);
+        assert_eq!(loaded.document().erased_ms(), 400);
+        assert!(loaded.apply(Command::ClearAll));
+        assert_eq!(loaded.document().erased_ms(), 1_300);
+        let text = loaded.file().to_text();
+        assert!(text.starts_with("draw-file 3\n"), "{text}");
+        assert!(text.ends_with("\nerased 1300\n"), "{text}");
+        assert!(!text.contains("\ntime "), "{text}");
+        assert_eq!(reloaded(&text).document().erased_ms(), 1_300);
+        assert!(loaded.apply(Command::Undo));
+        assert_eq!(loaded.document().erased_ms(), 400);
+
+        // Every page has its own.
+        loaded.apply(Command::GoToPage(1));
+        write_stroke(&mut loaded, 100.0, 10, 60);
+        loaded.apply(Command::ClearAll);
+        loaded.apply(Command::GoToPage(0));
+        let text = loaded.file().to_text();
+        assert_eq!(text.matches("\nerased ").count(), 2, "{text}");
+        assert!(text.ends_with("\nerased 50\n"), "{text}");
+        assert_eq!(reloaded(&text).file().to_text(), text);
+    }
+
+    /// AC-5.
+    #[test]
+    fn bad_stroke_times_are_refused() {
+        // Arrange: the first record is on line 14, or 13 without `total`.
+        let with = |version: u32, records: &str| {
+            let total = if version >= 2 { "total 1\n" } else { "" };
+            format!(
+                "draw-file {version}\n[pages]\ncurrent 0\n{total}count 1\n[page]\nindex 0\n\
+                 camera 0.0 0.0 1.0\nnumber 1\n[document]\nnext-id 3\n\
+                 shape 0 line 0 3.0 20.0 30.0 220.0 90.0\n\
+                 shape 1 stroke 0 3.0 2 20.0 20.0 30.0 30.0 -\n{records}"
+            )
+        };
+        let max = MAX_TIME_MS;
+        let over = MAX_TIME_MS + 1;
+
+        // Good ones; an id that is not a stroke here counts as erased.
+        for (records, erased) in [
+            (String::new(), 0),
+            ("time 1 5 9\n".to_owned(), 0),
+            ("time 1 5 5\nerased 7\n".to_owned(), 7),
+            (
+                "time 0 5 9\ntime 1 1 3\ntime 2 1 3\nerased 7\n".to_owned(),
+                13,
+            ),
+            (format!("time 1 {max} {max}\nerased {max}\n"), max),
+            (format!("time 2 0 {max}\nerased {max}\n"), max),
+        ] {
+            let text = with(3, &records);
+            assert_eq!(reloaded(&text).document().erased_ms(), erased, "{text}");
+        }
+
+        for (version, records, line) in [
+            (3, "time 1 9 5\n".to_owned(), 14),
+            (3, format!("time 1 0 {over}\n"), 14),
+            (3, format!("time 1 {over} {over}\n"), 14),
+            (3, "time 1 -1 5\n".to_owned(), 14),
+            (3, "time 1 1.5 5\n".to_owned(), 14),
+            (3, "time 1 99999999999999999999 5\n".to_owned(), 14),
+            // A missing or an extra field.
+            (3, "time\n".to_owned(), 14),
+            (3, "time 1\n".to_owned(), 14),
+            (3, "time 1 5\n".to_owned(), 14),
+            (3, "time 1 5 9 9\n".to_owned(), 14),
+            // An id at or above `next-id`, repeated, or lower.
+            (3, "time 3 5 9\n".to_owned(), 14),
+            (3, "time 9 5 9\n".to_owned(), 14),
+            (3, "time 1 5 9\ntime 1 5 9\n".to_owned(), 15),
+            (3, "time 1 5 9\ntime 0 5 9\n".to_owned(), 15),
+            // The total.
+            (3, format!("erased {over}\n"), 14),
+            (3, "erased\n".to_owned(), 14),
+            (3, "erased -1\n".to_owned(), 14),
+            (3, "erased 1 2\n".to_owned(), 14),
+            (3, "erased 1\nerased 2\n".to_owned(), 15),
+            (3, "erased 1\ntime 1 5 9\n".to_owned(), 15),
+            // The versions before.
+            (2, "time 1 5 9\n".to_owned(), 14),
+            (2, "erased 7\n".to_owned(), 14),
+            (1, "time 1 5 9\n".to_owned(), 13),
+            (1, "erased 7\n".to_owned(), 13),
+        ] {
+            let text = with(version, &records);
+            let refused = DocFile::parse(&text).err().map(|err| err.line);
+            assert_eq!(refused, Some(line), "{text}");
         }
     }
 }
