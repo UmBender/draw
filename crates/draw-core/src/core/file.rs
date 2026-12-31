@@ -562,7 +562,7 @@ mod tests {
 
     // ---- T283 stroke times ---------------------------------------------------
 
-    use crate::core::document::{MAX_TIME_MS, ShapeId};
+    use crate::core::document::{MAX_TIME_MS, ShapeId, StrokeTimes};
     use crate::core::input::{InputEvent, Modifiers, PointerButton};
 
     /// A level pen stroke at `y`, written from `start` to `end`.
@@ -605,7 +605,8 @@ mod tests {
         assert!(ed.apply(Command::Undo));
         assert!(ed.apply(Command::Undo));
         let first = ed.document().stroke_times(ShapeId(0));
-        assert_eq!(first.map(|t| t.end_ms()), Some(1_400), "a save keeps undo");
+        let end = first.map(StrokeTimes::end_ms);
+        assert_eq!(end, Some(1_400), "a save keeps undo");
 
         // Strokes erased after loading add to the number.
         let mut loaded = reloaded(&text);

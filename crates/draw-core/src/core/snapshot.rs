@@ -2708,8 +2708,8 @@ mod tests {
 
         // Version 4 does not have the records.
         let refused = Snapshot::parse(&edited(&ed, 0, &format!("{HEADER} 4")));
-        let line = line_of(&text, "time ") + 1;
-        assert_eq!(refused.err().map(|err| err.line), Some(line));
+        let first_time = line_of(&text, "time ") + 1;
+        assert_eq!(refused.err().map(|err| err.line), Some(first_time));
 
         // Times on another page count too, and so does a total from a file.
         ed.apply(Command::GoToPage(1));

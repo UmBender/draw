@@ -84,7 +84,7 @@ In `file.rs` `VERSION = 3`; in `snapshot.rs` `VERSION = 5`, with a flag of the `
 - [x] tests — `test(T283): …`
 - [x] models — `feat(T283): …`
 - [x] behaviour — `feat(T283): …`
-- [ ] quality — `chore(T283): …`
+- [x] quality — `chore(T283): …`
 - [ ] docs — `docs(T283): …`
 
 ## Learning path
@@ -106,3 +106,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-30 — Behaviour written. `Page::is_blank` needed no change: it compares the documents, and the total counts in that. No test was changed.
 - 2026-12-30 — UNATTENDED CHOICE: `erased 0` in a file is accepted, though it is never written: the ADR does not list it as damage.
 - 2026-12-30 — Left for the quality step: clippy, `cargo doc` and `scripts/check.sh`, not run yet. `tests/perf.rs` measured nothing: its 23 tests are ignored in a debug build.
+- 2026-12-30 — Quality: `scripts/check.sh` is green, and so are the 23 budgets of `tests/perf.rs` in a release build. Clippy asked for a new name and a method path in two of the new tests; what they check did not change. Left: the docs step.
