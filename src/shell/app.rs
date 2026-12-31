@@ -65,7 +65,7 @@ use crate::shell::eraser_pace::{self, EraserPace};
 use crate::shell::export::{self, ExportError};
 use crate::shell::export_menu::{self, ExportFormat, ExportRequest, ExportWhat};
 use crate::shell::file::{self, Opened};
-use crate::shell::gesture_guide::GestureGuide;
+use crate::shell::gesture_guide::{self, GestureGuide, GuideFacts};
 use crate::shell::glyphs::{FontOutlines, GlyphAtlas};
 use crate::shell::hold::HoldSnap;
 use crate::shell::image_edit::{self, CropEdit};
@@ -855,7 +855,8 @@ fn try_route_finger_to_tablet_ui(
     // stays with it until it goes up.
     let screen = state.tablet_shell.drawings.is_some()
         || state.tablet_shell.renaming.is_some()
-        || state.tablet_shell.settings_open;
+        || state.tablet_shell.settings_open
+        || state.tablet_shell.gesture_guide.is_some();
     let held = state.ui_finger_id == Some(sample.pointer_id);
     if !state.tablet_shell.enabled || (sample.tool != ToolType::Finger && !screen && !held) {
         return None;
@@ -970,12 +971,9 @@ fn process_android_motion_batches<P: Platform>(
         1.0
     };
     state.touch_router.set_dpi(safe_dpi);
-    // A finger must be able to open a text block to type in (T236).
-    state.touch_router.set_finger_draws(
-        state.tablet_shell.finger_draws
-            || editor.tool() == Tool::Text
-            || editor.text_edit().is_some(),
-    );
+    state
+        .touch_router
+        .set_finger_draws(state.tablet_shell.finger_acts(editor));
 
     state.touch_samples.clear();
     for batch in &state.motion_batches {
@@ -3037,7 +3035,8 @@ impl TabletShell {
     /// page.
     #[must_use]
     pub fn finger_acts(&self, editor: &Editor) -> bool {
-        todo!()
+        // A finger must be able to open a text block to type in (T236).
+        self.finger_draws || editor.tool() == Tool::Text || editor.text_edit().is_some()
     }
 
     /// Shows a result message; nothing when the tablet interface is off.
@@ -3468,6 +3467,9 @@ pub fn dispatch_with_shell(
 
     if !matches!(event, InputEvent::Resize { .. }) && shell.settings_open {
         return settings::handle(editor, shell, &event);
+    }
+    if !matches!(event, InputEvent::Resize { .. }) && shell.gesture_guide.is_some() {
+        return gesture_guide::handle(editor, shell, &event);
     }
 
     // The window and the view still reach the editor.
@@ -4535,6 +4537,11 @@ fn draw_tablet_chrome<G: Gpu>(
         let panel = settings::layout(viewport, tablet_shell.insets);
         let values = settings::Settings::of(editor, tablet_shell);
         settings::draw(ctx, &panel, values);
+    }
+    if let Some(guide) = tablet_shell.gesture_guide {
+        let facts = GuideFacts::of(editor, tablet_shell);
+        let panel = gesture_guide::layout(viewport, tablet_shell.insets, facts, guide.scroll);
+        gesture_guide::draw(ctx, &panel);
     }
     if let Some(field) = &tablet_shell.renaming {
         let panel = drawings_screen::rename_layout(viewport, tablet_shell.insets);

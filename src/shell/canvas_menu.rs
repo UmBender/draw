@@ -199,6 +199,7 @@ pub fn may_open(editor: &Editor, shell: &TabletShell, pos: Vec2, touching: bool)
         && shell.drawings.is_none()
         && shell.renaming.is_none()
         && !shell.settings_open
+        && shell.gesture_guide.is_none()
         && !matches!(shell.pdf, PdfFlow::Choosing(_))
         && shell.ui.popover == ActivePopover::None
         && shell.ui.selection_popover == SelectionSubPopover::None;

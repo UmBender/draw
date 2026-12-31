@@ -50,15 +50,15 @@ Checked against the code of `main` at `5977530`. `title` then `text`, in this or
 | # | Title | Text | True because |
 |---|-------|------|--------------|
 | 1 | `Pen` | `Draws with the tool in use` | `TouchRouter::handle_pen` sends the left button |
-| 2 | `Pen, held still at the end` | `With the pen tool, makes a clean shape` | `pending_hold_deadline_ms` asks for `Tool::Pen` |
-| 3 | `Pen, scribbled back and forth` | `With the pen tool, erases what it covers` | `scribbled_out` in `tools/pen.rs` (T268) |
+| 2 | `Pen, held still at the end` | `Pen tool: makes a clean shape` | `pending_hold_deadline_ms` asks for `Tool::Pen` |
+| 3 | `Pen, scribbled back and forth` | `Pen tool: erases what it covers` | `scribbled_out` in `tools/pen.rs` (T268) |
 | 4 | `Pen button or eraser end` | `Erases` | `handle_pen`: `ToolType::Eraser` or `stylus_primary` |
 | 5 | `One finger` | `Moves the page`, or `Draws with the tool in use` when `finger_acts` | `set_finger_draws` in `app.rs` |
 | 6 | `Two fingers` | `Move and zoom the page` | `FingerMode::Pinching` |
 | 7 | `Two-finger tap` | `Undo` | `on_finger_up`, 2 fingers |
 | 8 | `Three-finger tap` | `Redo` | `on_finger_up`, 3 fingers |
-| 9 | `Finger, held on the canvas` | `Opens a menu: paste, select all, image` | T263 |
-| 10 | `Tap the tool in use` | `Options of the pen, eraser and shapes` | T262; Text and Select have none |
+| 9 | `Finger, held on the canvas` | `Menu: paste, select all, image` | T263 |
+| 10 | `Tap the tool in use` | `Pen, eraser and shape options` | T262; Text and Select have none |
 | 11 | `Back` | `Closes what is open` | `back.rs`; only on Android |
 
 ### Contract
@@ -162,7 +162,7 @@ pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &GuideLayout);
 - [x] spec — `docs(T266): …`
 - [x] tests — `test(T266): …`
 - [x] models — `feat(T266): …`
-- [ ] behaviour — `feat(T266): …`
+- [x] behaviour — `feat(T266): …`
 - [ ] quality — `chore(T266): …`
 - [ ] docs — `docs(T266): …`
 
@@ -178,3 +178,5 @@ No tutorial: the panel repeats the pattern of the settings (T260).
 - 2026-12-31 — UNATTENDED CHOICE: *Gestures* uses the existing hand icon, as in the prototype. No ADR: the panel follows [[ADR-T260-1 Settings file and panel]].
 - 2026-12-31 — Tests. The crate does not compile until the models step, so they were read against the contract but never compiled or run. A test that does not compile, or that contradicts a criterion, may be fixed with a line here; none may be weakened. Updated on purpose: `menu_lists_the_drawing_actions` (nine rows, 464 high). The test of an arriving file is `received_file_waits_for_the_gesture` in `app.rs`.
 - 2026-12-31 — Files owned widened to `app.rs`, `canvas_menu.rs` and `incoming.rs`: they hold the state of the shell and what looks at open panels.
+- 2026-12-31 — Behaviour. Test fixed: `menu_has_no_save_button` still counted eight rows (nine with *Try again*); AC-1 makes it nine (ten).
+- 2026-12-31 — UNATTENDED CHOICE: four texts were wider than their column (up to 336 px; columns are 300 to 316), so AC-1's "every word fits its column" could not hold with them. Shortened in the table and in `guide_lists_every_gesture`; the fit assertion and the panel sizes did not change. Before: `With the pen tool, makes a clean shape`, `With the pen tool, erases what it covers`, `Opens a menu: paste, select all, image`, `Options of the pen, eraser and shapes`.

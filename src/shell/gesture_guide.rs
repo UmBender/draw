@@ -2,14 +2,74 @@
 //! (T266).
 
 use draw_core::machine::Effect;
-use draw_gfx::gpu::Gpu;
+use draw_gfx::gpu::{Color, Gpu};
 use draw_sys::android::lifecycle::SafeInsets;
 
+use crate::core::command::Command;
 use crate::core::editor::Editor;
 use crate::core::geom::{Aabb, Vec2};
-use crate::core::input::InputEvent;
-use crate::shell::app::TabletShell;
+use crate::core::input::{InputEvent, Key, PointerButton};
+use crate::shell::app::{TabletShell, apply_editor};
+use crate::shell::render::{hex_color, hex_color_alpha};
 use crate::shell::render_ctx::RenderCtx;
+use crate::shell::tablet_ui::{ActivePopover, safe_rect};
+use crate::shell::{ui_shapes, ui_text};
+use crate::theme;
+
+// The sizes of the panel, in dp.
+const MARGIN_DP: f32 = 8.0;
+const MAX_WIDTH_DP: f32 = 680.0;
+const PAD_DP: f32 = 16.0;
+const GAP_DP: f32 = 8.0;
+const COLUMN_GAP_DP: f32 = 16.0;
+const TITLE_DP: f32 = 40.0;
+const ROW_DP: f32 = 56.0;
+const DONE_WIDTH_DP: f32 = 96.0;
+const DONE_HEIGHT_DP: f32 = 48.0;
+/// The narrowest inside of the panel with two columns.
+const TWO_COLUMNS_DP: f32 = 616.0;
+/// The vertical travel past which a finger scrolls.
+const DRAG_DP: f32 = 8.0;
+const PANEL_RADIUS_DP: f32 = 16.0;
+const CONTROL_RADIUS_DP: f32 = 10.0;
+const TITLE_PX: u16 = 20;
+const TEXT_PX: u16 = 14;
+
+/// The text of *One finger* when it moves the page.
+const MOVES: &str = "Moves the page";
+/// What the pen does, and one finger when it acts as the pen.
+const DRAWS: &str = "Draws with the tool in use";
+/// The place of *One finger* among the rows.
+const FINGER_ROW: usize = 4;
+
+/// The rows with a finger that moves the page; *Back* is the last one.
+const ROWS: [GuideRow; 11] = [
+    row("Pen", DRAWS),
+    row(
+        "Pen, held still at the end",
+        "Pen tool: makes a clean shape",
+    ),
+    row(
+        "Pen, scribbled back and forth",
+        "Pen tool: erases what it covers",
+    ),
+    row("Pen button or eraser end", "Erases"),
+    row("One finger", MOVES),
+    row("Two fingers", "Move and zoom the page"),
+    row("Two-finger tap", "Undo"),
+    row("Three-finger tap", "Redo"),
+    row(
+        "Finger, held on the canvas",
+        "Menu: paste, select all, image",
+    ),
+    row("Tap the tool in use", "Pen, eraser and shape options"),
+    row("Back", "Closes what is open"),
+];
+
+/// The row of `title` and `text`.
+const fn row(title: &'static str, text: &'static str) -> GuideRow {
+    GuideRow { title, text }
+}
 
 /// What the rows depend on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +84,10 @@ impl GuideFacts {
     /// The facts of the present settings, on this device.
     #[must_use]
     pub fn of(editor: &Editor, shell: &TabletShell) -> Self {
-        todo!()
+        Self {
+            finger_acts: shell.finger_acts(editor),
+            back: cfg!(target_os = "android"),
+        }
     }
 }
 
@@ -40,7 +103,14 @@ pub struct GuideRow {
 /// The rows of the guide, in order; *Back* only with `facts.back`.
 #[must_use]
 pub fn rows(facts: GuideFacts) -> Vec<GuideRow> {
-    todo!()
+    let mut rows = ROWS.to_vec();
+    if facts.finger_acts {
+        rows[FINGER_ROW].text = DRAWS;
+    }
+    if !facts.back {
+        rows.pop();
+    }
+    rows
 }
 
 /// The open guide. `Default` is at the top with no finger down.
@@ -84,22 +154,216 @@ pub struct GuideLayout {
 /// The panel centred in the safe area of `viewport`, scrolled by `scroll`.
 #[must_use]
 pub fn layout(viewport: Vec2, insets: SafeInsets, facts: GuideFacts, scroll: f32) -> GuideLayout {
-    todo!()
+    let safe = safe_rect(viewport, insets);
+    let center = safe.center();
+    let center = if center.is_finite() {
+        center
+    } else {
+        Vec2::ZERO
+    };
+    // `max` and `min` drop a size that is not a number.
+    let width = (safe.width() - 2.0 * MARGIN_DP).max(0.0).min(MAX_WIDTH_DP);
+    let inner = (width - 2.0 * PAD_DP).max(0.0);
+    let columns = if inner >= TWO_COLUMNS_DP { 2 } else { 1 };
+    let all = rows(facts);
+    let per_column = all.len().div_ceil(columns);
+    let content = per_column as f32 * ROW_DP;
+    let chrome = 2.0 * PAD_DP + TITLE_DP + GAP_DP + DONE_HEIGHT_DP;
+    let room = (safe.height() - 2.0 * MARGIN_DP).max(0.0);
+    let height = (content + chrome).min(room);
+
+    let min = center - Vec2::new(width, height) * 0.5;
+    let frame = area(min.x, min.y, width, height);
+    let left = min.x + PAD_DP;
+    let title = area(left, min.y + PAD_DP, inner, TITLE_DP);
+    let done = area(
+        frame.max.x - PAD_DP - DONE_WIDTH_DP,
+        frame.max.y - PAD_DP - DONE_HEIGHT_DP,
+        DONE_WIDTH_DP,
+        DONE_HEIGHT_DP,
+    );
+    let shown = (done.min.y - GAP_DP - title.max.y).max(0.0);
+    let clip = area(left, title.max.y, inner, shown);
+    let max_scroll = (content - shown).max(0.0);
+    let scroll = if scroll.is_finite() {
+        scroll.clamp(0.0, max_scroll)
+    } else {
+        0.0
+    };
+
+    let column = if columns == 2 {
+        (inner - COLUMN_GAP_DP) * 0.5
+    } else {
+        inner
+    };
+    let rows = all
+        .into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let x = left + (index / per_column) as f32 * (column + COLUMN_GAP_DP);
+            let y = clip.min.y + (index % per_column) as f32 * ROW_DP - scroll;
+            (row, area(x, y, column, ROW_DP))
+        })
+        .filter(|(_, rect)| rect.max.y > clip.min.y && rect.min.y < clip.max.y)
+        .collect();
+    GuideLayout {
+        frame,
+        title,
+        clip,
+        rows,
+        max_scroll,
+        done,
+    }
+}
+
+/// The rectangle of `width` by `height` at `x`, `y`.
+fn area(x: f32, y: f32, width: f32, height: f32) -> Aabb {
+    Aabb::from_corners(Vec2::new(x, y), Vec2::new(x + width, y + height))
 }
 
 /// Commits an open text, closes the popover and opens the guide.
 pub fn open(editor: &mut Editor, shell: &mut TabletShell, effects: &mut Vec<Effect>) -> bool {
-    todo!()
+    // Commits an open text, as the settings do.
+    let stay = Command::GoToPage(editor.page());
+    apply_editor(editor, stay, effects);
+    shell.ui.popover = ActivePopover::None;
+    shell.gesture_guide = Some(GestureGuide::default());
+    true
 }
 
 /// Gives `event` to the open guide. Returns whether the view needs a redraw.
 pub fn handle(editor: &Editor, shell: &mut TabletShell, event: &InputEvent) -> bool {
-    todo!()
+    let facts = GuideFacts::of(editor, shell);
+    let insets = shell.insets;
+    let Some(guide) = &mut shell.gesture_guide else {
+        return false;
+    };
+    let panel = layout(editor.viewport(), insets, facts, guide.scroll);
+    match *event {
+        InputEvent::KeyDown {
+            key: Key::Escape | Key::Enter,
+            ..
+        } => {
+            shell.gesture_guide = None;
+            true
+        }
+        InputEvent::PointerDown {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } if pos.is_finite() => {
+            if panel.done.contains(pos) || !panel.frame.contains(pos) {
+                shell.gesture_guide = None;
+                return true;
+            }
+            if panel.clip.contains(pos) {
+                guide.press = Some(Press {
+                    origin: pos,
+                    scroll: guide.scroll.min(panel.max_scroll),
+                    dragging: false,
+                });
+            }
+            false
+        }
+        InputEvent::PointerMove { pos, .. } if pos.is_finite() => {
+            let Some(press) = &mut guide.press else {
+                return false;
+            };
+            let travel = press.origin.y - pos.y;
+            press.dragging |= travel.abs() > DRAG_DP;
+            if !press.dragging {
+                return false;
+            }
+            let to = press.scroll + travel;
+            scroll_to(&mut guide.scroll, to, panel.max_scroll)
+        }
+        InputEvent::PointerUp {
+            pos,
+            button: PointerButton::Left,
+            ..
+        } if pos.is_finite() => {
+            guide.press = None;
+            false
+        }
+        InputEvent::Scroll { pos, delta } if pos.is_finite() && delta.is_finite() => {
+            let to = guide.scroll - delta * ROW_DP;
+            scroll_to(&mut guide.scroll, to, panel.max_scroll)
+        }
+        InputEvent::PointerDown { .. }
+        | InputEvent::PointerMove { .. }
+        | InputEvent::PointerUp { .. }
+        | InputEvent::Scroll { .. }
+        | InputEvent::KeyDown { .. }
+        | InputEvent::KeyUp { .. }
+        | InputEvent::Char { .. }
+        | InputEvent::Pressure { .. }
+        | InputEvent::Paste(_)
+        | InputEvent::PasteGrid(_)
+        | InputEvent::Resize { .. } => false,
+    }
+}
+
+/// Moves `scroll` to `to`, within the limits. Returns whether it changed.
+fn scroll_to(scroll: &mut f32, to: f32, max: f32) -> bool {
+    let next = to.clamp(0.0, max);
+    let changed = next.to_bits() != scroll.to_bits();
+    *scroll = next;
+    changed
 }
 
 /// Draws the guide.
 pub fn draw<G: Gpu>(ctx: &mut RenderCtx<G>, layout: &GuideLayout) {
-    todo!()
+    let accent = hex_color(theme::TOOLBAR_ACTIVE);
+    let edge = hex_color_alpha(theme::MENU_BORDER, theme::MENU_BORDER_ALPHA);
+    let text = hex_color(theme::TOOLBAR_TEXT);
+    let dim = hex_color(theme::MENU_DIM_TEXT);
+    ui_shapes::fill(
+        ctx,
+        layout.frame,
+        PANEL_RADIUS_DP,
+        hex_color_alpha(theme::MENU_ISLAND, theme::MENU_PANEL_ALPHA),
+    );
+    ui_shapes::ring(ctx, layout.frame, PANEL_RADIUS_DP, 1.5, accent);
+    let title = layout.title;
+    write(ctx, "Gestures", title.min.x, title, TITLE_PX, text);
+
+    // There is no scissor: a line shows only when its half is wholly inside.
+    let clip = layout.clip;
+    for &(row, rect) in &layout.rows {
+        let middle = rect.center().y;
+        let upper = area(rect.min.x, rect.min.y, rect.width(), middle - rect.min.y);
+        let lower = area(rect.min.x, middle, rect.width(), rect.max.y - middle);
+        for (words, half, color) in [(row.title, upper, text), (row.text, lower, dim)] {
+            if half.min.y >= clip.min.y && half.max.y <= clip.max.y {
+                write(ctx, words, half.min.x, half, TEXT_PX, color);
+            }
+        }
+    }
+
+    let done = layout.done;
+    ui_shapes::fill(
+        ctx,
+        done,
+        CONTROL_RADIUS_DP,
+        hex_color(theme::MENU_KEY_FILL),
+    );
+    ui_shapes::ring(ctx, done, CONTROL_RADIUS_DP, 1.0, edge);
+    let x = done.center().x - ui_text::measure("Done", TEXT_PX).width * 0.5;
+    write(ctx, "Done", x, done, TEXT_PX, text);
+}
+
+/// Writes `label` from `x`, centred on the height of `rect`.
+fn write<G: Gpu>(
+    ctx: &mut RenderCtx<G>,
+    label: &str,
+    x: f32,
+    rect: Aabb,
+    size_px: u16,
+    color: Color,
+) {
+    let size = ui_text::measure(label, size_px);
+    let y = rect.center().y + size.offset_y * 0.5;
+    ctx.draw_menu_label(label, x, y, size_px, color);
 }
 
 #[cfg(test)]
@@ -204,11 +468,11 @@ mod tests {
                 ("Pen", DRAWS),
                 (
                     "Pen, held still at the end",
-                    "With the pen tool, makes a clean shape",
+                    "Pen tool: makes a clean shape",
                 ),
                 (
                     "Pen, scribbled back and forth",
-                    "With the pen tool, erases what it covers",
+                    "Pen tool: erases what it covers",
                 ),
                 ("Pen button or eraser end", "Erases"),
                 ("One finger", finger),
@@ -217,12 +481,9 @@ mod tests {
                 ("Three-finger tap", "Redo"),
                 (
                     "Finger, held on the canvas",
-                    "Opens a menu: paste, select all, image",
+                    "Menu: paste, select all, image",
                 ),
-                (
-                    "Tap the tool in use",
-                    "Options of the pen, eraser and shapes",
-                ),
+                ("Tap the tool in use", "Pen, eraser and shape options"),
                 ("Back", "Closes what is open"),
             ]
             .map(|(title, text)| GuideRow { title, text });
