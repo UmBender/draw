@@ -1,12 +1,12 @@
 ---
 id: T233
 title: PDF pages as backgrounds
-status: in-progress
+status: review
 wave: 150
 branch: task/T233-pdf-pages-as-backgrounds
 depends_on: [T228, T227, T254]
 adrs: [ADR-T233-1]
-feature: ""
+feature: "[[PDF lists]]"
 tutorial: ""
 tags: [task, pdf, desktop]
 ---
@@ -118,7 +118,7 @@ Other files:
 - [x] models — `feat(T233): …`
 - [x] behaviour — `feat(T233): …`
 - [x] quality — `chore(T233): …`
-- [ ] docs — `docs(T233): …`
+- [x] docs — `docs(T233): …`
 
 ## Learning path
 
@@ -141,3 +141,4 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-31 — Behaviour step done, with the gates and `scripts/pdfium.sh` of AC-6. UNATTENDED CHOICE: `pdfium.rs` expects `clippy::format_collect` and `clippy::verbose_bit_mask` in test builds, for two lines of the committed tests, which stay as they are.
 - 2026-12-31 — Not verified: the run of the batch may not execute `scripts/pdfium.sh`, so the script never ran and no test rendered with PDFium (they print `skipped:`). By hand: `bash scripts/pdfium.sh`, then `cargo test -p draw --features pdf --lib -- pdf`, then `cargo run --features pdf -- file.pdf` with the library beside the executable.
 - 2026-12-31 — Quality step done: `scripts/check.sh` and `scripts/android.sh check` pass. The library is in `target/pdfium/`, and the 35 PDF tests of the library ran with it, none `skipped:`; this replaces what the line above says about rendering. `bash -n scripts/pdfium.sh` passes; the script itself was not run. The lint and tests of the feature on Windows are left to CI.
+- 2026-12-31 — Docs step done: [[PDF lists]] covers the desktop, and `scripts/check.sh` passes with the two PDF gates. No tutorial. For the integrator: the last *Limits* line of [[Touch interface]] (outside *Files owned*) still points here for picking PDF pages in the **Pages** panel, which this task does not add. By hand: a real PDF on Linux, and on Windows with `pdfium.dll` beside the executable.
