@@ -1,7 +1,7 @@
 ---
 id: T263
 title: Canvas menu on a long press
-status: in-progress
+status: review
 wave: 133
 branch: task/T263-canvas-menu-on-a-long-press
 depends_on: [T261]
@@ -174,7 +174,7 @@ Paste goes where the finger is; *Unlock* frees only that shape.
 - [x] models — `feat(T263): …`
 - [x] behaviour — `feat(T263): …`
 - [x] quality — `chore(T263): …`
-- [ ] docs — `docs(T263): …`
+- [x] docs — `docs(T263): …`
 
 ## Learning path
 
@@ -199,4 +199,5 @@ No tutorial: the task teaches no new Rust idea.
 - 2026-12-31 — `main` merged into this branch, because `insert_menu.rs` was in conflict with T264. Both sides stay: `place` is `pub(super)` (T264) and takes the point `at` (T263); `ImageDesk` keeps `at` and `received`; an image of another app goes to `received`, never to the point of the finger. Files owned widened by `src/shell/incoming.rs`, forced by the merge: its call of `place` gives no point, and `close_layers` also closes the canvas menu, or the menu would stay over the new drawing and *Unlock* would hold a shape id of the old one (no test covers that line yet).
 - 2026-12-31 — Left for quality: clippy `match_same_arms` in `src/shell/app.rs` (the arms `TouchAction::Notice(_)` and `TouchAction::OpenCanvasMenu { .. }`), the only lint left with every target checked on Linux, Windows and the `pdf` feature; then the rest of `scripts/check.sh` and `scripts/android.sh check`.
 - 2026-12-31 — Quality: the two empty arms are one; `scripts/check.sh` and `scripts/android.sh check` pass.
+- 2026-12-31 — Docs: the canvas menu is in the feature note [[Touch interface]]. No tutorial.
 - Manual check for the owner: rest the hand while writing for some minutes; the menu never opens.
