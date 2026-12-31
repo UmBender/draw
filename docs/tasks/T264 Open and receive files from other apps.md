@@ -151,7 +151,7 @@ Shell:
 - [x] tests — `test(T264): …`
 - [x] models — `feat(T264): …`
 - [x] behaviour — `feat(T264): …`
-- [ ] quality — `chore(T264): …`
+- [x] quality — `chore(T264): …`
 - [ ] docs — `docs(T264): …`
 
 ## Learning path
@@ -194,3 +194,6 @@ No tutorial: the task teaches no new Rust idea.
   type and name lose their line breaks. Left for the quality step: clippy and the full
   `scripts/check.sh`. To check by hand on the tablet: a PDF, a photo and a `.draw` from Files and
   from a chat app, each with draw closed and open; turn the tablet after receiving one.
+- 2026-12-30 — Quality done: `scripts/check.sh` and `scripts/android.sh check` are green. The clippy
+  fixes in the tests of this task change how an assertion is written, not what it checks. No Java
+  changed, so the build of the behaviour step still holds.

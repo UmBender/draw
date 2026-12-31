@@ -243,7 +243,7 @@ fn fail(shell: &mut TabletShell, source: ImageSource, reason: &str, now: Instant
     let verb = match source {
         ImageSource::Clipboard => "paste",
         ImageSource::Received => "open",
-        _ => "insert",
+        ImageSource::Photos | ImageSource::File | ImageSource::Camera => "insert",
     };
     let text = format!("Could not {verb} the {}: {reason}", what(source));
     shell.say(Message::failed(text), now);

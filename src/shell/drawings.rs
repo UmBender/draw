@@ -881,7 +881,7 @@ mod tests {
 
         // Act, Assert: a copy that is gone.
         assert!(import(&cache.0.join("gone"), "Graph.draw", &folder.0).is_err());
-        assert!(folder.files()?.is_empty());
+        assert_eq!(folder.files()?, [] as [String; 0]);
         Ok(())
     }
 

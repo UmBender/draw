@@ -9704,7 +9704,7 @@ mod tests {
         }
 
         fn open_name(&self) -> String {
-            self.store.path().map(drawings::name_of).unwrap_or_default()
+            self.store.path().map_or_default(drawings::name_of)
         }
 
         fn saved_a(&self) -> String {
@@ -9713,7 +9713,7 @@ mod tests {
 
         fn message(&self) -> String {
             let message = self.shell.messages.message();
-            message.map(|m| m.text.clone()).unwrap_or_default()
+            message.map_or_default(|m| m.text.clone())
         }
 
         fn file_count(&self) -> usize {
@@ -9929,7 +9929,7 @@ mod tests {
             assert!(rig.message().starts_with("Could not open the file: "));
             assert_eq!(rig.open_name(), "A");
             assert_eq!(rig.editor.document().len(), 2);
-            assert!(rig.platform.opened.is_empty());
+            assert_eq!(rig.platform.opened, [] as [PathBuf; 0]);
             assert_eq!(rig.platform.images.pending(), None);
             assert!(!copy.exists());
         }

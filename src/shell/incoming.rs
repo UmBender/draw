@@ -83,7 +83,7 @@ impl IncomingDesk {
         platform.schedule_update();
         close_layers(platform, pdf, shell, editor);
         let (Some(store), Some(files_dir)) = (store, files_dir) else {
-            fail(shell, &no_folder(), now);
+            fail(shell, no_folder(), now);
             discard(&file);
             return true;
         };

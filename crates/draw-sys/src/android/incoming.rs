@@ -142,19 +142,17 @@ impl IncomingFiles {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{
-        Incoming, IncomingFailure, IncomingFile, IncomingFiles, IncomingKind, MAX_INCOMING_BYTES,
-    };
+    use super::{IncomingFailure, IncomingFile, IncomingFiles, IncomingKind, MAX_INCOMING_BYTES};
 
     const UNKNOWN: &str = "application/octet-stream";
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
-    fn file(name: &str) -> Incoming {
-        Ok(IncomingFile {
+    fn file(name: &str) -> IncomingFile {
+        IncomingFile {
             kind: IncomingKind::Drawing,
             name: name.to_owned(),
             path: PathBuf::from(name),
-        })
+        }
     }
 
     /// `%PDF-` after `before` other bytes.
@@ -241,22 +239,22 @@ mod tests {
         assert_eq!(files.poll(), None);
 
         // Act, Assert: 0 is no id; an id that is not above the newest is old.
-        assert!(!files.deliver(0, file("zero")));
-        assert!(files.deliver(1, file("one")));
-        assert!(!files.deliver(1, file("one again")));
+        assert!(!files.deliver(0, Ok(file("zero"))));
+        assert!(files.deliver(1, Ok(file("one"))));
+        assert!(!files.deliver(1, Ok(file("one again"))));
         assert!(files.deliver(3, Err(IncomingFailure::TooLarge)));
-        assert!(!files.deliver(2, file("two")));
-        assert!(!files.deliver(3, file("three")));
-        assert!(files.deliver(4, file("four")));
+        assert!(!files.deliver(2, Ok(file("two"))));
+        assert!(!files.deliver(3, Ok(file("three"))));
+        assert!(files.deliver(4, Ok(file("four"))));
 
         // Assert: first in, first out, and once.
-        assert_eq!(files.poll(), Some(file("one")));
+        assert_eq!(files.poll(), Some(Ok(file("one"))));
         assert_eq!(files.poll(), Some(Err(IncomingFailure::TooLarge)));
-        assert_eq!(files.poll(), Some(file("four")));
+        assert_eq!(files.poll(), Some(Ok(file("four"))));
         assert_eq!(files.poll(), None);
 
         // Assert: a file that was read does not come back.
-        assert!(!files.deliver(4, file("four")));
+        assert!(!files.deliver(4, Ok(file("four"))));
         assert_eq!(files.poll(), None);
     }
 }

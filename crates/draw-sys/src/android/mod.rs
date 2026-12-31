@@ -2639,7 +2639,7 @@ mod tests {
             fs::read(folder.join("document.pdf")).ok().as_deref(),
             Some(b"%PDF-1.7\n".as_slice())
         );
-        assert!(names_in(&incoming_dir).is_empty());
+        assert_eq!(names_in(&incoming_dir), [] as [String; 0]);
 
         // Act, Assert: one document at a time, for this way in too.
         let second = receive(&mut platform, &root.0, (8, text, b"%PDF-1.7\n"));
