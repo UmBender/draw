@@ -786,7 +786,7 @@ fn gates_limit_threads() {
     assert_eq!(run.code, Some(0), "{}", run.output);
     assert_eq!(subcommands(&run), GATES);
     for step in &run.steps {
-        assert_eq!(field(step, "jobs"), "2", "{step}");
+        assert_eq!(field(step, "jobs"), "1", "{step}");
         assert_eq!(field(step, "threads"), "3", "{step}");
     }
 }
@@ -878,7 +878,7 @@ fn gates_warn_without_a_memory_cap() {
     assert_eq!(subcommands(&run), GATES);
     for step in &run.steps {
         assert_eq!(field(step, "scope"), "", "{step}");
-        assert_eq!(field(step, "jobs"), "2", "{step}");
+        assert_eq!(field(step, "jobs"), "1", "{step}");
         assert_eq!(field(step, "threads"), "3", "{step}");
         assert_eq!(field(step, "nice"), "19", "{step}");
         assert_eq!(field(step, "io"), "idle", "{step}");
@@ -1053,7 +1053,7 @@ fn coverage_script_runs_under_the_caps() {
     assert_eq!(run.steps.len(), 1, "{:?}", run.steps);
     let step = &run.steps[0];
     assert_eq!(subcommand(step), "llvm-cov");
-    assert_eq!(field(step, "jobs"), "2");
+    assert_eq!(field(step, "jobs"), "1");
     assert_eq!(field(step, "threads"), "3");
     assert_eq!(field(step, "nice"), "19");
     assert!(field(step, "scope").contains("MemoryMax=1536M"), "{step}");
