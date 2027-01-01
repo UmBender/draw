@@ -4,8 +4,14 @@
     test,
     expect(
         clippy::format_collect,
+        reason = "the PDF builder of the tests reads best as it is"
+    )
+)]
+#![cfg_attr(
+    all(test, unix),
+    expect(
         clippy::verbose_bit_mask,
-        reason = "the PDF builder and the permission check of the tests read best as they are"
+        reason = "the permission check of the tests, only built on Unix, reads best as it is"
     )
 )]
 
