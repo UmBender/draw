@@ -1293,6 +1293,36 @@ class EvaluatorTest(unittest.TestCase):
 class RustDefaultsTest(unittest.TestCase):
     UNSET = dict.fromkeys(("BATCH_TEST_FILES", "BATCH_TEST_COUNT", "BATCH_TEST_SKIP", "BATCH_TEST_FROZEN", "BATCH_TEST_EXPECT"))
 
+    OLD = "mod tests {\\n    #[test]\\n    #[ignore = \"slow\"]\\n    fn a() { assert!(true); }\\n}\\n"
+
+    def moved(self, lines):
+        """A branch that moves the ignored test `a` of src/a.rs to src/a/tests.rs, whose content is `lines`."""
+        repo = Repo(self)
+        (repo.root / "src").mkdir()
+        (repo.root / "src/a.rs").write_text(self.OLD.replace("\\n", "\n"))
+        repo.git("add", "src")
+        repo.git("commit", "-qm", "feat: a")
+        repo.session(1, SPEC_START + "mkdir -p src/a; echo 'mod tests;' > src/a.rs; "
+                     f"printf '{lines}' > src/a/tests.rs; git add src; git commit -qm 'test(T1): move'\n" + status("review", "moved"))
+        repo.session(2, status("blocked-owner", "stop here"))
+        return repo, repo.run(**self.UNSET)
+
+    def test_an_ignored_rust_test_that_only_moved_is_accepted(self):
+        repo, r = self.moved("#[test]\\n#[ignore = \"slow\"]\\nfn a() { assert!(true); }\\n")
+
+        self.assertEqual(repo.state()["note"], "moved", repo.explain(r))
+        self.assertEqual(len(repo.sessions()), 1)
+
+    def test_a_test_ignored_while_others_move_is_refused(self):
+        repo, r = self.moved("#[test]\\n#[ignore = \"slow\"]\\nfn a() { assert!(true); }\\n#[test]\\n#[ignore = \"slow\"]\\nfn b() { assert!(true); }\\n")
+
+        self.assertIn("skipped or focused", repo.sessions()[1]["prompt"], repo.explain(r))
+
+    def test_an_ignore_that_changes_test_is_refused(self):
+        repo, r = self.moved("#[test]\\nfn a() { assert!(true); }\\n#[test]\\n#[ignore = \"slow\"]\\nfn b() { assert!(true); }\\n")
+
+        self.assertIn("skipped or focused", repo.sessions()[1]["prompt"], repo.explain(r))
+
     def test_an_ignored_rust_test_is_refused(self):
         repo = Repo(self)
         add = "mkdir -p src; printf '#[test]\\n#[ignore]\\nfn a() { assert!(true); }\\n' > src/a.rs; git add src; git commit -qm 'test(T1): a'\n"

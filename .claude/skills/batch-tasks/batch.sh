@@ -687,12 +687,31 @@ verify_review() { # the session says review: the branch must exist, be clean and
     return 0
 }
 
-added_skips() { # added_skips ID BASE: test lines the branch adds that skip or focus a test
-    local -a files
+skip_lines() { # skip_lines REV FILE…: each skip at REV with the next line that is not an attribute (it names the test)
+    local rev=$1 f text
+    shift
+    for f in "$@"; do
+        text=$(git show "$rev:$f" 2>/dev/null) || continue
+        # grep finds them: awk does not know the \b of BATCH_TEST_SKIP.
+        awk 'NR == FNR { skip[$1]; next }
+            { sub(/^[[:space:]]+/, "") }
+            held != "" && !/^#\[/ { print held " " $0; held = "" }
+            FNR in skip { if (held != "") print held; held = $0 }
+            END { if (held != "") print held }' \
+            <(grep -nE "$TEST_SKIP" <<<"$text" | cut -d: -f1; echo 0) - <<<"$text"
+    done | LC_ALL=C sort
+}
+
+added_skips() { # added_skips ID BASE: skipped or focused tests that the branch has and its base had in no file
+    local -a files before
+    local base branch
     [[ -n $TEST_SKIP ]] || return 0
-    mapfile -t files < <(git diff --name-only --diff-filter=d "$(base_branch "$2")...$(task_branch "$1")" | grep -E "$TEST_FILES")
+    base=$(git merge-base "$(base_branch "$2")" "$(task_branch "$1")") branch=$(task_branch "$1")
+    mapfile -t files < <(git diff --no-renames --name-only --diff-filter=d "$base" "$branch" | grep -E "$TEST_FILES")
     ((${#files[@]})) || return 0
-    git diff -U0 "$(base_branch "$2")...$(task_branch "$1")" -- "${files[@]}" | grep -E '^\+[^+]' | grep -E "$TEST_SKIP" | head -3 | tr '\n' ' '
+    mapfile -t before < <(git diff --no-renames --name-only --diff-filter=a "$base" "$branch")
+    # A test that only moved is in both lists: moving it skips nothing new.
+    LC_ALL=C comm -13 <(skip_lines "$base" "${before[@]}") <(skip_lines "$branch" "${files[@]}") | head -3 | tr '\n' ' '
 }
 
 # --- independent evaluation (ADR-T207-1) ---------------------------------------
