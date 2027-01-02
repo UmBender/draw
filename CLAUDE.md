@@ -1,13 +1,15 @@
 # draw
 
-Minimal, fast, keyboard-first scratch canvas for competitive programming (Rust + macroquad).
+Minimal, fast, keyboard-first scratch canvas for competitive programming (Rust, own window and GPU layers).
 
 ## Where things are
 
 - `docs/` — Obsidian vault: tasks, decisions (ADRs), architecture, features, tutorials.
   Start at `docs/Home.md`.
-- `src/core/` — pure logic, no macroquad, fully tested and fuzzed.
-- `src/shell/` — macroquad window, input translation, rendering, toolbar.
+- `crates/draw-core/` — pure logic, no window or GPU, fully tested and fuzzed.
+- `crates/draw-types/`, `crates/draw-gfx/`, `crates/draw-sys/` — shared types, GPU
+  backends, and the windows of Wayland, X11, Win32 and Android.
+- `src/shell/` — the app: loop, input translation, rendering, toolbar, tablet interface.
 - `scripts/check.sh` — all quality gates (fmt, clippy -D warnings, tests, docs).
 
 ## How to work
