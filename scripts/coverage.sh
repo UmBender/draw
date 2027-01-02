@@ -17,7 +17,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-readonly JOBS=2
+# One compiler at a time: the unit tests of draw alone take over 1.1 GB.
+readonly JOBS=1
 readonly TEST_THREADS=3
 readonly MEMORY_MAX=1536M
 readonly MEMORY_SWAP_MAX=0

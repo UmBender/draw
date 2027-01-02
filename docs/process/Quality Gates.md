@@ -35,7 +35,7 @@ are named at the top of the script.
 
 | Limit | Value | Applied with |
 |-------|-------|--------------|
-| Build jobs | 2 in `check.sh`, 3 in `e2e.sh` | `CARGO_BUILD_JOBS` |
+| Build jobs | 1 in `check.sh` and `coverage.sh`, 3 in `e2e.sh` | `CARGO_BUILD_JOBS` |
 | Test threads | 3 | `RUST_TEST_THREADS` |
 | Memory | 1.5 GB (`1536M`) in `check.sh`, 1 GB in `e2e.sh`, no swap | `MemoryMax`, `MemorySwapMax` on a `systemd-run --user --scope` |
 | CPU | 3 CPUs | `CPUQuota` on the scope |

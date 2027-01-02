@@ -228,3 +228,7 @@ None planned.
 - Feature note and tutorial skipped: this task's `feature` and `tutorial`
   are empty, as it changes tooling only.
 - 2026-11-08 — integrated on `main` (merge `00e1cf4`), no conflicts; the owner's AC-8 run with the browser open is still open.
+- 2027-01-01 — CI and the nightly fuzz job stopped in `tests` and in `coverage` at the
+  1536M limit. Measured: the unit tests of `draw` take 1135 MB to compile (1206 MB
+  with coverage) and its library 511 MB, so two jobs do not fit. `check.sh` and
+  `coverage.sh` now use one job; the limit stays.
