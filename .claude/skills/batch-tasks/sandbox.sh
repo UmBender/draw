@@ -96,6 +96,11 @@ for v in SSH_AUTH_SOCK SSH_AGENT_PID GPG_AGENT_INFO DBUS_SESSION_BUS_ADDRESS \
 done
 args+=(--setenv BATCH_SANDBOX 1 --setenv GIT_TERMINAL_PROMPT 0
     --setenv CARGO_NET_OFFLINE true)
+# No GPU inside: the vendor libraries crash Xvfb without their device, so
+# GL is Mesa in software, as in CI. X servers need their socket folder.
+mesa=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+args+=(--perms 1777 --dir /tmp/.X11-unix --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv __GLX_VENDOR_LIBRARY_NAME mesa)
+[[ -e $mesa ]] && args+=(--setenv __EGL_VENDOR_LIBRARY_FILENAMES "$mesa")
 
 cwd=$(pwd -P)
 case $cwd in "$ROOT" | "$ROOT"/*) ;; *) cwd=$ROOT ;; esac
