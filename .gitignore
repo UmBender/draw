@@ -25,3 +25,6 @@ perf.data.old
 /packaging/aur/*.tar.gz
 /packaging/aur/*.pkg.tar.zst
 /site/book/
+
+# Python bytecode
+__pycache__/

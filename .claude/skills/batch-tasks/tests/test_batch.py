@@ -386,9 +386,9 @@ class SessionTest(unittest.TestCase):
             "git stash drop",
             "git stash clear",
             "git clean -fdx",
-            "npm install",
-            "npm install left-pad",
-            "npm i left-pad",
+            "cargo install x",
+            "cargo add left-pad",
+            "cargo update",
             "sudo ls",
         ):
             self.assertTrue(denied(cmd), f"{cmd!r} should be denied")
