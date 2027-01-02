@@ -36,7 +36,9 @@ open individual rule files when a rule is relevant.
 5. **Never rewrite an accepted ADR.** New decisions → new ADR file from
    `docs/templates/ADR.md` with id `ADR-$ARGUMENTS-<n>` and correct
    `builds_on`/`amends`/`supersedes`/`reverts`.
-6. No `unsafe`, no new dependencies (would need an ADR and the owner of
+6. **Comments** say what the code cannot: a reason, a constraint, a unit, a trap.
+   Never repeat the code, never cite a task, an ADR or a criterion.
+7. No `unsafe`, no new dependencies (would need an ADR and the owner of
    `Cargo.toml`).
 
 ## Procedure
@@ -51,7 +53,8 @@ open individual rule files when a rule is relevant.
 3. **Tests** — write tests for every `AC-n` (unit tests in a
    `#[cfg(test)] mod tests` with `use super::*;`, proptest for properties,
    `tests/` for integration). Names: `<subject>_<condition>_<expected>`,
-   Arrange–Act–Assert. Compare floats with `geom::approx_eq`, never `==`.
+   with a blank line between setup, action and checks (no marker comments).
+   Compare floats with `geom::approx_eq`, never `==`.
    Run `cargo test` and confirm they fail (or don't compile) for the right
    reason. Commit `test(<ID>): add failing tests for <topic>`.
    **Bug fixes** (a `fix/…` branch, or each bug found during a task): this
@@ -64,8 +67,7 @@ open individual rule files when a rule is relevant.
    commit `test(<ID>): add regression test for <bug>`. Before T74 / T75 are
    done, use the fallbacks the workflow lists. Never delete a regression
    test.
-4. **Models** — types, structs, enums, signatures, docs (`missing_docs` is
-   on). Bodies may be `todo!()`. `cargo build` must pass.
+4. **Models** — types, structs, enums, signatures, doc comments only where the crate asks for them. Bodies may be `todo!()`. `cargo build` must pass.
    Commit `feat(<ID>): add <types>`.
 5. **Behaviour** — implement until `cargo test` is green. Handle non-finite
    floats explicitly. No panics on user input.
@@ -77,9 +79,11 @@ open individual rule files when a rule is relevant.
    the commit and note it in the task log.
 7. **Docs** — from `docs/templates/`:
    - feature note in `docs/features/` (if the task has a `feature`),
-   - tutorial note in `docs/tutorials/` named as in the task frontmatter,
+   - tutorial note in `docs/tutorials/` only if the task frontmatter names one,
      with `step` and `requires` set for the [[Learning Path]],
-   - update `docs/architecture/Architecture.md` only if the task changed it,
+   - every living document that the change made false: search
+     `docs/architecture`, `docs/features`, `README.md` and `CLAUDE.md` for the
+     names you changed,
    - task note: tick subtasks, fill *Log*, set `status: review`.
    Commit `docs(<ID>): add feature note and tutorial`.
 8. **Report** — print: branch name, commit list (`git log --oneline main..`),

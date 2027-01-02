@@ -687,6 +687,10 @@ fn run_gates(test: &str, env: &[(&str, &str)]) -> GateRun {
         .env("GATE_LOG", &log)
         .env_remove("CARGO_BUILD_JOBS")
         .env_remove("RUST_TEST_THREADS")
+        .env_remove("DRAW_GATE_JOBS")
+        .env_remove("DRAW_GATE_THREADS")
+        .env_remove("DRAW_GATE_MEMORY")
+        .env_remove("DRAW_GATE_CPU")
         .env("COMPILE_FAIL_CMD", "true")
         .envs(env.iter().copied())
         .output()
@@ -985,7 +989,11 @@ fn run_coverage(test: &str, summary: &str, baseline: &str, use_flag: bool) -> Co
         .env("GATE_LOG", &log)
         .env("FAKE_SUMMARY", &summary_path)
         .env_remove("CARGO_BUILD_JOBS")
-        .env_remove("RUST_TEST_THREADS");
+        .env_remove("RUST_TEST_THREADS")
+        .env_remove("DRAW_GATE_JOBS")
+        .env_remove("DRAW_GATE_THREADS")
+        .env_remove("DRAW_GATE_MEMORY")
+        .env_remove("DRAW_GATE_CPU");
     if use_flag {
         command.arg("--summary").arg(&summary_path);
     }

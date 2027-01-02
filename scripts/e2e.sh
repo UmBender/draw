@@ -41,10 +41,10 @@ esac
 # What the scope re-runs: the parsed options, then the case.
 scope_args=(--backend "$backend" "$@")
 
-readonly JOBS=3
-readonly MEMORY_MAX=1G
+readonly JOBS=${DRAW_GATE_JOBS:-3}
+readonly MEMORY_MAX=${DRAW_GATE_MEMORY:-1G}
 readonly MEMORY_SWAP_MAX=0
-readonly CPU_QUOTA=300%
+readonly CPU_QUOTA=${DRAW_GATE_CPU:-300%}
 readonly CPU_WEIGHT=1
 readonly IO_WEIGHT=1
 readonly NICENESS=19
